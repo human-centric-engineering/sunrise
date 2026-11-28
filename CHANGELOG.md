@@ -185,6 +185,14 @@ release process.
   own tests,** can drop that edit. A test that mocks `@/lib/i18n/registry` and
   renders text must give the mock a `catalogueFor`.
 
+- **`McpAuthContext.createdBy` is `string`, no longer `string | null`
+  (#1358 follow-up).** Since an MCP key is refused once its creator is erased
+  or leaves the key's org, an authenticated context always has one. Code that
+  reads it can drop its null branch. **A fork's test double that sets
+  `createdBy: null`** no longer type-checks; give it a user id. A resource
+  handler's `ResourceCallContext.userId` stays nullable for such doubles,
+  but the transport always fills it.
+
 - **Billing audit rows record the plan as `metadata.plan` (§139 t-1096).**
   `org.billing.checkout` wrote it as `planKey`, which the audit logger's secret
   rule (a name ending in `key`) stored as `[REDACTED]`, so the row never said

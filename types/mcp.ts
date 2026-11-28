@@ -307,7 +307,12 @@ export interface McpAuthContext {
   apiKeyId: string;
   apiKeyName: string;
   scopes: string[];
-  createdBy: string | null;
+  /**
+   * The key's creator, whom every call runs as. Never null:
+   * `authenticateMcpRequest` refuses a key whose creator was erased, or is no
+   * longer a member of the key's org (#1358).
+   */
+  createdBy: string;
   clientIp: string;
   userAgent: string;
   /**
