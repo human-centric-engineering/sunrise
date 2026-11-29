@@ -76,7 +76,8 @@ release process.
   passed a second argument**, `{ orgId, hostKind }` (`ResolvedRequestOrg`,
   `lib/tenancy/host-routing.ts`); the scaffold is unchanged, so a
   one-argument resolver keeps working, and a fork that answers per org adds
-  the parameter. `applyRateLimit(request, namedOrgId?)` takes the org the
+  the parameter. An `APIError` may carry `headers`, which `handleAPIError()`
+  sends (`HostLookupError` carries `Retry-After`). `applyRateLimit(request, namedOrgId?)` takes the org the
   proxy resolved. The proxy's matcher gains `'/api/:path*'`. See
   `.context/tenancy/domains.md` and the deployment guides' wildcard sections.
 

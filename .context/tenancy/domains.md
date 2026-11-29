@@ -209,7 +209,7 @@ instance sees a change within 30 seconds:
 - **A release or a revocation** stops the name resolving within 30 seconds on
   every instance. The instance that made the change drops its own entry at
   once (`forgetSubdomainHost()`, called by claim, approve, release, refuse,
-  revoke, block and org erasure).
+  revoke, block, suspending or reinstating the org, and org erasure).
 - **A name moving to another org** cannot happen inside that window, because a
   released name is held for 90 days. So a stale cache can serve a name's last
   org for up to 30 seconds after release. It can never serve another org's
