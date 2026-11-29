@@ -89,6 +89,8 @@ import {
   type OrgRole,
   type OrgStatus,
 } from '@/lib/tenancy/roles';
+import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
+import { liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 
 /**
  * The delegates this module touches. Includes `$transaction`, so a
@@ -619,6 +621,13 @@ export async function updateOrgReportingPrevious(
     }
     throw err;
   });
+
+  // A suspended org's names stop resolving, and a reinstated org's start
+  // again, at once in this process; every other within the host cache's TTL
+  // (§140 t-1138).
+  if (patch.status !== undefined && patch.status !== current.status) {
+    for (const name of await liveSubdomainNamesOf(orgId)) forgetSubdomainHost(name);
+  }
 
   logger.info('Org updated', {
     orgId,

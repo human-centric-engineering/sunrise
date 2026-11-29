@@ -20,10 +20,10 @@ import type { NextRequest } from 'next/server';
 import { AUTH_ROUTES } from '@/lib/auth-landing/route';
 import { env } from '@/lib/env';
 import { normalizeRootRelativePath } from '@/lib/security/sanitize';
-import { normaliseHost } from '@/lib/tenancy/host-routing';
+import { HOST_LOOKUP_RETRY_AFTER_SECONDS, normaliseHost } from '@/lib/tenancy/host-routing';
 
 /** How long a client should wait before asking again after a 503. */
-export const HOST_RETRY_AFTER_SECONDS = 5;
+export const HOST_RETRY_AFTER_SECONDS = HOST_LOOKUP_RETRY_AFTER_SECONDS;
 
 /**
  * The path an unknown host's page request is rewritten to: a real route

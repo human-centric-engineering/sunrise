@@ -211,6 +211,22 @@ describe('POST /mcp', () => {
     expect(body.error.message).toBe('This key is not for this address');
   });
 
+  it('answers a host that could not be checked with a 503, Retry-After and no auth error (§140 t-1138)', async () => {
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 503,
+      code: 'HOST_UNAVAILABLE',
+      message: 'This address could not be checked just now. Try again shortly.',
+      retryAfter: 5,
+    });
+
+    const response = await POST(makePostRequest(makeRpcRequest('tools/list')));
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    const body = await parseJson<{ error: { code: number } }>(response);
+    expect(body.error.code).toBe(JsonRpcErrorCode.INTERNAL_ERROR);
+  });
+
   it('includes WWW-Authenticate Bearer challenge on 401', async () => {
     // Lets 2025-spec OAuth-capable clients detect that this server is
     // bearer-only and skip the OAuth discovery dance.

@@ -77,6 +77,18 @@ vi.mock('@/lib/tenancy/org-created-hooks', () => ({
 const mockApplyFreePlan = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@/lib/billing/signup-plan', () => ({ applyFreeSignupPlan: mockApplyFreePlan }));
 
+// The host cache (§140 t-1138): a status change drops the org's names.
+const hostCache = vi.hoisted(() => ({
+  forgetSubdomainHost: vi.fn(),
+  liveSubdomainNamesOf: vi.fn(),
+}));
+vi.mock('@/lib/tenancy/host-routing', () => ({
+  forgetSubdomainHost: hostCache.forgetSubdomainHost,
+}));
+vi.mock('@/lib/tenancy/subdomains', () => ({
+  liveSubdomainNamesOf: hostCache.liveSubdomainNamesOf,
+}));
+
 import {
   addMember,
   changeMemberRole,
@@ -498,6 +510,30 @@ describe('createSignupOrg (§134 t-1062)', () => {
 });
 
 describe('updateOrg', () => {
+  it('drops the org’s names from the host cache when its status changes (§140 t-1138)', async () => {
+    db.org.findUnique.mockResolvedValue(orgRow());
+    db.org.update.mockResolvedValue(orgRow({ status: 'SUSPENDED' }));
+    hostCache.liveSubdomainNamesOf.mockResolvedValue(['acme', 'acme-two']);
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await updateOrg(ORG, { status: 'SUSPENDED' });
+
+    expect(hostCache.liveSubdomainNamesOf).toHaveBeenCalledWith(ORG);
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['acme-two']]);
+  });
+
+  it('leaves the host cache alone when the status does not change', async () => {
+    db.org.findUnique.mockResolvedValue(orgRow());
+    db.org.update.mockResolvedValue(orgRow());
+    hostCache.liveSubdomainNamesOf.mockClear();
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await updateOrg(ORG, { name: 'Renamed', status: 'ACTIVE' });
+
+    expect(hostCache.liveSubdomainNamesOf).not.toHaveBeenCalled();
+    expect(hostCache.forgetSubdomainHost).not.toHaveBeenCalled();
+  });
+
   it('renames, re-slugs and suspends an ordinary org', async () => {
     db.org.findUnique.mockResolvedValueOnce(orgRow()).mockResolvedValueOnce(null); // the org; slug free
     db.org.update.mockResolvedValue(orgRow({ slug: 'renamed', status: 'SUSPENDED' }));

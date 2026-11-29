@@ -73,6 +73,9 @@ export const HOST_NOT_FOUND_TTL_MS = 10_000;
 /** The most hosts the cache holds; the least recently used goes first. */
 export const HOST_CACHE_MAX_ENTRIES = 10_000;
 
+/** How long a client should wait before asking again after a failed lookup's 503. */
+export const HOST_LOOKUP_RETRY_AFTER_SECONDS = 5;
+
 /** A lookup slower than this is a failed lookup: a 503, not a hung request. */
 export const HOST_LOOKUP_TIMEOUT_MS = 3_000;
 
@@ -91,6 +94,11 @@ export class HostLookupError extends APIError {
       503
     );
     this.name = 'HostLookupError';
+    // `handleAPIError` sends these, so a guarded route's 503 says when to retry.
+    this.headers = {
+      'Retry-After': String(HOST_LOOKUP_RETRY_AFTER_SECONDS),
+      'Cache-Control': 'no-store',
+    };
   }
 }
 

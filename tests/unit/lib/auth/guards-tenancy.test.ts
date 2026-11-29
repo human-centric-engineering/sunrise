@@ -905,6 +905,7 @@ describe('on an org host (§140 t-1138)', () => {
     const res = await handler(onAcme());
 
     expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('5');
     expect(seen).toHaveLength(0);
   });
 });
