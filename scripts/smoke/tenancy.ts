@@ -53,6 +53,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { prisma } from '@/lib/db/client';
 import { SYSTEM_USER_EMAIL } from '@/lib/auth/constants';
+import { PLATFORM_ADMIN_ROLE } from '@/lib/auth/roles';
 import { INSTALL_ORG_ID, INSTALL_ORG_SLUG } from '@/lib/tenancy/constants';
 import { ensureMembership, initialMembershipFor } from '@/lib/tenancy/membership';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
@@ -463,7 +464,7 @@ async function main(): Promise<void> {
       data: {
         name: `${PREFIX} minter`,
         email: `${PREFIX}-minter-${stamp}@example.com`,
-        role: 'ADMIN',
+        role: PLATFORM_ADMIN_ROLE,
       },
     });
     minterUserId = minter.id;
