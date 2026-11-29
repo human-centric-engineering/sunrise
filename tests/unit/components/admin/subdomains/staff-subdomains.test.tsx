@@ -215,6 +215,58 @@ describe('BlockedNames', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('That name is already blocked');
   });
 
+  it('says a name is blocked when no org held it', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      blocked: { id: 'b-2', name: 'spare' },
+      takenAway: null,
+    });
+    const user = userEvent.setup();
+    render(<BlockedNames blocked={[]} />);
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), ' Spare ');
+    await user.type(screen.getByRole('textbox', { name: /^Reason/ }), 'Abuse');
+    await user.click(screen.getByRole('button', { name: 'Block name' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('spare is blocked.');
+  });
+
+  it('shows a refused unblock above the list, naming the name', async () => {
+    vi.mocked(apiClient.delete).mockRejectedValue(
+      new APIClientError('That name is not blocked', 'SUBDOMAIN_NOT_BLOCKED', 404)
+    );
+    const user = userEvent.setup();
+    render(<BlockedNames blocked={BLOCKED} />);
+    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn\'t unblock "bigbank": That name is not blocked'
+    );
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  it('names a blocker with no name as unnamed', () => {
+    render(<BlockedNames blocked={[{ ...BLOCKED[0], blockedBy: { id: 'u-9', name: null } }]} />);
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Unnamed');
+  });
+
+  it('still says the name is blocked when the answer cannot be read', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ unexpected: true });
+    const user = userEvent.setup();
+    render(<BlockedNames blocked={[]} />);
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'spare');
+    await user.type(screen.getByRole('textbox', { name: /^Reason/ }), 'Abuse');
+    await user.click(screen.getByRole('button', { name: 'Block name' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('spare is blocked.');
+  });
+
+  it('says it is unblocking while the request runs, and offers no second unblock', async () => {
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(apiClient.delete).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    render(<BlockedNames blocked={BLOCKED} />);
+    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+    expect(screen.getByRole('button', { name: 'Unblocking…' })).toBeDisabled();
+    finish({});
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+  });
+
   it('unblocks a name, then refreshes', async () => {
     vi.mocked(apiClient.delete).mockResolvedValue({});
     const user = userEvent.setup();

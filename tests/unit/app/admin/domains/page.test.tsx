@@ -36,7 +36,7 @@ vi.mock('@/components/admin/domains/org-subdomains', () => ({
   },
 }));
 
-import DomainsPage from '@/app/admin/domains/page';
+import DomainsPage, { generateMetadata } from '@/app/admin/domains/page';
 import { requestActingOrg } from '@/lib/auth/admin-page-viewer';
 import { serverFetch } from '@/lib/api/server-fetch';
 import { logger } from '@/lib/logging';
@@ -55,6 +55,13 @@ describe('DomainsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     multi.on = true;
+  });
+
+  it('titles the page from the catalogue', async () => {
+    expect(await generateMetadata()).toEqual({
+      title: 'Domains',
+      description: "The subdomains this organisation's pages open on.",
+    });
   });
 
   it('shows the org it acts in its subdomains', async () => {
