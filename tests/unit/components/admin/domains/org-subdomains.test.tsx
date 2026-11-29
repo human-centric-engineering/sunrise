@@ -103,6 +103,8 @@ describe('the list', () => {
     unmount();
     render(<OrgSubdomains orgId={ORG} data={{ ...DATA, limit: null }} />);
     expect(screen.getByText(/limit could not be checked/)).toBeInTheDocument();
+    // Every claim would be refused, so none is offered.
+    expect(screen.queryByRole('button', { name: 'Claim' })).toBeNull();
   });
 
   it('says an org with no names opens on the platform’s address', () => {

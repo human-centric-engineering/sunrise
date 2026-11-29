@@ -58,7 +58,8 @@ const blockFormSchema = blockSubdomainNameSchema.extend({
 type BlockFormData = z.infer<typeof blockFormSchema>;
 
 /** What `POST …/blocked` answers, as far as the form reads it. */
-const takenAwaySchema = z.object({
+const blockResultSchema = z.object({
+  blocked: z.object({ name: z.string() }),
   takenAway: z.object({ name: z.string() }).nullable(),
 });
 
@@ -107,14 +108,15 @@ export function BlockedNames({ blocked }: BlockedNamesProps) {
     setSubmitting(true);
     setNotice(null);
     try {
-      const result = takenAwaySchema.safeParse(
+      const result = blockResultSchema.safeParse(
         await apiClient.post(API.ADMIN.SUBDOMAINS_BLOCKED, { body: data })
       );
-      const takenAway = result.success ? result.data.takenAway : null;
+      // The name as the server stored it; the typed one only if the answer cannot be read.
+      const name = result.success ? result.data.blocked.name : data.name.trim().toLowerCase();
       setNotice(
-        takenAway
-          ? `${takenAway.name} is blocked, and was taken from the organisation that held it.`
-          : `${data.name.trim().toLowerCase()} is blocked.`
+        result.success && result.data.takenAway
+          ? `${name} is blocked, and was taken from the organisation that held it.`
+          : `${name} is blocked.`
       );
       reset();
       router.refresh();

@@ -136,13 +136,15 @@ export function OrgSubdomains({ orgId, data }: OrgSubdomainsProps) {
 
   return (
     <div className="space-y-6">
-      <p className="text-sm">
-        {data.used !== null && data.limit !== null
-          ? t('usage', { used: data.used, limit: data.limit })
-          : t('usageUnknown')}
-      </p>
-
-      <SubdomainClaimForm orgId={orgId} />
+      {/* A limit that cannot be read refuses every claim, so no form is offered. */}
+      {data.used !== null && data.limit !== null ? (
+        <>
+          <p className="text-sm">{t('usage', { used: data.used, limit: data.limit })}</p>
+          <SubdomainClaimForm orgId={orgId} />
+        </>
+      ) : (
+        <p className="text-sm">{t('usageUnknown')}</p>
+      )}
 
       <div className="space-y-3">
         <SaveError failure={primarySave.failure} />

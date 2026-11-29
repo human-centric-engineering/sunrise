@@ -124,6 +124,11 @@ describe('StaffSubdomainsTable', () => {
     });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(mockRefresh).toHaveBeenCalled();
+
+    // The next refusal starts with an empty reason, not this one's.
+    await user.click(screen.getByRole('button', { name: 'Refuse' }));
+    const next = await screen.findByRole('alertdialog');
+    expect(within(next).getByRole('textbox', { name: /^Reason/ })).toHaveValue('');
   });
 
   it('says revoking the primary promotes another name and emails the owners', async () => {
@@ -215,7 +220,7 @@ describe('BlockedNames', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('That name is already blocked');
   });
 
-  it('says a name is blocked when no org held it', async () => {
+  it('says a name is blocked when no org held it, naming it as the server stored it', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({
       blocked: { id: 'b-2', name: 'spare' },
       takenAway: null,

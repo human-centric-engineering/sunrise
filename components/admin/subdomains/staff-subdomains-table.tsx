@@ -126,6 +126,7 @@ export function StaffSubdomainsTable({ rows, showOrg, empty }: StaffSubdomainsTa
         await apiClient.post(API.ADMIN.subdomainRevoke(open.row.id));
       }
       setDialog(null);
+      setReason('');
       router.refresh();
     } catch (err) {
       dialogSave.report(err);
