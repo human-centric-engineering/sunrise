@@ -14,6 +14,9 @@ vi.mock('@/lib/db/client', () => ({
     orgMembership: {
       findUnique: vi.fn(),
     },
+    user: {
+      findUnique: vi.fn(),
+    },
   },
 }));
 
@@ -33,10 +36,21 @@ import {
   hashApiKey,
   authenticateMcpRequest,
   hasScope,
+  MCP_KEY_MINT_ROUTE,
 } from '@/lib/orchestration/mcp/auth';
 import type { McpAuthContext } from '@/types/mcp';
 
 const CLIENT_IP = '127.0.0.1';
+
+// The key's creator, as the per-request mint check reads them (t-1132): a
+// platform admin unless a test says otherwise, so a key's other rules are
+// tested on a creator who could mint it.
+beforeEach(() => {
+  vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    role: 'ADMIN',
+    accountType: null,
+  } as never);
+});
 const USER_AGENT = 'test-agent/1.0';
 
 function makeMcpApiKey(
@@ -286,7 +300,7 @@ describe('authenticateMcpRequest — the org the key acts for (§106, t-673)', (
     mockEnv.TENANCY_MODE = 'single';
     vi.mocked(prisma.mcpApiKey.update).mockResolvedValue({} as never);
     vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue({
-      role: 'MEMBER',
+      role: 'ADMIN',
       org: { status: 'ACTIVE' },
     } as never);
   });
@@ -364,7 +378,7 @@ describe('authenticateMcpRequest — the key acts only while its creator is a me
   it('admits a key whose creator is a member of its org, reading that membership', async () => {
     vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
     vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue({
-      role: 'MEMBER',
+      role: 'ADMIN',
       org: { status: 'ACTIVE' },
     } as never);
 
@@ -394,7 +408,7 @@ describe('authenticateMcpRequest — the key acts only while its creator is a me
     vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
     vi.mocked(prisma.orgMembership.findUnique)
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ role: 'MEMBER', org: { status: 'ACTIVE' } } as never);
+      .mockResolvedValueOnce({ role: 'ADMIN', org: { status: 'ACTIVE' } } as never);
 
     expect(await authenticateMcpRequest('smcp_back', CLIENT_IP, USER_AGENT)).toBeNull();
     expect(await authenticateMcpRequest('smcp_back', CLIENT_IP, USER_AGENT)).toMatchObject({
@@ -445,6 +459,122 @@ describe('authenticateMcpRequest — the key acts only while its creator is a me
         where: { orgId_userId: { orgId: INSTALL_ORG_ID, userId: 'user-id-1' } },
       })
     );
+  });
+});
+
+describe('authenticateMcpRequest — the key acts only while its creator could mint it (t-1132)', () => {
+  const OTHER = 'cmorg000000000000000other';
+  const boundKey = () => makeMcpApiKey({ orgId: OTHER, org: { status: 'ACTIVE' } });
+  const memberAs = (role: string) =>
+    vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue({
+      role,
+      org: { status: 'ACTIVE' },
+    } as never);
+  const creatorIs = (role: string) =>
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ role, accountType: null } as never);
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockEnv.TENANCY_MODE = 'multi';
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue({} as never);
+    creatorIs('USER');
+    const { __resetAuthorizationPolicyForTests } = await import('@/lib/auth/authorization');
+    __resetAuthorizationPolicyForTests();
+  });
+
+  it('admits a key whose creator is still an org ADMIN — the real policy, as the mint route asks it', async () => {
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    memberAs('ADMIN');
+
+    expect(await authenticateMcpRequest('smcp_admin', CLIENT_IP, USER_AGENT)).toMatchObject({
+      orgId: OTHER,
+    });
+  });
+
+  it('refuses it once the creator is demoted to MEMBER, without marking it used', async () => {
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    memberAs('MEMBER');
+
+    expect(await authenticateMcpRequest('smcp_demoted', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith('MCP auth: key creator can no longer mint it', {
+      keyPrefix: 'smcp_abc',
+    });
+  });
+
+  it('admits it again once the creator is promoted back — read per request', async () => {
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    memberAs('MEMBER');
+    expect(await authenticateMcpRequest('smcp_back', CLIENT_IP, USER_AGENT)).toBeNull();
+
+    memberAs('OWNER');
+    expect(await authenticateMcpRequest('smcp_back', CLIENT_IP, USER_AGENT)).not.toBeNull();
+  });
+
+  it('does not let a platform admin’s own role carry a key in a customer org they are only a MEMBER of', async () => {
+    creatorIs('ADMIN');
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    memberAs('MEMBER');
+
+    // Inside a customer org the guards present the default user role, so the
+    // mint route would refuse them there too.
+    expect(await authenticateMcpRequest('smcp_staff', CLIENT_IP, USER_AGENT)).toBeNull();
+  });
+
+  it('at single, admits a platform ADMIN’s install-org key and refuses it once they are a USER', async () => {
+    mockEnv.TENANCY_MODE = 'single';
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeMcpApiKey({ orgId: INSTALL_ORG_ID, org: { status: 'ACTIVE' } }) as never
+    );
+
+    creatorIs('ADMIN');
+    expect(await authenticateMcpRequest('smcp_install', CLIENT_IP, USER_AGENT)).toMatchObject({
+      orgId: INSTALL_ORG_ID,
+    });
+
+    creatorIs('USER');
+    expect(await authenticateMcpRequest('smcp_install', CLIENT_IP, USER_AGENT)).toBeNull();
+    // The install org at single still reads no membership row.
+    expect(prisma.orgMembership.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key whose creator’s user row is gone', async () => {
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+
+    expect(await authenticateMcpRequest('smcp_gone', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(prisma.orgMembership.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('asks the registered policy the mint route’s question, inside the key’s org — so a fork that narrows minting narrows the key', async () => {
+    const { registerAuthorizationPolicy, DEFAULT_AUTHORIZATION_POLICY } =
+      await import('@/lib/auth/authorization');
+    const asked: unknown[] = [];
+    registerAuthorizationPolicy({
+      ...DEFAULT_AUTHORIZATION_POLICY,
+      canAdminister: (viewer, resource, scope) => {
+        asked.push({ viewer, resource, scope, ctx: getTenantContext()?.orgId });
+        return Promise.resolve(false);
+      },
+    });
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    memberAs('ADMIN');
+
+    expect(await authenticateMcpRequest('smcp_fork', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(asked).toEqual([
+      {
+        viewer: {
+          userId: 'user-id-1',
+          role: 'USER',
+          credential: 'session',
+          orgId: OTHER,
+          orgRole: 'ADMIN',
+        },
+        resource: null,
+        scope: { org: OTHER, tier: MCP_KEY_MINT_ROUTE.tier },
+        ctx: OTHER,
+      },
+    ]);
   });
 });
 

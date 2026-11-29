@@ -12,6 +12,7 @@ import { validateRequestBody, validateQueryParams } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { generateApiKey } from '@/lib/orchestration/mcp';
+import { MCP_KEY_MINT_ROUTE } from '@/lib/orchestration/mcp/auth';
 import { createApiKeySchema, listApiKeysQuerySchema } from '@/lib/validations/mcp';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { orgForMint } from '@/lib/tenancy/entry';
@@ -130,7 +131,9 @@ export const POST = withAdminAuth(
     );
   },
   {
-    tier: 'org',
+    // Shared with the per-request check that the creator could still mint
+    // the key (t-1132): change the admission there, not here.
+    tier: MCP_KEY_MINT_ROUTE.tier,
     ownership: {
       decidedBy: 'nothing',
       because:

@@ -11,10 +11,25 @@ import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { mcpKeyScopeSchema } from '@/lib/validations/mcp';
-import { resolveCredentialOrg, verifiedMembership } from '@/lib/tenancy/entry';
+import { resolveCredentialOrg, verifiedMembership, type OrgEntry } from '@/lib/tenancy/entry';
+import { adminRouteAdmits } from '@/lib/auth/route-admission';
+import { presentedRole } from '@/lib/auth/support-principal';
+import { initialMembershipFor } from '@/lib/tenancy/membership';
+import { API } from '@/lib/api/endpoints';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { isMultiTenant, runAsCredentialLookup } from '@/lib/tenancy/context';
 import type { McpAuthContext } from '@/types/mcp';
+
+/**
+ * The route that mints an MCP key, as `withAdminAuth` admits it. Its handler
+ * passes this `tier`, and {@link authenticateMcpRequest} asks the same route
+ * whether the key's creator could still mint it (t-1132). One declaration, so
+ * the mint and the per-request check cannot disagree.
+ */
+export const MCP_KEY_MINT_ROUTE = {
+  tier: 'org',
+  pathname: API.ADMIN.ORCHESTRATION.MCP_KEYS,
+} as const;
 
 /** Prefix every MCP API key carries; the rate-limit credential lookup reads it too. */
 export const MCP_API_KEY_PREFIX = 'smcp_';
@@ -68,7 +83,8 @@ export function generateApiKey(): { plaintext: string; hash: string; prefix: str
  * Returns the auth context if valid, or null if the key is missing,
  * inactive, or expired — or if it cannot enter an org (§106, t-673): its
  * org is suspended, or it carries none at `multi` — or if its creator is no
- * longer a member of that org, or was erased (#1358). The org's status is read
+ * longer a member of that org, or was erased (#1358), or could no longer mint
+ * it there (t-1132). The org's status is read
  * with the key, and the context's `orgId` is the read rule's answer, so the
  * transport runs each request inside `runAsOrg(auth.orgId, …)`. Updates
  * `lastUsedAt` fire-and-forget.
@@ -124,12 +140,28 @@ export async function authenticateMcpRequest(
   // as `enterApiKeyOrg` does for an `sk_` key, so removing them stops the key
   // and re-adding them restores it (#1358). An erased creator (`SetNull`)
   // leaves nobody to act as. The install org at `single` has no membership
-  // to verify, as on the `sk_` path.
+  // row: there the role is the platform role, as on the `sk_` path.
   if (!key.createdBy) {
     logger.warn('MCP auth: key has no creator', { keyPrefix: key.keyPrefix });
     return null;
   }
-  if (!(entry.orgId === INSTALL_ORG_ID && !isMultiTenant())) {
+  const creator = await prisma.user.findUnique({
+    where: { id: key.createdBy },
+    select: { role: true, accountType: true },
+  });
+  if (!creator) {
+    logger.warn('MCP auth: key has no creator', { keyPrefix: key.keyPrefix });
+    return null;
+  }
+  let creatorEntry: OrgEntry;
+  if (entry.orgId === INSTALL_ORG_ID && !isMultiTenant()) {
+    // Every user is in the install org at `single`, at their platform role.
+    creatorEntry = {
+      orgId: entry.orgId,
+      role: initialMembershipFor(creator).role,
+      source: 'mcp-key',
+    };
+  } else {
     const membership = await verifiedMembership(key.createdBy, entry.orgId, prisma);
     if ('refused' in membership) {
       logger.warn('MCP auth: key creator cannot enter its org', {
@@ -138,6 +170,30 @@ export async function authenticateMcpRequest(
       });
       return null;
     }
+    creatorEntry = { orgId: entry.orgId, role: membership.role, source: 'mcp-key' };
+  }
+
+  // A member is not enough: the key holds what minting it took, so it works
+  // only while its creator could still mint it (t-1132, as #746 rules for an
+  // `admin` key's owner). Asked of the policy the mint route asks, as that
+  // route would ask it for the creator's own session, so a demotion (org ADMIN
+  // to MEMBER, a platform ADMIN to USER at `single`), a revoked tier grant, or
+  // a fork policy that narrows the route all stop the key, and restoring the
+  // standing restores it.
+  const couldMint = await adminRouteAdmits(
+    {
+      userId: key.createdBy,
+      role: presentedRole(creator.role, creatorEntry),
+      credential: 'session',
+      orgId: creatorEntry.orgId,
+      orgRole: creatorEntry.role,
+    },
+    creatorEntry,
+    MCP_KEY_MINT_ROUTE
+  );
+  if (!couldMint) {
+    logger.warn('MCP auth: key creator can no longer mint it', { keyPrefix: key.keyPrefix });
+    return null;
   }
 
   // Fire-and-forget lastUsedAt update — under the lookup scope, since the

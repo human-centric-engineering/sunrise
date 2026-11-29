@@ -13,6 +13,7 @@ stated as plainly as the capabilities — the parts of the read axis that are
 - **The module:** [`lib/auth/authorization.ts`](../../lib/auth/authorization.ts)
 - **The fork's file:** [`lib/app/authorization.ts`](../../lib/app/authorization.ts) — ships empty
 - **Guards that consult it:** [`lib/auth/guards.ts`](../../lib/auth/guards.ts)
+- **Asking a route's question later:** [`lib/auth/route-admission.ts`](../../lib/auth/route-admission.ts). `adminRouteAdmits(principal, entry, { tier, requires, pathname })` asks `canAdminister` exactly as `withAdminAuth` would for that route, with the same `tierScope` and inside the org. It is for a credential that acts as a person after the request that minted it: the MCP transport asks it of a key's creator on every request (t-1132), so a policy that narrows the mint route narrows the key too.
 
 > **Scope of this page.** It describes what ships today. The org input ships
 > as of §106 (the guard enters an org for every request and the default

@@ -53,8 +53,8 @@ import {
   type SubjectFilter,
 } from '@/lib/auth/authorization';
 import { resolveUnattributedReads, type UnattributedReads } from '@/lib/auth/orphan-reads';
-import { effectiveRouteTier, type DeclaredAdminTier } from '@/lib/auth/admin-tier';
-import { closedCoreOrgTierSections } from '@/lib/auth/org-tier-admin-pages';
+import { type DeclaredAdminTier } from '@/lib/auth/admin-tier';
+import { tierScope } from '@/lib/auth/route-admission';
 import { env } from '@/lib/env';
 import { runAsOrg } from '@/lib/tenancy/context';
 import { runAsSubject } from '@/lib/auth/subject-context';
@@ -454,28 +454,6 @@ export interface WithAdminAuthOptions<TParams = Record<string, string>> {
    * the same `requires`, so the menu, the page and the route agree.
    */
   requires?: string;
-}
-
-/**
- * The `tier` a route passes the policy: what it declared, unless the fork
- * closed the core section the route is in (t-929,
- * `closeCoreOrgTierSection()`), when it is the platform's like any undeclared
- * route. Read from the same registration as the pages and the nav, so the
- * three agree. With nothing closed it is the declaration, unchanged.
- */
-function tierScope(
-  declared: DeclaredAdminTier | undefined,
-  requires: string | undefined,
-  pathname: string | undefined
-): { tier?: DeclaredAdminTier; requires?: string } {
-  // An undeclared route is the platform's whatever is closed: no need to run
-  // the fork's init to learn that.
-  if (!declared) return {};
-  const tier = effectiveRouteTier(declared, pathname, closedCoreOrgTierSections());
-  if (!tier) return {};
-  // A requirement narrows the tier, so it goes where the tier goes: a route
-  // that is the platform's (undeclared, or in a closed section) carries none.
-  return requires === undefined ? { tier } : { tier, requires };
 }
 
 /**
