@@ -25,7 +25,8 @@ Two layers, each owning a distinct responsibility:
 ┌─ Request hits proxy.ts ──────────────────────────────────┐
 │                                                          │
 │  1. Origin validation (CSRF defense)                     │
-│  2. applyRateLimit(request)  ← SECTION CAP applied here  │
+│     Host routing: an org host's org, or 404/503/redirect │
+│  2. applyRateLimit(request, namedOrgId) ← SECTION CAP    │
 │       └─ getEffectiveRateLimitPolicy() → base + app rules│
 │       └─ findRateLimitRule(pathname, policy) → rule      │
 │       └─ resolveIdentifier(key, request) → token         │
@@ -128,13 +129,13 @@ Per-caller fairness inside the org still applies, because both counters must pas
 
 **Where the org comes from: a verified principal, never a header.** `applyRateLimit` runs before the proxy strips and rewrites `x-sunrise-org`, so that header at this point is whatever the client sent, and it is ignored. The org is:
 
-| Strategy                       | Org counted                                                                                                                                  |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session-user`                 | the org the guard will enter: the fork's tenant resolver's answer, computed from the request here, else the session's `activeOrgId`          |
-| `api-key` (`sk_`)              | the key row's `orgId`; an `admin`-scoped key, and an unbound key at `multi`, have none                                                       |
-| `api-key` (MCP)                | the key row's `orgId`, from the same lookup that checks the org can be entered                                                               |
-| `embed-token`                  | none: the token is public (it is in the embedding page), so counting it would let anyone hold the tenant at its cap and lock out its members |
-| `ip`, any fallback, custom key | none, so the request is not counted                                                                                                          |
+| Strategy                       | Org counted                                                                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session-user`                 | the org the guard will enter: the org the proxy resolved (an org subdomain's own, §140, else the fork's tenant resolver's answer), else the session's `activeOrgId` |
+| `api-key` (`sk_`)              | the key row's `orgId`; an `admin`-scoped key, and an unbound key at `multi`, have none                                                                              |
+| `api-key` (MCP)                | the key row's `orgId`, from the same lookup that checks the org can be entered                                                                                      |
+| `embed-token`                  | none: the token is public (it is in the embedding page), so counting it would let anyone hold the tenant at its cap and lock out its members                        |
+| `ip`, any fallback, custom key | none, so the request is not counted                                                                                                                                 |
 
 The credential lookups already read these rows, so working out the org costs no extra query.
 
