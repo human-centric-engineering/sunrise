@@ -285,8 +285,9 @@ looks like A's, or a form that collects A's customers' data.
   org's meter page, or the app's billing does with `writeOrgMeterLimits()`.
 - **Unlike other meters, the check is exact and fails closed.** Names are
   scarce and unique, so the count and the claim run in one serialisable
-  transaction, retried on a serialisation conflict, as the member-add path
-  does since t-1127. A count that cannot be read refuses the claim. The
+  transaction, retried on a serialisation conflict
+  (`lib/db/serializable-conflict.ts`), as the org lifecycle and support-grant
+  writes already are. A count that cannot be read refuses the claim. The
   general meter rule (not atomic, fails open) is right for usage caps and
   wrong for a unique, scarce name.
 - An app may register `subdomains` with its own count, as it can for seats.
