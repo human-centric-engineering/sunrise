@@ -27,10 +27,15 @@ import type { McpAuthContext } from '@/types/mcp';
  * writes its tier as a literal (the admin-tier roster requires one), and a test
  * holds this constant to the roster's entry for it, so the two cannot drift.
  */
-export const MCP_KEY_MINT_ROUTE = {
+export const MCP_KEY_MINT_ROUTE: {
+  readonly tier: 'org';
+  /** The route's `requires` switch, when it declares one. It declares none. */
+  readonly requires?: string;
+  readonly pathname: string;
+} = {
   tier: 'org',
   pathname: API.ADMIN.ORCHESTRATION.MCP_KEYS,
-} as const;
+};
 
 /** Prefix every MCP API key carries; the rate-limit credential lookup reads it too. */
 export const MCP_API_KEY_PREFIX = 'smcp_';
@@ -148,7 +153,7 @@ export async function authenticateMcpRequest(
   }
   const creator = await prisma.user.findUnique({
     where: { id: key.createdBy },
-    select: { role: true, accountType: true },
+    select: { role: true },
   });
   if (!creator) {
     logger.warn('MCP auth: key has no creator', { keyPrefix: key.keyPrefix });
@@ -156,10 +161,12 @@ export async function authenticateMcpRequest(
   }
   let creatorEntry: OrgEntry;
   if (entry.orgId === INSTALL_ORG_ID && !isMultiTenant()) {
-    // Every user is in the install org at `single`, at their platform role.
+    // Every user is in the install org at `single`, at their platform role,
+    // projected as the guard projects a session's (`enterSessionOrg` passes
+    // the role alone), so the two ask the same question.
     creatorEntry = {
       orgId: entry.orgId,
-      role: initialMembershipFor(creator).role,
+      role: initialMembershipFor({ role: creator.role }).role,
       source: 'mcp-key',
     };
   } else {
@@ -178,9 +185,9 @@ export async function authenticateMcpRequest(
   // only while its creator could still mint it (t-1132, as #746 rules for an
   // `admin` key's owner). Asked of the policy the mint route asks, as that
   // route would ask it for the creator's own session, so a demotion (org ADMIN
-  // to MEMBER, a platform ADMIN to USER at `single`), a revoked tier grant, or
-  // a fork policy that narrows the route all stop the key, and restoring the
-  // standing restores it.
+  // to MEMBER, a platform ADMIN to USER at `single`) or a fork policy that
+  // narrows the route stops the key, and restoring the standing restores it.
+  // Rotating the key re-attributes it to the admin who rotated it.
   const couldMint = await adminRouteAdmits(
     {
       userId: key.createdBy,

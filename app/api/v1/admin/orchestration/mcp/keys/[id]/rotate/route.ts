@@ -18,6 +18,7 @@ import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
 import { NotFoundError } from '@/lib/api/errors';
+import { orgForMint } from '@/lib/tenancy/entry';
 import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
@@ -52,6 +53,10 @@ export const POST = withAdminAuth<{ id: string }>(
 
     const existing = await prisma.mcpApiKey.findUnique({ where: { id } });
     if (!existing) throw new NotFoundError('API key not found');
+    // New key material is a new credential: refused inside a support session,
+    // as minting one is (`orgForMint`, §121), since the key acts as whoever
+    // rotates it and would outlive the grant.
+    orgForMint();
 
     const body = await validateRequestBody(request, mcpApiKeyRotateSchema);
     const { plaintext, hash, prefix } = generateApiKey();
@@ -59,6 +64,11 @@ export const POST = withAdminAuth<{ id: string }>(
     const updateData: Prisma.McpApiKeyUpdateInput = {
       keyHash: hash,
       keyPrefix: prefix,
+      // The admin who rotates now holds the only copy of the key, so it acts
+      // as them from here (t-1132): every call runs as the key's creator, and
+      // a key works only while its creator could mint it. Rotating a key whose
+      // creator left or was demoted is how an admin brings it back.
+      creator: { connect: { id: session.user.id } },
     };
     if (body.expiresAt !== undefined) {
       updateData.expiresAt = body.expiresAt;

@@ -339,8 +339,11 @@ release process.
   for the creator's session, inside the key's org, on every request. An org
   ADMIN demoted to MEMBER, a platform ADMIN made a USER at `single`, or a fork
   policy that narrows minting refuses the key (`401`). Restoring the standing
-  restores it. **A fork that widened or narrowed who may mint MCP keys** through
-  its policy now gets the same rule for existing keys.
+  restores it. Rotating a key now re-attributes it to the admin who rotates
+  (`createdBy`), so a rotation brings a refused key back, and rotation is
+  refused inside a support session, as minting is. **A fork that widened or
+  narrowed who may mint MCP keys** through its policy now gets the same rule
+  for existing keys.
 
 - **An MCP key stops working once its creator leaves the key's org (#1358).**
   `authenticateMcpRequest` now reads the creator's `OrgMembership` on every

@@ -49,7 +49,10 @@ export function tierScope(
  * Would `withAdminAuth` admit `principal`, entered in `entry`, to a route that
  * declares `route` and names no resource? Asked inside the org, as the guard
  * asks it, because the policy may read the org's own state (its entitlements,
- * a member's tier grant).
+ * a member's tier grant). The context carries `entry.source` (for the MCP
+ * transport, `'mcp-key'`), so a policy that reads `getTenantContext()`
+ * sees which credential is asking; one that decides from `principal` and
+ * `scope` alone, as the default does, answers as it does for the route.
  *
  * Build `principal` as the guard would for that person's own session: their
  * platform role through `presentedRole` for the entered org, the org facts
@@ -68,5 +71,6 @@ export async function adminRouteAdmits(
   return runAsOrg(entry.orgId, () => canAdminister(principal, null, scope), {
     source: entry.source,
     role: entry.role,
+    ...(entry.support ? { support: entry.support } : {}),
   });
 }

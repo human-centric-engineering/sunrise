@@ -538,6 +538,32 @@ describe('authenticateMcpRequest — the key acts only while its creator could m
     expect(prisma.orgMembership.findUnique).not.toHaveBeenCalled();
   });
 
+  it('projects a SERVICE platform admin at single as the guard projects their session (role alone)', async () => {
+    mockEnv.TENANCY_MODE = 'single';
+    const { registerAuthorizationPolicy, DEFAULT_AUTHORIZATION_POLICY } =
+      await import('@/lib/auth/authorization');
+    const orgRoles: unknown[] = [];
+    registerAuthorizationPolicy({
+      ...DEFAULT_AUTHORIZATION_POLICY,
+      canAdminister: (viewer) => {
+        orgRoles.push(viewer.orgRole);
+        return Promise.resolve(true);
+      },
+    });
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      role: 'ADMIN',
+      accountType: 'SERVICE',
+    } as never);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeMcpApiKey({ orgId: INSTALL_ORG_ID, org: { status: 'ACTIVE' } }) as never
+    );
+
+    await authenticateMcpRequest('smcp_service', CLIENT_IP, USER_AGENT);
+
+    // enterSessionOrg passes { id, role }, so a platform ADMIN is OWNER there.
+    expect(orgRoles).toEqual(['OWNER']);
+  });
+
   it('refuses a key whose creator’s user row is gone', async () => {
     vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
     vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
@@ -581,10 +607,20 @@ describe('authenticateMcpRequest — the key acts only while its creator could m
 describe('MCP_KEY_MINT_ROUTE', () => {
   it('is the mint route as the admin-tier roster lists it, so the per-request check asks its real admission', async () => {
     const { ORG_TIER_ADMIN_ROUTES } = await import('@/lib/auth/admin-tier');
-    // The roster test proves every listed route declares `tier: 'org'` in its
-    // source; this pins the constant to that listing.
-    expect(MCP_KEY_MINT_ROUTE.tier).toBe('org');
-    expect(ORG_TIER_ADMIN_ROUTES).toContain(`app${MCP_KEY_MINT_ROUTE.pathname}/route.ts#POST`);
+    const { tierDeclarations } = await import('@/scripts/ci/admin-tier-roster');
+    const { readFileSync } = await import('node:fs');
+    const path = `app${MCP_KEY_MINT_ROUTE.pathname}/route.ts`;
+
+    // What the route's POST declares, read from its source as the roster reads
+    // it: the tier and any `requires`, so a switch added there and not here
+    // fails this test rather than silently going unasked per request.
+    const declared = tierDeclarations({ path, source: readFileSync(path, 'utf8') }).find(
+      (d) => d.at === `${path}#POST`
+    );
+    expect(declared).toBeDefined();
+    expect(declared?.tier).toBe(MCP_KEY_MINT_ROUTE.tier);
+    expect(declared?.requires).toBe(MCP_KEY_MINT_ROUTE.requires);
+    expect(ORG_TIER_ADMIN_ROUTES).toContain(`${path}#POST`);
   });
 });
 

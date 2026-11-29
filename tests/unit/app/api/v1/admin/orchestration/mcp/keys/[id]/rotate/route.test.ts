@@ -10,6 +10,14 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
+// The real mint rule, wrapped so a test can stand in a support session's
+// refusal (orgForMint's own support rule is tested in entry's suite).
+const mockOrgForMint = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/tenancy/entry', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/tenancy/entry')>();
+  mockOrgForMint.mockImplementation(actual.orgForMint);
+  return { ...actual, orgForMint: mockOrgForMint };
+});
 
 vi.mock('@/lib/auth/config', () => ({
   auth: { api: { getSession: vi.fn() } },
@@ -167,6 +175,34 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
         }),
       })
     );
+  });
+
+  it('re-attributes the key to the admin who rotated it, who now holds it (t-1132)', async () => {
+    const session = mockAdminUser();
+    vi.mocked(auth.api.getSession).mockResolvedValue(session);
+
+    await POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
+
+    expect(prisma.mcpApiKey.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          creator: { connect: { id: session?.user.id } },
+        }),
+      })
+    );
+  });
+
+  it('refuses inside a support session, as minting does, and writes nothing', async () => {
+    const { ForbiddenError } = await import('@/lib/api/errors');
+    mockOrgForMint.mockImplementationOnce(() => {
+      throw new ForbiddenError('Credentials cannot be created during a support session');
+    });
+
+    const response = await POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
+
+    expect(response.status).toBe(403);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+    expect(generateApiKey).not.toHaveBeenCalled();
   });
 
   it('does not include keyHash in response', async () => {
