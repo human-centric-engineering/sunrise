@@ -93,6 +93,8 @@ model Org {
   billingWebhookEvents              BillingWebhookEvent[]
   billingUsageReports               BillingUsageReport[]
   billingUsageNotices               BillingUsageNotice[]
+  subdomains                        OrgSubdomain[]
+  subdomainHolds                    OrgSubdomainHold[]
 
   // Fork zones (sunrise#859). Prisma relations are two-sided, so a fork model
   // with an `org` relation needs its back-relation line here. Each tier writes
@@ -196,6 +198,102 @@ model OrgSupportGrant {
   @@index([grantedById])
   @@index([revokedById])
   @@map("org_support_grant")
+}
+
+/// A name an org holds on the install's parent domain: `acme` for
+/// `acme.example.com` (§140 t-1136). See `.context/tenancy/domains.md`,
+/// "Names" and "Several subdomains per org, one primary".
+///
+/// Tenant-owned: the row is the org's, under row isolation, in the org export
+/// and gone with the org (`eraseOrg()` first turns each live name into a
+/// hold). `name` is unique across the install, so of two orgs claiming one
+/// name at the same moment exactly one insert lands, whichever org's scope it
+/// runs in: the index spans every org although a read does not.
+///
+/// LIVE names resolve (t-1138); a HELD_FOR_REVIEW name, which the app's name
+/// check sent to platform staff, does not, and still counts against the org's
+/// `subdomains` meter. `primaryOrgId` is the org's id on its one primary name
+/// and null on every other, so its unique index allows one primary per org
+/// without a partial index Prisma cannot model. `lib/tenancy/subdomains.ts`
+/// keeps it on a LIVE name and moves it when the primary goes.
+///
+/// Who claimed and who reviewed a name are `SetNull`: the name is the org's,
+/// and outlives the person.
+model OrgSubdomain {
+  id           String             @id @default(cuid())
+  orgId        String
+  /// The label, lower-case ASCII: `acme`, never `acme.example.com`.
+  name         String             @unique
+  status       OrgSubdomainStatus @default(LIVE)
+  /// The org's id when this is its primary name; null otherwise.
+  primaryOrgId String?            @unique
+  /// When it went live. The oldest remaining live name becomes primary when
+  /// staff take the primary away. Null while held for review.
+  liveAt       DateTime?
+  claimedById  String?
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  org        Org   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  claimedBy  User? @relation("OrgSubdomainClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  reviewedBy User? @relation("OrgSubdomainReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@index([status, createdAt])
+  @@index([claimedById])
+  @@index([reviewedById])
+  @@map("org_subdomain")
+}
+
+/// Whether a subdomain resolves (LIVE) or waits for platform staff
+/// (HELD_FOR_REVIEW).
+enum OrgSubdomainStatus {
+  LIVE
+  HELD_FOR_REVIEW
+}
+
+/// A name that stopped being live, held so no other org can claim it until
+/// `heldUntil`, 90 days on (§140 t-1136). Old links and emails still point at
+/// it.
+///
+/// A system model: a claim in any org must see every hold before the name is
+/// free, and a hold whose org was erased belongs to no org. `orgId` is the
+/// last holder: released, it may reclaim; `revoked` by staff, it may not.
+/// When the org is erased the hold keeps standing with no org id
+/// (`eraseOrg()` clears it, and the `SetNull` is the backstop), so it leaves
+/// no link to the erased org. One row per name; a later hold of the same
+/// name replaces an expired one.
+model OrgSubdomainHold {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  orgId     String?
+  revoked   Boolean  @default(false)
+  heldUntil DateTime
+  createdAt DateTime @default(now())
+
+  org Org? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, heldUntil])
+  @@map("org_subdomain_hold")
+}
+
+/// A name platform staff have blocked from every org (§140 t-1136): exact
+/// names only, with who blocked it and why. Patterns are the app's name
+/// check's job. A system model: it is the platform's, and every claim reads
+/// it. Who blocked it is `SetNull`, so the block outlives the person.
+model OrgSubdomainBlockedName {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  reason      String   @db.Text
+  blockedById String?
+  createdAt   DateTime @default(now())
+
+  blockedBy User? @relation("OrgSubdomainBlockedNameBlockedBy", fields: [blockedById], references: [id], onDelete: SetNull)
+
+  @@index([blockedById])
+  @@map("org_subdomain_blocked_name")
 }
 
 /// What a support grant lets the vendor's staff do in the org (§121 ruling 2).

@@ -465,6 +465,25 @@ seat already counted. So an app's count keeps two rules:
   invitation to a staff account is not checked, so a count that included
   them could pass the limit with no refusal.
 
+### Subdomains
+
+The platform's other meter, `subdomains` (§140 t-1136): the names an org
+holds on the install's parent domain, live or awaiting review. It differs
+from every other meter in two ways, and both stay the platform's when an app
+registers `subdomains` with its own count:
+
+- **With no limit set the limit is one** (`SUBDOMAINS_DEFAULT_LIMIT`), not
+  "no cap". A self-serve org must not be able to take many names. The admin
+  page shows no limit set; the claim reads it as one.
+- **The claim is exact and fails closed.** The count and the claim run in one
+  SERIALIZABLE transaction (`lib/tenancy/subdomains.ts`), and a limit or count
+  that cannot be read refuses the claim. Names are scarce and unique; a usage
+  cap is neither.
+
+The same limit caps the names an org has released and may still take back,
+so a release past it is refused. See
+[`domains.md`](./domains.md#several-subdomains-per-org-one-primary).
+
 ### What is stored, and how it fails
 
 Limits live at `Org.settings.quotas.meters = { [key]: number }`, beside the

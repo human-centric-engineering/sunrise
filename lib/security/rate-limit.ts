@@ -500,6 +500,22 @@ export const providerKeyTestLimiter = createRateLimiter({
 });
 
 /**
+ * Rate limiter for claiming an org subdomain (§140 t-1136).
+ * Limit: 10 per hour per org.
+ *
+ * A refusal names only its class, but each claim is still one guess at the
+ * reserved and blocked lists, and the section cap would allow 100 a minute.
+ * Keyed per org (`subdomain-claim:org:<orgId>`), so every admin of one org
+ * shares the bucket. Only claims count: releasing and choosing a primary do
+ * not probe anything.
+ */
+export const subdomainClaimLimiter = createRateLimiter({
+  interval: 60 * 60 * 1000,
+  maxRequests: SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.SUBDOMAIN_CLAIM,
+  uniqueTokenPerInterval: SECURITY_CONSTANTS.RATE_LIMIT.MAX_UNIQUE_TOKENS,
+});
+
+/**
  * Inbound trigger limiter — 60 requests per minute per (channel + remote IP).
  * Slack can burst on app-mention storms; Postmark inbound is steadier. The
  * limit lives above expected steady traffic but caps runaway loops or

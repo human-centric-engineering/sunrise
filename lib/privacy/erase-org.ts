@@ -71,6 +71,7 @@ import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 import { orgKeyPrefix } from '@/lib/storage/org-keys';
 import { cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
+import { holdNamesOfErasedOrg, liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 
 export interface EraseOrgParams {
   /** Id of the org to erase. */
@@ -130,6 +131,15 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   // charging. A throw here stops the erasure with nothing deleted.
   const billing = await cancelOrgSubscriptionsAtProvider(orgId);
 
+  // The org's live subdomains stay held for 90 days after it goes (§140
+  // t-1136), so old links to them never open another org's pages. Read
+  // before the transaction because it runs in the admin's own org, where row
+  // isolation would hide this org's names. A name claimed between this read
+  // and the commit goes with the org unheld. That is accepted: it was live
+  // for less than the erasure took, and the hold exists for names old links
+  // point at.
+  const liveSubdomains = await liveSubdomainNamesOf(orgId);
+
   const erase = prisma.$transaction(async (tx) => {
     const org = await tx.org.findUnique({
       where: { id: orgId },
@@ -151,7 +161,11 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
       data: { activeOrgId: null },
     });
 
-    // Memberships and credentials cascade.
+    // Holds are system rows that outlive the org: each live name becomes one,
+    // and every hold drops the org's id, so none links back to it.
+    await holdNamesOfErasedOrg(tx, orgId, liveSubdomains);
+
+    // Memberships, credentials and subdomains cascade.
     await tx.org.delete({ where: { id: orgId } });
 
     return {

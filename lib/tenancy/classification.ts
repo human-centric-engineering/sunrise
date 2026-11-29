@@ -55,7 +55,10 @@ import { logger } from '@/lib/logging';
  * is `OrgMembership`'s other half: it decides whether a non-member may enter,
  * so it is read before any org is. `OrgMembershipGrant` (t-1123) is part of
  * the membership: the named tiers a MEMBER holds, read with the membership
- * and carrying no `orgId` of its own.
+ * and carrying no `orgId` of its own. `OrgSubdomainHold` and
+ * `OrgSubdomainBlockedName` (§140 t-1136) decide which names are free: a
+ * claim in any org reads every hold and every block before a name is, and an
+ * erased org's hold belongs to no org.
  */
 export const SYSTEM_MODELS = [
   'User',
@@ -66,6 +69,8 @@ export const SYSTEM_MODELS = [
   'OrgMembership',
   'OrgMembershipGrant',
   'OrgSupportGrant',
+  'OrgSubdomainHold',
+  'OrgSubdomainBlockedName',
   'AuthBootstrap',
   'SeedHistory',
   'ContactSubmission',

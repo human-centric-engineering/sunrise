@@ -419,12 +419,12 @@ vi.mock('@/lib/app/waitlist-config', () => ({ waitlistConfig: null }));
  * which may read the real seam too. `defaults.test.ts` fails any other file
  * that reads a pinned seam past its pin, or unmocks one.
  *
- * Fifteen seams are pinned in this file, not every lazy init in `lib/app/`:
- * the four above (llm-providers, brand, emails, waitlist-config) and the eleven
+ * Sixteen seams are pinned in this file, not every lazy init in `lib/app/`:
+ * the four above (llm-providers, brand, emails, waitlist-config) and the twelve
  * inits below (admin-tier, user-created, erasure, org-created, signup-org,
  * model-pins, entitlements, access-explainer, billing, authorization,
- * sealed-stores). The rest are #636's sweep.
- * `tests/unit/setup-seam-pins.test.ts` fails if one of the eleven inits stops
+ * sealed-stores, subdomains). The rest are #636's sweep.
+ * `tests/unit/setup-seam-pins.test.ts` fails if one of the twelve inits stops
  * being replaced.
  */
 // Each keeps the module's other exports, as the brand pin derives its keys: a
@@ -521,6 +521,17 @@ vi.mock('@/lib/app/sealed-stores', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   initAppSealedStores: () => {
     // Registers no store: Sunrise's shipped default.
+  },
+}));
+
+// Pinned when the seam was added (§140 t-1136): a filled one reserves names
+// and holds or refuses claims that the subdomain tests make and assert. The
+// reserved list is a value, not an init, so it is pinned too.
+vi.mock('@/lib/app/subdomains', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  appReservedSubdomains: [],
+  initAppSubdomains: () => {
+    // Registers no name check: Sunrise's shipped default.
   },
 }));
 

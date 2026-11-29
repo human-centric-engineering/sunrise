@@ -29,6 +29,16 @@
  * take no seat** (`invitationTakesSeat()` and `countSeats()` are the
  * platform's reading of both).
  *
+ * **Subdomains are the platform's other meter** (§140 t-1136): the names an
+ * org holds on the install's parent domain, live or held for review. Two
+ * rules make it unlike every other meter, and stay the platform's even when
+ * an app registers `subdomains` with its own count: **with no limit set the
+ * limit is one** ({@link SUBDOMAINS_DEFAULT_LIMIT}), because a self-serve org
+ * must not take many names, and **the claim is exact and fails closed**: the
+ * count and the claim run in one SERIALIZABLE transaction in
+ * `lib/tenancy/subdomains.ts`, and a count or limit that cannot be read
+ * refuses. Names are scarce and unique; a usage cap is neither.
+ *
  * **Fails open, and says so in the log.** A count that throws, a window that
  * cannot be worked out, or a limit that cannot be read answers allowed: a
  * broken meter must not stop an org working, and §110's AI budget still
@@ -74,6 +84,12 @@ import { parseInvitationMetadata, type InvitationMetadata } from '@/lib/validati
 /** The platform's own meter: the people in an org, and those invited into it. */
 export const SEATS_METER_KEY = 'seats';
 
+/** The platform's own meter: the org's subdomains, live or held for review (§140). */
+export const SUBDOMAINS_METER_KEY = 'subdomains';
+
+/** An org's `subdomains` limit when none is set (owner ruling, §140). */
+export const SUBDOMAINS_DEFAULT_LIMIT = 1;
+
 /**
  * `details.reason` on a refusal for a meter at its limit, so a client can
  * tell it from any other 403. The platform's seats refusal carries it; an app
@@ -111,17 +127,74 @@ const CORE_SEATS: Meter = Object.freeze({
   core: true,
 });
 
+/** The platform's own subdomains count, used unless the app registers `subdomains`. */
+const CORE_SUBDOMAINS: Meter = Object.freeze({
+  key: SUBDOMAINS_METER_KEY,
+  label: 'Subdomains',
+  description: `Names the organisation holds on the install’s domain, live or awaiting review. With no limit set, the limit is ${SUBDOMAINS_DEFAULT_LIMIT}.`,
+  period: 'standing' as const,
+  count: ({ orgId }: { orgId: string }) => countSubdomains(orgId),
+  core: true,
+});
+
+/** The platform's meters, in the order they are listed. */
+const CORE_METERS: readonly Meter[] = [CORE_SEATS, CORE_SUBDOMAINS];
+
 /**
- * Every meter, the platform's seats first: the app's `seats` if it registers
- * one, else the platform's. On vanilla Sunrise that is seats alone.
+ * Every meter, the platform's own first (seats, then subdomains), each the
+ * app's if it registers that key, else the platform's; then the app's others.
+ * On vanilla Sunrise that is seats and subdomains.
  */
 export function allMeters(): readonly Meter[] {
   const appMeters = registeredMeters();
-  const appSeats = appMeters.find((m) => m.key === SEATS_METER_KEY);
+  const coreKeys = new Set(CORE_METERS.map((m) => m.key));
   return [
-    appSeats ? { ...appSeats, core: false } : CORE_SEATS,
-    ...appMeters.filter((m) => m.key !== SEATS_METER_KEY).map((m) => ({ ...m, core: false })),
+    ...CORE_METERS.map((core) => {
+      const app = appMeters.find((m) => m.key === core.key);
+      return app ? { ...app, core: false } : core;
+    }),
+    ...appMeters.filter((m) => !coreKeys.has(m.key)).map((m) => ({ ...m, core: false })),
   ];
+}
+
+/**
+ * The org's subdomains, live or held for review: the platform's count for
+ * the `subdomains` meter. Runs in the caller's scope; the claim passes its
+ * transaction, so the count is the one the claim is decided on.
+ */
+export function countSubdomains(
+  orgId: string,
+  db: Pick<PrismaClient, 'orgSubdomain'> = prisma
+): Promise<number> {
+  return db.orgSubdomain.count({ where: { orgId } });
+}
+
+/**
+ * The org's `subdomains` limit: the one staff or billing set, else
+ * {@link SUBDOMAINS_DEFAULT_LIMIT}. **Throws** when the limits cannot be read
+ * or the org does not exist, unlike {@link checkMeterQuota}: the claim and
+ * the release it bounds fail closed.
+ */
+export async function subdomainsLimit(orgId: string): Promise<number> {
+  const limits = await loadOrgMeterLimits(orgId);
+  if (limits === null) throw new Error(`No org ${orgId} to read a subdomains limit for`);
+  return limits[SUBDOMAINS_METER_KEY] ?? SUBDOMAINS_DEFAULT_LIMIT;
+}
+
+/**
+ * The org's subdomains count as the claim decides on it, inside `db` (the
+ * claim's transaction): the platform's count, or the app's when it registers
+ * `subdomains`. Throws as the app's count does; the claim then refuses.
+ */
+export async function countSubdomainsForClaim(
+  orgId: string,
+  db: Pick<PrismaClient, 'orgSubdomain'>
+): Promise<number> {
+  const meter = meterOf(SUBDOMAINS_METER_KEY);
+  if (!meter || meter.core) return countSubdomains(orgId, db);
+  // An app's count reads through its own client, so the transaction does not
+  // bind it: its exactness is the app's.
+  return countMeterWithin(orgId, SUBDOMAINS_METER_KEY, { from: new Date(0), to: new Date() });
 }
 
 /** One meter by key, or `undefined` for a key nothing registers. */

@@ -1953,6 +1953,15 @@
       "button": "Open billing",
       "fineprint": "You are receiving this because you are an owner of {org}."
     },
+    "subdomainPrimaryRemoved": {
+      "subject": "{org}: your primary subdomain {removed} was removed",
+      "preview": "Your primary subdomain {removed} was removed",
+      "heading": "Primary subdomain removed: {removed}",
+      "removed": "Platform staff removed {removed}, the primary subdomain of {org}. It no longer opens your organisation's pages, and your organisation cannot claim it again.",
+      "newPrimary": "{newPrimary} is now your primary subdomain. Links to your organisation now use it.",
+      "noPrimary": "Your organisation has no other subdomain, so links to it now use the platform's own address. An owner or admin of your organisation can claim a new one.",
+      "fineprint": "You are receiving this because you are an owner of {org}."
+    },
     "escalationNotification": {
       "subject": "Escalation ({priority}): {reason}",
       "preview": "Escalation ({priority}): {reason}",

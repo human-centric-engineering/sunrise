@@ -18,6 +18,29 @@ release process.
 
 ### Added
 
+- **Org subdomains: claim, release, reclaim and choose a primary (§140
+  t-1136).** Three models in `prisma/schema/tenancy.prisma`: `OrgSubdomain`
+  (org-owned, row-isolated, in the org export; `name` unique across the
+  install, `status` `LIVE` or `HELD_FOR_REVIEW`, `primaryOrgId` on the org's
+  one primary), `OrgSubdomainHold` (a name held for 90 days after it stops
+  being live) and `OrgSubdomainBlockedName` (names platform staff blocked);
+  both are system models. Migration `20261201090000_org_subdomains`. The org
+  API is `/api/v1/orgs/[id]/subdomains` (list and claim; `PATCH` to make one
+  primary, `DELETE` to release), for the org's OWNER and ADMIN through the new
+  `org.subdomains` resource kind; a refused claim is a 409 whose
+  `details.reason` is `not_allowed`, `taken` or `not_available_yet`, and
+  claims are capped at 10 an hour per org. Platform staff get
+  `/api/v1/admin/subdomains` (the review queue, approve, refuse, revoke,
+  blocked names, clearing a hold). A new platform meter, `subdomains`
+  (`SUBDOMAINS_METER_KEY`), counts live and held names; **with no limit set
+  the limit is one**, and the claim is exact and fails closed. It appears
+  beside seats wherever meters are listed, including `/admin/orgs/[id]`.
+  **A new fork seam, `lib/app/subdomains.ts`**, ships empty:
+  `appReservedSubdomains` and `initAppSubdomains()`, in which an app calls
+  `registerSubdomainNameCheck()` (`lib/tenancy/subdomain-names.ts`) to answer
+  `allow`, `hold` or `refuse` for each claim. Nothing routes on a subdomain
+  yet (t-1138). See `.context/tenancy/domains.md`.
+
 - **Embedding results say whether the org's own key paid (#1369).**
   `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)
   carry `ownKey`: the flag their cost row already records. It is `true` for a

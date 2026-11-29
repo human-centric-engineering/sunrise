@@ -1,10 +1,10 @@
 # Fork Init Seams
 
-Twenty-six `initApp*()` functions, in twenty-five of the `lib/app/*` scaffolds Sunrise
+Thirty `initApp*()` functions, in twenty-nine of the `lib/app/*` scaffolds Sunrise
 ships (`evaluations.ts` holds two), are reached the same way: a core registry runs
 the fork's function **once, lazily, before its first read**. (Most of `lib/app/`
 is not this — the majority of those files are value and config scaffolds with no
-init function at all, and two of the twenty-eight `initApp*` exports are different
+init function at all, and two of the thirty-two `initApp*` exports are different
 shapes; see below.)
 That lets a fork accumulate registrations at module-import time without a startup
 hook, and without core needing to know which bundle realm got there first.
@@ -79,6 +79,7 @@ Three properties come with it:
 | `provider-credentials.ts`          | `initAppProviderCredentials`         | `lib/orchestration/llm/provider-credentials.ts`             | roll back, log, **refuse**     |
 | `sealed-stores.ts`                 | `initAppSealedStores`                | `lib/security/sealed-stores.ts`                             | roll back, log, **refuse**     |
 | `signup-org.ts`                    | `initAppSignupOrgResolver`           | `lib/tenancy/signup-org.ts`                                 | roll back, log, degrade        |
+| `subdomains.ts`                    | `initAppSubdomains`                  | `lib/tenancy/subdomain-names.ts` (name checks)              | roll back, log, degrade        |
 | `tenancy-classification.ts`        | `initAppTenancyClassification`       | `lib/tenancy/classification.ts`                             | roll back, log, degrade        |
 | `user-created.ts`                  | `initAppUserCreatedHooks`            | `lib/auth/user-created-hooks.ts`                            | roll back, log, degrade        |
 

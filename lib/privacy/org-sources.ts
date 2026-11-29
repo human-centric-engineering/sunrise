@@ -172,6 +172,35 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       }),
   },
   {
+    model: 'OrgSubdomain',
+    section: 'subdomains',
+    disposition: 'export',
+    description:
+      'The names the organisation holds on the platform’s domain: each name, whether it is live or awaiting review, which is primary, when it went live, and who claimed and who reviewed it.',
+    // §140 t-1136. `orgId` is required. The people ride along as names only.
+    fetch: ({ orgId }) =>
+      prisma.orgSubdomain.findMany({
+        where: { orgId },
+        include: {
+          claimedBy: { select: { id: true, name: true } },
+          reviewedBy: { select: { id: true, name: true } },
+        },
+        orderBy: byCreatedAt,
+      }),
+  },
+  {
+    model: 'OrgSubdomainHold',
+    section: 'subdomainHolds',
+    disposition: 'export',
+    description:
+      'Names the organisation released, or had removed by platform staff, that are held so no other organisation can claim them yet: each name, until when, and whether the organisation may take it back.',
+    // §140 t-1136. A system model whose `orgId` is the last holder; a hold
+    // whose org was erased carries none, so it is no org's and is never read
+    // here.
+    fetch: ({ orgId }) =>
+      prisma.orgSubdomainHold.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+  },
+  {
     model: 'Verification',
     section: 'pendingInvitations',
     disposition: 'export',
