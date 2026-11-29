@@ -34,6 +34,7 @@ const mockPrisma = vi.hoisted(() => {
   const db = {
     org: { findUnique: vi.fn(), update: vi.fn() },
     orgMembership: { findUnique: vi.fn(), count: vi.fn() },
+    orgSubdomain: { count: vi.fn() },
     verification: { findMany: vi.fn() },
     user: { findMany: vi.fn() },
     $transaction: vi.fn(),
@@ -159,6 +160,7 @@ beforeEach(() => {
   );
   mockPrisma.user.findMany.mockResolvedValue([]);
   mockPrisma.org.update.mockResolvedValue({});
+  mockPrisma.orgSubdomain.count.mockResolvedValue(1);
 });
 
 describe('GET /api/v1/admin/orgs/[id]/meters', () => {
@@ -181,6 +183,9 @@ describe('GET /api/v1/admin/orgs/[id]/meters', () => {
         used: 5,
         countFailed: false,
       }),
+      // The platform's other meter (§140 t-1136): with no limit set, its
+      // default of one, as the claim reads it.
+      expect.objectContaining({ key: 'subdomains', core: true, limit: 1, used: 1 }),
       expect.objectContaining({
         key: 'convos',
         core: false,
@@ -202,8 +207,11 @@ describe('GET /api/v1/admin/orgs/[id]/meters', () => {
     const data = (await json(await get())).data!;
 
     expect(data.registrationFailed).toBe(true);
-    // Only the platform's own seats meter is left.
-    expect((data.meters as Array<{ key: string }>).map((m) => m.key)).toEqual(['seats']);
+    // Only the platform's own meters are left.
+    expect((data.meters as Array<{ key: string }>).map((m) => m.key)).toEqual([
+      'seats',
+      'subdomains',
+    ]);
   });
 
   it('is a 404 for an org that does not exist', async () => {

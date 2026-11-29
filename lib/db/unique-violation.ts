@@ -90,6 +90,22 @@ export const UNIQUE_CONSTRAINTS = {
   },
   knowledgeTagSlug: { index: 'knowledge_tag_slug_key', model: 'KnowledgeTag', fields: ['slug'] },
   orgSlug: { index: 'org_slug_key', model: 'Org', fields: ['slug'] },
+  subdomainName: { index: 'org_subdomain_name_key', model: 'OrgSubdomain', fields: ['name'] },
+  subdomainPrimary: {
+    index: 'org_subdomain_primaryOrgId_key',
+    model: 'OrgSubdomain',
+    fields: ['primaryOrgId'],
+  },
+  subdomainHoldName: {
+    index: 'org_subdomain_hold_name_key',
+    model: 'OrgSubdomainHold',
+    fields: ['name'],
+  },
+  subdomainBlockedName: {
+    index: 'org_subdomain_blocked_name_name_key',
+    model: 'OrgSubdomainBlockedName',
+    fields: ['name'],
+  },
 } as const satisfies Record<string, UniqueConstraint>;
 
 /** What a P2002 says about the constraint it collided on. */

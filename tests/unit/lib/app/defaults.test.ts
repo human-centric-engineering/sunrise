@@ -130,6 +130,12 @@ import {
   __resetEntitlementRegistryForTests,
 } from '@/lib/tenancy/entitlements';
 import { allMeters } from '@/lib/tenancy/meters';
+import { appReservedSubdomains } from '@/lib/app/subdomains';
+import {
+  registeredSubdomainNameCheckCount,
+  runSubdomainNameChecks,
+  __resetSubdomainNamesForTests,
+} from '@/lib/tenancy/subdomain-names';
 import {
   billingPlansEnabled,
   fallbackPlan,
@@ -190,6 +196,7 @@ vi.mock('@/lib/app/access-explainer', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/billing', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/authorization', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/sealed-stores', (importOriginal) => importOriginal());
+vi.mock('@/lib/app/subdomains', (importOriginal) => importOriginal());
 
 /**
  * One row per `lib/app/*` seam.
@@ -671,11 +678,24 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect(registeredEntitlementSwitches()).toEqual([]);
       // …so nothing an org stores, or does not, gives it a switch.
       expect(resolveOrgSwitches({ on: [], off: [], unreadable: false }).on).toEqual([]);
-      // No meter either (t-1035), so the only one is the platform's own seats.
+      // No meter either (t-1035), so the only ones are the platform's own
+      // seats and subdomains (§140 t-1136).
       expect(registeredMeters()).toEqual([]);
       expect(allMeters().map((m) => ({ key: m.key, core: m.core }))).toEqual([
         { key: 'seats', core: true },
+        { key: 'subdomains', core: true },
       ]);
+    },
+  },
+  {
+    seam: 'lib/app/subdomains.ts',
+    risk: 'a stray reserved name would be refused to every org on every install, and a stray name check would hold or refuse names on every install, sending claims to a review queue staff do not know to watch',
+    assert: async () => {
+      __resetSubdomainNamesForTests();
+      expect(appReservedSubdomains).toEqual([]);
+      // The read triggers the lazy init, so this exercises the REAL seam.
+      expect(registeredSubdomainNameCheckCount()).toBe(0);
+      expect(await runSubdomainNameChecks('acme', { orgId: 'org-1' })).toBe('allow');
     },
   },
   {
@@ -862,6 +882,7 @@ describe('lib/app/ seams ship empty', () => {
     ['billing', 'billing', [PINS]],
     ['authorization', 'authorization', [PINS]],
     ['sealed-stores', 'sealed-stores', [PINS]],
+    ['subdomains', 'subdomains', [PINS]],
     ['erasure', 'erasure', [STALE, PINS]],
   ])('nothing but its readers escapes the suite-wide %s-seam pin', (seam, label, readers) => {
     // tests/setup.ts mocks `@/lib/app/brand` to null for EVERY test file, so

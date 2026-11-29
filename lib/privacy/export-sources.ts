@@ -567,6 +567,67 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     },
   },
   {
+    // `SetNull`: the name is the org's (§140 t-1136). What the subject
+    // receives is that they claimed or reviewed it.
+    model: 'OrgSubdomain',
+    section: 'subdomains',
+    disposition: 'attribution',
+    description:
+      'Subdomains the subject claimed for an organisation, or reviewed as platform staff.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.orgSubdomain.findMany({
+        where: { OR: [{ claimedById: userId }, { reviewedById: userId }] },
+        select: {
+          id: true,
+          name: true,
+          createdAt: true,
+          reviewedAt: true,
+          claimedById: true,
+          reviewedById: true,
+          org: { select: { name: true } },
+        },
+        orderBy: byCreatedAt,
+      });
+      const acts: AttributionRow[] = [];
+      for (const row of rows) {
+        if (row.claimedById === userId) {
+          acts.push({
+            id: `${row.id}:claimed`,
+            label: `Claimed the subdomain ${row.name} for ${row.org.name}`,
+            createdAt: row.createdAt,
+          });
+        }
+        if (row.reviewedById === userId && row.reviewedAt) {
+          acts.push({
+            id: `${row.id}:reviewed`,
+            label: `Reviewed the subdomain ${row.name} for ${row.org.name}`,
+            createdAt: row.reviewedAt,
+          });
+        }
+      }
+      return acts.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    },
+  },
+  {
+    // `SetNull`: a block is the platform's (§140 t-1136).
+    model: 'OrgSubdomainBlockedName',
+    section: 'subdomainNamesBlocked',
+    disposition: 'attribution',
+    description: 'Subdomain names the subject blocked as platform staff.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.orgSubdomainBlockedName.findMany({
+        where: { blockedById: userId },
+        select: { id: true, name: true, createdAt: true },
+        orderBy: byCreatedAt,
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `Blocked the subdomain name ${row.name}`,
+        createdAt: row.createdAt,
+      }));
+    },
+  },
+  {
     model: 'AiAgent',
     section: 'agents',
     disposition: 'attribution',

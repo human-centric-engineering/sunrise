@@ -26,8 +26,13 @@ const tx = vi.hoisted(() => ({
   user: { delete: vi.fn(), deleteMany: vi.fn() },
   orgMembership: { deleteMany: vi.fn() },
   aiAdminAuditLog: { updateMany: vi.fn(), deleteMany: vi.fn() },
+  orgSubdomainHold: { updateMany: vi.fn(), upsert: vi.fn() },
 }));
-const db = vi.hoisted(() => ({ $transaction: vi.fn(), org: { findUnique: vi.fn() } }));
+const db = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  org: { findUnique: vi.fn() },
+  orgSubdomain: { findMany: vi.fn() },
+}));
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
 
 const mockLogger = vi.hoisted(() => ({
@@ -64,9 +69,41 @@ beforeEach(() => {
   storage.deletePrefix.mockResolvedValue({ success: true, key: `orgs/${ORG}/` });
   db.org.findUnique.mockResolvedValue({ id: ORG });
   billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue(null);
+  db.orgSubdomain.findMany.mockResolvedValue([]);
+  tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 0 });
+  tx.orgSubdomainHold.upsert.mockResolvedValue({});
 });
 
 describe('eraseOrg', () => {
+  it('holds each live subdomain with no org id, and clears the org id from its holds, before the org goes (§140)', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }, { name: 'acme-two' }]);
+    tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 1 });
+
+    await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
+
+    expect(db.orgSubdomain.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, status: 'LIVE' },
+      select: { name: true },
+    });
+    expect(tx.orgSubdomainHold.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      data: { orgId: null },
+    });
+    const held = tx.orgSubdomainHold.upsert.mock.calls.map(([args]) => args);
+    expect(held.map((a) => a.where.name)).toEqual(['acme', 'acme-two']);
+    for (const args of held) {
+      expect(args.create).toMatchObject({ orgId: null, revoked: false });
+      expect(args.update).toMatchObject({ orgId: null, revoked: false });
+      const days = (args.create.heldUntil.getTime() - Date.now()) / (24 * 60 * 60 * 1000);
+      expect(days).toBeGreaterThan(89.9);
+      expect(days).toBeLessThanOrEqual(90);
+    }
+    // Inside the transaction, before the cascade takes the subdomain rows.
+    expect(tx.orgSubdomainHold.upsert.mock.invocationCallOrder[1]).toBeLessThan(
+      tx.org.delete.mock.invocationCallOrder[0]
+    );
+  });
+
   it('deletes the pending invitations, clears the session pointer, deletes the org — in one transaction', async () => {
     const result = await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
 

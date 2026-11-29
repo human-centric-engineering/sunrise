@@ -999,6 +999,8 @@ describe('exportUserData', () => {
       OrgMembership: ['grant', 'org'],
       // The name of the org each grant the subject gave or revoked was for.
       OrgSupportGrant: ['org'],
+      // The name of the org each subdomain the subject claimed or reviewed is for (§140).
+      OrgSubdomain: ['org'],
       // The org, and the provider row's name, of each key the subject last saved (§137).
       AiOrgProviderKey: ['org', 'providerConfig'],
       // The messages and share link of the subject's own conversations.

@@ -131,6 +131,12 @@ export const SECURITY_CONSTANTS = {
        * against a vendor at the section cap's pace.
        */
       PROVIDER_KEY_TEST: envInt('RATE_LIMIT_PROVIDER_KEY_TEST', 10),
+      /**
+       * Subdomain claims (§140 t-1136): 10 per hour per org (override with
+       * `RATE_LIMIT_SUBDOMAIN_CLAIM`), so the reserved and blocked lists
+       * cannot be probed a guess at a time at the section cap's pace.
+       */
+      SUBDOMAIN_CLAIM: envInt('RATE_LIMIT_SUBDOMAIN_CLAIM', 10),
     },
   },
 

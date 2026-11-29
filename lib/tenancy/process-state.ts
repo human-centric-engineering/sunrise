@@ -347,12 +347,13 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'exportLimiter',
       'cleanupRefineLimiter',
       'providerKeyTestLimiter',
+      'subdomainClaimLimiter',
       'inboundLimiter',
     ],
     posture: 'shared-by-decision',
     keyedBy:
-      'the caller token each limiter is checked with — a session user id, or a client IP; `providerKeyTestLimiter` is checked with the org id (one bucket for saves, one for tests), so an org’s admins share each cap on vendor calls made on its keys',
-    why: "Each section and per-flow limiter closes over its OWN LRU of caller tokens — not the pluggable store, which only the two async limiters use — and the cap protects this deployment's endpoint rather than any org, so the key is who is calling rather than which org they are acting in; an IP is shared by everyone behind it, orgs included. The one exception is `providerKeyTestLimiter`, keyed by org on purpose: it caps vendor calls made on one org's keys, however many of its admins make them.",
+      'the caller token each limiter is checked with — a session user id, or a client IP; `providerKeyTestLimiter` is checked with the org id (one bucket for saves, one for tests), so an org’s admins share each cap on vendor calls made on its keys, and `subdomainClaimLimiter` with the org id, so an org’s admins share its cap on name claims',
+    why: "Each section and per-flow limiter closes over its OWN LRU of caller tokens — not the pluggable store, which only the two async limiters use — and the cap protects this deployment's endpoint rather than any org, so the key is who is calling rather than which org they are acting in; an IP is shared by everyone behind it, orgs included. The exceptions are `providerKeyTestLimiter` and `subdomainClaimLimiter`, keyed by org on purpose: one caps vendor calls made on one org's keys, the other one org's guesses at the reserved and blocked names, however many of its admins make them.",
   },
   {
     file: 'lib/security/rate-limit.ts',
@@ -932,6 +933,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['switches', 'meters', 'appInit'],
     posture: 'no-tenant-data',
     why: 'The entitlement switches and meters an app registers from code (§135 t-1033, t-1035), the same for every org. Which switches an org has, its meter limits and its counts are read on every call and never held here.',
+  },
+  {
+    file: 'lib/tenancy/subdomain-names.ts',
+    holders: ['checks', 'appInit', 'warnedAppEntries'],
+    posture: 'no-tenant-data',
+    why: 'The subdomain name checks an app registers from code (§140 t-1136), the same for every org, and which of the app’s own reserved entries have been logged as invalid. Which org is claiming is passed on each call, never held here.',
   },
   {
     file: 'lib/tenancy/org-created-hooks.ts',

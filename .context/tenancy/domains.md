@@ -1,7 +1,9 @@
 # Client domains: org subdomains and custom domains
 
-**Status: binding spec for §140 (t-1135). Nothing here is built yet.** Every
-later §140 task (t-1136 to t-1143) builds to this page. If a task finds a
+**Status: binding spec for §140 (t-1135).** Built so far: the names, the
+holds, the primary, the `subdomains` meter and their APIs (t-1136, "Names"
+and "Several subdomains per org, one primary"). Nothing routes on a name yet:
+that is t-1138. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
 rule here is wrong, change this page in that task's PR and say so in the PR
 body. Do not build around it.
 
@@ -37,7 +39,8 @@ before everything else on this page:
 | The org a public page is for        | `getRequestHostOrg()` (server; derives it from `Host` itself, never from a header) | t-1138 |
 | Label format and reserved names     | `lib/tenancy/subdomain-names.ts`                                                   | t-1136 |
 | Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                  | t-1136 |
-| Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`                                                     | t-1136 |
+| Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`; the rules in `lib/tenancy/subdomains.ts`           | t-1136 |
+| Review, revoke, block (staff)       | `/api/v1/admin/subdomains`                                                         | t-1136 |
 | Org's page; staff review queue      | org-tier admin page; platform admin queue of held names                            | t-1137 |
 | Links built for an org              | the org's primary subdomain host                                                   | t-1140 |
 | Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`               | t-1139 |
@@ -248,28 +251,44 @@ in this order, and the first that fails decides the answer:
    PATCH, because it is not part of the public surface.
 3. **The app's reserved names.** `lib/app/subdomains.ts` exports
    `appReservedSubdomains: string[]`, empty by default. Each entry must pass
-   the format check; one that does not is dropped and logged once.
+   the format check (after trimming and lower-casing); one that does not is
+   dropped and logged once. **The install host's label** is the first label
+   of the host of `BETTER_AUTH_URL`, whatever that host is; an IP address has
+   none.
 4. **Blocked by platform staff.** Exact names only, stored, with who blocked
    it and why. A blocked name cannot be claimed, and blocking a name an org
    holds revokes it (below). Patterns are the name check's job, not this
    list's.
 5. **Held after release.** See below.
 6. **Taken.** Live or held for review by another org.
-7. **The app's name check.** `registerSubdomainNameCheck(check)` from
-   `lib/app/subdomains.ts`, which ships empty. The check is
-   `(name, { orgId }) => 'allow' | 'hold' | 'refuse'`, async. With nothing
-   registered the answer is `allow`. **A check that throws, or answers anything
-   else, is `hold`**: a broken filter sends names to staff review. It does not
-   let them through, and it does not lock every org out of claiming. This is
-   where an obscenity filter goes later (owner ruling: none now).
+7. **The app's name check.** The app calls
+   `registerSubdomainNameCheck(check)` (`lib/tenancy/subdomain-names.ts`)
+   inside `initAppSubdomains()` in `lib/app/subdomains.ts`, which ships empty.
+   The check is `(name, { orgId }) => 'allow' | 'hold' | 'refuse'`, sync or
+   async. With nothing registered the answer is `allow`. **A check that throws,
+   or answers anything else, is `hold`**: a broken filter sends names to staff
+   review. It does not let them through, and it does not lock every org out of
+   claiming. With several registered (a framework's and a leaf's), the
+   strictest answer wins. This is where an obscenity filter goes later (owner
+   ruling: none now).
 
 A `hold` answer creates the name as **held for review**. It does not resolve,
 it counts against the org's limit, and platform staff approve it (it goes
 live) or refuse it (it is released with no hold period, because it was never
-live). The queue is t-1137's.
+live). The API is `GET /api/v1/admin/subdomains` and
+`POST …/[subdomainId]/approve` or `/refuse`; the queue's screen is t-1137's.
+
+Rules 4 to 6 are read once before the name check, so the first rule that
+fails decides, and again inside the transaction that inserts, so a block,
+hold or claim committed meanwhile is seen. "Taken" is the one read that must
+see every org's names: it runs under the system scope and answers only yes or
+no. Two orgs claiming one name at the same moment are decided by the unique
+index on the name, which spans every org whatever row isolation lets a read
+see: one insert lands, the other is told "taken".
 
 **Refusal messages name the reason class only:** "not allowed", "taken" or
-"not available yet". They never say which list matched, so the reserved and
+"not available yet" (a 409 whose `details.reason` is `not_allowed`, `taken`
+or `not_available_yet`). They never say which list matched, so the reserved and
 blocked lists cannot be read out one guess at a time. The claim endpoint sits
 under the section's rate limit like every `/api/v1/**` route, with a per-org
 sub-cap on claims (10 an hour) so name-probing is slow.
@@ -301,6 +320,12 @@ and lock hundreds of names away from every other org for 90 days each, with
 its meter never reading above one. With it, an org at limit one can rename
 once per 90 days, which is the case the hold has to allow.
 
+**Reclaiming is claiming again.** An org takes back a name it released by
+claiming it inside the hold: the claim runs every rule, and the org's own
+released hold is the one hold that does not refuse it. Staff free a hold
+early with `DELETE /api/v1/admin/subdomains/holds/[name]`: to return a name
+they revoked, or to let an org at its cap release another.
+
 A revocation is staff overriding the org, so the org cannot undo it by
 reclaiming. Staff can also block the name, so it is never free. Erasure keeps
 no org id on the hold, so the hold leaves no link to the erased org behind.
@@ -319,12 +344,17 @@ looks like A's, or a form that collects A's customers' data.
 ## Several subdomains per org, one primary
 
 - An org may hold several live subdomains (for branding). **Exactly one is
-  primary** whenever it holds any. Its first live name becomes primary. The
+  primary** whenever it holds any. The database holds "at most one": the
+  primary carries `primaryOrgId` (its org's id; null on every other name),
+  which is unique, and a CHECK keeps it on the org's own live name. Its first live name becomes primary. The
   org cannot release its primary while it holds another live name; it chooses
   a new primary first. A held-for-review name cannot be primary.
 - **When staff take the primary away** (revoke or block it), the org's oldest
   remaining live name becomes primary in the same transaction, and the org's
-  owners are told. With no live name left the org has no primary, and links
+  owners are emailed (`emails/subdomain-primary-removed.tsx`). Staff revoke
+  with `POST /api/v1/admin/subdomains/[subdomainId]/revoke`, and block with
+  `POST /api/v1/admin/subdomains/blocked`, which takes the name from an org
+  that holds it in the same transaction. With no live name left the org has no primary, and links
   for it use the install host (t-1140), as for an org that never had one.
 - **Every live name resolves to the org.** The primary is only the host that
   links use (t-1140). The others are not redirected to it, so a campaign

@@ -169,6 +169,14 @@ const DRIFT_OBJECTS: DriftObject[] = [
     probe: constraintExists('data_erasure_receipt_subject_kind'),
   },
   {
+    // An org's primary marker sits on its own live name (§140 t-1136): the
+    // routes and the promotion on revoke never write it anywhere else.
+    name: 'A14 org_subdomain_primary_is_own_live_name',
+    kind: 'CHECK constraint',
+    table: 'org_subdomain',
+    probe: constraintExists('org_subdomain_primary_is_own_live_name', 'LIVE'),
+  },
+  {
     name: "Postgres 'english' tsearch configuration",
     kind: 'pg_ts_config row',
     table: '—',

@@ -704,3 +704,39 @@ export function createSaveProviderKeySchema(t: ValidationT): z.ZodObject<{ apiKe
   });
 }
 export const saveProviderKeySchema = createSaveProviderKeySchema(englishValidation);
+
+// ── Subdomains (§140 t-1136) ────────────────────────────────────────────
+
+/**
+ * A subdomain name as a request carries it. Only a bound on its length: the
+ * format is one of the name rules (`lib/tenancy/subdomain-names.ts`), which
+ * a claim applies in order, so a malformed name is refused as "not allowed"
+ * like any other, rather than told apart by a validation error.
+ */
+export const subdomainNameInputSchema = z.string().max(253, 'Name is too long');
+
+/** `POST /api/v1/orgs/[id]/subdomains` body. */
+export const claimSubdomainSchema = z.object({ name: subdomainNameInputSchema });
+
+/** `[id]/subdomains/[subdomainId]` segments. */
+export const orgSubdomainParamsSchema = z.object({ id: orgIdSchema, subdomainId: cuidSchema });
+
+/** `PATCH /api/v1/orgs/[id]/subdomains/[subdomainId]` body: make it the primary. */
+export const updateSubdomainSchema = z.object({ primary: z.literal(true) });
+
+/** `/api/v1/admin/subdomains/[subdomainId]/*` segment. */
+export const subdomainIdParamSchema = z.object({ subdomainId: cuidSchema });
+
+/** `GET /api/v1/admin/subdomains` query: the review queue unless `status=LIVE`. */
+export const listStaffSubdomainsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(['HELD_FOR_REVIEW', 'LIVE']).default('HELD_FOR_REVIEW'),
+});
+
+/** `POST /api/v1/admin/subdomains/blocked` body. */
+export const blockSubdomainNameSchema = z.object({
+  name: subdomainNameInputSchema,
+  reason: z.string().trim().min(1, 'Say why the name is blocked').max(500, 'Reason is too long'),
+});
+
+/** `/api/v1/admin/subdomains/{blocked,holds}/[name]` segment. */
+export const subdomainNameParamSchema = z.object({ name: subdomainNameInputSchema.min(1) });
