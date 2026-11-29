@@ -27,7 +27,7 @@ const mockGetSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mockGetSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
-const db = vi.hoisted(() => ({ current: null }));
+const db = vi.hoisted((): { current: unknown } => ({ current: null }));
 const guardDb = vi.hoisted(() => ({
   orgMembership: { findUnique: vi.fn() },
   aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
@@ -70,8 +70,10 @@ function memberOf(role: string) {
   guardDb.orgMembership.findUnique.mockResolvedValue({ role, org: { status: 'ACTIVE' } });
 }
 
+type Handler = (request: NextRequest, context: { params: Promise<never> }) => Promise<Response>;
+
 function call(
-  handler: typeof GET,
+  handler: unknown,
   method: string,
   path: string,
   routeParams: Record<string, string>,
@@ -83,7 +85,9 @@ function call(
     headers: { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   }) as unknown as NextRequest;
-  return handler(request, { params: Promise.resolve(routeParams) });
+  return (handler as Handler)(request, {
+    params: Promise.resolve(routeParams) as Promise<never>,
+  });
 }
 
 const list = (orgId = ORG) => call(GET, 'GET', `${orgId}/subdomains`, { id: orgId });
@@ -273,6 +277,26 @@ describe('PATCH and DELETE — the primary, and releasing', () => {
     expect(res.data).toMatchObject({ reclaimed: true, subdomain: { name: 'acme' } });
     expect(mockAudit).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: 'subdomain.reclaim' })
+    );
+  });
+
+  it('frees a name awaiting review at once, and audits it with no hold', async () => {
+    rows.subdomains.push({
+      id: 'cmsub000000000000000000held',
+      orgId: ORG,
+      name: 'pending',
+      status: 'HELD_FOR_REVIEW',
+      primaryOrgId: null,
+    });
+    const res = await release('cmsub000000000000000000held');
+    expect(res.status).toBe(200);
+    expect((await json(res)).data.released).toEqual({ name: 'pending', heldUntil: null });
+    expect(rows.holds).toHaveLength(0);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'subdomain.release',
+        metadata: { orgId: ORG, heldUntil: null },
+      })
     );
   });
 

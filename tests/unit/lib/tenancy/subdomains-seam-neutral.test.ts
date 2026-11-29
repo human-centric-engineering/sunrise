@@ -12,7 +12,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSubdomainStore, orgRow } from '@/tests/helpers/subdomain-store';
 
-const store = vi.hoisted(() => ({ current: null }));
+const store = vi.hoisted((): { current: unknown } => ({ current: null }));
 vi.mock('@/lib/db/client', () => ({
   get prisma() {
     return store.current;

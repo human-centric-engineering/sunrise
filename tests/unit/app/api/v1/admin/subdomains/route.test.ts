@@ -24,7 +24,7 @@ const mockGetSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mockGetSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
 
-const db = vi.hoisted(() => ({ current: null }));
+const db = vi.hoisted((): { current: unknown } => ({ current: null }));
 const guardDb = vi.hoisted(() => ({
   orgMembership: { findUnique: vi.fn() },
   aiApiKey: { findFirst: vi.fn(), update: vi.fn() },

@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubdomainStore, orgRow } from '@/tests/helpers/subdomain-store';
 
-const store = vi.hoisted(() => ({ current: null }));
+const store = vi.hoisted((): { current: unknown } => ({ current: null }));
 vi.mock('@/lib/db/client', () => ({
   get prisma() {
     return store.current;
@@ -349,7 +349,7 @@ describe('claimSubdomain — the app’s name check', () => {
   });
 
   it('refuses as not allowed when the check refuses, writing nothing', async () => {
-    registerSubdomainNameCheck(async () => 'refuse');
+    registerSubdomainNameCheck(async () => 'refuse' as const);
     const err = await refusal(() => claim(A, 'acme'));
     expect(err.details).toEqual({ reason: 'not_allowed' });
     expect(rows.subdomains).toHaveLength(0);

@@ -165,16 +165,22 @@ describe('the subdomains meter (§140 t-1136)', () => {
     expect(await meterOf('subdomains')!.count({ orgId: ORG, from: null, to: null })).toBe(4);
     expect(mockPrisma.orgSubdomain.count).toHaveBeenCalledWith({ where: { orgId: ORG } });
 
-    const tx = { orgSubdomain: { count: vi.fn().mockResolvedValue(2) } };
+    const count = vi.fn().mockResolvedValue(2);
+    const tx = { orgSubdomain: { count } } as unknown as Parameters<
+      typeof countSubdomainsForClaim
+    >[1];
     expect(await countSubdomainsForClaim(ORG, tx)).toBe(2);
-    expect(tx.orgSubdomain.count).toHaveBeenCalledWith({ where: { orgId: ORG } });
+    expect(count).toHaveBeenCalledWith({ where: { orgId: ORG } });
   });
 
   it('counts through the app’s count when the app registers subdomains', async () => {
     appRegisters(meter('subdomains', () => 7));
-    const tx = { orgSubdomain: { count: vi.fn() } };
+    const count = vi.fn();
+    const tx = { orgSubdomain: { count } } as unknown as Parameters<
+      typeof countSubdomainsForClaim
+    >[1];
     expect(await countSubdomainsForClaim(ORG, tx)).toBe(7);
-    expect(tx.orgSubdomain.count).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
   });
 
   it('is limited to one when no limit is set, and to the limit set otherwise', async () => {
