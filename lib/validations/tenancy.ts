@@ -727,9 +727,18 @@ export const updateSubdomainSchema = z.object({ primary: z.literal(true) });
 /** `/api/v1/admin/subdomains/[subdomainId]/*` segment. */
 export const subdomainIdParamSchema = z.object({ subdomainId: cuidSchema });
 
-/** `GET /api/v1/admin/subdomains` query: the review queue unless `status=LIVE`. */
+/**
+ * `GET /api/v1/admin/subdomains` query: the review queue unless `status=LIVE`,
+ * across every org unless `orgId` names one.
+ */
 export const listStaffSubdomainsQuerySchema = paginationQuerySchema.extend({
   status: z.enum(['HELD_FOR_REVIEW', 'LIVE']).default('HELD_FOR_REVIEW'),
+  orgId: orgIdSchema.optional(),
+});
+
+/** `POST /api/v1/admin/subdomains/[subdomainId]/refuse` body: why, for the audit log. */
+export const refuseSubdomainSchema = z.object({
+  reason: z.string().trim().min(1, 'Say why the name is refused').max(500, 'Reason is too long'),
 });
 
 /** `POST /api/v1/admin/subdomains/blocked` body. */
