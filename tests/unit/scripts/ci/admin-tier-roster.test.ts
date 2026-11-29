@@ -178,6 +178,8 @@ describe('the pins', () => {
       '/admin/provider-keys',
       // §121 t-823: the org's consent to vendor support, over the org arm.
       '/admin/support-access',
+      // §140 t-1137: the org's own subdomains, over the org arm.
+      '/admin/domains',
       // §125 t-976: the org's waitlist — its list of people, not the platform's.
       '/admin/waitlist',
       // §139 t-1095: the org's own billing; an ADMIN reads it, only the OWNER acts.
@@ -418,6 +420,7 @@ describe('the core sections', () => {
     expect(CORE_ADMIN_SECTIONS).toEqual([
       'access',
       'billing',
+      'domains',
       'features',
       'logs',
       'members',
@@ -426,6 +429,7 @@ describe('the core sections', () => {
       'orgs',
       'overview',
       'provider-keys',
+      'subdomains',
       'support-access',
       'users',
       'waitlist',

@@ -1144,6 +1144,8 @@
       "providerKeysDescription": "Run this organisation on its own AI provider accounts",
       "supportAccess": "Support access",
       "supportAccessDescription": "Let platform support into this organisation",
+      "domains": "Domains",
+      "domainsDescription": "The web addresses this organisation opens on",
       "billing": "Billing",
       "billingDescription": "Your plan, what you have used, and paying for it",
       "waitlist": "Waitlist",
@@ -1407,6 +1409,71 @@
         "empty": "Support has not worked in this organisation.",
         "loadFailed": "What support did could not be loaded. Please try again.",
         "pageOf": "{page} / {total}"
+      }
+    },
+    "domains": {
+      "metaTitle": "Domains",
+      "metaDescription": "The subdomains this organisation's pages open on.",
+      "title": "Domains",
+      "titleFor": "Domains for {org}",
+      "intro": "The subdomains this organisation's pages open on. Links to the organisation use its primary subdomain.",
+      "singleTenant": "Subdomains are for installs with more than one organisation. This install has one.",
+      "noOrg": "You are not acting in an organisation, so there are no subdomains to show.",
+      "loadFailed": "This organisation's subdomains could not be loaded. Reload the page to try again.",
+      "usage": "{used} of {limit, plural, one {# subdomain} other {# subdomains}} used",
+      "usageUnknown": "The subdomain limit could not be checked, so a new name cannot be claimed right now. Reload the page to try again.",
+      "claim": {
+        "title": "Claim a subdomain",
+        "name": "Name",
+        "placeholder": "acme",
+        "helpTitle": "Subdomain names",
+        "helpFormat": "Use 3 to 63 lower-case letters, digits and hyphens. Start with a letter, do not end with a hyphen, and do not put two hyphens together.",
+        "helpReserved": "Some names are kept for the platform and cannot be claimed, such as www, admin, api, mail and support.",
+        "helpReclaim": "A name your organisation released in the last 90 days can be taken back by claiming it again.",
+        "helpReview": "Some names are checked by platform staff before they can be used.",
+        "required": "Enter a name",
+        "submit": "Claim",
+        "claiming": "Claiming…",
+        "claimed": "{name} is now your organisation's.",
+        "reclaimed": "You took back {name}.",
+        "awaitingReview": "{name} is awaiting review by platform staff. It will not open your organisation's pages until they approve it.",
+        "failed": "Could not claim that name. Try again."
+      },
+      "refused": {
+        "notAllowed": "That name is not allowed. It does not follow the name rules, or it is kept for the platform. Try another name.",
+        "taken": "Another organisation already has that name.",
+        "notAvailableYet": "That name was in use until recently. A name is held for 90 days after it stops being used, so it cannot be claimed yet.",
+        "alreadyHeld": "Your organisation already has that name.",
+        "limitReached": "Your organisation has all the subdomains it is allowed ({limit}). Release one to claim another.",
+        "rateLimited": "Too many claims in the last hour. Wait a while and try again."
+      },
+      "list": {
+        "name": "Name",
+        "status": "Status",
+        "since": "Since",
+        "primary": "Primary",
+        "live": "Live",
+        "awaitingReview": "Awaiting review",
+        "awaitingReviewHelp": "Platform staff are checking this name. It will not open your pages until they approve it.",
+        "empty": "This organisation has no subdomains yet. Its pages open on the platform's own address.",
+        "makePrimary": "Make primary",
+        "release": "Release",
+        "releaseTitle": "Release {name}?",
+        "releaseLive": "{name} will stop opening your organisation's pages now. For 90 days no other organisation can claim it, and you can take it back by claiming it again.",
+        "releaseAwaiting": "{name} will be withdrawn from review and freed now.",
+        "primaryFailed": "Could not make {name} primary",
+        "changeFailed": "The change could not be saved.",
+        "releaseFailed": "Could not release {name}. Try again.",
+        "primaryInUse": "Make another name primary before releasing this one.",
+        "holdLimit": "Your organisation already has as many released names held as its subdomain limit. Take one back, or wait for one to expire."
+      },
+      "holds": {
+        "title": "Released names",
+        "description": "Names your organisation stopped using in the last 90 days. No other organisation can claim them until the date shown.",
+        "name": "Name",
+        "heldUntil": "Held until",
+        "canReclaim": "You can take it back by claiming it again.",
+        "revoked": "Removed by platform staff. Your organisation cannot claim it again."
       }
     },
     "billing": {
@@ -1727,6 +1794,10 @@
         "supportAccess": {
           "label": "Support access",
           "description": "Let support staff into the organisation, and see who has been in."
+        },
+        "domains": {
+          "label": "Domains",
+          "description": "Claim, release and choose the subdomains the organisation opens on."
         },
         "billing": {
           "label": "Billing",

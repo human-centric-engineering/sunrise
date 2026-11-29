@@ -573,14 +573,21 @@ function toStaffRecord({ org, ...row }: StaffRow): StaffSubdomainRecord {
   return { ...toRecord(row), org };
 }
 
-/** Every org's subdomains in one status, oldest first: the review queue by default. */
+/**
+ * Every org's subdomains in one status, oldest first: the review queue by
+ * default. With `orgId`, that org's only (its page in the admin, t-1137).
+ */
 export async function listSubdomainsForStaff(options: {
   status: 'LIVE' | 'HELD_FOR_REVIEW';
+  orgId?: string;
   page: number;
   limit: number;
 }): Promise<{ subdomains: StaffSubdomainRecord[]; total: number }> {
   return asSystem('staff list every org’s subdomains', async () => {
-    const where = { status: options.status };
+    const where = {
+      status: options.status,
+      ...(options.orgId === undefined ? {} : { orgId: options.orgId }),
+    };
     const [rows, total] = await Promise.all([
       prisma.orgSubdomain.findMany({
         where,

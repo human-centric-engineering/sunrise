@@ -1,9 +1,10 @@
 /**
  * Every org's subdomains, for platform staff (§140 t-1136)
  *
- * GET /api/v1/admin/subdomains?status=HELD_FOR_REVIEW|LIVE&page&limit — the
- *     names in one status across every org, oldest first, each with its org.
- *     The review queue by default.
+ * GET /api/v1/admin/subdomains?status=HELD_FOR_REVIEW|LIVE&orgId&page&limit —
+ *     the names in one status across every org (or the one `orgId` names),
+ *     oldest first, each with its org. The review queue by default; its
+ *     `meta.total` is the sidebar's count.
  *
  * Platform-only. The changes are `[subdomainId]/approve`, `/refuse` and
  * `/revoke`, `blocked/` and `holds/[name]`; the rules are

@@ -190,11 +190,53 @@ describe('the review queue', () => {
     );
   });
 
-  it('refuses a held name: freed with no hold', async () => {
-    const res = await call(refuse, 'POST', `/${HELD}/refuse`, { subdomainId: HELD });
+  it('lists one org’s names with orgId, and none of another’s', async () => {
+    const OTHER = 'cmorg00000000000000second';
+    rows.orgs.push(orgRow(OTHER));
+    rows.subdomains.push({
+      id: 'cmsub000000000000000second',
+      orgId: OTHER,
+      name: 'second-org',
+      status: 'LIVE',
+      primaryOrgId: OTHER,
+      liveAt: new Date(),
+      createdAt: new Date(),
+      claimedById: null,
+      reviewedById: null,
+      reviewedAt: null,
+    });
+    const body = await json(await call(listQueue, 'GET', `?status=LIVE&orgId=${ORG}`));
+    expect(body.data.map((r: { name: string }) => r.name)).toEqual(['acme', 'acme-two']);
+    expect(body.meta).toMatchObject({ total: 2 });
+    const all = await json(await call(listQueue, 'GET', '?status=LIVE'));
+    expect(all.meta).toMatchObject({ total: 3 });
+  });
+
+  it('refuses a held name: freed with no hold, the reason on the audit entry', async () => {
+    const res = await call(
+      refuse,
+      'POST',
+      `/${HELD}/refuse`,
+      { subdomainId: HELD },
+      { reason: 'Looks like a bank' }
+    );
     expect(res.status).toBe(200);
     expect(rows.subdomains.some((r) => r.id === HELD)).toBe(false);
     expect(rows.holds).toHaveLength(0);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'subdomain.refuse',
+        actingOrgId: ORG,
+        metadata: { orgId: ORG, reason: 'Looks like a bank' },
+      })
+    );
+  });
+
+  it('refuses a refusal with no reason, and keeps the name awaiting review', async () => {
+    const res = await call(refuse, 'POST', `/${HELD}/refuse`, { subdomainId: HELD }, {});
+    expect(res.status).toBe(400);
+    expect(rows.subdomains.find((r) => r.id === HELD)?.status).toBe('HELD_FOR_REVIEW');
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });
 

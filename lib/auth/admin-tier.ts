@@ -310,7 +310,9 @@ function sameAdminText(a: AdminText | undefined, b: AdminText | undefined): bool
  * roster, over `/api/v1/orgs/[id]/members`, which the org arm already admits
  * an org admin to; Users stays the platform's. Support access (§121 t-823) is
  * the org's consent to vendor support, over `/api/v1/orgs/[id]/support-grants`,
- * the same org arm. The roster test
+ * the same org arm. Domains (§140 t-1137) is the org's own subdomains, over
+ * `/api/v1/orgs/[id]/subdomains`; the staff review queue,
+ * `/admin/subdomains`, stays the platform's. The roster test
  * pins this list, so widening it fails until the test is updated in the same
  * diff. Frozen, because it is a constant and not a registry: nothing adds to
  * it at runtime. A fork's pages go in a registry of their own beside it
@@ -363,6 +365,7 @@ export const ORG_TIER_ADMIN_PAGES: readonly string[] = Object.freeze([
   '/admin/org-options',
   '/admin/provider-keys',
   '/admin/support-access',
+  '/admin/domains',
   '/admin/waitlist',
   '/admin/billing',
 ]);
@@ -408,6 +411,7 @@ export function isEveryViewerAdminPage(pathname: string | null | undefined): boo
 export const CORE_ADMIN_SECTIONS: readonly string[] = Object.freeze([
   'access',
   'billing',
+  'domains',
   'features',
   'logs',
   'members',
@@ -416,6 +420,7 @@ export const CORE_ADMIN_SECTIONS: readonly string[] = Object.freeze([
   'orgs',
   'overview',
   'provider-keys',
+  'subdomains',
   'support-access',
   'users',
   'waitlist',

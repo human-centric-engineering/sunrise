@@ -2,7 +2,8 @@
 
 **Status: binding spec for §140 (t-1135).** Built so far: the names, the
 holds, the primary, the `subdomains` meter and their APIs (t-1136, "Names"
-and "Several subdomains per org, one primary"). Nothing routes on a name yet:
+and "Several subdomains per org, one primary"), and their screens (t-1137,
+"The screens"). Nothing routes on a name yet:
 that is t-1138. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
 rule here is wrong, change this page in that task's PR and say so in the PR
 body. Do not build around it.
@@ -41,7 +42,7 @@ before everything else on this page:
 | Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                  | t-1136 |
 | Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`; the rules in `lib/tenancy/subdomains.ts`           | t-1136 |
 | Review, revoke, block (staff)       | `/api/v1/admin/subdomains`                                                         | t-1136 |
-| Org's page; staff review queue      | org-tier admin page; platform admin queue of held names                            | t-1137 |
+| Org's page; staff review queue      | `/admin/domains` (org-tier); `/admin/subdomains` and `/admin/orgs/[id]` (staff)    | t-1137 |
 | Links built for an org              | the org's primary subdomain host                                                   | t-1140 |
 | Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`               | t-1139 |
 | Custom domain records and checks    | `/api/v1/orgs/[id]/domains`                                                        | t-1141 |
@@ -276,7 +277,10 @@ A `hold` answer creates the name as **held for review**. It does not resolve,
 it counts against the org's limit, and platform staff approve it (it goes
 live) or refuse it (it is released with no hold period, because it was never
 live). The API is `GET /api/v1/admin/subdomains` and
-`POST …/[subdomainId]/approve` or `/refuse`; the queue's screen is t-1137's.
+`POST …/[subdomainId]/approve` or `/refuse`. A refusal takes `{ reason }`,
+which is kept on its audit entry: the row is deleted, so the audit log is the
+only record of why. The org is not told the reason; the name leaves its list.
+The queue's screen is `/admin/subdomains` (below).
 
 Rules 4 to 6 are read once before the name check, so the first rule that
 fails decides, and again inside the transaction that inserts, so a block,
@@ -379,6 +383,32 @@ looks like A's, or a form that collects A's customers' data.
   The 90-day hold row is the one exception: `eraseOrg()` clears its org id
   rather than deleting it, so the name stays held without linking it to the
   org.
+
+## The screens
+
+Built in t-1137. Each is a thin shell over the APIs above, which decide; the
+screens add no rule of their own. Both are hidden at `TENANCY_MODE=single`,
+where there is one org and nothing for a subdomain to choose between.
+
+- **Domains** (`/admin/domains`, org-tier). The org's OWNER and ADMIN, for
+  the org they act in: how many names it uses of its limit, the claim form
+  (its `<FieldHelp>` gives the format, the reserved names, review and
+  reclaiming), the names with their status (primary, live, awaiting review),
+  make primary and release, and its released names still held, saying which
+  it may take back. A refused claim is shown by its reason class, in plain
+  words: not allowed (the format or a kept name, never which), taken, held
+  after release, the org's limit, a name the org already has, or too many
+  claims this hour. The page reads `GET /api/v1/orgs/[id]/subdomains` once.
+- **Subdomains** (`/admin/subdomains`, platform staff). The names awaiting
+  review across every org, oldest first, with approve and refuse (a reason
+  is required), and the blocked names, with block and unblock. The sidebar
+  item shows how many names await review, from the queue's `meta.total`,
+  polled as the approval queue's count is.
+- **`/admin/orgs/[id]`** lists the org's names, from the staff list with
+  `orgId`: revoke on a live name, approve and refuse on one awaiting review.
+
+Clearing a hold early (`DELETE …/holds/[name]`) has no screen yet: staff use
+the API.
 
 ## Sign in once
 

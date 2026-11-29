@@ -41,6 +41,20 @@ release process.
   `allow`, `hold` or `refuse` for each claim. Nothing routes on a subdomain
   yet (t-1138). See `.context/tenancy/domains.md`.
 
+- **Subdomain screens (§140 t-1137).** An org's OWNER and ADMIN get
+  **Domains** (`/admin/domains`, org-tier, `multi` only): its names with
+  their status, claim, release and make primary, its released names still
+  held, and each refusal in plain words. Platform staff get **Subdomains**
+  (`/admin/subdomains`): the names awaiting review across every org, with
+  approve and refuse, the blocked names, and a sidebar count of names
+  awaiting review. `/admin/orgs/[id]` lists the org's names, with revoke.
+  `GET /api/v1/admin/subdomains` takes `orgId` to narrow the list to one org.
+  **`POST /api/v1/admin/subdomains/[subdomainId]/refuse` now requires a body,
+  `{ reason }`**, kept on the `subdomain.refuse` audit entry (unreleased
+  since t-1136). **`domains` and `subdomains` join `CORE_ADMIN_SECTIONS`**:
+  a fork that registered an org-tier admin page under `/admin/domains` or
+  `/admin/subdomains` must move it.
+
 - **Embedding results say whether the org's own key paid (#1369).**
   `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)
   carry `ownKey`: the flag their cost row already records. It is `true` for a
