@@ -12,8 +12,9 @@
  * own reserved list (`lib/tenancy/subdomain-names.ts`). Yours come after:
  *
  * - **`appReservedSubdomains`**: names no org may claim because your app uses
- *   them (`reports`, `go`). Lower-case labels; one that is not a valid label
- *   is dropped and logged once. An org is told only "not allowed", never
+ *   them (`reports`, `links`). Lower-case labels; one that is not a valid label
+ *   is dropped and logged once (a name under three letters never needs
+ *   reserving: no org can claim one). An org is told only "not allowed", never
  *   which list matched.
  * - **A name check**, registered in `initAppSubdomains()` with
  *   `registerSubdomainNameCheck()`. It runs last, after blocked names, holds
@@ -34,7 +35,7 @@
  * ```ts
  * import { registerSubdomainNameCheck } from '@/lib/tenancy/subdomain-names';
  *
- * export const appReservedSubdomains: string[] = ['reports', 'go'];
+ * export const appReservedSubdomains: string[] = ['reports', 'links'];
  *
  * export function initAppSubdomains(): void {
  *   registerSubdomainNameCheck(async (name) =>

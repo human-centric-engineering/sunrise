@@ -316,6 +316,14 @@ describe('claimSubdomain — what a successful claim writes', () => {
     expect(rows.holds).toHaveLength(0);
   });
 
+  it('a double submit of one org’s claim is told the org already holds it, not "taken"', async () => {
+    const results = await Promise.allSettled([claim(A, 'acme'), claim(A, 'acme')]);
+    const lost = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(lost).toHaveLength(1);
+    expect((lost[0].reason as SubdomainError).code).toBe('SUBDOMAIN_ALREADY_HELD');
+    expect(rows.subdomains).toHaveLength(1);
+  });
+
   it('of two orgs claiming one name at once, exactly one wins and the other is told "taken"', async () => {
     const results = await Promise.allSettled([claim(A, 'acme'), claim(B, 'acme')]);
     const won = results.filter((r) => r.status === 'fulfilled');

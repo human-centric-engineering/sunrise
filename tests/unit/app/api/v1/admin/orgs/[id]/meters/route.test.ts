@@ -183,8 +183,9 @@ describe('GET /api/v1/admin/orgs/[id]/meters', () => {
         used: 5,
         countFailed: false,
       }),
-      // The platform's other meter (§140 t-1136), with no limit set.
-      expect.objectContaining({ key: 'subdomains', core: true, limit: null, used: 1 }),
+      // The platform's other meter (§140 t-1136): with no limit set, its
+      // default of one, as the claim reads it.
+      expect.objectContaining({ key: 'subdomains', core: true, limit: 1, used: 1 }),
       expect.objectContaining({
         key: 'convos',
         core: false,

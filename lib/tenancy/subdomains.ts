@@ -255,8 +255,10 @@ export interface OrgSubdomainsView {
   subdomains: SubdomainRecord[];
   /** The org's names in their 90-day hold. */
   holds: SubdomainHoldRecord[];
-  /** Names counted against the limit: live and held for review. */
-  used: number;
+  /** What counts against the limit: live and held-for-review names, or the
+   * app's own count when it registers `subdomains`; `null` when it could not
+   * be counted (a claim would be refused). */
+  used: number | null;
   /** The org's limit; `null` when it could not be read (a claim would be refused). */
   limit: number | null;
 }
@@ -266,7 +268,7 @@ export async function listOrgSubdomains(
   orgId: string,
   now: Date = new Date()
 ): Promise<OrgSubdomainsView> {
-  const [rows, holds, limit] = await Promise.all([
+  const [rows, holds, limit, used] = await Promise.all([
     prisma.orgSubdomain.findMany({ where: { orgId }, select: subdomainSelect, orderBy: listOrder }),
     prisma.orgSubdomainHold.findMany({
       where: { orgId, heldUntil: { gt: now } },
@@ -274,11 +276,13 @@ export async function listOrgSubdomains(
       orderBy: { heldUntil: 'asc' },
     }),
     subdomainsLimit(orgId).catch(() => null),
+    // The count the claim decides on, which is the app's when it registers one.
+    countSubdomainsForClaim(orgId, prisma).catch(() => null),
   ]);
   return {
     subdomains: rows.map(toRecord),
     holds: holds.map(({ revoked, ...hold }) => ({ ...hold, reclaimable: !revoked })),
-    used: rows.length,
+    used,
     limit,
   };
 }
@@ -410,8 +414,17 @@ export async function claimSubdomain(
       return { row, reclaimed };
     });
   } catch (error) {
-    // Another org's claim of the same name committed first.
-    if (isUniqueViolationOn(error, UNIQUE_CONSTRAINTS.subdomainName)) throw refused('taken');
+    if (isUniqueViolationOn(error, UNIQUE_CONSTRAINTS.subdomainName)) {
+      // A claim of the same name committed first: another org's, or this
+      // org's own (a double submit), which is not "taken" from its side.
+      if ((await nameHolder(orgId, name)) === 'own') {
+        throw new SubdomainError(
+          'SUBDOMAIN_ALREADY_HELD',
+          'Your organisation already holds that name'
+        );
+      }
+      throw refused('taken');
+    }
     throw error;
   }
 

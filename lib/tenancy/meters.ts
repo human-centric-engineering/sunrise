@@ -91,6 +91,16 @@ export const SUBDOMAINS_METER_KEY = 'subdomains';
 export const SUBDOMAINS_DEFAULT_LIMIT = 1;
 
 /**
+ * The limit a meter has when none is set: {@link SUBDOMAINS_DEFAULT_LIMIT}
+ * for `subdomains`, whoever counts it, and none (`undefined`) for every other
+ * meter. Every reader of a limit applies it, so the admin page, the billing
+ * summary, {@link checkMeterQuota} and the claim all read the same number.
+ */
+export function defaultMeterLimit(key: string): number | undefined {
+  return key === SUBDOMAINS_METER_KEY ? SUBDOMAINS_DEFAULT_LIMIT : undefined;
+}
+
+/**
  * `details.reason` on a refusal for a meter at its limit, so a client can
  * tell it from any other 403. The platform's seats refusal carries it; an app
  * refusing on its own meter may use it too.
@@ -398,7 +408,7 @@ export async function checkMeterQuota(
   }
   let limit: number | undefined;
   try {
-    limit = (await loadOrgMeterLimits(orgId))?.[key];
+    limit = (await loadOrgMeterLimits(orgId))?.[key] ?? defaultMeterLimit(key);
   } catch (error) {
     logger.error("meters: could not read an org's meter limits; allowed", {
       orgId,
@@ -509,7 +519,7 @@ export async function loadOrgMeterUsage(
         description: meter.description,
         period: typeof meter.period === 'function' ? ('custom' as const) : meter.period,
         core: meter.core,
-        limit: limits[meter.key] ?? null,
+        limit: limits[meter.key] ?? defaultMeterLimit(meter.key) ?? null,
       };
       try {
         const { used, window } = await countIn(meter, orgId, now);

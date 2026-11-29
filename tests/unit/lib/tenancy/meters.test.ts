@@ -191,6 +191,18 @@ describe('the subdomains meter (§140 t-1136)', () => {
     expect(await subdomainsLimit(ORG)).toBe(4);
   });
 
+  it('reads no limit set as one in checkMeterQuota, so the check and the claim agree', async () => {
+    mockLoadLimits.mockResolvedValue({});
+    mockPrisma.orgSubdomain.count.mockResolvedValue(1);
+    expect(await checkMeterQuota(ORG, 'subdomains')).toMatchObject({
+      allowed: false,
+      used: 1,
+      limit: 1,
+    });
+    // Seats keep "no limit set means no cap".
+    expect(await checkMeterQuota(ORG, 'seats')).toMatchObject({ allowed: true, limit: null });
+  });
+
   it('throws, rather than answering a default, when the limit cannot be read', async () => {
     mockLoadLimits.mockResolvedValue(null);
     await expect(subdomainsLimit(ORG)).rejects.toThrow();
@@ -851,7 +863,8 @@ describe('loadOrgMeterUsage', () => {
         used: 2,
         countFailed: false,
       }),
-      expect.objectContaining({ key: 'subdomains', core: true, limit: null, used: 0 }),
+      // No limit set reads as the platform's default of one (§140 t-1136).
+      expect.objectContaining({ key: 'subdomains', core: true, limit: 1, used: 0 }),
       {
         key: 'reports',
         label: 'Label reports',

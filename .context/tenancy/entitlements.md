@@ -473,8 +473,10 @@ from every other meter in two ways, and both stay the platform's when an app
 registers `subdomains` with its own count:
 
 - **With no limit set the limit is one** (`SUBDOMAINS_DEFAULT_LIMIT`), not
-  "no cap". A self-serve org must not be able to take many names. The admin
-  page shows no limit set; the claim reads it as one.
+  "no cap". A self-serve org must not be able to take many names. Every
+  reader applies it (`defaultMeterLimit()`): the admin page, the billing
+  summary and `checkMeterQuota()` all show one, and clearing the limit there
+  puts it back to one.
 - **The claim is exact and fails closed.** The count and the claim run in one
   SERIALIZABLE transaction (`lib/tenancy/subdomains.ts`), and a limit or count
   that cannot be read refuses the claim. Names are scarce and unique; a usage
