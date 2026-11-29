@@ -40,6 +40,13 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
+// At `single` unless a test turns it on, as before §140 t-1137.
+const multi = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tenancy/context')>()),
+  isMultiTenant: () => multi.on,
+}));
+
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
     <a href={href}>{children}</a>
@@ -166,6 +173,7 @@ const params = Promise.resolve({ id: ID });
 describe('OrgPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    multi.on = false;
   });
 
   it('renders the org and its approved providers for editing', async () => {
@@ -686,6 +694,94 @@ describe('OrgPage', () => {
         screen.getByText('The plan could not be loaded. Reload the page to try again.')
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Save plan' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('its subdomains (§140 t-1137)', () => {
+    const LIVE_PATH = `/api/v1/admin/subdomains?orgId=${ID}&status=LIVE&page=1&limit=100`;
+    const HELD_PATH = `/api/v1/admin/subdomains?orgId=${ID}&status=HELD_FOR_REVIEW&page=1&limit=100`;
+    const sub = (name: string, status: string, primary: boolean) => ({
+      id: `sub-${name}`,
+      name,
+      status,
+      primary,
+      liveAt: null,
+      createdAt: '2026-11-01T12:00:00.000Z',
+      claimedBy: null,
+      org: { id: ID, name: 'Acme', slug: 'acme' },
+    });
+
+    beforeEach(() => {
+      multi.on = true;
+    });
+
+    it('lists them at multi, the primary first and those awaiting review last', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [LIVE_PATH]: [sub('acme-shop', 'LIVE', false), sub('acme', 'LIVE', true)],
+        [HELD_PATH]: [sub('acme-bank', 'HELD_FOR_REVIEW', false)],
+      });
+
+      render(await OrgPage({ params }));
+
+      const section = screen.getByRole('heading', { name: 'Subdomains' }).closest('section')!;
+      const names = Array.from(section.querySelectorAll('tbody tr td:first-child')).map(
+        (cell) => cell.textContent
+      );
+      expect(names).toEqual(['acme', 'acme-shop', 'acme-bank']);
+      expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(2);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    });
+
+    it('reads every page of a status', async () => {
+      const page2 = LIVE_PATH.replace('page=1', 'page=2');
+      serve(
+        {
+          [ORG_PATH]: ORG,
+          [POLICY_PATH]: POLICY,
+          [PROVIDERS_PATH]: PROVIDERS,
+          [LIVE_PATH]: [sub('acme', 'LIVE', true)],
+          [page2]: [sub('acme-two', 'LIVE', false)],
+          [HELD_PATH]: [],
+        },
+        {
+          [LIVE_PATH]: { page: 1, limit: 100, total: 101, totalPages: 2 },
+          [page2]: { page: 2, limit: 100, total: 101, totalPages: 2 },
+        }
+      );
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText('acme-two')).toBeInTheDocument();
+    });
+
+    it('says they could not be loaded rather than showing part of them', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [LIVE_PATH]: [sub('acme', 'LIVE', true)],
+        [HELD_PATH]: 500,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText(/subdomains could not be loaded/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+    });
+
+    it('shows no section, and asks for nothing, at single', async () => {
+      multi.on = false;
+      serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.queryByRole('heading', { name: 'Subdomains' })).toBeNull();
+      expect(vi.mocked(serverFetch).mock.calls.map(([path]) => path)).not.toContainEqual(
+        expect.stringContaining('/api/v1/admin/subdomains')
+      );
     });
   });
 });

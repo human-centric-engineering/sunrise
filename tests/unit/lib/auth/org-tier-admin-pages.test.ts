@@ -144,6 +144,7 @@ describe('closing a core section to org admins (t-929)', () => {
       '/admin/org-options',
       '/admin/provider-keys',
       '/admin/support-access',
+      '/admin/domains',
       '/admin/waitlist',
       '/admin/billing',
       '/admin/leads',

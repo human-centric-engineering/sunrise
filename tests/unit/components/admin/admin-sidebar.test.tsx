@@ -29,7 +29,13 @@ const ORG_REACH: AdminReach = { tiers: ['org'], landing: null };
 const pathnameMock = vi.fn(() => '/admin/overview');
 
 /** The nav items shown at `multi` only: Members (t-813) and Support access (§121 t-823). */
-const MULTI_ONLY = ['/admin/members', '/admin/provider-keys', '/admin/support-access'];
+const MULTI_ONLY = [
+  '/admin/members',
+  '/admin/provider-keys',
+  '/admin/support-access',
+  '/admin/domains',
+  '/admin/subdomains',
+];
 
 vi.mock('next/navigation', () => ({
   usePathname: () => pathnameMock(),
@@ -494,6 +500,7 @@ describe('AdminSidebar — what an org viewer sees', () => {
       '/admin/org-options',
       '/admin/provider-keys',
       '/admin/support-access',
+      '/admin/domains',
       '/admin/access',
     ]);
     expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument();
@@ -1058,5 +1065,77 @@ describe('locked items: a switch the app shows locked rather than hides (t-1053)
       expect(screen.queryByRole('button', { name: /locked/ })).not.toBeInTheDocument();
       expect(screen.queryByText('leads')).not.toBeInTheDocument();
     });
+  });
+});
+
+/** The URL a fetch was asked for, whatever form it was given in. */
+function urlOf(input: string | URL | Request): string {
+  if (typeof input === 'string') return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
+describe('AdminSidebar — the subdomain review count (§140 t-1137)', () => {
+  /** The counts endpoint for executions, the review queue's total for subdomains. */
+  function routedFetch(total: number) {
+    return vi.fn<typeof fetch>(async (input) => {
+      const url = urlOf(input);
+      if (url.startsWith('/api/v1/admin/subdomains')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [],
+            meta: { page: 1, limit: 1, total, totalPages: total },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return countsResponse(ZERO_COUNTS);
+    });
+  }
+
+  beforeEach(() => pathnameMock.mockReturnValue('/admin/overview'));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('badges Subdomains with how many names await review, for a platform viewer at multi', async () => {
+    const fetchSpy = routedFetch(4);
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<AdminSidebar reach="platform" multiTenant orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const link = screen.getByRole('link', { name: /^Subdomains/ });
+    await waitFor(() => expect(link).toHaveTextContent('4'));
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/admin/subdomains?status=HELD_FOR_REVIEW&limit=1',
+      expect.objectContaining({ credentials: 'same-origin' })
+    );
+  });
+
+  it('shows no badge when nothing awaits review', async () => {
+    const fetchSpy = routedFetch(0);
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<AdminSidebar reach="platform" multiTenant orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('link', { name: /^Subdomains/ })).toHaveTextContent(/^Subdomains$/);
+  });
+
+  it('does not ask for the count at single, where the item is not shown', () => {
+    const fetchSpy = routedFetch(4);
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(screen.queryByRole('link', { name: /^Subdomains/ })).toBeNull();
+    expect(fetchSpy.mock.calls.map(([url]) => urlOf(url))).not.toContainEqual(
+      expect.stringContaining('/api/v1/admin/subdomains')
+    );
+  });
+
+  it('shows an org viewer Domains, not Subdomains, and does not ask for the count', () => {
+    const fetchSpy = routedFetch(4);
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<AdminSidebar reach={ORG_REACH} multiTenant orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(screen.getByRole('link', { name: /^Domains/ })).toHaveAttribute(
+      'href',
+      '/admin/domains'
+    );
+    expect(screen.queryByRole('link', { name: /^Subdomains/ })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the platform-only queue is never asked for an org viewer
   });
 });
