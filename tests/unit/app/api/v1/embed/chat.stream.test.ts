@@ -73,11 +73,11 @@ vi.mock('@/lib/logging/context', () => ({
   ),
 }));
 
-// Whether the token's org is the host's (§140 t-1138); true off an org host.
-const hostCheck = vi.hoisted(() => ({ credentialServesHost: vi.fn() }));
+// Whether the token is served on this host (§140 t-1138); null off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialHostRefusal: vi.fn() }));
 vi.mock('@/lib/tenancy/request-org', () => hostCheck);
 beforeEach(() => {
-  hostCheck.credentialServesHost.mockResolvedValue(true);
+  hostCheck.credentialHostRefusal.mockResolvedValue(null);
 });
 
 // ─── Imports after mocks ─────────────────────────────────────────────────────
@@ -160,7 +160,11 @@ describe('POST /api/v1/embed/chat/stream', () => {
     });
 
     it('returns 403 on an org host whose org is not the token’s (§140 t-1138)', async () => {
-      hostCheck.credentialServesHost.mockResolvedValue(false);
+      hostCheck.credentialHostRefusal.mockResolvedValue({
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'This credential is not for this address',
+      });
 
       const response = await POST(
         makePostRequest({ message: 'hello' }, { 'x-embed-token': 'good-token' })

@@ -933,9 +933,6 @@ export async function holdNamesOfErasedOrg(
       create: { name, orgId: null, revoked: false, heldUntil, createdAt: now },
       update: { orgId: null, revoked: false, heldUntil, createdAt: now },
     });
-    // Before the commit, so a read in between can cache the name once more;
-    // the TTL bounds that, as it bounds every other process.
-    forgetSubdomainHost(name);
   }
   return { held: liveNames.length, cleared: cleared.count };
 }

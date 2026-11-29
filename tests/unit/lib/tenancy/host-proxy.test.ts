@@ -51,6 +51,22 @@ describe('orgHostInstallOnly', () => {
     }
   );
 
+  it.each(['/login', '/admin/orgs'])(
+    'answers a POST to %s with a 303, so the browser does not send the form body on',
+    (path) => {
+      const request = new NextRequest(`https://acme.example.com${path}`, {
+        method: 'POST',
+        headers: { host: 'acme.example.com' },
+        body: 'email=a%40b.test&password=secret',
+      });
+      const response = orgHostInstallOnly(request, 'rid');
+      expect(response?.status).toBe(303);
+      expect(new URL(response?.headers.get('location') ?? '').origin).toBe(
+        'https://app.example.com'
+      );
+    }
+  );
+
   it('keeps the page’s own callbackUrl, on this host, and every other parameter', () => {
     const response = orgHostInstallOnly(
       onOrgHost('/reset-password?token=abc&callbackUrl=%2Fdashboard%3Ftab%3D1'),

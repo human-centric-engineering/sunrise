@@ -236,6 +236,19 @@ describe('lookupSubdomainOrg', () => {
     expect(db.findUnique).toHaveBeenCalledTimes(1);
   });
 
+  it('gives every caller sharing a failed read a HostLookupError, not only the first', async () => {
+    db.findUnique.mockRejectedValueOnce(new Error('connection refused'));
+    const results = await Promise.allSettled([
+      lookupSubdomainOrg('acme.example.com', 'acme'),
+      lookupSubdomainOrg('acme.example.com', 'acme'),
+    ]);
+    expect(db.findUnique).toHaveBeenCalledTimes(1);
+    for (const result of results) {
+      expect(result.status).toBe('rejected');
+      expect((result as PromiseRejectedResult).reason).toBeInstanceOf(HostLookupError);
+    }
+  });
+
   it('forgetSubdomainHost makes the next request read again at once', async () => {
     db.findUnique.mockResolvedValueOnce(liveRow('org-acme'));
     await lookupSubdomainOrg('acme.example.com', 'acme');

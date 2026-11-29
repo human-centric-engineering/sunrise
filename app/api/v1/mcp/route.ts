@@ -33,7 +33,7 @@ import {
 } from '@/lib/orchestration/mcp';
 import { jsonRpcRequestSchema } from '@/lib/validations/mcp';
 import { runAsOrg } from '@/lib/tenancy/context';
-import { credentialServesHost } from '@/lib/tenancy/request-org';
+import { credentialHostRefusal } from '@/lib/tenancy/request-org';
 import {
   JsonRpcErrorCode,
   type McpAuthContext,
@@ -89,11 +89,12 @@ async function withMcpKey(
   }
   // A key acts in the org it was minted in; on an org host that must be the
   // host's org (§140 t-1138).
-  if (!(await credentialServesHost(auth.orgId))) {
+  const hostRefusal = await credentialHostRefusal(auth.orgId);
+  if (hostRefusal) {
     return jsonRpcErrorResponse(
       JsonRpcErrorCode.UNAUTHORIZED,
-      'This key is not for this address',
-      403
+      hostRefusal.status === 403 ? 'This key is not for this address' : hostRefusal.message,
+      hostRefusal.status
     );
   }
 

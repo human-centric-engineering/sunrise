@@ -686,10 +686,4 @@ describe('the host cache (§140 t-1138)', () => {
     await blockSubdomainName('beta', 'abuse', STAFF, NOW);
     expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['beta']]);
   });
-
-  it('drops an erased org’s names', async () => {
-    const db = store.current as Parameters<typeof holdNamesOfErasedOrg>[0];
-    await holdNamesOfErasedOrg(db, A, ['acme', 'beta'], NOW);
-    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['beta']]);
-  });
 });

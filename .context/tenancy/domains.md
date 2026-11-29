@@ -172,8 +172,9 @@ Exactly one of:
   be `ACTIVE`; a suspended org's host answers as an unknown name (404), so its
   public pages go dark with it.
 - **No such name.** 404, rendered by the app's not-found page: the proxy
-  rewrites the request to `/_sunrise/host-not-found`, a path no route can
-  match because App Router folders starting `_` are private. An API path gets
+  rewrites the request to `/sunrise-host-not-found`, a static route that
+  calls `notFound()`. Static, so a fork's root catch-all (`[...slug]`)
+  cannot answer it instead. An API path gets
   the JSON envelope instead. Both headers are stripped. A host two or more
   labels deep, or a label no org could hold, is the same 404 without a read.
 - **Could not look.** The database read failed or timed out. **503 with
@@ -186,13 +187,17 @@ the bare parent, a provider's own host) gets `other`, and the resolver too.
 
 A lookup slower than 3 seconds counts as failed. The host lookup runs before
 rate limiting, so the rate limiter can key on the host's org; its 404s, 503s
-and redirects are not rate limited.
+and redirects are not rate limited. So a client sending a fresh random label
+on every request costs one indexed read of `org_subdomain.name` per request,
+with no cap. That trade was taken in t-1138: revisit it, with a per-IP cap on
+lookup misses, if it shows up as load.
 
 ### The cache, and how every instance sees a change
 
 The lookup keeps a per-process cache: host → answer. A found answer is kept
-for **30 seconds**, a not-found answer for **10 seconds** (so random-host
-scanning cannot turn into a read per request). The cache holds at most
+for **30 seconds**, a not-found answer for **10 seconds**, so asking for the
+same unknown name again is not a read each time. (A new random name each
+time still is; see above.) The cache holds at most
 10,000 entries, oldest dropped first. A failed lookup is never cached. The
 cache is process-global state, so it is registered in
 `lib/tenancy/process-state.ts` with its reason, and the scanner holds it to
@@ -257,7 +262,10 @@ not rest on the proxy having run (t-1138):
 - **Credentials** check the host too: `credentialServesHost()` and
   `refuseCredentialOffHost()` in the same module. The guards (API keys), the
   embed routes and the MCP route answer 403 when the credential's org is not
-  the host's. An unbound platform key is refused on every org host.
+  the host's. An unbound platform key is refused on every org host. The
+  embed and MCP routes have no guard to turn a thrown error into a response,
+  so they use `credentialHostRefusal()`, which returns the 403, the host's
+  404 or the 503 (with `Retry-After`) as a value rather than throwing.
 - **The matcher gains `'/api/:path*'`**, as it gained `'/admin/:path*'` in
   §111, so every API path gets the proxy's 404s and redirects whatever it
   ends in. This is for the redirects and the clean 404s, not for safety,
@@ -564,7 +572,10 @@ How t-1138 built the table (`lib/tenancy/host-proxy.ts`):
   else under `/api/auth` is served, so an account's own settings work on the
   org host.
 - **The sign-in pages** are `/login`, `/signup`, `/reset-password`,
-  `/verify-email` and `/accept-invite`. The 308 keeps every query parameter (a
+  `/verify-email` and `/accept-invite`. A POST to one of these pages, or to
+  `/admin/**`, gets a 303 instead of a 308, so the browser does not send a
+  form body, password included, on to the install host. The redirect keeps
+  every query parameter (a
   reset or invitation token) and sets `callbackUrl` to this host: the page's
   own `callbackUrl` when it is a root-relative path, else `/`. The org host's
   origin is rebuilt from its normalised name and a numeric port, never copied

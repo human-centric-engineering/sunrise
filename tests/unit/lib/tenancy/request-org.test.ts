@@ -34,6 +34,7 @@ vi.mock('next/headers', () => ({ headers: () => Promise.resolve(inbound.headers)
 import { ForbiddenError, NotFoundError } from '@/lib/api/errors';
 import { HostLookupError, __resetHostRoutingForTests } from '@/lib/tenancy/host-routing';
 import {
+  credentialHostRefusal,
   credentialServesHost,
   getRequestHostOrg,
   refuseCredentialOffHost,
@@ -144,5 +145,42 @@ describe('credentials on an org host', () => {
     request({ host: 'app.example.com' });
     await expect(credentialServesHost('org-other')).resolves.toBe(true);
     await expect(credentialServesHost(null)).resolves.toBe(true);
+  });
+});
+
+describe('credentialHostRefusal', () => {
+  it('is null for a credential served here', async () => {
+    db.findUnique.mockResolvedValue({ status: 'LIVE', org: { id: 'org-acme', status: 'ACTIVE' } });
+    request({ host: 'acme.example.com' });
+    await expect(credentialHostRefusal('org-acme')).resolves.toBeNull();
+  });
+
+  it('is a 403 for another org’s credential', async () => {
+    db.findUnique.mockResolvedValue({ status: 'LIVE', org: { id: 'org-acme', status: 'ACTIVE' } });
+    request({ host: 'acme.example.com' });
+    await expect(credentialHostRefusal('org-other')).resolves.toEqual({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'This credential is not for this address',
+    });
+  });
+
+  it('is the host’s 404 for a name no org holds, not a thrown error', async () => {
+    db.findUnique.mockResolvedValue(null);
+    request({ host: 'gone.example.com' });
+    await expect(credentialHostRefusal('org-acme')).resolves.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('is a 503 with retryAfter when the lookup fails, not a bare 500', async () => {
+    db.findUnique.mockRejectedValue(new Error('connection refused'));
+    request({ host: 'acme.example.com' });
+    await expect(credentialHostRefusal('org-acme')).resolves.toMatchObject({
+      status: 503,
+      code: 'HOST_UNAVAILABLE',
+      retryAfter: 5,
+    });
   });
 });

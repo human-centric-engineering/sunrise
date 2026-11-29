@@ -65,11 +65,11 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-// Whether the token's org is the host's (§140 t-1138); true off an org host.
-const hostCheck = vi.hoisted(() => ({ credentialServesHost: vi.fn() }));
+// Whether the token is served on this host (§140 t-1138); null off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialHostRefusal: vi.fn() }));
 vi.mock('@/lib/tenancy/request-org', () => hostCheck);
 beforeEach(() => {
-  hostCheck.credentialServesHost.mockResolvedValue(true);
+  hostCheck.credentialHostRefusal.mockResolvedValue(null);
 });
 
 import { resolveEmbedToken, isOriginAllowed } from '@/lib/embed/auth';
@@ -176,7 +176,11 @@ describe('POST /api/v1/embed/speech-to-text — auth', () => {
   });
 
   it('returns 403 on an org host whose org is not the token’s (§140 t-1138)', async () => {
-    hostCheck.credentialServesHost.mockResolvedValue(false);
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'This credential is not for this address',
+    });
 
     const response = await POST(makePostRequest());
 

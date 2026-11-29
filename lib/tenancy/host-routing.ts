@@ -67,7 +67,7 @@ export interface ResolvedRequestOrg {
 /** How long a found answer is kept, per process. */
 export const HOST_FOUND_TTL_MS = 30_000;
 
-/** How long a not-found answer is kept, so scanning random names is not a read per request. */
+/** How long a not-found answer is kept, so asking for the same unknown name again is not a read each time. */
 export const HOST_NOT_FOUND_TTL_MS = 10_000;
 
 /** The most hosts the cache holds; the least recently used goes first. */
@@ -249,18 +249,18 @@ export async function lookupSubdomainOrg(
   const entry: CacheEntry = {
     // Provisional until the answer is in: a found answer is kept longer.
     expiresAt: now + HOST_NOT_FOUND_TTL_MS,
-    value: withTimeout(readSubdomainOrg(name), HOST_LOOKUP_TIMEOUT_MS),
+    // The failure is a HostLookupError for every caller sharing this read,
+    // not only the first, so each one answers 503 and none a bare 500.
+    value: withTimeout(readSubdomainOrg(name), HOST_LOOKUP_TIMEOUT_MS).catch((error: unknown) => {
+      // Never cache a failure: the next request asks again.
+      if (hostCache.get(name) === entry) hostCache.delete(name);
+      throw new HostLookupError(host, error instanceof Error ? error.message : String(error));
+    }),
   };
   hostCache.set(name, entry);
-  try {
-    const orgId = await entry.value;
-    if (orgId !== null) entry.expiresAt = now + HOST_FOUND_TTL_MS;
-    return orgId;
-  } catch (error) {
-    // Never cache a failure: the next request asks again.
-    if (hostCache.get(name) === entry) hostCache.delete(name);
-    throw new HostLookupError(host, error instanceof Error ? error.message : String(error));
-  }
+  const orgId = await entry.value;
+  if (orgId !== null) entry.expiresAt = now + HOST_FOUND_TTL_MS;
+  return orgId;
 }
 
 /**

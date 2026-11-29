@@ -24,9 +24,10 @@
 import { cache } from 'react';
 import { headers } from 'next/headers';
 
-import { ForbiddenError, NotFoundError } from '@/lib/api/errors';
+import { APIError, ForbiddenError, NotFoundError } from '@/lib/api/errors';
 import { logger } from '@/lib/logging';
 import { HostLookupError, resolveHostOrg } from '@/lib/tenancy/host-routing';
+import { HOST_RETRY_AFTER_SECONDS } from '@/lib/tenancy/host-proxy';
 import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
 
 /** The org an org host names, and the kind of host it is. */
@@ -94,5 +95,38 @@ export async function credentialServesHost(credentialOrgId: string | null): Prom
 export async function refuseCredentialOffHost(credentialOrgId: string | null): Promise<void> {
   if (!(await credentialServesHost(credentialOrgId))) {
     throw new ForbiddenError('This credential is not for this address');
+  }
+}
+
+/** Why a credential is not served on this host, for a route with no guard to answer it. */
+export interface CredentialHostRefusal {
+  status: number;
+  code: string;
+  message: string;
+  /** Seconds to wait before asking again, on a 503. */
+  retryAfter?: number;
+}
+
+/**
+ * {@link credentialServesHost} for a route that answers for itself (the
+ * embed and MCP routes): `null` when the credential is served here, else the
+ * refusal to send. A 403 for another org's credential; the host's own 404,
+ * or a 503 with `retryAfter`, when the host names no org or could not be
+ * checked, so none of them reaches the client as a bare 500.
+ */
+export async function credentialHostRefusal(
+  credentialOrgId: string | null
+): Promise<CredentialHostRefusal | null> {
+  try {
+    if (await credentialServesHost(credentialOrgId)) return null;
+    return { status: 403, code: 'FORBIDDEN', message: 'This credential is not for this address' };
+  } catch (error) {
+    if (!(error instanceof APIError)) throw error;
+    return {
+      status: error.status,
+      code: error.code ?? 'ERROR',
+      message: error.message,
+      ...(error instanceof HostLookupError ? { retryAfter: HOST_RETRY_AFTER_SECONDS } : {}),
+    };
   }
 }

@@ -23,7 +23,7 @@ import { getRequestContext } from '@/lib/logging/context';
 import { cuidSchema } from '@/lib/validations/common';
 import { chatAttachmentsArraySchema } from '@/lib/validations/orchestration';
 import { validateImageMagicBytes, validatePdfMagicBytes } from '@/lib/storage/image';
-import { credentialServesHost } from '@/lib/tenancy/request-org';
+import { credentialHostRefusal } from '@/lib/tenancy/request-org';
 
 const embedChatSchema = z.object({
   // Allow empty message when attachments are present — vision turns
@@ -98,13 +98,15 @@ export async function POST(request: NextRequest): Promise<Response> {
     );
   }
 
-  if (!(await credentialServesHost(ctx.orgId))) {
+  // An org host serves only its own org's tokens (§140 t-1138).
+  const hostRefusal = await credentialHostRefusal(ctx.orgId);
+  if (hostRefusal) {
     return NextResponse.json(
+      { success: false, error: { code: hostRefusal.code, message: hostRefusal.message } },
       {
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'This embed token is not for this address' },
-      },
-      { status: 403 }
+        status: hostRefusal.status,
+        headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
+      }
     );
   }
 

@@ -68,7 +68,8 @@ release process.
   `requestOrg()`**, the org a request names before its session (an org
   host's own, derived from `Host` and never from a header, else
   `x-sunrise-org`), **`getRequestHostOrg()`** for public pages, and
-  `credentialServesHost()` / `refuseCredentialOffHost()`. **Every reader of
+  `credentialServesHost()`, `refuseCredentialOffHost()` and
+  `credentialHostRefusal()`. **Every reader of
   `TENANT_HEADER_NAME` now goes through `requestOrg()`, and a whole-tree test
   fails on any other**: a fork that reads `x-sunrise-org` itself must call
   `requestOrg()` instead. **`resolveAppFrameAncestors(request, context)` is

@@ -26,11 +26,12 @@ import { normaliseHost } from '@/lib/tenancy/host-routing';
 export const HOST_RETRY_AFTER_SECONDS = 5;
 
 /**
- * The path an unknown host's page request is rewritten to, so the app's own
- * not-found page renders it with a 404. A folder starting `_` is private in
- * the App Router, so no route can ever match it.
+ * The path an unknown host's page request is rewritten to: a real route
+ * (`app/sunrise-host-not-found/page.tsx`) that calls `notFound()`, so the
+ * app's own not-found page renders it with a 404. A static route, so a fork's
+ * root catch-all (`[...slug]`) cannot match it instead.
  */
-export const HOST_NOT_FOUND_PATH = '/_sunrise/host-not-found';
+export const HOST_NOT_FOUND_PATH = '/sunrise-host-not-found';
 
 /** The sign-in pages, which live on the install host only. */
 export const ORG_HOST_AUTH_PAGES: readonly string[] = [
@@ -126,22 +127,30 @@ function signInOnInstallHost(request: NextRequest, pathname: string, callbackUrl
  * The proxy's answer for a path that is not served on an org host, or `null`
  * for one that is:
  *
- * - `/admin/**` → 308 to the same path and query on the install host.
- * - The sign-in pages → 308 to the install host, `callbackUrl` back here.
+ * - `/admin/**` → 308 (303 for a POST) to the same path and query on the
+ *   install host.
+ * - The sign-in pages → the same, with `callbackUrl` back here.
  * - `/api/v1/admin/**` and the sign-in APIs → 404 in the JSON envelope.
  */
 export function orgHostInstallOnly(request: NextRequest, requestId: string): NextResponse | null {
   const { pathname, search } = request.nextUrl;
+  // A POST that reaches a page is a form pressed before React attached
+  // (t-998): 303 turns it into a GET, where a 308 would send the body,
+  // password included, on to the install host.
+  const pageRedirect = request.method === 'POST' ? 303 : 308;
 
   if (under(pathname, '/admin')) {
-    const response = NextResponse.redirect(new URL(`${pathname}${search}`, installOrigin()), 308);
+    const response = NextResponse.redirect(
+      new URL(`${pathname}${search}`, installOrigin()),
+      pageRedirect
+    );
     response.headers.set('x-request-id', requestId);
     return response;
   }
 
   if (ORG_HOST_AUTH_PAGES.some((route) => under(pathname, route))) {
     const target = signInOnInstallHost(request, pathname, callbackOnOrgHost(request));
-    const response = NextResponse.redirect(target, 308);
+    const response = NextResponse.redirect(target, pageRedirect);
     response.headers.set('x-request-id', requestId);
     return response;
   }
