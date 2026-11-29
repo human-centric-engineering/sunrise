@@ -578,6 +578,16 @@ describe('authenticateMcpRequest — the key acts only while its creator could m
   });
 });
 
+describe('MCP_KEY_MINT_ROUTE', () => {
+  it('is the mint route as the admin-tier roster lists it, so the per-request check asks its real admission', async () => {
+    const { ORG_TIER_ADMIN_ROUTES } = await import('@/lib/auth/admin-tier');
+    // The roster test proves every listed route declares `tier: 'org'` in its
+    // source; this pins the constant to that listing.
+    expect(MCP_KEY_MINT_ROUTE.tier).toBe('org');
+    expect(ORG_TIER_ADMIN_ROUTES).toContain(`app${MCP_KEY_MINT_ROUTE.pathname}/route.ts#POST`);
+  });
+});
+
 describe('hasScope', () => {
   const auth: McpAuthContext = {
     apiKeyId: 'key-1',

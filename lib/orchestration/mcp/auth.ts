@@ -21,10 +21,11 @@ import { isMultiTenant, runAsCredentialLookup } from '@/lib/tenancy/context';
 import type { McpAuthContext } from '@/types/mcp';
 
 /**
- * The route that mints an MCP key, as `withAdminAuth` admits it. Its handler
- * passes this `tier`, and {@link authenticateMcpRequest} asks the same route
- * whether the key's creator could still mint it (t-1132). One declaration, so
- * the mint and the per-request check cannot disagree.
+ * The route that mints an MCP key, as `withAdminAuth` admits it: its path, and
+ * the `tier` its POST declares. {@link authenticateMcpRequest} asks that
+ * route's admission of the key's creator on every request (t-1132). The route
+ * writes its tier as a literal (the admin-tier roster requires one), and a test
+ * holds this constant to the roster's entry for it, so the two cannot drift.
  */
 export const MCP_KEY_MINT_ROUTE = {
   tier: 'org',

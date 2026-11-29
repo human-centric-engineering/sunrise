@@ -12,7 +12,6 @@ import { validateRequestBody, validateQueryParams } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { generateApiKey } from '@/lib/orchestration/mcp';
-import { MCP_KEY_MINT_ROUTE } from '@/lib/orchestration/mcp/auth';
 import { createApiKeySchema, listApiKeysQuerySchema } from '@/lib/validations/mcp';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { orgForMint } from '@/lib/tenancy/entry';
@@ -131,9 +130,11 @@ export const POST = withAdminAuth(
     );
   },
   {
-    // Shared with the per-request check that the creator could still mint
-    // the key (t-1132): change the admission there, not here.
-    tier: MCP_KEY_MINT_ROUTE.tier,
+    // A literal, so review sees what the route opens (the admin-tier roster
+    // requires it). `MCP_KEY_MINT_ROUTE` in lib/orchestration/mcp/auth.ts asks
+    // the same admission of a key's creator on every request (t-1132); a test
+    // pins the two together, so change both.
+    tier: 'org',
     ownership: {
       decidedBy: 'nothing',
       because:
