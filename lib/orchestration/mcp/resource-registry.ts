@@ -33,8 +33,10 @@ export interface ResourceCallContext {
   /** ID of the calling key — useful for audit-side logging inside handlers. */
   apiKeyId: string;
   /**
-   * Owner of the calling API key (`AiApiKey.createdBy`), or null for a key
-   * whose creator has since been erased. A real `User.id` when present.
+   * Owner of the calling MCP key (`McpApiKey.createdBy`): always a real
+   * `User.id` from the transport, which refuses a key whose creator was
+   * erased or has left the key's org (#1358). Typed nullable only so a
+   * resource handler's own tests can build a context without a user.
    *
    * Present so a resource that spends money can attribute it, exactly as the
    * tool path already does via `callMcpTool`. Without it the same key's tool

@@ -65,8 +65,8 @@ export async function handleKnowledgeSearch(
   try {
     results = await searchKnowledge(query, filters, 10, undefined, {
       // The key owner pays for this embedding, the same way they pay for a tool
-      // call made with the same key. `AiApiKey.createdBy` is a `user` FK, so it
-      // is a real row or null — never a synthetic id.
+      // call made with the same key. It is `McpApiKey.createdBy`, a real user
+      // row: the transport refuses a key with no creator (#1358).
       userId: callContext.userId,
       metadata: { kind: 'mcp_knowledge_search' },
     });
