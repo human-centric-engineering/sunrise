@@ -97,9 +97,18 @@ BETTER_AUTH_URL="https://app.example.com"  # the install host: admin and sign-in
 - **DNS and a certificate for `*.<parent>`** must reach the app: see
   "Wildcard certificates for org subdomains" below and the deployment guide
   for your target.
-- **Locally**, `*.localhost` resolves to your machine in most browsers:
-  `ORG_SUBDOMAINS_PARENT=localhost` with `BETTER_AUTH_URL=http://localhost:3000`
-  serves `acme.localhost:3000` as the org holding `acme`.
+- **Locally**, `*.localhost` resolves to your machine in most browsers. Put
+  the install on `app.localhost`, not bare `localhost`:
+  `ORG_SUBDOMAINS_PARENT=localhost` with
+  `BETTER_AUTH_URL=http://app.localhost:3000` serves `acme.localhost:3000` as
+  the org holding `acme`. With the install on bare `localhost`, every
+  redirect from an org host to the admin or sign-in loops. Next.js makes a
+  redirect relative when its host is the server's own listening
+  `hostname:port` (`localhost:3000` under `next dev`), so the browser
+  resolves it against the org host again. A deployed install is not
+  affected unless the server itself listens under the install host's own
+  name and port (`HOSTNAME`, or `next start -H`); the usual `0.0.0.0` is
+  fine.
 
 Unset, every request is handled exactly as before and nothing is read
 (`tests/unit/lib/security/proxy-host-routing.test.ts`, "with nothing
