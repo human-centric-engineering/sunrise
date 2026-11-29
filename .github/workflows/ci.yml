@@ -656,6 +656,10 @@ jobs:
       # cannot reach and the one the 001 seed exists to keep true
       # (see .context/tenancy/identity.md).
       - run: npx tsx scripts/smoke/tenancy.ts
+      # Two orgs racing for one subdomain, and one org racing past its limit
+      # of one: the unique index and the SERIALIZABLE count decide, which the
+      # unit suite's in-memory store only imitates (§140 t-1136).
+      - run: npx tsx scripts/smoke/subdomain-claims.ts
 
   smoke-multi:
     name: Smoke — two orgs at TENANCY_MODE=multi (RLS enforced, restricted role)

@@ -18,6 +18,7 @@ vi.mock('@/lib/logging', () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   orgMembership: { count: vi.fn() },
+  orgSubdomain: { count: vi.fn() },
   verification: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
 }));
@@ -41,6 +42,9 @@ import {
   meterOf,
   meterWindow,
   refuseOverSeatsLimit,
+  countSubdomainsForClaim,
+  subdomainsLimit,
+  SUBDOMAINS_DEFAULT_LIMIT,
 } from '@/lib/tenancy/meters';
 import {
   __resetEntitlementRegistryForTests,
@@ -98,17 +102,19 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(initAppEntitlements).mockImplementation(() => {});
   mockPrisma.orgMembership.count.mockResolvedValue(0);
+  mockPrisma.orgSubdomain.count.mockResolvedValue(0);
   mockPrisma.verification.findMany.mockResolvedValue([]);
   mockPrisma.user.findMany.mockResolvedValue([]);
   mockLoadLimits.mockResolvedValue({});
 });
 
 describe('allMeters / meterOf', () => {
-  it('is the core seats meter alone on vanilla Sunrise', () => {
+  it('is the core seats and subdomains meters alone on vanilla Sunrise', () => {
     const all = allMeters();
 
-    expect(all.map((m) => m.key)).toEqual(['seats']);
+    expect(all.map((m) => m.key)).toEqual(['seats', 'subdomains']);
     expect(all[0]).toMatchObject({ core: true, label: 'Seats', period: 'standing' });
+    expect(all[1]).toMatchObject({ core: true, label: 'Subdomains', period: 'standing' });
     expect(meterOf('seats')).toBe(all[0]);
     expect(meterOf('nope')).toBeUndefined();
   });
@@ -133,8 +139,8 @@ describe('allMeters / meterOf', () => {
 
     const all = allMeters();
 
-    expect(all.map((m) => m.key)).toEqual(['seats', 'reports']);
-    expect(all.map((m) => m.core)).toEqual([false, false]);
+    expect(all.map((m) => m.key)).toEqual(['seats', 'subdomains', 'reports']);
+    expect(all.map((m) => m.core)).toEqual([false, true, false]);
     expect(all[0].label).toBe('Label seats');
   });
 
@@ -146,9 +152,44 @@ describe('allMeters / meterOf', () => {
 
     expect(allMeters().map((m) => [m.key, m.core])).toEqual([
       ['seats', true],
+      ['subdomains', true],
       ['zeta', false],
       ['alpha', false],
     ]);
+  });
+});
+
+describe('the subdomains meter (§140 t-1136)', () => {
+  it('counts the org’s names through the client it is given', async () => {
+    mockPrisma.orgSubdomain.count.mockResolvedValue(4);
+    expect(await meterOf('subdomains')!.count({ orgId: ORG, from: null, to: null })).toBe(4);
+    expect(mockPrisma.orgSubdomain.count).toHaveBeenCalledWith({ where: { orgId: ORG } });
+
+    const tx = { orgSubdomain: { count: vi.fn().mockResolvedValue(2) } };
+    expect(await countSubdomainsForClaim(ORG, tx)).toBe(2);
+    expect(tx.orgSubdomain.count).toHaveBeenCalledWith({ where: { orgId: ORG } });
+  });
+
+  it('counts through the app’s count when the app registers subdomains', async () => {
+    appRegisters(meter('subdomains', () => 7));
+    const tx = { orgSubdomain: { count: vi.fn() } };
+    expect(await countSubdomainsForClaim(ORG, tx)).toBe(7);
+    expect(tx.orgSubdomain.count).not.toHaveBeenCalled();
+  });
+
+  it('is limited to one when no limit is set, and to the limit set otherwise', async () => {
+    expect(SUBDOMAINS_DEFAULT_LIMIT).toBe(1);
+    mockLoadLimits.mockResolvedValue({});
+    expect(await subdomainsLimit(ORG)).toBe(1);
+    mockLoadLimits.mockResolvedValue({ subdomains: 4, seats: 9 });
+    expect(await subdomainsLimit(ORG)).toBe(4);
+  });
+
+  it('throws, rather than answering a default, when the limit cannot be read', async () => {
+    mockLoadLimits.mockResolvedValue(null);
+    await expect(subdomainsLimit(ORG)).rejects.toThrow();
+    mockLoadLimits.mockRejectedValue(new Error('db down'));
+    await expect(subdomainsLimit(ORG)).rejects.toThrow('db down');
   });
 });
 
@@ -804,6 +845,7 @@ describe('loadOrgMeterUsage', () => {
         used: 2,
         countFailed: false,
       }),
+      expect.objectContaining({ key: 'subdomains', core: true, limit: null, used: 0 }),
       {
         key: 'reports',
         label: 'Label reports',
@@ -838,7 +880,7 @@ describe('loadOrgMeterUsage', () => {
       limit: 5,
       countFailed: false,
     });
-    expect(result!.meters[1]).toMatchObject({
+    expect(result!.meters[2]).toMatchObject({
       key: 'broken',
       used: null,
       window: null,
@@ -868,7 +910,7 @@ describe('loadOrgMeterUsage', () => {
     const result = await loadOrgMeterUsage(ORG, NOW);
 
     expect(result!.unregistered).toEqual({ retired: 9, gone: 0 });
-    expect(result!.meters.map((m) => m.key)).toEqual(['seats']);
+    expect(result!.meters.map((m) => m.key)).toEqual(['seats', 'subdomains']);
   });
 
   it('reports period custom for a function period and passes now to it', async () => {

@@ -70,6 +70,7 @@
     "smoke:epub": "tsx --env-file=.env.local scripts/smoke/epub-ingestion.ts",
     "smoke:erasure": "tsx --env-file=.env.local scripts/smoke/erasure.ts",
     "smoke:export": "tsx --env-file=.env.local scripts/smoke/export.ts",
+    "smoke:subdomains": "tsx --env-file=.env.local scripts/smoke/subdomain-claims.ts",
     "smoke:waitlist-admin": "tsx --env-file=.env.local scripts/smoke/waitlist-admin.ts",
     "smoke:waitlist-invite": "RESEND_API_KEY= tsx --env-file=.env.local scripts/smoke/waitlist-invite.ts",
     "smoke:delivery-destination": "tsx --env-file=.env.local scripts/smoke/delivery-destination.ts",

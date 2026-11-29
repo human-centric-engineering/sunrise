@@ -150,6 +150,16 @@ export const OWNER_CLASSIFICATION = {
     because:
       "The org's consent record for vendor support; grantedBy / revokedBy record who acted. Read by the org's OWNER/ADMINs and platform admins, not owner-scoped.",
   },
+  OrgSubdomain: {
+    kind: 'not-personal',
+    because:
+      "An org's name on the install's domain (§140 t-1136); claimedBy / reviewedBy record who acted. Read by the org's OWNER/ADMINs and platform staff, not owner-scoped.",
+  },
+  OrgSubdomainBlockedName: {
+    kind: 'not-personal',
+    because:
+      'A name platform staff blocked from every org (§140 t-1136); blockedBy records who. Read by platform staff and by every claim, not owner-scoped.',
+  },
   // ── platform: waitlist (§125) ───────────────────────────────────────────────
   WaitlistEntry: {
     kind: 'not-personal',
