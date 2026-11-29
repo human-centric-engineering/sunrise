@@ -33,7 +33,7 @@ before everything else on this page:
 | ----------------------------------- | ---------------------------------------------------------------------------------- | ------ |
 | Turn org subdomains on              | `ORG_SUBDOMAINS_PARENT=example.com` (unset = off)                                  | t-1138 |
 | Turn custom domains on              | `DOMAIN_PROVIDER=vercel` (or `self-hosted`); unset = off                           | t-1142 |
-| Host → org lookup                   | `lib/tenancy/host-routing.ts`, called from `proxy.ts`                              | t-1138 |
+| Host → org lookup                   | `lib/tenancy/host-routing.ts`; `proxy.ts` and `requestOrg()`                       | t-1138 |
 | The org a public page is for        | `getRequestHostOrg()` (server; derives it from `Host` itself, never from a header) | t-1138 |
 | Label format and reserved names     | `lib/tenancy/subdomain-names.ts`                                                   | t-1136 |
 | Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                  | t-1136 |
@@ -54,8 +54,9 @@ before everything else on this page:
   guard still verifies membership (`lib/tenancy/entry.ts`), exactly as for the
   fork resolver's header today.
 - **Reading the host in a page or handler and deciding the org there.** One
-  place decides: the host-routing module. Pages read its answer through
-  `getRequestHostOrg()`.
+  place decides: the host-routing module. Server code reads its answer
+  through `requestOrg()` (or `getRequestHostOrg()` on a public page), never
+  from `x-sunrise-org` or the session's `activeOrgId` directly.
 - **Freeing a released name at once.** A name is held for 90 days after it is
   released (below). Old emails and bookmarks point at it.
 - **Putting the install on a provider-assigned host** (`*.vercel.app`,
@@ -77,14 +78,19 @@ before everything else on this page:
 Prisma and a short cache. The fork's resolver (`lib/tenancy/resolver.ts` and
 `lib/app/tenant-resolver.ts`) is unchanged and stays I/O-free.
 
-**Rejected: hand a validated host label on to the server and resolve it
-there.** The server has many entry points: layouts, pages, route handlers,
-server actions, and the guards. Each one would have to remember to resolve
-the host, and one that forgot would serve the session's org under another
-org's name. That is property 2 broken by omission. The proxy is the one place
-every request passes. The proxy also needs the answer itself: it has to send
-`/admin` and sign-in paths on an org host back to the install host, and
-answer 404 for an unknown name, before anything renders.
+**Both layers resolve, and each has one place that does it.** The proxy
+needs the answer before anything renders: it sends `/admin` and sign-in paths
+on an org host back to the install host, and answers 404 or 503. The server
+also resolves, because the proxy does not see every path (below), through
+**one function**, `requestOrg()` (t-1138), which every server read of "which
+org is this request for" goes through.
+
+**Rejected: resolve only in the server, from a label the proxy forwards.** The
+server has many entry points: layouts, pages, route handlers, server actions,
+and the guards. Left to each of them, one that forgot would serve the
+session's org under another org's name. That is property 2 broken by
+omission, and it is why the server side is one function with a test that
+holds every caller to it, not a rule each entry point follows.
 
 **The cost, accepted.** The proxy bundle carries Prisma. It already does:
 `welcomeRedirectFor()` (`lib/tenancy/onboarding.ts`) reads the database from
@@ -104,6 +110,7 @@ original `Host` through (Caddy and the managed providers do). The proxy does
 | -------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The install host (the host of `BETTER_AUTH_URL`)                     | install       | As today. The fork's resolver is asked as today.                                                                                                                                                                                                                       |
 | Exactly one label under `ORG_SUBDOMAINS_PARENT` (`acme.example.com`) | org subdomain | Looked up. A live name sets the org. Anything else is a 404.                                                                                                                                                                                                           |
+| `www.<parent>`                                                       | other         | As today. Never an org host, so an install on the bare parent keeps serving `www`.                                                                                                                                                                                     |
 | Two or more labels under the parent (`a.b.example.com`)              | not an org    | 404. Only one level is ever an org.                                                                                                                                                                                                                                    |
 | Any other host, with custom domains on                               | maybe custom  | Looked up as a custom domain. A live one sets the org. One whose TXT has verified but is not live yet answers only `/.well-known/sunrise-domain-check` (with its token) and 404 for everything else. Any other known one is a 404. An unknown one is handled as today. |
 | Any other host, with custom domains off                              | other         | As today.                                                                                                                                                                                                                                                              |
@@ -170,13 +177,26 @@ install's pages) there. That is property 2 broken.
 So **the server never takes the host's org from a header.** Correctness does
 not rest on the proxy having run (t-1138):
 
-- **The guards** (`lib/tenancy/entry.ts`) and **`getRequestHostOrg()`** derive
-  the host's org themselves, from `Host`, through the same
-  `lib/tenancy/host-routing.ts` module and its cache (a separate cache in the
-  server realm). On an org host or custom domain that answer is the org, and
-  any `x-sunrise-org` header is ignored. A lookup that fails throws, and the
-  request is a 503. A host that names no org is a 404. Only on the install
-  host does the guard read `x-sunrise-org`, as today.
+- **`requestOrg()`** (in `lib/tenancy/`) is the one server read of the
+  request's org. It derives the host's org itself, from `Host`, through the
+  same `lib/tenancy/host-routing.ts` module and its cache (a separate cache in
+  the server realm). On an org host or custom domain that answer is the org,
+  and any `x-sunrise-org` header is ignored. A lookup that fails throws, and
+  the request is a 503. A host that names no org is a 404. On a custom domain
+  it also enforces the custom-domain path list (below), so a page outside it
+  is a 404 even when the proxy did not run. Only on the install host does it
+  read `x-sunrise-org`, as today.
+- **Every current reader of the header moves behind it.** Today
+  `TENANT_HEADER_NAME` is read in `lib/auth/guards.ts` (the guards' org),
+  `lib/auth/admin-page-viewer.ts` (four places), `lib/tenancy/shared-settings-access.ts`
+  and `app/api/v1/orgs/route.ts`. t-1138 changes each to call
+  `requestOrg()`, and adds a whole-tree test that fails on any other import
+  of `TENANT_HEADER_NAME` outside `proxy.ts`, `lib/tenancy/resolver.ts` and
+  `requestOrg()` itself. On an org host, code that reads the session's
+  `activeOrgId` directly to pick an org is the same mistake, and the same
+  test lists the places that do.
+- `getRequestHostOrg()`, for public pages, is `requestOrg()` without a
+  session: it answers the host's org, or null on the install host.
 - **The matcher gains `'/api/:path*'`**, as it gained `'/admin/:path*'` in
   §111, so every API path gets the proxy's 404s and redirects whatever it
   ends in. This is for the redirects and the clean 404s, not for safety,
@@ -217,14 +237,15 @@ in this order, and the first that fails decides the answer:
    uses for itself: `www`, `app`, `admin`, `api`, `auth`, `login`, `signup`,
    `account`, `accounts`, `dashboard`, `settings`, `billing`, `status`,
    `help`, `support`, `docs`, `blog`, `mail`, `email`, `smtp`, `imap`, `pop`,
-   `mx`, `ns1`, `ns2`, `dns`, `ftp`, `cdn`, `static`, `assets`, `media`,
+   `ns1`, `ns2`, `dns`, `ftp`, `cdn`, `static`, `assets`, `media`,
    `files`, `uploads`, `img`, `images`, `dev`, `staging`, `test`, `preview`,
    `demo`, `sandbox`, `internal`, `system`, `platform`, `root`, `security`,
    `abuse`, `postmaster`, `hostmaster`, `webmaster`, `noreply`, `no-reply`,
    `autoconfig`, `autodiscover`, `localhost`, `wildcard`. **The install host's
    own label** (`app` in `app.example.com`) is always reserved, whatever it is.
-   The list is a platform constant; changing it is a PATCH, because it is not
-   part of the public surface.
+   Names of one or two characters (`mx`, `ns`) never pass the format check,
+   so they need no entry. The list is a platform constant; changing it is a
+   PATCH, because it is not part of the public surface.
 3. **The app's reserved names.** `lib/app/subdomains.ts` exports
    `appReservedSubdomains: string[]`, empty by default. Each entry must pass
    the format check; one that does not is dropped and logged once.
@@ -271,6 +292,14 @@ it back inside the window depends on why it stopped being live:
 | The org released it       | 90 days  | Yes, at any time                 | the name, the date, and the org's id                      |
 | Platform staff revoked it | 90 days  | **No**; only staff can return it | the name, the date, the org's id, and that it was revoked |
 | The org was erased        | 90 days  | No (there is no org)             | the name and the date only                                |
+
+**An org's own reclaimable holds are capped at its `subdomains` limit.** A
+release that would give the org more reclaimable holds than its limit is
+refused until one expires, is reclaimed, or staff clear it. Without the cap a
+self-serve org at the default limit of one could claim and release in a loop
+and lock hundreds of names away from every other org for 90 days each, with
+its meter never reading above one. With it, an org at limit one can rename
+once per 90 days, which is the case the hold has to allow.
 
 A revocation is staff overriding the org, so the org cannot undo it by
 reclaiming. Staff can also block the name, so it is never free. Erasure keeps
@@ -369,7 +398,18 @@ host** (owner ruling).
 - **Passkeys (§142, journal note).** A passkey is bound to its relying-party
   id. With org subdomains on, the relying-party id is the parent domain, so
   one passkey works on the install host and every org subdomain. Custom
-  domains have no sign-in, so they need no passkeys.
+  domains have no sign-in, so they need no passkeys. **Passkeys made before
+  the switch stop working:** one registered under `app.example.com` fails the
+  check once the id is `example.com`. So an install that will use org
+  subdomains sets the relying-party id to the parent from its first passkey.
+  One that turns subdomains on later has its people re-enrol, and t-1139
+  reports that on the config-health page when passkeys exist.
+- **The old host-only cookie.** Turning `crossSubDomainCookies` on changes the
+  session cookie from host-only to `Domain=<parent>` under the same name, so a
+  browser signed in before the switch holds both. t-1139 clears a host-only
+  copy (a `Set-Cookie` of the same name with no `Domain` and `Max-Age=0`) on
+  every session read and on sign-out, so the two cannot disagree about who is
+  signed in.
 
 ## Admin only on the install host
 
@@ -412,8 +452,12 @@ act in B while the host says A.
   the sign-in redirect, a navigation, which `form-action` does not govern.
 - **frame-ancestors:** unchanged. `'none'` and `DENY` everywhere, except paths
   under `lib/app/frameable-paths.json`, where the fork's
-  `resolveAppFrameAncestors(request)` is asked. It receives the request with
-  the org headers set, so a fork can answer per org.
+  `resolveAppFrameAncestors(request)` is asked. The `request` it receives is
+  the **inbound** request, so its headers are whatever the client sent: a
+  fork must never read `x-sunrise-org` from it. t-1138 passes the resolved
+  org as a new, optional second argument, `{ orgId, hostKind }` (additive, so
+  a fork's existing one-argument resolver still merges cleanly), and a fork
+  that answers per org reads it from there.
 - **HSTS:** unchanged. Production already sends
   `max-age=31536000; includeSubDomains` on every host. When the install host
   is the bare parent (`example.com`), that tells browsers every host under the
@@ -539,12 +583,19 @@ database through a short cache of its own, keyed the same way as host
 routing's, in milliseconds, with no DNS or network call, as Caddy's docs ask.
 Every call comes from Caddy's one address, so the section's 100-a-minute cap
 would refuse a burst of handshakes and Caddy would read the 429 as a refusal:
-`rate-limit-policy.ts` gets a rule for this path keyed on the secret, with a
-cap well above any handshake burst.
+`rate-limit-policy.ts` gets a rule for this path that checks the secret
+first, in constant time. A call with the right secret takes one shared bucket
+named for the path, with a cap well above any handshake burst. A call with a
+missing or wrong secret falls into the ordinary per-IP bucket. The secret is
+never used as a bucket key, so it is never stored in the rate-limit store and
+a guessed secret does not buy a fresh bucket.
 It answers only a request carrying the shared secret from
 `DOMAIN_ASK_SECRET` in its query string (Caddy's `ask` URL can carry one;
 compared in constant time), and otherwise 404. Without that, anyone could
-use it to list which domains the install serves. `add`, `status` and
+use it to list which domains the install serves. A secret in a query string
+reaches access logs: the platform's own `http_access` line logs the path only,
+never the query, and the deployment guide tells the operator not to log the
+`ask` URL in Caddy and how to rotate the secret. `add`, `status` and
 `remove` are then local:
 `configured` and `certificate` come from the `.well-known` probe.
 
@@ -648,15 +699,18 @@ confirms the Vercel adapter against a real project before it merges.
 
 Recorded on §140 when t-1135 merges (`flow.decisions`):
 
-1. Host routing is the platform's, in the proxy, with a 30-second cache. Not a
-   server-side resolve of a forwarded label.
+1. Host routing is the platform's: the proxy resolves for redirects, 404s
+   and 503s, and the server resolves through one function, `requestOrg()`,
+   that every reader of the request's org goes through. Both use a 30-second
+   cache. Rejected: a server-only resolve left to each entry point.
 2. On org hosts the platform's answer is final; the fork's resolver keeps the
    install host; off unless configured.
 3. A lookup failure is a 503; an unknown name is a 404; neither falls back.
    The server derives the host's org from `Host` itself and never from a
    header, so a path the proxy skips is no gap.
 4. Released, revoked and erased names are held for 90 days; only a released
-   name can be reclaimed by the org that held it.
+   name can be reclaimed by the org that held it, and an org's reclaimable
+   holds are capped at its `subdomains` limit.
 5. The `subdomains` meter's claim is exact and fails closed, unlike other
    meters.
 6. A throwing name check holds the name for review.
