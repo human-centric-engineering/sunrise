@@ -117,6 +117,7 @@ async function main(): Promise<void> {
   let memberUserId: string | null = null;
   let ownerUserId: string | null = null;
   let otherUserId: string | null = null;
+  let minterUserId: string | null = null;
   let orgId: string | null = null;
   let apiKeyId: string | null = null;
   let chatKeyId: string | null = null;
@@ -453,6 +454,20 @@ async function main(): Promise<void> {
     const embed = await prisma.aiAgentEmbedToken.create({
       data: { agentId: agent.id, orgId: org.id, createdBy: owner.id },
     });
+    // An MCP key works only while its creator could still mint it in the
+    // key's org (t-1132), so it is minted by someone who could in both modes:
+    // a platform ADMIN who is an org ADMIN. (At `single` the org tier admits
+    // platform staff alone, so the org's USER owner could not.) Their
+    // membership goes after these checks, so the rosters below are unchanged.
+    const minter = await prisma.user.create({
+      data: {
+        name: `${PREFIX} minter`,
+        email: `${PREFIX}-minter-${stamp}@example.com`,
+        role: 'ADMIN',
+      },
+    });
+    minterUserId = minter.id;
+    await addMember(org.id, minter.id, ORG_ADMIN_ROLE, PLATFORM);
     const mcp = generateMcpKey();
     await prisma.mcpApiKey.create({
       data: {
@@ -461,7 +476,7 @@ async function main(): Promise<void> {
         keyPrefix: mcp.prefix,
         scopes: ['tools:list'],
         orgId: org.id,
-        createdBy: owner.id,
+        createdBy: minter.id,
       },
     });
     const invite = await prisma.aiAgentInviteToken.create({
@@ -474,6 +489,11 @@ async function main(): Promise<void> {
     check(
       (await authenticateMcpRequest(mcp.plaintext, '127.0.0.1', 'smoke'))?.orgId === org.id,
       'an MCP key minted in the org resolves to that org'
+    );
+    await removeMember(org.id, minter.id, PLATFORM);
+    check(
+      (await authenticateMcpRequest(mcp.plaintext, '127.0.0.1', 'smoke')) === null,
+      'the same MCP key is refused once its creator has left the org (#1358)'
     );
     check(
       (await runAsOrg(org.id, () => resolveInviteToken(agent.id, invite.token))).ok,
@@ -699,7 +719,7 @@ async function main(): Promise<void> {
     if (agentId) await prisma.aiAgent.deleteMany({ where: { id: agentId } }).catch(() => undefined);
     if (nullAgentId)
       await prisma.aiAgent.deleteMany({ where: { id: nullAgentId } }).catch(() => undefined);
-    for (const id of [memberUserId, ownerUserId, otherUserId]) {
+    for (const id of [memberUserId, ownerUserId, otherUserId, minterUserId]) {
       if (id) await prisma.user.deleteMany({ where: { id } }).catch(() => undefined);
     }
     await prisma.$disconnect().catch(() => undefined);
