@@ -339,9 +339,14 @@ release process.
   for the creator's session, inside the key's org, on every request. An org
   ADMIN demoted to MEMBER, a platform ADMIN made a USER at `single`, or a fork
   policy that narrows minting refuses the key (`401`). Restoring the standing
-  restores it. Rotating a key now re-attributes it to the admin who rotates
-  (`createdBy`), so a rotation brings a refused key back, and rotation is
-  refused inside a support session, as minting is. **A fork that widened or
+  restores it. Rotation keeps the key's creator while they can still use it.
+  A key they can no longer use passes to the rotating admin when that admin
+  could use it in the key's org, and is refused with `409` otherwise, so a
+  rotation brings a refused key back without changing a working key's
+  identity. The rotate response returns `createdBy`, its audit row records
+  `previousCreatedBy` and `createdBy`, and rotation is refused inside a
+  support session, as minting is. The rule is `mcpKeyUserStanding()` in
+  `lib/orchestration/mcp/auth.ts`, for a fork's own key flows. **A fork that widened or
   narrowed who may mint MCP keys** through its policy now gets the same rule
   for existing keys.
 

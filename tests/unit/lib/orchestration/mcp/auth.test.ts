@@ -497,9 +497,10 @@ describe('authenticateMcpRequest — the key acts only while its creator could m
 
     expect(await authenticateMcpRequest('smcp_demoted', CLIENT_IP, USER_AGENT)).toBeNull();
     expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith('MCP auth: key creator can no longer mint it', {
-      keyPrefix: 'smcp_abc',
-    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'MCP auth: the mint route does not admit the key creator',
+      { keyPrefix: 'smcp_abc', refused: 'cannot-mint' }
+    );
   });
 
   it('admits it again once the creator is promoted back — read per request', async () => {

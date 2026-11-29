@@ -11,7 +11,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { mcpKeyScopeSchema } from '@/lib/validations/mcp';
-import { resolveCredentialOrg, verifiedMembership, type OrgEntry } from '@/lib/tenancy/entry';
+import {
+  resolveCredentialOrg,
+  verifiedMembership,
+  type OrgEntry,
+  type OrgRefusal,
+} from '@/lib/tenancy/entry';
 import { adminRouteAdmits } from '@/lib/auth/route-admission';
 import { presentedRole } from '@/lib/auth/support-principal';
 import { initialMembershipFor } from '@/lib/tenancy/membership';
@@ -142,65 +147,18 @@ export async function authenticateMcpRequest(
   }
 
   // Every MCP call runs as the key's creator (`userId: auth.createdBy`), so
-  // the key is only as good as their standing in its org: read per request,
-  // as `enterApiKeyOrg` does for an `sk_` key, so removing them stops the key
-  // and re-adding them restores it (#1358). An erased creator (`SetNull`)
-  // leaves nobody to act as. The install org at `single` has no membership
-  // row: there the role is the platform role, as on the `sk_` path.
+  // the key is only as good as their standing in its org, read per request
+  // (#1358, t-1132). See {@link mcpKeyUserStanding}.
   if (!key.createdBy) {
     logger.warn('MCP auth: key has no creator', { keyPrefix: key.keyPrefix });
     return null;
   }
-  const creator = await prisma.user.findUnique({
-    where: { id: key.createdBy },
-    select: { role: true },
-  });
-  if (!creator) {
-    logger.warn('MCP auth: key has no creator', { keyPrefix: key.keyPrefix });
-    return null;
-  }
-  let creatorEntry: OrgEntry;
-  if (entry.orgId === INSTALL_ORG_ID && !isMultiTenant()) {
-    // Every user is in the install org at `single`, at their platform role,
-    // projected as the guard projects a session's (`enterSessionOrg` passes
-    // the role alone), so the two ask the same question.
-    creatorEntry = {
-      orgId: entry.orgId,
-      role: initialMembershipFor({ role: creator.role }).role,
-      source: 'mcp-key',
-    };
-  } else {
-    const membership = await verifiedMembership(key.createdBy, entry.orgId, prisma);
-    if ('refused' in membership) {
-      logger.warn('MCP auth: key creator cannot enter its org', {
-        keyPrefix: key.keyPrefix,
-        refused: membership.refused,
-      });
-      return null;
-    }
-    creatorEntry = { orgId: entry.orgId, role: membership.role, source: 'mcp-key' };
-  }
-
-  // A member is not enough: the key holds what minting it took, so it works
-  // only while its creator could still mint it (t-1132, as #746 rules for an
-  // `admin` key's owner). Asked of the policy the mint route asks, as that
-  // route would ask it for the creator's own session, so a demotion (org ADMIN
-  // to MEMBER, a platform ADMIN to USER at `single`) or a fork policy that
-  // narrows the route stops the key, and restoring the standing restores it.
-  // Rotating the key re-attributes it to the admin who rotated it.
-  const couldMint = await adminRouteAdmits(
-    {
-      userId: key.createdBy,
-      role: presentedRole(creator.role, creatorEntry),
-      credential: 'session',
-      orgId: creatorEntry.orgId,
-      orgRole: creatorEntry.role,
-    },
-    creatorEntry,
-    MCP_KEY_MINT_ROUTE
-  );
-  if (!couldMint) {
-    logger.warn('MCP auth: key creator can no longer mint it', { keyPrefix: key.keyPrefix });
+  const standing = await mcpKeyUserStanding(key.createdBy, entry.orgId);
+  if (standing !== 'ok') {
+    logger.warn(STANDING_REFUSAL_LOG[standing.refused], {
+      keyPrefix: key.keyPrefix,
+      refused: standing.refused,
+    });
     return null;
   }
 
@@ -242,6 +200,70 @@ export async function authenticateMcpRequest(
     orgId: entry.orgId,
     ...(scope ? { scope } : {}),
   };
+}
+
+/** Why {@link mcpKeyUserStanding} refused: membership's own reasons, or theirs. */
+export type McpKeyStandingRefusal = OrgRefusal['refused'] | 'no-user' | 'cannot-mint';
+
+const STANDING_REFUSAL_LOG: Record<McpKeyStandingRefusal, string> = {
+  'no-user': 'MCP auth: key has no creator',
+  'not-a-member': 'MCP auth: key creator cannot enter its org',
+  'org-suspended': 'MCP auth: key creator cannot enter its org',
+  'no-org': 'MCP auth: key creator cannot enter its org',
+  'bound-admin-key': 'MCP auth: key creator cannot enter its org',
+  'admin-key-owner-not-admin': 'MCP auth: key creator cannot enter its org',
+  // Not "lost their standing": a policy that throws also answers no here, and
+  // the authorization module logs that failure at error on its own line.
+  'cannot-mint': 'MCP auth: the mint route does not admit the key creator',
+};
+
+/**
+ * Could `userId` use an MCP key in `orgId`, the org the key acts for? The rule
+ * a key is held to on every request, since every call runs as its creator:
+ * they exist, they are a member of the org (#1358), and they would still be
+ * admitted to mint a key there (t-1132, as #746 rules for an `admin` key's
+ * owner).
+ *
+ * The last is asked of the policy the mint route asks
+ * ({@link MCP_KEY_MINT_ROUTE}, via `adminRouteAdmits`), as that route would ask
+ * it for the person's own session. So a demotion (org ADMIN to MEMBER, a
+ * platform ADMIN to USER at `single`) or a fork policy that narrows minting
+ * stops the key, and restoring the standing restores it. The install org at
+ * `single` has no membership row: there the role is the platform role,
+ * projected as the guard projects a session's (`enterSessionOrg` passes the
+ * role alone).
+ *
+ * Also asked by key rotation, of the creator and of the admin rotating, so a
+ * rotation never hands out a key that would be refused.
+ */
+export async function mcpKeyUserStanding(
+  userId: string,
+  orgId: string
+): Promise<'ok' | { refused: McpKeyStandingRefusal }> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (!user) return { refused: 'no-user' };
+
+  let entry: OrgEntry;
+  if (orgId === INSTALL_ORG_ID && !isMultiTenant()) {
+    entry = { orgId, role: initialMembershipFor({ role: user.role }).role, source: 'mcp-key' };
+  } else {
+    const membership = await verifiedMembership(userId, orgId, prisma);
+    if ('refused' in membership) return { refused: membership.refused };
+    entry = { orgId, role: membership.role, source: 'mcp-key' };
+  }
+
+  const couldMint = await adminRouteAdmits(
+    {
+      userId,
+      role: presentedRole(user.role, entry),
+      credential: 'session',
+      orgId: entry.orgId,
+      orgRole: entry.role,
+    },
+    entry,
+    MCP_KEY_MINT_ROUTE
+  );
+  return couldMint ? 'ok' : { refused: 'cannot-mint' };
 }
 
 /**
