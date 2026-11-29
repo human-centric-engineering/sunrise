@@ -1,0 +1,639 @@
+# Client domains: org subdomains and custom domains
+
+**Status: binding spec for §140 (t-1135). Nothing here is built yet.** Every
+later §140 task (t-1136 to t-1143) builds to this page. If a task finds a
+rule here is wrong, change this page in that task's PR and say so in the PR
+body. Do not build around it.
+
+Today every org is served on the install's own host. This page says how a
+host becomes an org: first **subdomains of the install's parent domain**
+(`acme.example.com`), then **custom domains** an org owns (`www.acme.com`)
+for its public pages only.
+
+This is the riskiest security change on the plan. Three properties come
+before everything else on this page:
+
+1. **A host names at most one org, and only an org that holds it now.** A
+   released or revoked name never names another org while links to it may
+   still be in circulation.
+2. **A lookup failure never falls back to the session's org.** If the host
+   says org A and the platform cannot confirm it, the request fails. It is not
+   served as whatever org the session names. This is the rule
+   `lib/tenancy/resolver.ts` already follows.
+3. **Off by default, and behaviour-neutral when off.** With nothing
+   configured, every request is handled exactly as today, and a test proves
+   it.
+
+## Quick Reference
+
+| Need                                | Where (once built)                                                                        | Task   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- | ------ |
+| Turn org subdomains on              | `ORG_SUBDOMAINS_PARENT=example.com` (unset = off)                                         | t-1138 |
+| Turn custom domains on              | `DOMAIN_PROVIDER=vercel` (or `self-hosted`); unset = off                                  | t-1142 |
+| Host → org lookup                   | `lib/tenancy/host-routing.ts`, called from `proxy.ts`                                     | t-1138 |
+| The org a public page is for        | `getRequestHostOrg()` (server, reads the proxy's answer, looks up itself if it is absent) | t-1138 |
+| Label format and reserved names     | `lib/tenancy/subdomain-names.ts`                                                          | t-1136 |
+| Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                         | t-1136 |
+| Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`                                                            | t-1136 |
+| Org's page; staff review queue      | org-tier admin page; platform admin queue of held names                                   | t-1137 |
+| Links built for an org              | the org's primary subdomain host                                                          | t-1140 |
+| Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`                      | t-1139 |
+| Custom domain records and checks    | `/api/v1/orgs/[id]/domains`                                                               | t-1141 |
+| Hosting-provider adapter            | `lib/domains/providers/`                                                                  | t-1142 |
+| Org's custom-domain page            | org-tier admin page with the DNS records to add                                           | t-1143 |
+
+### Anti-patterns
+
+- **Falling back to the session's org when the host lookup fails.** Answer
+  503 for that request. A database blip must not serve org B's member their
+  own org's pages under org A's name, or the other way round.
+- **Trusting the host lookup to grant access.** The host picks the org. The
+  guard still verifies membership (`lib/tenancy/entry.ts`), exactly as for the
+  fork resolver's header today.
+- **Reading the host in a page or handler and deciding the org there.** One
+  place decides: the host-routing module. Pages read its answer through
+  `getRequestHostOrg()`.
+- **Freeing a released name at once.** A name is held for 90 days after it is
+  released (below). Old emails and bookmarks point at it.
+- **Putting the install on a provider-assigned host** (`*.vercel.app`,
+  `*.onrender.com`, `*.up.railway.app`, `*.fly.dev`). Those are on the Public
+  Suffix List, so a browser refuses a cookie for the parent, and you cannot
+  add a wildcard under them anyway. Org subdomains need a domain the install
+  owns.
+- **Sharing the parent domain with anything else.** The session cookie is set
+  on the parent, so the browser sends it to every host under it. A blog or a
+  mail service on another subdomain of the same parent, run by someone else,
+  would receive members' session tokens.
+- **Signing in on an org host or a custom domain.** Sign-in is on the install
+  host only (owner ruling). Custom domains never have a session at all.
+
+## Where a host becomes an org
+
+**Decision: the platform looks the host up in the proxy.** A new module,
+`lib/tenancy/host-routing.ts`, runs in `proxy.ts`. It is Node code with
+Prisma and a short cache. The fork's resolver (`lib/tenancy/resolver.ts` and
+`lib/app/tenant-resolver.ts`) is unchanged and stays I/O-free.
+
+**Rejected: hand a validated host label on to the server and resolve it
+there.** The server has many entry points: layouts, pages, route handlers,
+server actions, and the guards. Each one would have to remember to resolve
+the host, and one that forgot would serve the session's org under another
+org's name. That is property 2 broken by omission. The proxy is the one place
+every request passes. The proxy also needs the answer itself: it has to send
+`/admin` and sign-in paths on an org host back to the install host, and
+answer 404 for an unknown name, before anything renders.
+
+**The cost, accepted.** The proxy bundle carries Prisma. It already does:
+`welcomeRedirectFor()` (`lib/tenancy/onboarding.ts`) reads the database from
+the proxy, and the logging context brings in `lib/auth/config`. So keeping the
+proxy free of Prisma is already not true, and this does not make it newly
+untrue. The new cost is a database read when the cache misses, and only for
+requests on an org host.
+
+### How the proxy classifies a host
+
+The host is the `Host` request header, lower-cased, with any port and any
+trailing dot removed. A reverse proxy in front of the app must pass the
+original `Host` through (Caddy and the managed providers do). The proxy does
+**not** read `X-Forwarded-Host`, which a client can set.
+
+| Host                                                                 | Kind          | What happens                                                                                                                                |
+| -------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| The install host (the host of `BETTER_AUTH_URL`)                     | install       | As today. The fork's resolver is asked as today.                                                                                            |
+| Exactly one label under `ORG_SUBDOMAINS_PARENT` (`acme.example.com`) | org subdomain | Looked up. A live name sets the org. Anything else is a 404.                                                                                |
+| Two or more labels under the parent (`a.b.example.com`)              | not an org    | 404. Only one level is ever an org.                                                                                                         |
+| Any other host, with custom domains on                               | maybe custom  | Looked up as a custom domain. A verified, live one sets the org. A known one that is not live is a 404. An unknown one is handled as today. |
+| Any other host, with custom domains off                              | other         | As today.                                                                                                                                   |
+
+"As today" for an unknown host keeps behaviour neutral: the provider's own
+host (`my-app.vercel.app`) and the bare parent (`example.com`) keep working
+as they do now. Refusing unknown hosts outright is a separate decision
+(an allowed-hosts list) and not part of §140.
+
+### What the lookup answers
+
+Exactly one of:
+
+- **An org.** The proxy sets `x-sunrise-org` to that org's id (sole writer,
+  as today) and `x-sunrise-host-kind` to `subdomain` or `custom`. The org must
+  be `ACTIVE`; a suspended org's host answers as an unknown name (404), so its
+  public pages go dark with it.
+- **No such name.** 404, rendered by the app's not-found page. Both headers are
+  stripped.
+- **Could not look.** The database read failed or timed out. **503 with
+  `Retry-After: 5`**, logged at `error` with the host and the reason. Never the
+  install's pages, never the session's org.
+
+On the install host the proxy sets `x-sunrise-host-kind: install` and asks the
+fork's resolver exactly as today.
+
+### The cache, and how every instance sees a change
+
+The lookup keeps a per-process cache: host → answer. A found answer is kept
+for **30 seconds**, a not-found answer for **10 seconds** (so random-host
+scanning cannot turn into a read per request). The cache holds at most
+10,000 entries, oldest dropped first. A failed lookup is never cached. The
+cache is process-global state, so it is registered in
+`lib/tenancy/process-state.ts` with its reason, and the scanner holds it to
+that.
+
+There is no cross-instance invalidation. **The TTL is the bound.** Every
+instance sees a change within 30 seconds:
+
+- **A release or a revocation** stops the name resolving within 30 seconds on
+  every instance. The instance that made the change drops its own entry at
+  once.
+- **A name moving to another org** cannot happen inside that window, because a
+  released name is held for 90 days. So a stale cache can serve a name's last
+  org for up to 30 seconds after release. It can never serve another org's
+  pages under it.
+- **A primary change** does not change resolution: every live name resolves.
+  It changes only which host links use (t-1140).
+
+A pub/sub invalidation would shorten the 30 seconds, at the cost of a new
+moving part on the hot path. Revisit it if staff need a revocation to bite
+faster than that.
+
+### Paths the proxy does not see
+
+The proxy's matcher skips paths that end in an image extension, so
+`/api/v1/users/x.png` reaches a handler without the proxy. On an org host
+such a request would carry no org header, and its guard would fall back to
+the session's org. That is property 2 broken. Two things close it (t-1138):
+
+- The matcher gains `'/api/:path*'`, as it gained `'/admin/:path*'` in §111,
+  so every API path is proxied whatever it ends in.
+- `getRequestHostOrg()`, the server read for public pages, treats a missing
+  `x-sunrise-host-kind` header as "the proxy did not run". It then does the
+  lookup itself, through the same module and cache, and never treats the
+  request as the install host.
+
+## How this sits beside a fork's own resolver
+
+**On an org host or a custom domain, the platform's answer is final.** The
+fork's resolver is not asked. The hostname is the strongest statement a
+request makes about its org, and two answers that could disagree would be a
+second way for the session's org to leak in.
+
+**On the install host, the fork's resolver is asked exactly as today.** A
+fork with a path scheme (`/t/<org>/...`) or a gateway header keeps working on
+the install host.
+
+**A fork turns the platform's routing off by leaving `ORG_SUBDOMAINS_PARENT`
+and `DOMAIN_PROVIDER` unset.** That is also the default. A fork with its own
+host scheme in its resolver keeps them unset. If both are configured for the
+same hosts, the platform wins on those hosts, and the fork's resolver only
+ever sees the install host. There is no seam to put the fork's resolver
+first: a fork that wants host routing of its own does not want the
+platform's.
+
+## Names
+
+The rules live in `lib/tenancy/subdomain-names.ts` (t-1136). The checks run
+in this order, and the first that fails decides the answer:
+
+1. **Format.** Lower-case ASCII letters, digits and hyphens; 3 to 63
+   characters (63 is the DNS label limit); starts with a letter; does not end
+   with a hyphen; no two hyphens in a row, which also rules out `xn--` and so
+   punycode look-alikes. Input is trimmed and lower-cased before the check.
+   No internationalised names: they open homograph attacks for little gain.
+2. **The platform's reserved list.** Names the platform or a typical install
+   uses for itself: `www`, `app`, `admin`, `api`, `auth`, `login`, `signup`,
+   `account`, `accounts`, `dashboard`, `settings`, `billing`, `status`,
+   `help`, `support`, `docs`, `blog`, `mail`, `email`, `smtp`, `imap`, `pop`,
+   `mx`, `ns1`, `ns2`, `dns`, `ftp`, `cdn`, `static`, `assets`, `media`,
+   `files`, `uploads`, `img`, `images`, `dev`, `staging`, `test`, `preview`,
+   `demo`, `sandbox`, `internal`, `system`, `platform`, `root`, `security`,
+   `abuse`, `postmaster`, `hostmaster`, `webmaster`, `noreply`, `no-reply`,
+   `autoconfig`, `autodiscover`, `localhost`, `wildcard`. **The install host's
+   own label** (`app` in `app.example.com`) is always reserved, whatever it is.
+   The list is a platform constant; changing it is a PATCH, because it is not
+   part of the public surface.
+3. **The app's reserved names.** `lib/app/subdomains.ts` exports
+   `appReservedSubdomains: string[]`, empty by default. Each entry must pass
+   the format check; one that does not is dropped and logged once.
+4. **Blocked by platform staff.** Exact names only, stored, with who blocked
+   it and why. A blocked name cannot be claimed, and blocking a name an org
+   holds revokes it (below). Patterns are the name check's job, not this
+   list's.
+5. **Held after release.** See below.
+6. **Taken.** Live or held for review by another org.
+7. **The app's name check.** `registerSubdomainNameCheck(check)` from
+   `lib/app/subdomains.ts`, which ships empty. The check is
+   `(name, { orgId }) => 'allow' | 'hold' | 'refuse'`, async. With nothing
+   registered the answer is `allow`. **A check that throws, or answers anything
+   else, is `hold`**: a broken filter sends names to staff review. It does not
+   let them through, and it does not lock every org out of claiming. This is
+   where an obscenity filter goes later (owner ruling: none now).
+
+A `hold` answer creates the name as **held for review**. It does not resolve,
+it counts against the org's limit, and platform staff approve it (it goes
+live) or refuse it (it is released with no hold period, because it was never
+live). The queue is t-1137's.
+
+**Refusal messages name the reason class only:** "not allowed", "taken" or
+"not available yet". They never say which list matched, so the reserved and
+blocked lists cannot be read out one guess at a time. The claim endpoint sits
+under the section's rate limit like every `/api/v1/**` route, with a per-org
+sub-cap on claims (10 an hour) so name-probing is slow.
+
+The seam follows `platform.seam-design`: it ships empty, the
+`defaults.test.ts` row pins that, it is behaviour-neutral with nothing
+registered (a test claims a name end to end), and it registers through the
+shared fork-init gate so a throwing registration rolls back. **Realm:** the
+claim API reads it in the server. The proxy never does, because the proxy
+only reads names already claimed.
+
+### How long a released name is held
+
+**90 days.** For 90 days after a name stops being live, nobody can claim it
+except the org that last held it, which can take it back at any time in that
+window. After 90 days it is free.
+
+A name stops being live when:
+
+- **the org releases it**, held for 90 days;
+- **platform staff revoke it**, held for 90 days, and staff can block it as
+  well, so it is never free;
+- **the org is erased**, held for 90 days. The hold row keeps the name and the
+  date only, not the org, so erasure leaves no link to the org behind.
+
+Why 90 days: invitation and password-reset links expire in days. Share links,
+marketing emails, printed material and bookmarks last much longer. 90 days
+covers most of that, while not leaving a popular name locked up for a year.
+It is a platform constant. If an install needs a different window, that is a
+config change to add then, not now.
+
+Why it matters: without a hold, org B could claim `acme` an hour after org A
+released it. Every old link to `acme.example.com` (including links in emails
+Sunrise sent for org A) would then open org B's pages: a sign-in prompt that
+looks like A's, or a form that collects A's customers' data.
+
+## Several subdomains per org, one primary
+
+- An org may hold several live subdomains (for branding). **Exactly one is
+  primary** whenever it holds any. Its first live name becomes primary. The
+  primary cannot be released while the org holds another live name; choose a
+  new primary first. A held-for-review name cannot be primary.
+- **Every live name resolves to the org.** The primary is only the host that
+  links use (t-1140). The others are not redirected to it, so a campaign
+  address keeps showing its own host.
+- **The count is a platform meter, `subdomains`** (§135's meters). It counts
+  live and held-for-review names. **With no limit set, the limit is one**
+  (owner ruling). This is unlike seats, where no limit means no cap, because a
+  self-serve org must not be able to take many names. Staff raise it on the
+  org's meter page, or the app's billing does with `writeOrgMeterLimits()`.
+- **Unlike other meters, the check is exact and fails closed.** Names are
+  scarce and unique, so the count and the claim run in one serialisable
+  transaction, retried on a serialisation conflict, as the member-add path
+  does since t-1127. A count that cannot be read refuses the claim. The
+  general meter rule (not atomic, fails open) is right for usage caps and
+  wrong for a unique, scarce name.
+- An app may register `subdomains` with its own count, as it can for seats.
+  The default-one rule and the fail-closed check stay the platform's.
+- **The new models are org data.** The subdomain and custom-domain models
+  t-1136 and t-1141 add carry `orgId`, are classified in the tenancy
+  classification, and join the org export manifest and `eraseOrg()` (§106).
+  The 90-day hold row is the one exception: it carries no `orgId`, so erasure
+  leaves the name held without linking it to the org.
+
+## Sign in once
+
+**One session cookie, on the parent domain. Sign-in happens on the install
+host** (owner ruling).
+
+- better-auth's `advanced.crossSubDomainCookies` is turned on with
+  `domain: ORG_SUBDOMAINS_PARENT` when org subdomains are on, and left off
+  otherwise. The cookie stays `HttpOnly`, `Secure`, `SameSite=Lax`. It keeps
+  the `__Secure-` prefix, which allows a `Domain`; the `__Host-` prefix does
+  not and is not used.
+- **What it requires of the install host:** it must be the parent itself or a
+  host under it (`app.example.com` or `example.com` for parent
+  `example.com`). Otherwise the cookie set at sign-in never reaches an org
+  host. t-1139 refuses to start (an env-validation error) when
+  `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL` is not
+  under it. The parent must be a domain the install owns. It cannot be on the
+  Public Suffix List, and it must not be shared with services run by anyone
+  else (see the anti-patterns).
+- **Returning after sign-in.** An org host sends a signed-out visitor to
+  `https://<install-host>/login?callbackUrl=https://acme.example.com/path`.
+  `safeCallbackUrl()` today accepts same-origin paths only. t-1139 widens it to
+  accept absolute URLs on the install host and on **live** org subdomains,
+  checked by the host-routing lookup. Any other host falls back to the
+  landing route. Without that check, an open redirect on the sign-in page is
+  the obvious attack.
+- **Sign-out and session reads on an org host** go to that host's own
+  `/api/auth/*`, so better-auth's trusted origins include
+  `https://*.<parent>`. This is safe only because the parent is dedicated to
+  the install (above). Sign-in, sign-up and OAuth endpoints answer 404 on an
+  org host (below), so a wildcard trusted origin does not open a second
+  sign-in door.
+- **Same-site is no longer a boundary between orgs.** `acme.example.com` and
+  `globex.example.com` are the same site, so `SameSite=Lax` cookies ride on
+  requests between them. The proxy's Origin check (`validateOrigin()`: the
+  Origin's host must equal the Host for a state-changing request) is what stops
+  a page on one org's host from posting to another's. It is now load-bearing:
+  t-1139 adds a test that a POST from one org host to another is refused. No
+  org may ever have script of its own served from its host. A fork that wants
+  org-authored HTML must serve it from a separate, cookie-less domain.
+- **Passkeys (§142, journal note).** A passkey is bound to its relying-party
+  id. With org subdomains on, the relying-party id is the parent domain, so
+  one passkey works on the install host and every org subdomain. Custom
+  domains have no sign-in, so they need no passkeys.
+
+## Admin only on the install host
+
+Nothing checks the host for `/admin` today. From t-1138, on an org host or a
+custom domain:
+
+| Path                                                                              | Org subdomain                                                 | Custom domain                                                                       |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `/admin/**` pages (platform and org-tier)                                         | 308 to the same path and query on the install host            | 404                                                                                 |
+| Auth pages (`/login`, `/signup`, reset, verify, accept-invite)                    | 308 to the install host, with `callbackUrl` back to this host | 404                                                                                 |
+| `/api/v1/admin/**`                                                                | 404 (JSON envelope)                                           | 404                                                                                 |
+| `/api/auth/*` sign-in, sign-up, OAuth start and callback                          | 404                                                           | 404                                                                                 |
+| `/api/auth/*` session read, sign-out                                              | served                                                        | 404                                                                                 |
+| Protected app pages (`/dashboard`, `/settings`, `/profile`, `appProtectedRoutes`) | served, for the host's org; the guard verifies membership     | 308 to the same path on the org's primary subdomain, or 404 when subdomains are off |
+| Other `/api/v1/**`                                                                | served for the host's org                                     | 404, unless under a custom-domain path (below)                                      |
+| Credential APIs (API key, embed token, MCP key)                                   | served when the credential's org is the host's org, else 403  | 404                                                                                 |
+| Public pages                                                                      | served for the host's org                                     | served if under a custom-domain path                                                |
+
+Why redirect pages but 404 APIs: a person who follows an org-admin link on
+the org host should land on the install host's admin, not on an error. An API
+client should be told plainly the endpoint is not here. A redirect would carry
+the credential to another host on some clients.
+
+The credential row exists because a key is bound to the org it was minted in
+(`entry.ts`). A request on org A's host carrying org B's key would otherwise
+act in B while the host says A.
+
+## Cookies, CORS, CSP and frame-ancestors on an org host
+
+- **Cookies:** the session cookie as above. The visitor-id cookie stays
+  host-only, so each host gets its own anonymous id. Anonymous journeys are
+  per host, which is what an org would expect. Nothing else is set on the
+  parent.
+- **CORS:** unchanged. `ALLOWED_ORIGINS` stays the list of foreign origins
+  allowed to call the API. Each host calls only its own origin, so an org host
+  needs no CORS entry. The embed widget's own origin allowlists are unchanged.
+- **CSP:** unchanged in shape. `'self'` already means the host the page was
+  served from, so `connect-src 'self'` and `form-action 'self'` are right on
+  an org host. The nonce is per request as today. The one cross-host step is
+  the sign-in redirect, a navigation, which `form-action` does not govern.
+- **frame-ancestors:** unchanged. `'none'` and `DENY` everywhere, except paths
+  under `lib/app/frameable-paths.json`, where the fork's
+  `resolveAppFrameAncestors(request)` is asked. It receives the request with
+  the org headers set, so a fork can answer per org.
+- **HSTS:** unchanged. Production already sends
+  `max-age=31536000; includeSubDomains` on every host. When the install host
+  is the bare parent (`example.com`), that tells browsers every host under the
+  parent is HTTPS-only for a year. That is true with the wildcard certificate
+  (below), and is one more reason the parent must not be shared with anything
+  else. The deployment guide says so.
+
+## Custom domains
+
+**Public pages only. No sign-in, and no session cookie ever reaches them**
+(the cookie is on the parent; a custom domain is not under it).
+
+### What a custom domain serves
+
+Core has almost no org-scoped public pages: `app/(public)` is the install's
+home, legal, contact and waitlist pages. So a custom domain serves **only the
+path prefixes the app lists** in `lib/app/subdomains.ts` as
+`customDomainPaths: string[]`, which is empty by default, plus
+`/.well-known/sunrise-domain-check` (below). With the list empty, a verified
+custom domain answers 404 everywhere. That is the safe default: a custom
+domain never shows the install's home page, legal pages or sign-in under a
+client's name by accident. The prefixes are normalised and checked the way
+`appProtectedRoutes` is (a lone `/` or an empty string is dropped), and t-1138
+refuses a prefix that overlaps `/admin`, `/api/auth`, or a protected route.
+
+### Verifying the org controls the domain
+
+The hosting provider's own verification proves that **the install** may use
+the domain. It does not prove **which org** controls it. Without a check of
+our own, org A could add `globex.com` before Globex does, and receive Globex's
+traffic the day Globex points its DNS at the provider. So the platform
+verifies first (t-1141):
+
+1. The org adds a domain. The platform stores it as **pending**, with a random
+   token, and shows two records: a TXT record
+   `_sunrise-verify.<domain>` = `<token>`, and the routing record the provider
+   adapter names (a CNAME for a subdomain; for an apex, an A or ALIAS record
+   where the provider supports one).
+2. The platform checks the TXT record with its own DNS lookup, on request and
+   on a schedule. Several orgs may have the same domain pending. **The first to
+   verify gets it**; the others' pending rows are removed and their owners
+   told. A pending domain that has not verified within 7 days is removed.
+3. Once the TXT matches, the platform asks the provider adapter to add the
+   domain (t-1142) and records the provider's status.
+4. **Live** only when the adapter says the domain is configured and its
+   certificate is issued, **and** a request to
+   `https://<domain>/.well-known/sunrise-domain-check` returns this domain's
+   token. That last step proves routing and certificate end to end, whichever
+   provider is in front, and does not depend on a provider's status flag being
+   right. Vercel's community threads report its `verified` flag reading `true`
+   too early.
+
+**The TXT record stays.** It is checked again every day for as long as the
+domain is live. Three failed checks in a row (about 72 hours) take the domain
+out of service: it stops resolving, and the org's owners are emailed. After 30
+more days without the record it is removed from the provider and deleted. This
+is what stops a domain that has expired, or been sold, from showing the old
+org's pages to the new owner's visitors. A DNS lookup that fails (timeout,
+SERVFAIL) is not a failed check; it is retried, and it does not count.
+
+A domain under `ORG_SUBDOMAINS_PARENT`, or the install host, cannot be added
+as a custom domain. Neither can a host on the Public Suffix List.
+
+**Open for the owner (t-1141):** how many custom domains an org may have with
+no limit set. The spec does not settle it, because it is a product term. The
+mechanism is a `customDomains` meter with the same exact, fail-closed claim as
+`subdomains`.
+
+### The hosting-provider adapter
+
+`lib/domains/providers/` (t-1142), chosen by `DOMAIN_PROVIDER`, the way
+`BILLING_PROVIDER` chooses billing. Unset means custom domains are off. The
+interface:
+
+```typescript
+interface DomainProvider {
+  /** Add the domain to the deployment. Idempotent: an existing one is not an error. */
+  add(domain: string): Promise<DomainProviderStatus>;
+  /** Read the provider's view of the domain. */
+  status(domain: string): Promise<DomainProviderStatus>;
+  /** Remove it. Idempotent: an absent one is not an error. */
+  remove(domain: string): Promise<void>;
+  /** The routing record(s) the org must add, for the setup page. */
+  dnsRecords(domain: string): DnsRecordInstruction[];
+}
+
+interface DomainProviderStatus {
+  configured: boolean; // the provider sees the routing record
+  certificate: 'pending' | 'issued' | 'failed' | 'unknown';
+  /** Any extra record the provider itself asks for (e.g. Vercel's TXT when the domain was used elsewhere). */
+  providerVerification: DnsRecordInstruction[];
+}
+```
+
+**Provider calls are never on the request path.** Resolution reads only the
+database. Every adapter call runs from the maintenance tick
+(`lib/orchestration/maintenance`), with retries and back-off, so a provider
+outage or rate limit delays a domain going live, or leaving, and never breaks
+a page. The tick runs on every instance, so the domain work takes a lease and
+one instance works the queue at a time; the adapter's calls are idempotent
+in case two overlap anyway.
+
+| When the provider is down or refuses | What happens                                                                                                                                                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add` fails                          | The domain stays "verified, waiting for the host". Retried with back-off; the org's page says so.                                                                                                                                   |
+| `status` fails                       | The last known status stands. Retried. Nothing goes live on a status that was not read.                                                                                                                                             |
+| `remove` fails                       | **The platform stops resolving the domain at once**, because that is a database change. The provider removal is retried. Until it succeeds the provider still routes the domain to the install, and the install answers 404 for it. |
+| Rate limited (429)                   | Back off to the provider's `Retry-After` where it sends one. Adds and removes are queued one at a time per install.                                                                                                                 |
+
+**What ships in t-1142:** the interface, the **Vercel** adapter, and the
+**self-hosted** adapter (below). Fly, Render and Railway have usable APIs (see
+the spike) and are each a small adapter, built when an install on them needs
+custom domains. They are not built speculatively.
+
+**Self-hosted (`DOMAIN_PROVIDER=self-hosted`).** There is no provider API.
+The deployment runs Caddy (or another proxy that supports on-demand TLS) in
+front of the app. The platform ships an internal endpoint for Caddy's `ask`
+check, `GET /api/v1/internal/domains/ask?domain=<host>`. It answers 200 only
+for a custom domain whose TXT has verified and that has not been taken out of
+service, and 404 for anything else. It answers from the same cache as host
+routing, in milliseconds, with no DNS or network call, as Caddy's docs ask.
+It answers only a request carrying the shared secret from
+`DOMAIN_ASK_SECRET` in its query string (Caddy's `ask` URL can carry one;
+compared in constant time), and otherwise 404. Without that, anyone could
+use it to list which domains the install serves. `add`, `status` and
+`remove` are then local:
+`configured` and `certificate` come from the `.well-known` probe.
+
+## Wildcard certificates for org subdomains
+
+Org subdomains need `*.<parent>` routed to the app with a wildcard
+certificate. Per supported target (the deployment guides gain a section each,
+in t-1138):
+
+| Target      | Wildcard                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Vercel      | Add `*.<parent>` and the apex to the project. Vercel's guidance for wildcards is to put the parent on Vercel's nameservers (`ns1.vercel-dns.com`, `ns2.vercel-dns.com`), which is how it issues the wildcard certificate. Treat this as required; confirm on a real project in t-1138.                                                                                         |
+| Render      | Supported. Needs CNAMEs for `*`, `_acme-challenge` (to `<service>.verify.renderdns.com`) and `_cf-custom-hostname`, plus the root pointing at Render. Remove AAAA records; allow `letsencrypt.org` and `pki.goog` in CAA.                                                                                                                                                      |
+| Railway     | Supported. A wildcard and an explicit subdomain under it cannot belong to different services.                                                                                                                                                                                                                                                                                  |
+| Fly.io      | `fly certs add "*.<parent>"`. Wildcards need the DNS-01 challenge: an `_acme-challenge` CNAME.                                                                                                                                                                                                                                                                                 |
+| Self-hosted | A wildcard needs Caddy's DNS challenge, with a DNS-provider plugin and credentials. **Do not use on-demand TLS for org subdomains**: Let's Encrypt allows 50 new certificates per registered domain per week, so one certificate per subdomain caps the install at about 50 new names a week. On-demand TLS is for custom domains, which are each their own registered domain. |
+
+## Spike: the hosting providers' domain APIs
+
+**What the spike was.** A desk spike, 2026-11-29: each provider's current
+public API reference and limits pages were read. No call was made against a
+live account. The rules above deliberately do not rely on anything the spike
+could not confirm: resolution never calls a provider, and going live is
+proved by our own `.well-known` probe rather than a provider's flag. t-1142
+confirms the Vercel adapter against a real project before it merges.
+
+### Vercel
+
+- **Add:** `POST /v10/projects/{idOrName}/domains`, body `{ "name": "<domain>" }`.
+  The response carries `verified` and `verification[]`
+  (`{ type, domain, value, reason }`; only `TXT` is documented). When
+  `verified` is false, the domain needs the TXT challenge, which happens when
+  it is used on another Vercel account. 400 when it is already on this
+  project; 409 when it is on another project; 402 when the team has no payment
+  method.
+- **Verify:** `POST /v9/projects/{idOrName}/domains/{domain}/verify`. 400 names
+  the reason: no TXT, wrong TXT, or a TXT verifying another project.
+- **Status:** `GET /v9/projects/{idOrName}/domains/{domain}` gives `verified`.
+  DNS configuration is a separate read (rate-limit name
+  `api-domains-get-config`). Certificate status is not in the API pages read;
+  certificates are automatic and take "5 to 10 minutes". CAA records must
+  allow Let's Encrypt.
+- **Remove:** `DELETE /v9/projects/{idOrName}/domains/{domain}`.
+- **Rate limits:** domain add, update or remove 100 a minute per owner;
+  verify 100 a minute; get 500 a minute; DNS config 500 a minute. Over the
+  limit is a 429 `rate_limit_exceeded`.
+- **Domains per project:** Hobby 50; Pro and Enterprise unlimited, with soft
+  limits of 100,000 and 1,000,000.
+- **Known issue:** community threads report the add response saying
+  `verified: true` before the domain is usable. That is why going live waits
+  for our own probe.
+
+### Fly.io
+
+- Machines API, `Authorization: Bearer <token>`.
+  `POST /v1/apps/{app}/certificates/acme` `{ hostname }` →
+  `status` (e.g. `pending_validation`), `dns_requirements`, `validation_errors`,
+  `rate_limited_until`. `GET /v1/apps/{app}/certificates/{hostname}`;
+  `POST .../{hostname}/check`; `DELETE .../{hostname}`.
+- Validation by TLS-ALPN, HTTP-01, or DNS-01 (required for wildcards).
+- Fly states no limits of its own. Let's Encrypt's apply: 50 certificates per
+  registered domain a week, 5 duplicates a week, 5 failed validations per
+  hostname an hour.
+
+### Render
+
+- `POST https://api.render.com/v1/services/{serviceId}/custom-domains`
+  `{ name }` → `id`, `domainType` (`apex` or `subdomain`),
+  `verificationStatus` (`verified` or `unverified`). A verify endpoint exists
+  (`POST .../custom-domains/{idOrName}/verify`, 202). 429s carry
+  `Retry-After` and `RateLimit-*` headers; the numbers are not published.
+- Included custom domains are per workspace: Hobby 2, Pro 15, Scale 25; each
+  beyond is $0.25 a month. **This bites a multi-tenant install hard** and
+  belongs in the Render deployment guide.
+
+### Railway
+
+- GraphQL: `customDomainAvailable`, `customDomainCreate` (`projectId`,
+  `environmentId`, `serviceId`, `domain`), `customDomain` (status:
+  `verificationToken`, `dnsRecords { hostlabel requiredValue currentValue status }`,
+  `certificateStatus` `PENDING | ISSUED | FAILED`), `customDomainDelete`.
+- Errors arrive in the GraphQL `errors` array with HTTP 200, so an adapter
+  must read the body, not the status.
+- A TXT record is always required as well as the CNAME. There is no static IP,
+  so an apex needs a CNAME-flattening, ALIAS or ANAME record. Certificates are
+  tried for up to 72 hours. No API rate limit is published. Community threads
+  report domains stuck in "validating ownership" when the TXT was missing from
+  the response because the client did not request the field.
+
+### Self-hosted (Caddy)
+
+- On-demand TLS **must** be restricted. The `ask` URL is called with
+  `?domain=`; a 2xx allows issuance, anything else refuses. It should answer
+  in milliseconds with no DNS or network calls. `interval` and `burst` are no
+  longer recommended.
+- Caddy's own limit is 10 attempts per ACME account per 10 seconds. Failed
+  issuance backs off up to a day between attempts, for up to 30 days.
+- Wildcards need the DNS challenge.
+
+## Decisions this spec takes
+
+Recorded on §140 when t-1135 merges (`flow.decisions`):
+
+1. Host routing is the platform's, in the proxy, with a 30-second cache. Not a
+   server-side resolve of a forwarded label.
+2. On org hosts the platform's answer is final; the fork's resolver keeps the
+   install host; off unless configured.
+3. A lookup failure is a 503; an unknown name is a 404; neither falls back.
+4. Released, revoked and erased names are held for 90 days.
+5. The `subdomains` meter's claim is exact and fails closed, unlike other
+   meters.
+6. A throwing name check holds the name for review.
+7. Custom domains serve only app-listed paths; empty means 404 everywhere.
+8. Platform DNS verification first, provider second, our own HTTPS probe to
+   go live; the TXT is re-checked daily for as long as the domain is live.
+9. Provider calls are never on the request path. t-1142 ships Vercel and
+   self-hosted adapters only.
+
+## Related
+
+- [`context.md`](./context.md) — the read rule, the fork's resolver and the
+  header contract this extends
+- [`identity.md`](./identity.md) — `Org`, its status, and what a fork may add
+- [`entitlements.md`](./entitlements.md) — meters, which `subdomains` and
+  `customDomains` are
+- [`../architecture/multi-tenancy-design.md`](../architecture/multi-tenancy-design.md)
+  — the design record; tenant arrival beyond the session
+- [`../security/`](../security/) — headers, CSP, CORS and the Origin check
