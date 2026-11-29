@@ -18,29 +18,32 @@ before everything else on this page:
    still be in circulation.
 2. **A lookup failure never falls back to the session's org.** If the host
    says org A and the platform cannot confirm it, the request fails. It is not
-   served as whatever org the session names. This is the rule
-   `lib/tenancy/resolver.ts` already follows.
+   served as whatever org the session names. This goes further than
+   `lib/tenancy/resolver.ts`, which logs a throwing resolver at `error` and
+   then falls back to the session's org. That is acceptable for a fork's
+   optional hint; it is not for a hostname, so host routing answers 503
+   instead. Do not copy the resolver's null-on-error shape here.
 3. **Off by default, and behaviour-neutral when off.** With nothing
    configured, every request is handled exactly as today, and a test proves
    it.
 
 ## Quick Reference
 
-| Need                                | Where (once built)                                                                        | Task   |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- | ------ |
-| Turn org subdomains on              | `ORG_SUBDOMAINS_PARENT=example.com` (unset = off)                                         | t-1138 |
-| Turn custom domains on              | `DOMAIN_PROVIDER=vercel` (or `self-hosted`); unset = off                                  | t-1142 |
-| Host → org lookup                   | `lib/tenancy/host-routing.ts`, called from `proxy.ts`                                     | t-1138 |
-| The org a public page is for        | `getRequestHostOrg()` (server, reads the proxy's answer, looks up itself if it is absent) | t-1138 |
-| Label format and reserved names     | `lib/tenancy/subdomain-names.ts`                                                          | t-1136 |
-| Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                         | t-1136 |
-| Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`                                                            | t-1136 |
-| Org's page; staff review queue      | org-tier admin page; platform admin queue of held names                                   | t-1137 |
-| Links built for an org              | the org's primary subdomain host                                                          | t-1140 |
-| Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`                      | t-1139 |
-| Custom domain records and checks    | `/api/v1/orgs/[id]/domains`                                                               | t-1141 |
-| Hosting-provider adapter            | `lib/domains/providers/`                                                                  | t-1142 |
-| Org's custom-domain page            | org-tier admin page with the DNS records to add                                           | t-1143 |
+| Need                                | Where (once built)                                                                 | Task   |
+| ----------------------------------- | ---------------------------------------------------------------------------------- | ------ |
+| Turn org subdomains on              | `ORG_SUBDOMAINS_PARENT=example.com` (unset = off)                                  | t-1138 |
+| Turn custom domains on              | `DOMAIN_PROVIDER=vercel` (or `self-hosted`); unset = off                           | t-1142 |
+| Host → org lookup                   | `lib/tenancy/host-routing.ts`, called from `proxy.ts`                              | t-1138 |
+| The org a public page is for        | `getRequestHostOrg()` (server; derives it from `Host` itself, never from a header) | t-1138 |
+| Label format and reserved names     | `lib/tenancy/subdomain-names.ts`                                                   | t-1136 |
+| Names the app keeps; the name check | `lib/app/subdomains.ts` (fork-owned, ships empty)                                  | t-1136 |
+| Claim / release / set primary       | `/api/v1/orgs/[id]/subdomains`                                                     | t-1136 |
+| Org's page; staff review queue      | org-tier admin page; platform admin queue of held names                            | t-1137 |
+| Links built for an org              | the org's primary subdomain host                                                   | t-1140 |
+| Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`               | t-1139 |
+| Custom domain records and checks    | `/api/v1/orgs/[id]/domains`                                                        | t-1141 |
+| Hosting-provider adapter            | `lib/domains/providers/`                                                           | t-1142 |
+| Org's custom-domain page            | org-tier admin page with the DNS records to add                                    | t-1143 |
 
 ### Anti-patterns
 
@@ -97,13 +100,13 @@ trailing dot removed. A reverse proxy in front of the app must pass the
 original `Host` through (Caddy and the managed providers do). The proxy does
 **not** read `X-Forwarded-Host`, which a client can set.
 
-| Host                                                                 | Kind          | What happens                                                                                                                                |
-| -------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| The install host (the host of `BETTER_AUTH_URL`)                     | install       | As today. The fork's resolver is asked as today.                                                                                            |
-| Exactly one label under `ORG_SUBDOMAINS_PARENT` (`acme.example.com`) | org subdomain | Looked up. A live name sets the org. Anything else is a 404.                                                                                |
-| Two or more labels under the parent (`a.b.example.com`)              | not an org    | 404. Only one level is ever an org.                                                                                                         |
-| Any other host, with custom domains on                               | maybe custom  | Looked up as a custom domain. A verified, live one sets the org. A known one that is not live is a 404. An unknown one is handled as today. |
-| Any other host, with custom domains off                              | other         | As today.                                                                                                                                   |
+| Host                                                                 | Kind          | What happens                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The install host (the host of `BETTER_AUTH_URL`)                     | install       | As today. The fork's resolver is asked as today.                                                                                                                                                                                                                       |
+| Exactly one label under `ORG_SUBDOMAINS_PARENT` (`acme.example.com`) | org subdomain | Looked up. A live name sets the org. Anything else is a 404.                                                                                                                                                                                                           |
+| Two or more labels under the parent (`a.b.example.com`)              | not an org    | 404. Only one level is ever an org.                                                                                                                                                                                                                                    |
+| Any other host, with custom domains on                               | maybe custom  | Looked up as a custom domain. A live one sets the org. One whose TXT has verified but is not live yet answers only `/.well-known/sunrise-domain-check` (with its token) and 404 for everything else. Any other known one is a 404. An unknown one is handled as today. |
+| Any other host, with custom domains off                              | other         | As today.                                                                                                                                                                                                                                                              |
 
 "As today" for an unknown host keeps behaviour neutral: the provider's own
 host (`my-app.vercel.app`) and the bare parent (`example.com`) keep working
@@ -157,16 +160,29 @@ faster than that.
 ### Paths the proxy does not see
 
 The proxy's matcher skips paths that end in an image extension, so
-`/api/v1/users/x.png` reaches a handler without the proxy. On an org host
-such a request would carry no org header, and its guard would fall back to
-the session's org. That is property 2 broken. Two things close it (t-1138):
+`/api/v1/users/x.png` or `/dashboard/report.png` reaches a handler or page
+without the proxy. On such a path nothing strips the headers a client sent,
+so a client can send its own `x-sunrise-org` or `x-sunrise-host-kind`, or
+none at all. If the server trusted either header, or took a missing one to
+mean "install host", an org host would serve the session's org (or the
+install's pages) there. That is property 2 broken.
 
-- The matcher gains `'/api/:path*'`, as it gained `'/admin/:path*'` in §111,
-  so every API path is proxied whatever it ends in.
-- `getRequestHostOrg()`, the server read for public pages, treats a missing
-  `x-sunrise-host-kind` header as "the proxy did not run". It then does the
-  lookup itself, through the same module and cache, and never treats the
-  request as the install host.
+So **the server never takes the host's org from a header.** Correctness does
+not rest on the proxy having run (t-1138):
+
+- **The guards** (`lib/tenancy/entry.ts`) and **`getRequestHostOrg()`** derive
+  the host's org themselves, from `Host`, through the same
+  `lib/tenancy/host-routing.ts` module and its cache (a separate cache in the
+  server realm). On an org host or custom domain that answer is the org, and
+  any `x-sunrise-org` header is ignored. A lookup that fails throws, and the
+  request is a 503. A host that names no org is a 404. Only on the install
+  host does the guard read `x-sunrise-org`, as today.
+- **The matcher gains `'/api/:path*'`**, as it gained `'/admin/:path*'` in
+  §111, so every API path gets the proxy's 404s and redirects whatever it
+  ends in. This is for the redirects and the clean 404s, not for safety,
+  which the first point already gives.
+- The proxy still strips any inbound `x-sunrise-host-kind`, and writes it
+  only as a hint for logging and rendering. Nothing decides access from it.
 
 ## How this sits beside a fork's own resolver
 
@@ -246,17 +262,19 @@ only reads names already claimed.
 
 ### How long a released name is held
 
-**90 days.** For 90 days after a name stops being live, nobody can claim it
-except the org that last held it, which can take it back at any time in that
-window. After 90 days it is free.
+**90 days.** For 90 days after a name stops being live, no other org can
+claim it. After 90 days it is free. Whether the org that last held it may take
+it back inside the window depends on why it stopped being live:
 
-A name stops being live when:
+| Why it stopped being live | Held for | Last holder may reclaim?         | The hold records                                          |
+| ------------------------- | -------- | -------------------------------- | --------------------------------------------------------- |
+| The org released it       | 90 days  | Yes, at any time                 | the name, the date, and the org's id                      |
+| Platform staff revoked it | 90 days  | **No**; only staff can return it | the name, the date, the org's id, and that it was revoked |
+| The org was erased        | 90 days  | No (there is no org)             | the name and the date only                                |
 
-- **the org releases it**, held for 90 days;
-- **platform staff revoke it**, held for 90 days, and staff can block it as
-  well, so it is never free;
-- **the org is erased**, held for 90 days. The hold row keeps the name and the
-  date only, not the org, so erasure leaves no link to the org behind.
+A revocation is staff overriding the org, so the org cannot undo it by
+reclaiming. Staff can also block the name, so it is never free. Erasure keeps
+no org id on the hold, so the hold leaves no link to the erased org behind.
 
 Why 90 days: invitation and password-reset links expire in days. Share links,
 marketing emails, printed material and bookmarks last much longer. 90 days
@@ -273,8 +291,12 @@ looks like A's, or a form that collects A's customers' data.
 
 - An org may hold several live subdomains (for branding). **Exactly one is
   primary** whenever it holds any. Its first live name becomes primary. The
-  primary cannot be released while the org holds another live name; choose a
-  new primary first. A held-for-review name cannot be primary.
+  org cannot release its primary while it holds another live name; it chooses
+  a new primary first. A held-for-review name cannot be primary.
+- **When staff take the primary away** (revoke or block it), the org's oldest
+  remaining live name becomes primary in the same transaction, and the org's
+  owners are told. With no live name left the org has no primary, and links
+  for it use the install host (t-1140), as for an org that never had one.
 - **Every live name resolves to the org.** The primary is only the host that
   links use (t-1140). The others are not redirected to it, so a campaign
   address keeps showing its own host.
@@ -295,8 +317,9 @@ looks like A's, or a form that collects A's customers' data.
 - **The new models are org data.** The subdomain and custom-domain models
   t-1136 and t-1141 add carry `orgId`, are classified in the tenancy
   classification, and join the org export manifest and `eraseOrg()` (§106).
-  The 90-day hold row is the one exception: it carries no `orgId`, so erasure
-  leaves the name held without linking it to the org.
+  The 90-day hold row is the one exception: `eraseOrg()` clears its org id
+  rather than deleting it, so the name stays held without linking it to the
+  org.
 
 ## Sign in once
 
@@ -333,8 +356,14 @@ host** (owner ruling).
   `globex.example.com` are the same site, so `SameSite=Lax` cookies ride on
   requests between them. The proxy's Origin check (`validateOrigin()`: the
   Origin's host must equal the Host for a state-changing request) is what stops
-  a page on one org's host from posting to another's. It is now load-bearing:
-  t-1139 adds a test that a POST from one org host to another is refused. No
+  a page on one org's host from posting to another's. It is now load-bearing,
+  and it has two gaps to keep in view. It admits a state-changing request with
+  no `Origin` header (browsers send one on every cross-origin POST, and the
+  gap is for non-browser clients, which carry no cookie of the victim's). It
+  also exempts `CROSS_ORIGIN_TOKEN_ROUTES` (`proxy.ts`), which is safe only
+  because those routes read no cookie or session. t-1139 adds tests that a
+  POST from one org host to another is refused, and that every exempt route
+  still reads no session. No
   org may ever have script of its own served from its host. A fork that wants
   org-authored HTML must serve it from a separate, cookie-less domain.
 - **Passkeys (§142, journal note).** A passkey is bound to its relying-party
@@ -347,17 +376,17 @@ host** (owner ruling).
 Nothing checks the host for `/admin` today. From t-1138, on an org host or a
 custom domain:
 
-| Path                                                                              | Org subdomain                                                 | Custom domain                                                                       |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `/admin/**` pages (platform and org-tier)                                         | 308 to the same path and query on the install host            | 404                                                                                 |
-| Auth pages (`/login`, `/signup`, reset, verify, accept-invite)                    | 308 to the install host, with `callbackUrl` back to this host | 404                                                                                 |
-| `/api/v1/admin/**`                                                                | 404 (JSON envelope)                                           | 404                                                                                 |
-| `/api/auth/*` sign-in, sign-up, OAuth start and callback                          | 404                                                           | 404                                                                                 |
-| `/api/auth/*` session read, sign-out                                              | served                                                        | 404                                                                                 |
-| Protected app pages (`/dashboard`, `/settings`, `/profile`, `appProtectedRoutes`) | served, for the host's org; the guard verifies membership     | 308 to the same path on the org's primary subdomain, or 404 when subdomains are off |
-| Other `/api/v1/**`                                                                | served for the host's org                                     | 404, unless under a custom-domain path (below)                                      |
-| Credential APIs (API key, embed token, MCP key)                                   | served when the credential's org is the host's org, else 403  | 404                                                                                 |
-| Public pages                                                                      | served for the host's org                                     | served if under a custom-domain path                                                |
+| Path                                                                              | Org subdomain                                                 | Custom domain                                                                                                          |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `/admin/**` pages (platform and org-tier)                                         | 308 to the same path and query on the install host            | 404                                                                                                                    |
+| Auth pages (`/login`, `/signup`, reset, verify, accept-invite)                    | 308 to the install host, with `callbackUrl` back to this host | 404                                                                                                                    |
+| `/api/v1/admin/**`                                                                | 404 (JSON envelope)                                           | 404                                                                                                                    |
+| `/api/auth/*` sign-in, sign-up, OAuth start and callback                          | 404                                                           | 404                                                                                                                    |
+| `/api/auth/*` session read, sign-out                                              | served                                                        | 404                                                                                                                    |
+| Protected app pages (`/dashboard`, `/settings`, `/profile`, `appProtectedRoutes`) | served, for the host's org; the guard verifies membership     | 404, like everything not under a custom-domain path. No redirect, so a custom domain never reveals the org's subdomain |
+| Other `/api/v1/**`                                                                | served for the host's org                                     | 404, unless under a custom-domain path (below)                                                                         |
+| Credential APIs (API key, embed token, MCP key)                                   | served when the credential's org is the host's org, else 403  | 404                                                                                                                    |
+| Public pages                                                                      | served for the host's org                                     | served if under a custom-domain path                                                                                   |
 
 Why redirect pages but 404 APIs: a person who follows an org-admin link on
 the org host should land on the install host's admin, not on an error. An API
@@ -503,9 +532,15 @@ custom domains. They are not built speculatively.
 The deployment runs Caddy (or another proxy that supports on-demand TLS) in
 front of the app. The platform ships an internal endpoint for Caddy's `ask`
 check, `GET /api/v1/internal/domains/ask?domain=<host>`. It answers 200 only
-for a custom domain whose TXT has verified and that has not been taken out of
-service, and 404 for anything else. It answers from the same cache as host
-routing, in milliseconds, with no DNS or network call, as Caddy's docs ask.
+for a custom domain whose TXT has verified (live or not yet live, since Caddy
+must issue the certificate before the probe can make it live) and that has
+not been taken out of service, and 404 for anything else. It reads the
+database through a short cache of its own, keyed the same way as host
+routing's, in milliseconds, with no DNS or network call, as Caddy's docs ask.
+Every call comes from Caddy's one address, so the section's 100-a-minute cap
+would refuse a burst of handshakes and Caddy would read the 429 as a refusal:
+`rate-limit-policy.ts` gets a rule for this path keyed on the secret, with a
+cap well above any handshake burst.
 It answers only a request carrying the shared secret from
 `DOMAIN_ASK_SECRET` in its query string (Caddy's `ask` URL can carry one;
 compared in constant time), and otherwise 404. Without that, anyone could
@@ -618,7 +653,10 @@ Recorded on §140 when t-1135 merges (`flow.decisions`):
 2. On org hosts the platform's answer is final; the fork's resolver keeps the
    install host; off unless configured.
 3. A lookup failure is a 503; an unknown name is a 404; neither falls back.
-4. Released, revoked and erased names are held for 90 days.
+   The server derives the host's org from `Host` itself and never from a
+   header, so a path the proxy skips is no gap.
+4. Released, revoked and erased names are held for 90 days; only a released
+   name can be reclaimed by the org that held it.
 5. The `subdomains` meter's claim is exact and fails closed, unlike other
    meters.
 6. A throwing name check holds the name for review.
