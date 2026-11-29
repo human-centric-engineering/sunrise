@@ -130,6 +130,10 @@ export const POST = withAdminAuth(
     );
   },
   {
+    // A literal, so review sees what the route opens (the admin-tier roster
+    // requires it). `MCP_KEY_MINT_ROUTE` in lib/orchestration/mcp/auth.ts asks
+    // the same admission of a key's creator on every request (t-1132); a test
+    // pins the two together, so change both.
     tier: 'org',
     ownership: {
       decidedBy: 'nothing',

@@ -10,6 +10,19 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
+// Whether a person could use the key in its org (t-1132); its own rules are
+// tested in the MCP auth suite. Keyed by user id, so a test says who can.
+const usable = vi.hoisted(() => ({ all: true, ids: new Set<string>() }));
+// A support session's tenant context, when a test enters one.
+const supportContext = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/tenancy/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/tenancy/context')>();
+  return {
+    ...actual,
+    getTenantContext: () =>
+      supportContext.on ? { orgId: 'org-x', source: 'support' } : actual.getTenantContext(),
+  };
+});
 
 vi.mock('@/lib/auth/config', () => ({
   auth: { api: { getSession: vi.fn() } },
@@ -42,6 +55,9 @@ vi.mock('@/lib/orchestration/mcp/auth', () => ({
     hash: 'sha256_newhash',
     prefix: 'smcp_newkey1',
   })),
+  mcpKeyUserStanding: vi.fn((userId: string) =>
+    Promise.resolve(usable.all || usable.ids.has(userId) ? 'ok' : { refused: 'cannot-mint' })
+  ),
 }));
 
 vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
@@ -54,6 +70,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
 import { generateApiKey } from '@/lib/orchestration/mcp/auth';
+import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -108,6 +125,8 @@ const UPDATED_KEY = {
 describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    usable.all = true;
+    supportContext.on = false;
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
     vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(EXISTING_KEY as never);
     vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(UPDATED_KEY as never);
@@ -167,6 +186,90 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
         }),
       })
     );
+  });
+
+  describe('who the key acts as after a rotation (t-1132)', () => {
+    const CREATOR = 'creator-1';
+    const rotate = () => POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
+    const updateData = () => vi.mocked(prisma.mcpApiKey.update).mock.calls[0]?.[0].data;
+
+    beforeEach(() => {
+      usable.all = false;
+      usable.ids.clear();
+      supportContext.on = false;
+      vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+        ...EXISTING_KEY,
+        createdBy: CREATOR,
+        orgId: null,
+      } as never);
+    });
+
+    it('keeps the creator when they can still use it: fresh key material, same identity', async () => {
+      usable.ids.add(CREATOR);
+
+      const response = await rotate();
+      const body = await parseJson<{ data: Record<string, unknown> }>(response);
+
+      expect(response.status).toBe(200);
+      expect(updateData()).not.toHaveProperty('creator');
+      expect(body.data.createdBy).toBe(CREATOR);
+      expect(logAdminAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ previousCreatedBy: CREATOR, createdBy: CREATOR }),
+        })
+      );
+    });
+
+    it('hands a key its creator can no longer use to the admin rotating it, who can', async () => {
+      const session = mockAdminUser();
+      vi.mocked(auth.api.getSession).mockResolvedValue(session);
+      const admin = session?.user.id ?? '';
+      usable.ids.add(admin);
+
+      const response = await rotate();
+      const body = await parseJson<{ data: Record<string, unknown> }>(response);
+
+      expect(response.status).toBe(200);
+      expect(updateData()).toMatchObject({ creator: { connect: { id: admin } } });
+      expect(body.data.createdBy).toBe(admin);
+      expect(logAdminAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ previousCreatedBy: CREATOR, createdBy: admin }),
+        })
+      );
+    });
+
+    it('refuses with 409, writing nothing, when neither creator nor rotator could use it', async () => {
+      const response = await rotate();
+
+      expect(response.status).toBe(409);
+      expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+    });
+
+    it('treats an erased creator as one who cannot use it', async () => {
+      vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+        ...EXISTING_KEY,
+        createdBy: null,
+        orgId: null,
+      } as never);
+      const session = mockAdminUser();
+      vi.mocked(auth.api.getSession).mockResolvedValue(session);
+      usable.ids.add(session?.user.id ?? '');
+
+      await rotate();
+
+      expect(updateData()).toMatchObject({ creator: { connect: { id: session?.user.id } } });
+    });
+
+    it('refuses inside a support session before looking the key up', async () => {
+      supportContext.on = true;
+
+      const response = await rotate();
+
+      expect(response.status).toBe(403);
+      expect(prisma.mcpApiKey.findUnique).not.toHaveBeenCalled();
+      expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+    });
   });
 
   it('does not include keyHash in response', async () => {

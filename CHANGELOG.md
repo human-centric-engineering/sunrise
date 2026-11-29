@@ -27,6 +27,13 @@ release process.
   carries it too. Core always sets it. It is optional in the type
   so a fork's existing test doubles still compile; read absent as `false`.
 
+- **`adminRouteAdmits()` asks a route's admission question away from a request
+  (t-1132).** `lib/auth/route-admission.ts` exports it and `tierScope()` (moved
+  there from `lib/auth/guards.ts`, which now imports it). It asks the registered
+  policy's `canAdminister` exactly as `withAdminAuth` would for a route
+  declaring `{ tier, requires }` at `pathname`, inside the given org. **A fork
+  that edited the guard's private `tierScope`** will find it in the new module.
+
 - **Granting named admin tiers to a MEMBER (t-1123).** A new model,
   `OrgMembershipGrant` (one per membership, `onDelete: Cascade` with it),
   lists the named tiers a MEMBER holds in their org. `registerAdminTier()`'s
@@ -325,6 +332,23 @@ release process.
   prices each attempt at its own tier.
 
 ### Security
+
+- **An MCP key stops working once its creator could no longer mint it
+  (t-1132).** Beyond membership (#1358), `authenticateMcpRequest` now asks the
+  mint route's own admission (`MCP_KEY_MINT_ROUTE`, via `adminRouteAdmits()`)
+  for the creator's session, inside the key's org, on every request. An org
+  ADMIN demoted to MEMBER, a platform ADMIN made a USER at `single`, or a fork
+  policy that narrows minting refuses the key (`401`). Restoring the standing
+  restores it. Rotation keeps the key's creator while they can still use it.
+  A key they can no longer use passes to the rotating admin when that admin
+  could use it in the key's org, and is refused with `409` otherwise, so a
+  rotation brings a refused key back without changing a working key's
+  identity. The rotate response returns `createdBy`, its audit row records
+  `previousCreatedBy` and `createdBy`, and rotation is refused inside a
+  support session, as minting is. The rule is `mcpKeyUserStanding()` in
+  `lib/orchestration/mcp/auth.ts`, for a fork's own key flows. **A fork that widened or
+  narrowed who may mint MCP keys** through its policy now gets the same rule
+  for existing keys.
 
 - **An MCP key stops working once its creator leaves the key's org (#1358).**
   `authenticateMcpRequest` now reads the creator's `OrgMembership` on every

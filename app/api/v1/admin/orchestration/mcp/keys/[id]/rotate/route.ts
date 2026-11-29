@@ -17,11 +17,14 @@
 import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
-import { NotFoundError } from '@/lib/api/errors';
+import { ConflictError, ForbiddenError, NotFoundError } from '@/lib/api/errors';
+import { orgOfColumn } from '@/lib/tenancy/entry';
+import { getTenantContext } from '@/lib/tenancy/context';
+import { isSupportEntry } from '@/lib/auth/support-principal';
 import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
-import { generateApiKey } from '@/lib/orchestration/mcp/auth';
+import { generateApiKey, mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
 import { mcpApiKeyRotateSchema } from '@/lib/validations/mcp';
 import { cuidSchema } from '@/lib/validations/common';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -50,8 +53,38 @@ export const POST = withAdminAuth<{ id: string }>(
 
     const log = await getRouteLogger(request);
 
+    // New key material is a new credential: refused inside a support session,
+    // as minting one is (§121), and before the lookup so the refusal says
+    // nothing about which ids exist.
+    if (isSupportEntry(getTenantContext())) {
+      throw new ForbiddenError('Credentials cannot be created during a support session');
+    }
+
     const existing = await prisma.mcpApiKey.findUnique({ where: { id } });
     if (!existing) throw new NotFoundError('API key not found');
+
+    // Who the key acts as after this (t-1132). Every MCP call runs as its
+    // creator, so rotating for fresh key material keeps them: the integration
+    // stays who it was, with the data it owns. Only a key its creator can no
+    // longer use (removed, demoted, erased) passes to the admin rotating it,
+    // which is how a refused key is brought back. Both are judged in the KEY's
+    // org, so a rotator who could not use it there is refused rather than
+    // handed a key that fails on first use.
+    const keyOrgId = orgOfColumn(existing.orgId);
+    const creatorUsable =
+      existing.createdBy !== null &&
+      keyOrgId !== null &&
+      (await mcpKeyUserStanding(existing.createdBy, keyOrgId)) === 'ok';
+    if (!creatorUsable) {
+      const rotatorUsable =
+        keyOrgId !== null && (await mcpKeyUserStanding(session.user.id, keyOrgId)) === 'ok';
+      if (!rotatorUsable) {
+        throw new ConflictError(
+          'This key’s creator can no longer use it, and neither could you in its organisation, so rotating it would not make it work. Revoke it, and create a new key from inside that organisation.'
+        );
+      }
+    }
+    const createdBy = creatorUsable ? existing.createdBy : session.user.id;
 
     const body = await validateRequestBody(request, mcpApiKeyRotateSchema);
     const { plaintext, hash, prefix } = generateApiKey();
@@ -59,6 +92,9 @@ export const POST = withAdminAuth<{ id: string }>(
     const updateData: Prisma.McpApiKeyUpdateInput = {
       keyHash: hash,
       keyPrefix: prefix,
+      ...(createdBy !== existing.createdBy && createdBy
+        ? { creator: { connect: { id: createdBy } } }
+        : {}),
     };
     if (body.expiresAt !== undefined) {
       updateData.expiresAt = body.expiresAt;
@@ -75,6 +111,7 @@ export const POST = withAdminAuth<{ id: string }>(
       keyId: id,
       previousPrefix: existing.keyPrefix,
       newPrefix: prefix,
+      reattributed: createdBy !== existing.createdBy,
     });
 
     logAdminAction({
@@ -83,13 +120,22 @@ export const POST = withAdminAuth<{ id: string }>(
       entityType: 'mcp_api_key',
       entityId: id,
       entityName: existing.name,
-      metadata: { previousPrefix: existing.keyPrefix, newPrefix: prefix },
+      // Who the key acted as before and after, since the row keeps only the
+      // latter.
+      metadata: {
+        previousPrefix: existing.keyPrefix,
+        newPrefix: prefix,
+        previousCreatedBy: existing.createdBy,
+        createdBy,
+      },
       clientIp: clientIP,
     });
 
     // plaintext is returned once only — never stored or logged
     return successResponse({
       ...updated,
+      // Who every call with the new key acts as (t-1132).
+      createdBy,
       plaintextKey: plaintext,
     });
   },
