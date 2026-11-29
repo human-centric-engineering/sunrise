@@ -233,6 +233,13 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: "Each org's `quotas.requestsPerMinute` and its request window (§110 t-789), filled by a `findUnique` on the org id, and counted only for the org a verified principal acts for; and whether a user may enter an org, filled by the guards' membership read for that pair. The cap cache is on globalThis so the orgs API, in the server bundle, clears the copy the proxy reads; the 30-second TTLs are how long another process may enforce an old cap, or count a removed member. The windows are per process, like the section tiers.",
   },
   {
+    file: 'lib/tenancy/host-routing.ts',
+    holders: ['globalForHostRouting', 'hostCache'],
+    posture: 'row-keyed',
+    keyedBy: 'subdomain name',
+    why: 'Which org a subdomain names (§140 t-1138), filled by a `findUnique` on the name, unique across the install, so an entry is the one org that holds it. Only a LIVE name of an ACTIVE org is a found answer. On globalThis so a release or revocation in the server bundle drops the copy the proxy reads. The 30-second (found) and 10-second (not found) TTLs are how long another process may serve a name after it stops being live; a released name is held for 90 days, so no other org can hold it inside that window. A failed lookup is never cached.',
+  },
+  {
     file: 'lib/orchestration/llm/budget-mutex.ts',
     holders: ['locks'],
     posture: 'row-keyed',

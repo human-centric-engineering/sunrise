@@ -26,6 +26,10 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+// The host cache (§140 t-1138): each change drops the name's cached answer.
+const hostCache = vi.hoisted(() => ({ forgetSubdomainHost: vi.fn() }));
+vi.mock('@/lib/tenancy/host-routing', () => hostCache);
+
 const notices = vi.hoisted(() => ({ emailOwnersPrimaryRemoved: vi.fn() }));
 vi.mock('@/lib/tenancy/subdomain-notices', () => notices);
 
@@ -76,6 +80,7 @@ beforeEach(() => {
   app.reserved = [];
   __resetSubdomainNamesForTests();
   notices.emailOwnersPrimaryRemoved.mockReset();
+  hostCache.forgetSubdomainHost.mockReset();
   notices.emailOwnersPrimaryRemoved.mockResolvedValue(undefined);
 });
 
@@ -647,5 +652,44 @@ describe('holdNamesOfErasedOrg', () => {
     expect((await refusal(() => claim(B, 'acme'))).details).toEqual({
       reason: 'not_available_yet',
     });
+  });
+});
+
+describe('the host cache (§140 t-1138)', () => {
+  it('drops a claimed name’s cached answer, so it resolves at once', async () => {
+    await claim(A, 'acme');
+    expect(hostCache.forgetSubdomainHost).toHaveBeenCalledWith('acme');
+  });
+
+  it('drops a released name’s cached answer', async () => {
+    const { subdomain } = await claim(A, 'acme');
+    hostCache.forgetSubdomainHost.mockClear();
+    await releaseSubdomain(A, subdomain.id, ACTOR, NOW);
+    expect(hostCache.forgetSubdomainHost).toHaveBeenCalledWith('acme');
+  });
+
+  it('drops an approved or refused name’s cached answer', async () => {
+    registerSubdomainNameCheck(() => 'hold');
+    const first = await claim(A, 'acme');
+    const second = await claim(A, 'beta');
+    hostCache.forgetSubdomainHost.mockClear();
+    await approveSubdomain(first.subdomain.id, STAFF, NOW);
+    await refuseSubdomain(second.subdomain.id, STAFF);
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['beta']]);
+  });
+
+  it('drops a revoked or blocked name’s cached answer', async () => {
+    const first = await claim(A, 'acme');
+    await claim(B, 'beta');
+    hostCache.forgetSubdomainHost.mockClear();
+    await revokeSubdomain(first.subdomain.id, STAFF, NOW);
+    await blockSubdomainName('beta', 'abuse', STAFF, NOW);
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['beta']]);
+  });
+
+  it('drops an erased org’s names', async () => {
+    const db = store.current as Parameters<typeof holdNamesOfErasedOrg>[0];
+    await holdNamesOfErasedOrg(db, A, ['acme', 'beta'], NOW);
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['beta']]);
   });
 });

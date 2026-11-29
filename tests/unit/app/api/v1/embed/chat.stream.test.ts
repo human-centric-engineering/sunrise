@@ -73,6 +73,13 @@ vi.mock('@/lib/logging/context', () => ({
   ),
 }));
 
+// Whether the token's org is the host's (§140 t-1138); true off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialServesHost: vi.fn() }));
+vi.mock('@/lib/tenancy/request-org', () => hostCheck);
+beforeEach(() => {
+  hostCheck.credentialServesHost.mockResolvedValue(true);
+});
+
 // ─── Imports after mocks ─────────────────────────────────────────────────────
 
 import { resolveEmbedToken, isOriginAllowed } from '@/lib/embed/auth';
@@ -150,6 +157,18 @@ describe('POST /api/v1/embed/chat/stream', () => {
       expect(response.status).toBe(401);
       const data = await parseJson<{ error: { code: string } }>(response);
       expect(data.error.code).toBe('INVALID_TOKEN');
+    });
+
+    it('returns 403 on an org host whose org is not the token’s (§140 t-1138)', async () => {
+      hostCheck.credentialServesHost.mockResolvedValue(false);
+
+      const response = await POST(
+        makePostRequest({ message: 'hello' }, { 'x-embed-token': 'good-token' })
+      );
+
+      expect(response.status).toBe(403);
+      const data = await parseJson<{ error: { code: string } }>(response);
+      expect(data.error.code).toBe('FORBIDDEN');
     });
   });
 

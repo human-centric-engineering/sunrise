@@ -29,6 +29,7 @@ import { getAudioProvider, usesOrgOwnKey } from '@/lib/orchestration/llm/provide
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
 import { ProviderError } from '@/lib/orchestration/llm/provider';
 import { enforceContentLengthCap, validateTranscribeUpload } from '@/lib/validations/transcribe';
+import { credentialServesHost } from '@/lib/tenancy/request-org';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -82,6 +83,13 @@ export async function POST(request: NextRequest): Promise<Response> {
     return errorResponse('Invalid or inactive embed token', {
       code: 'INVALID_TOKEN',
       status: 401,
+    });
+  }
+
+  if (!(await credentialServesHost(ctx.orgId))) {
+    return errorResponse('This embed token is not for this address', {
+      code: 'FORBIDDEN',
+      status: 403,
     });
   }
 

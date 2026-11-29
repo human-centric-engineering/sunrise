@@ -19,6 +19,7 @@ import { resolveEmbedToken, isOriginAllowed, type EmbedContext } from '@/lib/emb
 import { runAsOrg } from '@/lib/tenancy/context';
 import { resolveWidgetConfig } from '@/lib/validations/orchestration';
 import { getAudioProvider, hasModelWithCapability } from '@/lib/orchestration/llm/provider-manager';
+import { credentialServesHost } from '@/lib/tenancy/request-org';
 
 function corsHeaders(origin: string | null, allowedOrigins: string[]): Record<string, string> {
   const effectiveOrigin =
@@ -72,6 +73,16 @@ export async function GET(request: NextRequest): Promise<Response> {
         error: { code: 'INVALID_TOKEN', message: 'Invalid or inactive embed token' },
       },
       { status: 401 }
+    );
+  }
+
+  if (!(await credentialServesHost(ctx.orgId))) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'This embed token is not for this address' },
+      },
+      { status: 403 }
     );
   }
 

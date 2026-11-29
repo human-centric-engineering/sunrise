@@ -23,6 +23,7 @@ import { getRequestContext } from '@/lib/logging/context';
 import { cuidSchema } from '@/lib/validations/common';
 import { chatAttachmentsArraySchema } from '@/lib/validations/orchestration';
 import { validateImageMagicBytes, validatePdfMagicBytes } from '@/lib/storage/image';
+import { credentialServesHost } from '@/lib/tenancy/request-org';
 
 const embedChatSchema = z.object({
   // Allow empty message when attachments are present — vision turns
@@ -94,6 +95,16 @@ export async function POST(request: NextRequest): Promise<Response> {
         error: { code: 'INVALID_TOKEN', message: 'Invalid or inactive embed token' },
       },
       { status: 401 }
+    );
+  }
+
+  if (!(await credentialServesHost(ctx.orgId))) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'This embed token is not for this address' },
+      },
+      { status: 403 }
     );
   }
 

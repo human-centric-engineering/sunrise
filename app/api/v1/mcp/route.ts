@@ -33,6 +33,7 @@ import {
 } from '@/lib/orchestration/mcp';
 import { jsonRpcRequestSchema } from '@/lib/validations/mcp';
 import { runAsOrg } from '@/lib/tenancy/context';
+import { credentialServesHost } from '@/lib/tenancy/request-org';
 import {
   JsonRpcErrorCode,
   type McpAuthContext,
@@ -85,6 +86,15 @@ async function withMcpKey(
   const auth = await authenticateMcpRequest(bearerToken, clientIp, userAgent);
   if (!auth) {
     return jsonRpcErrorResponse(JsonRpcErrorCode.UNAUTHORIZED, 'Unauthorized', 401);
+  }
+  // A key acts in the org it was minted in; on an org host that must be the
+  // host's org (§140 t-1138).
+  if (!(await credentialServesHost(auth.orgId))) {
+    return jsonRpcErrorResponse(
+      JsonRpcErrorCode.UNAUTHORIZED,
+      'This key is not for this address',
+      403
+    );
   }
 
   // The handler's own failure is caught INSIDE the org (§108 t-714). Each

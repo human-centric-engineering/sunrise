@@ -72,6 +72,13 @@ vi.mock('@/lib/orchestration/mcp', () => ({
   getMcpRateLimiter: vi.fn(() => mockRateLimiter),
 }));
 
+// Whether the token's org is the host's (§140 t-1138); true off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialServesHost: vi.fn() }));
+vi.mock('@/lib/tenancy/request-org', () => hostCheck);
+beforeEach(() => {
+  hostCheck.credentialServesHost.mockResolvedValue(true);
+});
+
 // ─── Imports ────────────────────────────────────────────────────────────
 
 import {
@@ -188,6 +195,16 @@ describe('POST /mcp', () => {
     expect(response.status).toBe(401);
     const body = await parseJson<{ error: { code: number } }>(response);
     expect(body.error.code).toBe(JsonRpcErrorCode.UNAUTHORIZED);
+  });
+
+  it('returns 403 on an org host whose org is not the key’s (§140 t-1138)', async () => {
+    hostCheck.credentialServesHost.mockResolvedValue(false);
+
+    const response = await POST(makePostRequest(makeRpcRequest('tools/list')));
+
+    expect(response.status).toBe(403);
+    const body = await parseJson<{ error: { message: string } }>(response);
+    expect(body.error.message).toBe('This key is not for this address');
   });
 
   it('includes WWW-Authenticate Bearer challenge on 401', async () => {

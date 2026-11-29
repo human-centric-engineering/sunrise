@@ -65,7 +65,7 @@ import {
   type OrgEntry,
   type OrgRefusal,
 } from '@/lib/tenancy/entry';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { refuseCredentialOffHost, requestOrg } from '@/lib/tenancy/request-org';
 import {
   presentedRole,
   presentedSession,
@@ -506,17 +506,6 @@ function refuseOrgEntry(
 }
 
 /**
- * The org the proxy resolved for this request, if a fork registered a
- * resolver. The proxy is the header's sole writer — it strips any inbound
- * copy — which is the only reason a header is trusted for WHICH org; whether
- * the caller may enter it is still verified against their membership.
- */
-async function resolvedTenantHeader(): Promise<string | null> {
-  const requestHeaders = await headers();
-  return requestHeaders.get(TENANT_HEADER_NAME) || null;
-}
-
-/**
  * Decide the org a cookie session acts for, for both guards. Throws the 403
  * on a refusal; answers `null` only for a route that declared it does not
  * enter an org (see `WithAuthOptions.tenancy`).
@@ -538,7 +527,10 @@ async function sessionEntryFor(
   const entry = await enterSessionOrg(
     { id: session.user.id, role: session.user.role },
     session.session?.activeOrgId ?? null,
-    await resolvedTenantHeader()
+    // The org the request names before its session (§140 t-1138): the host's
+    // on an org host, derived from `Host` and never from a header, else the
+    // fork resolver's. Only WHICH org; membership is still verified.
+    await requestOrg()
   );
   if (isOrgRefusal(entry)) {
     refuseOrgEntry(guard, request, principalOf(session, 'session'), entry);
@@ -996,6 +988,10 @@ export function withAuth(
             keyEntry
           );
         }
+        // A key acts in the org it was minted in; on an org host that must be
+        // the host's org, or the request would act in one org under another's
+        // address (§140 t-1138). An unbound platform key has no org host.
+        await refuseCredentialOffHost(keyEntry?.orgId ?? null);
         entry = keyEntry;
         principal = principalOf(session, 'api-key', apiKey.scopes, entry);
       } else {
@@ -1394,6 +1390,8 @@ export function withAdminAuth(
         // An admin key is a platform credential: no org is entered (§106,
         // finding 13). `enterApiKeyOrg` answers null for it by the same rule.
         entry = null;
+        // No org host serves a platform credential (§140 t-1138).
+        await refuseCredentialOffHost(null);
         principal = principalOf(session, 'api-key', apiKey.scopes);
       } else {
         const requestHeaders = await headers();

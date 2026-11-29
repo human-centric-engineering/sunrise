@@ -174,6 +174,22 @@ const serverEnvSchema = z.object({
         'NOBYPASSRLS role — see .context/architecture/multi-tenancy-design.md.'
     ),
 
+  // Org subdomains (see .context/tenancy/domains.md). Unset: host routing is off.
+  ORG_SUBDOMAINS_PARENT: z
+    .string()
+    .max(253)
+    .regex(
+      /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/,
+      'a bare domain name such as example.com: no scheme, port, path or wildcard'
+    )
+    .optional()
+    .describe(
+      'The domain org subdomains sit under ("example.com" routes acme.example.com to the org ' +
+        'holding "acme"). Unset: no host names an org and every request is handled as before. ' +
+        'Applies only at TENANCY_MODE=multi. Needs a wildcard DNS record and certificate for ' +
+        '*.<parent>; see .context/tenancy/domains.md.'
+    ),
+
   // Capability authorization model (see lib/orchestration/capabilities/dispatcher.ts)
   CAPABILITY_BINDING_MODE: z
     .enum(['permissive', 'strict'])

@@ -44,6 +44,13 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+// Whether the token's org is the host's (§140 t-1138); true off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialServesHost: vi.fn() }));
+vi.mock('@/lib/tenancy/request-org', () => hostCheck);
+beforeEach(() => {
+  hostCheck.credentialServesHost.mockResolvedValue(true);
+});
+
 import { resolveEmbedToken, isOriginAllowed } from '@/lib/embed/auth';
 import { prisma } from '@/lib/db/client';
 import { getAudioProvider, hasModelWithCapability } from '@/lib/orchestration/llm/provider-manager';
@@ -119,6 +126,16 @@ describe('GET /api/v1/embed/widget-config', () => {
     expect(response.status).toBe(401);
     const body = await parseJson<{ error: { code: string } }>(response);
     expect(body.error.code).toBe('INVALID_TOKEN');
+  });
+
+  it('returns 403 on an org host whose org is not the token’s (§140 t-1138)', async () => {
+    hostCheck.credentialServesHost.mockResolvedValue(false);
+    const response = await GET(makeGetRequest({ 'X-Embed-Token': VALID_TOKEN }));
+    expect(response.status).toBe(403);
+    const body = await parseJson<{ error: { code: string } }>(response);
+    expect(body.error.code).toBe('FORBIDDEN');
+    expect(hostCheck.credentialServesHost).toHaveBeenCalledWith(VALID_CONTEXT.orgId);
+    expect(prisma.aiAgent.findUnique).not.toHaveBeenCalled();
   });
 
   it('returns 403 ORIGIN_DENIED when the request origin is not allowed', async () => {

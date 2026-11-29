@@ -168,8 +168,15 @@ try {
  *     practice — the type system enforces this) we treat it as "no limit"
  *     and log a warning. Open vs closed default here is open: a missing
  *     tier should not break production traffic, only telemetry.
+ *
+ * @param namedOrgId the org the request names before its session, as the proxy
+ *   resolved it (§140 t-1138): an org host's own org, else the fork resolver's
+ *   answer, else `null`. Omitted, the fork's resolver is asked here, as before.
  */
-export async function applyRateLimit(request: NextRequest): Promise<Response | null> {
+export async function applyRateLimit(
+  request: NextRequest,
+  namedOrgId?: string | null
+): Promise<Response | null> {
   if (isBypassEnabled()) return null;
 
   // Evaluate against the effective policy: Sunrise's base rules plus any
@@ -215,7 +222,7 @@ export async function applyRateLimit(request: NextRequest): Promise<Response | n
     return null;
   }
 
-  const caller = await resolveCaller(rule.key, request);
+  const caller = await resolveCaller(rule.key, request, namedOrgId);
   // Namespaced by tier and key strategy so different sections don't share
   // buckets, and so these tokens don't collide with the per-flow sub-limiter
   // tokens route handlers build with their own conventions (`audio:user:...`).
@@ -313,8 +320,12 @@ interface Caller {
   memberUserId: string | null;
 }
 
-async function resolveCaller(key: RateLimitRule['key'], request: NextRequest): Promise<Caller> {
-  const caller = await resolveIdentifier(key, request);
+async function resolveCaller(
+  key: RateLimitRule['key'],
+  request: NextRequest,
+  namedOrgId: string | null | undefined
+): Promise<Caller> {
+  const caller = await resolveIdentifier(key, request, namedOrgId);
   return isMultiTenant() ? caller : { ...caller, orgId: null, memberUserId: null };
 }
 
@@ -347,7 +358,11 @@ async function resolveCaller(key: RateLimitRule['key'], request: NextRequest): P
  * or MCP key row. An embed token, an IP, a fallback and a custom resolver name
  * none.
  */
-async function resolveIdentifier(key: RateLimitRule['key'], request: NextRequest): Promise<Caller> {
+async function resolveIdentifier(
+  key: RateLimitRule['key'],
+  request: NextRequest,
+  namedOrgId: string | null | undefined
+): Promise<Caller> {
   const ip = getClientIP(request);
   const noOrg = (id: string): Caller => ({ id, orgId: null, memberUserId: null });
 
@@ -396,15 +411,15 @@ async function resolveIdentifier(key: RateLimitRule['key'], request: NextRequest
           const key = await userKeyOrg(request, ip);
           if (key) return { id, ...key };
           // Otherwise the org the guard will enter, in its precedence: the
-          // fork's resolver (pure, computed from the request here rather than
-          // read from a header the client could have set), else the
-          // session's choice. Neither is a membership; the org counter
+          // org the request names (an org host's own, as the proxy looked
+          // it up, else the fork's resolver, computed from the request here
+          // rather than read from a header the client could have set), else
+          // the session's choice. Neither is a membership; the org counter
           // verifies it.
+          const named = namedOrgId === undefined ? resolveTenantFromRequest(request) : namedOrgId;
           return {
             id,
-            orgId: isMultiTenant()
-              ? sessionActingOrgId(resolveTenantFromRequest(request), session.session?.activeOrgId)
-              : null,
+            orgId: isMultiTenant() ? sessionActingOrgId(named, session.session?.activeOrgId) : null,
             memberUserId: session.user.id,
           };
         }

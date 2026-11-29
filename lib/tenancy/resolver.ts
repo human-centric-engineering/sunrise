@@ -22,7 +22,11 @@
  * proxy's bundle should stay small and dependency-free here.
  */
 
-/** The request header the proxy writes and the guards read. */
+/**
+ * The request header the proxy writes and `requestOrg()` reads
+ * (`lib/tenancy/request-org.ts`), the one server reader: a whole-tree test
+ * refuses any other (§140 t-1138).
+ */
 export const TENANT_HEADER_NAME = 'x-sunrise-org';
 
 /**
