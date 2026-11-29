@@ -253,6 +253,13 @@ export async function resolveAppFrameAncestors(request: Request): Promise<string
   browser's original request, not the proxy's, and a client can send that
   header itself.) Listing a prefix frames nothing by itself — the proxy still
   sends `DENY` there unless the resolver answers.
+- **It is told the org the platform resolved**, as a second argument
+  (§140 t-1138): `{ orgId, hostKind }` (`ResolvedRequestOrg`,
+  `lib/tenancy/host-routing.ts`). `orgId` is an org subdomain's org, else the
+  fork's tenant resolver's answer, else `null`. Read the org from there,
+  never from `request`: those are the inbound headers, whatever the client
+  sent. The scaffold ships with one parameter; add
+  `context: ResolvedRequestOrg` to yours when you answer per org.
 - **The resolver decides per request, under a listed prefix only.** `proxy.ts`
   awaits it for a request whose path starts with a listed prefix (exact case),
   and never calls it for any other path, then calls

@@ -263,6 +263,39 @@ Certbot automatically:
 curl https://yourdomain.com/api/health
 ```
 
+## Org subdomains (wildcard domain)
+
+Only if you turn org subdomains on (`ORG_SUBDOMAINS_PARENT`, at
+`TENANCY_MODE=multi`; see [`domains.md`](../../tenancy/domains.md#turning-org-subdomains-on)).
+Every org subdomain is a host under one parent domain, so `*.<parent>` must
+reach the app with a wildcard certificate.
+
+- Use a domain you own. A provider's own host (`*.vercel.app`,
+  `*.onrender.com`, `*.up.railway.app`, `*.fly.dev`) is on the Public Suffix
+  List, so you cannot put org subdomains under it.
+- Use the parent for nothing else. The session cookie is set on the parent
+  from t-1139, and production HSTS is sent with `includeSubDomains`, so every
+  host under it receives members' cookies and must be HTTPS.
+- `BETTER_AUTH_URL` stays the install host (`https://app.example.com` or the
+  bare parent): the admin and sign-in are served there only.
+
+Self-hosted behind Nginx:
+
+1. Add a wildcard DNS record, `*.example.com`, pointing at the server.
+2. A wildcard certificate needs the DNS-01 challenge, so use a Certbot DNS
+   plugin for your DNS provider, for example
+   `certbot certonly --dns-cloudflare -d 'example.com' -d '*.example.com'`.
+   HTTP-01, as in the section above, cannot issue a wildcard.
+3. Add `*.example.com` to `server_name`, and keep
+   `proxy_set_header Host $host;`. The app decides the org from the original
+   `Host` and never reads `X-Forwarded-Host`.
+4. **Do not issue one certificate per subdomain** (on-demand TLS, or a
+   Certbot run per name). Let's Encrypt allows 50 new certificates per
+   registered domain per week, which caps the install at about 50 new names
+   a week. Per-domain certificates are for custom domains (t-1142), which are
+   each their own registered domain.
+5. Set `ORG_SUBDOMAINS_PARENT=example.com` and restart the app.
+
 ## Database Backups
 
 ### Manual Backup

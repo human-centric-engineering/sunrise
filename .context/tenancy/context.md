@@ -28,6 +28,8 @@ proves it by sweep rather than by sentence.
 | The org facts the policy is told              | `viewer.orgId` / `viewer.orgRole` on `AuthorizationPrincipal`; `scope.org`            |
 | Resolve a tenant in the proxy (fork)          | `registerAppTenantResolver()` — `lib/app/tenant-resolver.ts` (Web-standard only)      |
 | The header the proxy writes, the guards read  | `TENANT_HEADER_NAME` = `x-sunrise-org` — `lib/tenancy/resolver.ts`                    |
+| The org a request names, on the server        | `requestOrg()` — `lib/tenancy/request-org.ts`; the only reader of the header (§140)   |
+| The org a public page's host is for           | `getRequestHostOrg()` — same module; derived from `Host`, never a header              |
 | The org in a log line                         | `orgId` in `getRequestContext()` / `getFullContext()` — `lib/logging/context.ts`      |
 
 ### Anti-Pattern
@@ -372,6 +374,22 @@ signed cookie) and leave the membership check to the guard. (The proxy's
 bundle already carries `lib/auth/config` through the logging context and
 `AsyncLocalStorage` through `signup-mode.ts`; the constraint is on the
 resolver and its module, which stay import-free.)
+
+**On an org host the platform answers, and the resolver is not asked**
+(§140 t-1138). With `ORG_SUBDOMAINS_PARENT` set at `multi`, the proxy looks
+a subdomain up itself (`lib/tenancy/host-routing.ts`) and writes the
+header from that answer. On every other host the resolver is asked as
+above. [`domains.md`](./domains.md#how-this-sits-beside-a-forks-own-resolver)
+has the rule.
+
+**The server reads the header through `requestOrg()` only**
+(`lib/tenancy/request-org.ts`). It derives an org host's org from `Host`
+itself and ignores the header there, because on a path the matcher skips
+nothing stripped what the client sent. Off an org host it returns the
+header, as before. A whole-tree test
+(`tests/unit/lib/tenancy/request-org-readers.test.ts`) fails on any other
+reader of `TENANT_HEADER_NAME`, and pins the files that read a session's
+`activeOrgId`.
 
 Standing steps the scaffold carries, all enforced: a row in
 `defaults.test.ts`, the `### Covered` bullet in `VERSIONING.md`, the

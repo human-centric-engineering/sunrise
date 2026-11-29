@@ -248,6 +248,32 @@ For shared variables across services:
    - CNAME record pointing to `*.onrender.com`
 5. SSL is automatically provisioned
 
+## Org subdomains (wildcard domain)
+
+Only if you turn org subdomains on (`ORG_SUBDOMAINS_PARENT`, at
+`TENANCY_MODE=multi`; see [`domains.md`](../../tenancy/domains.md#turning-org-subdomains-on)).
+Every org subdomain is a host under one parent domain, so `*.<parent>` must
+reach the app with a wildcard certificate.
+
+- Use a domain you own. A provider's own host (`*.vercel.app`,
+  `*.onrender.com`, `*.up.railway.app`, `*.fly.dev`) is on the Public Suffix
+  List, so you cannot put org subdomains under it.
+- Use the parent for nothing else. The session cookie is set on the parent
+  from t-1139, and production HSTS is sent with `includeSubDomains`, so every
+  host under it receives members' cookies and must be HTTPS.
+- `BETTER_AUTH_URL` stays the install host (`https://app.example.com` or the
+  bare parent): the admin and sign-in are served there only.
+
+On Render (supported for wildcards):
+
+1. Web Service > Settings > Custom Domains: add `*.example.com` and the root.
+2. Add the DNS records Render shows: CNAMEs for `*`, for `_acme-challenge`
+   (to `<service>.verify.renderdns.com`) and for `_cf-custom-hostname`, and
+   the root pointing at Render.
+3. Remove any AAAA records for those names, and if the domain has CAA
+   records, allow `letsencrypt.org` and `pki.goog`.
+4. Set `ORG_SUBDOMAINS_PARENT=example.com` and redeploy.
+
 ## Cost Considerations
 
 | Tier     | Web Service | Database  | Notes                         |

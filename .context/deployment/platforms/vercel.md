@@ -348,6 +348,32 @@ this error on Vercel while Docker keeps working.
 - Verify Build Command in Vercel is `npm run build && npm run db:migrate:deploy`
 - Or run manually: `vercel env pull .env.local && npx prisma migrate deploy`
 
+## Org subdomains (wildcard domain)
+
+Only if you turn org subdomains on (`ORG_SUBDOMAINS_PARENT`, at
+`TENANCY_MODE=multi`; see [`domains.md`](../../tenancy/domains.md#turning-org-subdomains-on)).
+Every org subdomain is a host under one parent domain, so `*.<parent>` must
+reach the app with a wildcard certificate.
+
+- Use a domain you own. A provider's own host (`*.vercel.app`,
+  `*.onrender.com`, `*.up.railway.app`, `*.fly.dev`) is on the Public Suffix
+  List, so you cannot put org subdomains under it.
+- Use the parent for nothing else. The session cookie is set on the parent
+  from t-1139, and production HSTS is sent with `includeSubDomains`, so every
+  host under it receives members' cookies and must be HTTPS.
+- `BETTER_AUTH_URL` stays the install host (`https://app.example.com` or the
+  bare parent): the admin and sign-in are served there only.
+
+On Vercel:
+
+1. Project > Settings > Domains: add the apex (`example.com`) and the
+   wildcard (`*.example.com`).
+2. Vercel issues a wildcard certificate when the domain uses Vercel's
+   nameservers (`ns1.vercel-dns.com`, `ns2.vercel-dns.com`). Its guidance for
+   wildcards is to move the domain's nameservers there; treat that as
+   required. This step has not yet been tried on a real project.
+3. Set `ORG_SUBDOMAINS_PARENT=example.com` and redeploy.
+
 ## Cost Considerations
 
 | Tier   | Price     | Includes                           |
