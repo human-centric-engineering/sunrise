@@ -553,7 +553,12 @@ async function authenticatedAuthPageTarget(request: NextRequest, onOrgHost: bool
   // other visitor takes the landing route, whose clearInvalidSession() ends
   // it, as before.
   try {
-    const session = await auth.api.getSession({ headers: request.headers });
+    // No refresh: a refreshed cookie could not reach the browser on this
+    // redirect, leaving the database expiry ahead of the cookie's.
+    const session = await auth.api.getSession({
+      headers: request.headers,
+      query: { disableRefresh: true },
+    });
     return session?.user ? new URL(target) : landing;
   } catch (error) {
     logger.warn('Could not read the session for a sign-in return; using the landing route', {

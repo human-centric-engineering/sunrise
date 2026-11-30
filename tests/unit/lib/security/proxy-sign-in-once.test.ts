@@ -182,6 +182,10 @@ describe('a signed-in member sent to the install host’s login from an org host
   it('goes back to the live org host it came from', async () => {
     const response = await proxy(loginWith('https://acme.example.com/accept-invite?token=t'));
     expect(response.status).toBe(307);
+    // Read without refreshing: a refreshed cookie could not reach the browser here.
+    expect(session.getSession).toHaveBeenCalledWith(
+      expect.objectContaining({ query: { disableRefresh: true } })
+    );
     expect(response.headers.get('location')).toBe('https://acme.example.com/accept-invite?token=t');
   });
 
