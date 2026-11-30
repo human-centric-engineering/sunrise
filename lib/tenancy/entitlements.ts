@@ -374,7 +374,9 @@ let budgetWindow: OrgBudgetWindowFn | null = null;
 
 /**
  * Register the window every org's AI budget counts within (t-1150), in place
- * of the UTC calendar month. Call from `initAppEntitlements()` in
+ * of the UTC calendar month. Give it fixed boundaries, such as a trial's dates
+ * or a billing cycle: a window that moves with `now` (the last 30 days) defeats
+ * the caches and costs a call and a spend read on every paid AI call. Call from `initAppEntitlements()` in
  * `lib/app/entitlements.ts`, beside the meters. One function answers for every
  * org: return the calendar month for an org whose budget should stay monthly.
  * Registering again replaces it. Not a function throws, which rolls back

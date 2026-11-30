@@ -436,6 +436,9 @@ export function initAppEntitlements(): void {
 
 - **One function answers for every org.** Return the calendar month for an org
   whose budget should stay monthly.
+- **Give it fixed boundaries**: a trial's dates, a billing cycle. A window
+  that moves with `now` (the last 30 days) misses both caches, so every paid
+  AI call would run it and sum the org's spend again.
 - **Return the window that contains `now`**, `from` inclusive and `to`
   exclusive. A window that has ended, a throw, or an answer that is not a
   window is logged and that org counts over the calendar month, so a broken

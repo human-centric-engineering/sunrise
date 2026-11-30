@@ -670,7 +670,9 @@ export async function getAgentCosts(
 /**
  * Report whether an agent is within its monthly budget.
  *
- * "Month" is the current calendar month in UTC. Three caps apply, and the
+ * "Month" is the current calendar month in UTC, for the agent's and the
+ * global cap; the org's cap counts over the org's budget window, which is the
+ * month unless the app registers one (t-1150). Three caps apply, and the
  * agent is within budget only when it is within all three:
  *
  * - the agent's own `monthlyBudgetUsd` (none when unset), on all of the

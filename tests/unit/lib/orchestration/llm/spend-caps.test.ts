@@ -374,6 +374,36 @@ describe("an org's budget window (t-1150)", () => {
     expect(windowFn).toHaveBeenCalledTimes(4);
   });
 
+  it('asks once, not once per caller, when concurrent callers find the cached window ended', async () => {
+    const first = { from: new Date('2026-11-20T00:00:00Z'), to: new Date('2026-11-20T12:00:10Z') };
+    const next = { from: first.to, to: new Date('2026-11-21T00:00:00Z') };
+    const windowFn = vi.fn(() => first);
+    registerOrgBudgetWindow(windowFn);
+    await orgBudgetWindow(ORG_A);
+
+    vi.setSystemTime(new Date('2026-11-20T12:00:15Z')); // past `first`, inside the TTL
+    windowFn.mockReturnValue(next);
+    const answers = await Promise.all([
+      orgBudgetWindow(ORG_A),
+      orgBudgetWindow(ORG_A),
+      orgBudgetWindow(ORG_A),
+    ]);
+
+    expect(answers).toEqual([next, next, next]);
+    expect(windowFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for the window again after forgetOrgCap, as a plan change can start a new cycle', async () => {
+    const windowFn = vi.fn(() => TRIAL);
+    registerOrgBudgetWindow(windowFn);
+    await orgBudgetWindow(ORG_A);
+
+    forgetOrgCap(ORG_A);
+    await orgBudgetWindow(ORG_A);
+
+    expect(windowFn).toHaveBeenCalledTimes(2);
+  });
+
   it("adds this process's spend to the org's total only when it falls inside the window", async () => {
     registerOrgBudgetWindow(() => TRIAL);
     spendByOrg[ORG_A] = 10;
