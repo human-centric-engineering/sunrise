@@ -33,6 +33,7 @@ import {
 } from '@/lib/orchestration/mcp';
 import { jsonRpcRequestSchema } from '@/lib/validations/mcp';
 import { runAsOrg } from '@/lib/tenancy/context';
+import { credentialHostRefusal } from '@/lib/tenancy/request-org';
 import {
   JsonRpcErrorCode,
   type McpAuthContext,
@@ -42,8 +43,13 @@ import {
   type McpProtocolVersion,
 } from '@/types/mcp';
 
-function jsonRpcErrorResponse(code: JsonRpcErrorCode, message: string, status: number): Response {
-  const headers: Record<string, string> = {};
+function jsonRpcErrorResponse(
+  code: JsonRpcErrorCode,
+  message: string,
+  status: number,
+  extraHeaders: Record<string, string> = {}
+): Response {
+  const headers: Record<string, string> = { ...extraHeaders };
   // Per RFC 6750 / RFC 9728 every 401 from a bearer-protected resource
   // SHOULD include a WWW-Authenticate challenge so clients can distinguish
   // "supply a bearer" from "this server has no idea how to authenticate
@@ -85,6 +91,19 @@ async function withMcpKey(
   const auth = await authenticateMcpRequest(bearerToken, clientIp, userAgent);
   if (!auth) {
     return jsonRpcErrorResponse(JsonRpcErrorCode.UNAUTHORIZED, 'Unauthorized', 401);
+  }
+  // A key acts in the org it was minted in; on an org host that must be the
+  // host's org (§140 t-1138).
+  const hostRefusal = await credentialHostRefusal(request, auth.orgId);
+  if (hostRefusal) {
+    // 403: the key is not for this host. 404 or 503: the host itself names
+    // no org or could not be checked, which is not the key's fault.
+    return jsonRpcErrorResponse(
+      hostRefusal.status === 403 ? JsonRpcErrorCode.UNAUTHORIZED : JsonRpcErrorCode.INTERNAL_ERROR,
+      hostRefusal.status === 403 ? 'This key is not for this address' : hostRefusal.message,
+      hostRefusal.status,
+      hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {}
+    );
   }
 
   // The handler's own failure is caught INSIDE the org (§108 t-714). Each

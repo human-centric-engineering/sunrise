@@ -28,6 +28,8 @@ proves it by sweep rather than by sentence.
 | The org facts the policy is told              | `viewer.orgId` / `viewer.orgRole` on `AuthorizationPrincipal`; `scope.org`            |
 | Resolve a tenant in the proxy (fork)          | `registerAppTenantResolver()` — `lib/app/tenant-resolver.ts` (Web-standard only)      |
 | The header the proxy writes, the guards read  | `TENANT_HEADER_NAME` = `x-sunrise-org` — `lib/tenancy/resolver.ts`                    |
+| The org a request names, on the server        | `requestOrg()` — `lib/tenancy/request-org.ts`; the only reader of the header (§140)   |
+| The org a public page's host is for           | `getRequestHostOrg()` — same module; derived from `Host`, never a header              |
 | The org in a log line                         | `orgId` in `getRequestContext()` / `getFullContext()` — `lib/logging/context.ts`      |
 
 ### Anti-Pattern
@@ -193,14 +195,14 @@ level.
 The guards enter the org for every request they admit, from one of three
 sources, and it is decided **once** ([`lib/tenancy/entry.ts`](../../lib/tenancy/entry.ts)):
 
-| Source              | Where the org comes from                                       | Verified against membership?                                                                                                                                                                                                                                                                    |
-| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolver` (header) | `x-sunrise-org`, written by the proxy from the fork's resolver | **Always** — including the install org, including a platform admin. The header picks _which_ org; it never grants entry. Wins over the session for that request.                                                                                                                                |
-| `session`           | `session.session.activeOrgId` (t-670)                          | When it names a non-install org, or at `multi`. **At `single`, null or the install org enters the install org with no read** — the role is the platform role projected by `initialMembershipFor`'s rule.                                                                                        |
-| `support`           | the resolver header or `activeOrgId`, as for a session (t-824) | A platform admin at `multi` who is **not** a member, admitted under the org's open support grant (`verifiedSupportGrant`), re-read every request. Role `ADMIN`, plus `support: { grantId, level, expiresAt }` on the entry and the context.                                                     |
-| `api-key`           | the key's `orgId` — the org it was minted in (t-673)           | `admin` scope ⇒ a platform credential, **no org entered** (finding 13), refused (`admin-key-owner-not-admin`) once its owner is no longer a platform admin (#746). Otherwise: bound ⇒ that org, verified against the owner's membership; unbound ⇒ install org at `single`, refused at `multi`. |
-| `embed-token`       | the token's `orgId` (t-673)                                    | No user to verify: the org's own status is read with the token (`resolveCredentialOrg`) — a suspended org's tokens are refused. Unbound ⇒ install org at `single`, refused at `multi`.                                                                                                          |
-| `mcp-key`           | the key's `orgId` (t-673)                                      | As `embed-token`, and refused once its creator is no longer a member of the org (#1358) or could no longer mint the key there (t-1132). The transport wraps each method in `runAsOrg`; the key is deleted with its org.                                                                         |
+| Source              | Where the org comes from                                                                                                       | Verified against membership?                                                                                                                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolver` (header) | `requestOrg()`: an org subdomain's org (§140, from `Host`), else `x-sunrise-org` written by the proxy from the fork's resolver | **Always** — including the install org, including a platform admin. The header picks _which_ org; it never grants entry. Wins over the session for that request.                                                                                                                                |
+| `session`           | `session.session.activeOrgId` (t-670)                                                                                          | When it names a non-install org, or at `multi`. **At `single`, null or the install org enters the install org with no read** — the role is the platform role projected by `initialMembershipFor`'s rule.                                                                                        |
+| `support`           | the resolver header or `activeOrgId`, as for a session (t-824)                                                                 | A platform admin at `multi` who is **not** a member, admitted under the org's open support grant (`verifiedSupportGrant`), re-read every request. Role `ADMIN`, plus `support: { grantId, level, expiresAt }` on the entry and the context.                                                     |
+| `api-key`           | the key's `orgId` — the org it was minted in (t-673)                                                                           | `admin` scope ⇒ a platform credential, **no org entered** (finding 13), refused (`admin-key-owner-not-admin`) once its owner is no longer a platform admin (#746). Otherwise: bound ⇒ that org, verified against the owner's membership; unbound ⇒ install org at `single`, refused at `multi`. |
+| `embed-token`       | the token's `orgId` (t-673)                                                                                                    | No user to verify: the org's own status is read with the token (`resolveCredentialOrg`) — a suspended org's tokens are refused. Unbound ⇒ install org at `single`, refused at `multi`.                                                                                                          |
+| `mcp-key`           | the key's `orgId` (t-673)                                                                                                      | As `embed-token`, and refused once its creator is no longer a member of the org (#1358) or could no longer mint the key there (t-1132). The transport wraps each method in `runAsOrg`; the key is deleted with its org.                                                                         |
 
 **Why the install org needs no read at `single`.** Every user is a member of
 the install org (the identity invariant) and their role in it is the platform
@@ -372,6 +374,22 @@ signed cookie) and leave the membership check to the guard. (The proxy's
 bundle already carries `lib/auth/config` through the logging context and
 `AsyncLocalStorage` through `signup-mode.ts`; the constraint is on the
 resolver and its module, which stay import-free.)
+
+**On an org host the platform answers, and the resolver is not asked**
+(§140 t-1138). With `ORG_SUBDOMAINS_PARENT` set at `multi`, the proxy looks
+a subdomain up itself (`lib/tenancy/host-routing.ts`) and writes the
+header from that answer. On every other host the resolver is asked as
+above. [`domains.md`](./domains.md#how-this-sits-beside-a-forks-own-resolver)
+has the rule.
+
+**The server reads the header through `requestOrg()` only**
+(`lib/tenancy/request-org.ts`). It derives an org host's org from `Host`
+itself and ignores the header there, because on a path the matcher skips
+nothing stripped what the client sent. Off an org host it returns the
+header, as before. A whole-tree test
+(`tests/unit/lib/tenancy/request-org-readers.test.ts`) fails on any other
+reader of `TENANT_HEADER_NAME`, and pins the files that read a session's
+`activeOrgId`.
 
 Standing steps the scaffold carries, all enforced: a row in
 `defaults.test.ts`, the `### Covered` bullet in `VERSIONING.md`, the

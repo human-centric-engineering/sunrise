@@ -616,7 +616,8 @@ describe('proxy (project root)', () => {
       const response = await proxy(request);
 
       expect(response.status).not.toBe(403);
-      expect(applyRateLimit).toHaveBeenCalledWith(request);
+      // No resolver is registered and the host is the install's: no org named.
+      expect(applyRateLimit).toHaveBeenCalledWith(request, null);
     });
 
     it.each([
@@ -647,7 +648,7 @@ describe('proxy (project root)', () => {
       await proxy(request);
 
       expect(applyRateLimit).toHaveBeenCalledTimes(1);
-      expect(applyRateLimit).toHaveBeenCalledWith(request);
+      expect(applyRateLimit).toHaveBeenCalledWith(request, null);
     });
 
     it('does not call applyRateLimit when origin validation rejects the request', async () => {
@@ -797,7 +798,11 @@ describe('proxy (project root)', () => {
 
       const response = await proxy(request);
 
-      expect(resolveAppFrameAncestors).toHaveBeenCalledWith(request);
+      // No Host header: not the install host, and nothing names an org.
+      expect(resolveAppFrameAncestors).toHaveBeenCalledWith(request, {
+        orgId: null,
+        hostKind: 'other',
+      });
       expect(setSecurityHeaders).toHaveBeenCalledWith(response, expect.any(String), {
         frameAncestors: ['https://www.client.com'],
       });

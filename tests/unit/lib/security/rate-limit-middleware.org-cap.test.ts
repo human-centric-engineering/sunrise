@@ -372,6 +372,37 @@ describe('applyRateLimit — per-org request cap', () => {
     expect(await applyRateLimit(sessionRequest(API, user))).toBeNull();
   });
 
+  it('counts a session against the org the proxy resolved from the host, over the fork’s resolver (§140 t-1138)', async () => {
+    const hostOrg = fresh('org_subdomain');
+    const resolverOrg = fresh('org_resolver');
+    orgQuotas[hostOrg] = { requestsPerMinute: 2 };
+    orgQuotas[resolverOrg] = { requestsPerMinute: 1 };
+    const user = fresh('user');
+    members.set(`${user}:${hostOrg}`, 'ACTIVE');
+    join(user, resolverOrg);
+    registerTenantResolver(() => resolverOrg);
+
+    const out: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const response = await applyRateLimit(sessionRequest(API, user), hostOrg);
+      out.push(response?.status ?? 200);
+    }
+    // The host's org's cap of two, not the resolver's of one.
+    expect(out).toEqual([200, 200, 429]);
+  });
+
+  it('with the named org given as null, does not ask the fork’s resolver', async () => {
+    const resolverOrg = fresh('org_resolver');
+    orgQuotas[resolverOrg] = { requestsPerMinute: 1 };
+    const user = fresh('user');
+    join(user, resolverOrg);
+    const resolver = vi.fn(() => resolverOrg);
+    registerTenantResolver(resolver);
+
+    await applyRateLimit(sessionRequest(API, user), null);
+    expect(resolver).not.toHaveBeenCalled();
+  });
+
   it('never counts listing orgs or switching, the way out of a saturated org', async () => {
     const org = fresh('org');
     orgQuotas[org] = { requestsPerMinute: 1 };

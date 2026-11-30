@@ -44,6 +44,13 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+// Whether the token is served on this host (§140 t-1138); null off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialHostRefusal: vi.fn() }));
+vi.mock('@/lib/tenancy/request-org', () => hostCheck);
+beforeEach(() => {
+  hostCheck.credentialHostRefusal.mockResolvedValue(null);
+});
+
 import { resolveEmbedToken, isOriginAllowed } from '@/lib/embed/auth';
 import { prisma } from '@/lib/db/client';
 import { getAudioProvider, hasModelWithCapability } from '@/lib/orchestration/llm/provider-manager';
@@ -119,6 +126,37 @@ describe('GET /api/v1/embed/widget-config', () => {
     expect(response.status).toBe(401);
     const body = await parseJson<{ error: { code: string } }>(response);
     expect(body.error.code).toBe('INVALID_TOKEN');
+  });
+
+  it('returns 403 on an org host whose org is not the token’s (§140 t-1138)', async () => {
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'This credential is not for this address',
+    });
+    const response = await GET(makeGetRequest({ 'X-Embed-Token': VALID_TOKEN }));
+    expect(response.status).toBe(403);
+    const body = await parseJson<{ error: { code: string } }>(response);
+    expect(body.error.code).toBe('FORBIDDEN');
+    expect(hostCheck.credentialHostRefusal).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: expect.anything() }),
+      VALID_CONTEXT.orgId
+    );
+    expect(prisma.aiAgent.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('returns the host’s 503 with Retry-After when the host could not be checked', async () => {
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 503,
+      code: 'HOST_UNAVAILABLE',
+      message: 'This address could not be checked just now. Try again shortly.',
+      retryAfter: 5,
+    });
+    const response = await GET(makeGetRequest({ 'X-Embed-Token': VALID_TOKEN }));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    const body = await parseJson<{ error: { code: string } }>(response);
+    expect(body.error.code).toBe('HOST_UNAVAILABLE');
   });
 
   it('returns 403 ORIGIN_DENIED when the request origin is not allowed', async () => {

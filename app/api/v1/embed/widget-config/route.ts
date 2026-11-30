@@ -19,6 +19,7 @@ import { resolveEmbedToken, isOriginAllowed, type EmbedContext } from '@/lib/emb
 import { runAsOrg } from '@/lib/tenancy/context';
 import { resolveWidgetConfig } from '@/lib/validations/orchestration';
 import { getAudioProvider, hasModelWithCapability } from '@/lib/orchestration/llm/provider-manager';
+import { credentialHostRefusal } from '@/lib/tenancy/request-org';
 
 function corsHeaders(origin: string | null, allowedOrigins: string[]): Record<string, string> {
   const effectiveOrigin =
@@ -72,6 +73,18 @@ export async function GET(request: NextRequest): Promise<Response> {
         error: { code: 'INVALID_TOKEN', message: 'Invalid or inactive embed token' },
       },
       { status: 401 }
+    );
+  }
+
+  // An org host serves only its own org's tokens (§140 t-1138).
+  const hostRefusal = await credentialHostRefusal(request, ctx.orgId);
+  if (hostRefusal) {
+    return NextResponse.json(
+      { success: false, error: { code: hostRefusal.code, message: hostRefusal.message } },
+      {
+        status: hostRefusal.status,
+        headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
+      }
     );
   }
 

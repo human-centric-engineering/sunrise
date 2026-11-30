@@ -27,7 +27,7 @@ import { MaintenancePage } from '@/components/maintenance-page';
 import { logger } from '@/lib/logging';
 import { canAdminister } from '@/lib/auth/authorization';
 import { sessionPrincipal, type SessionLike } from '@/lib/auth/session-principal';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { requestOrg } from '@/lib/tenancy/request-org';
 
 interface MaintenanceWrapperProps {
   children: React.ReactNode;
@@ -114,7 +114,7 @@ export async function MaintenanceWrapper({ children }: MaintenanceWrapperProps) 
     // org and the caller's verified role in it (§111 t-810) — so a policy
     // that reads `viewer.orgRole` answers the bypass as it answers the console.
     if (session) {
-      isAdmin = await bypassesMaintenance(session, requestHeaders.get(TENANT_HEADER_NAME) || null);
+      isAdmin = await bypassesMaintenance(session, await requestOrg());
     }
   } catch {
     // If session check fails, show maintenance page for safety
@@ -164,7 +164,7 @@ export async function MaintenanceWrapperWithAdminNotice({ children }: Maintenanc
     // org and the caller's verified role in it (§111 t-810) — so a policy
     // that reads `viewer.orgRole` answers the bypass as it answers the console.
     if (session) {
-      isAdmin = await bypassesMaintenance(session, requestHeaders.get(TENANT_HEADER_NAME) || null);
+      isAdmin = await bypassesMaintenance(session, await requestOrg());
     }
   } catch {
     // If session check fails, show maintenance page for safety

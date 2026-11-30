@@ -14,12 +14,11 @@
  * call, and a page that guessed wrong would only show or hide a button whose
  * request the server answers either way.
  */
-import { headers } from 'next/headers';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { requestOrg } from '@/lib/tenancy/request-org';
 import { sessionActingOrgId, verifiedMembership } from '@/lib/tenancy/entry';
 
 export interface SharedSettingsAccess {
@@ -48,7 +47,7 @@ export async function getSharedSettingsAccess(session: {
   user: { id: string };
   session: { activeOrgId?: string | null };
 }): Promise<SharedSettingsAccess> {
-  const headerOrgId = (await headers()).get(TENANT_HEADER_NAME);
+  const headerOrgId = await requestOrg();
   const orgId = sessionActingOrgId(headerOrgId, session.session.activeOrgId);
   const isInstallOrg = orgId === INSTALL_ORG_ID;
   const readOnly = isMultiTenant() && !isInstallOrg;

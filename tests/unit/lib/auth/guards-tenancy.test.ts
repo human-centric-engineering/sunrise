@@ -22,13 +22,23 @@ import { NextRequest } from 'next/server';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 
-const mockEnv = vi.hoisted(() => ({ TENANCY_MODE: 'single' }));
+const mockEnv = vi.hoisted(
+  (): { TENANCY_MODE: string; ORG_SUBDOMAINS_PARENT?: string; BETTER_AUTH_URL?: string } => ({
+    TENANCY_MODE: 'single',
+  })
+);
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
 
 const mockFindUnique = vi.hoisted(() => vi.fn());
+const mockSubdomainFindUnique = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db/client', () => ({
-  prisma: { orgMembership: { findUnique: mockFindUnique }, org: { findMany: vi.fn() } },
+  prisma: {
+    orgMembership: { findUnique: mockFindUnique },
+    orgSubdomain: { findUnique: mockSubdomainFindUnique },
+    org: { findMany: vi.fn() },
+  },
 }));
+vi.mock('@/lib/app/subdomains', () => ({ appReservedSubdomains: [], initAppSubdomains: () => {} }));
 
 vi.mock('next/headers', () => ({ headers: vi.fn() }));
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: vi.fn() } } }));
@@ -57,6 +67,7 @@ import {
 } from '@/lib/auth/authorization';
 import { getTenantContext, type TenantContext } from '@/lib/tenancy/context';
 import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { __resetHostRoutingForTests } from '@/lib/tenancy/host-routing';
 import {
   SHARED_SETTINGS_REFUSAL,
   SHARED_SETTINGS_REFUSAL_CODE,
@@ -779,5 +790,139 @@ describe('a route that declares the org tier (§111 t-810)', () => {
 
       expect((await orgTierRoute().handler(new NextRequest(AGENTS))).status).toBe(200);
     });
+  });
+});
+
+describe('on an org host (§140 t-1138)', () => {
+  const HOST_ORG = 'cmorg00000000000000000acme';
+  const onAcme = () =>
+    new NextRequest('https://acme.example.com/api/v1/test', {
+      headers: { host: 'acme.example.com' },
+    });
+
+  beforeEach(() => {
+    __resetHostRoutingForTests();
+    mockEnv.TENANCY_MODE = 'multi';
+    mockEnv.ORG_SUBDOMAINS_PARENT = 'example.com';
+    mockEnv.BETTER_AUTH_URL = 'https://app.example.com';
+    mockSubdomainFindUnique.mockResolvedValue({
+      status: 'LIVE',
+      org: { id: HOST_ORG, status: 'ACTIVE' },
+    });
+  });
+
+  afterEach(() => {
+    delete mockEnv.ORG_SUBDOMAINS_PARENT;
+    delete mockEnv.BETTER_AUTH_URL;
+  });
+
+  it('enters the host’s org, over the session’s choice and a forged header, verified', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(session('USER', OTHER));
+    vi.mocked(headers).mockResolvedValue(
+      new Headers({ host: 'acme.example.com', [TENANT_HEADER_NAME]: OTHER })
+    );
+    memberOf(DEFAULT_ORG_ROLE);
+    const { handler, seen } = probe();
+
+    await handler(onAcme());
+
+    expect(seen[0].context).toEqual({
+      orgId: HOST_ORG,
+      source: 'resolver',
+      role: DEFAULT_ORG_ROLE,
+    });
+    expect(mockFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { orgId_userId: { orgId: HOST_ORG, userId: 'user_1' } } })
+    );
+  });
+
+  it('refuses a signed-in non-member of the host’s org: the host picks, it never grants', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(session('USER', OTHER));
+    vi.mocked(headers).mockResolvedValue(new Headers({ host: 'acme.example.com' }));
+    const { handler, seen } = probe();
+
+    const res = await handler(onAcme());
+
+    expect(res.status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('refuses an API key bound to another org with a 403', async () => {
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['chat'], OTHER));
+    vi.mocked(headers).mockResolvedValue(new Headers({ host: 'acme.example.com' }));
+    memberOf(DEFAULT_ORG_ROLE);
+    const { handler, seen } = probe();
+
+    const res = await handler(onAcme());
+
+    expect(res.status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('serves an API key of the host’s own org', async () => {
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['chat'], HOST_ORG));
+    vi.mocked(headers).mockResolvedValue(new Headers({ host: 'acme.example.com' }));
+    memberOf(DEFAULT_ORG_ROLE);
+    const { handler, seen } = probe();
+
+    const res = await handler(onAcme());
+
+    expect(res.status).toBe(200);
+    expect(seen[0].context?.orgId).toBe(HOST_ORG);
+  });
+
+  it('refuses a platform admin key: no org host serves one', async () => {
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['admin'], null));
+    vi.mocked(headers).mockResolvedValue(new Headers({ host: 'acme.example.com' }));
+
+    const res = await withAdminAuth(() => ok())(onAcme());
+
+    expect(res.status).toBe(403);
+  });
+
+  it('checks a key against the handed request, needing no request scope', async () => {
+    // A handler called directly (the smoke harness) has no Next request scope,
+    // so `headers()` throws; a key's host check must not depend on it.
+    const outsideScope = new Error('`headers` was called outside a request scope');
+    vi.mocked(headers).mockRejectedValue(outsideScope);
+
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['chat'], OTHER));
+    memberOf(DEFAULT_ORG_ROLE);
+    expect((await probe().handler(onAcme())).status).toBe(403);
+
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['admin'], null));
+    const offHost = new NextRequest('https://app.example.com/api/v1/admin/x', {
+      headers: { host: 'app.example.com' },
+    });
+    expect((await withAdminAuth(() => ok())(offHost)).status).toBe(200);
+  });
+
+  it('is a 404 for a name no org holds, never the session’s org', async () => {
+    mockSubdomainFindUnique.mockResolvedValue(null);
+    vi.mocked(auth.api.getSession).mockResolvedValue(session('USER', OTHER));
+    vi.mocked(headers).mockResolvedValue(
+      new Headers({ host: 'gone.example.com', [TENANT_HEADER_NAME]: OTHER })
+    );
+    memberOf(DEFAULT_ORG_ROLE);
+    const { handler, seen } = probe();
+
+    const res = await handler(onAcme());
+
+    expect(res.status).toBe(404);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('is a 503 when the lookup fails, never the session’s org', async () => {
+    mockSubdomainFindUnique.mockRejectedValue(new Error('connection refused'));
+    vi.mocked(auth.api.getSession).mockResolvedValue(session('USER', OTHER));
+    vi.mocked(headers).mockResolvedValue(new Headers({ host: 'acme.example.com' }));
+    memberOf(DEFAULT_ORG_ROLE);
+    const { handler, seen } = probe();
+
+    const res = await handler(onAcme());
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('5');
+    expect(seen).toHaveLength(0);
   });
 });

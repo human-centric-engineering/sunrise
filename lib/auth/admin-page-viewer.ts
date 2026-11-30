@@ -23,13 +23,12 @@
  * @see lib/auth/admin-viewer.ts — the same question, asked inside an org-tier API route
  */
 import { cache } from 'react';
-import { headers } from 'next/headers';
 
 import { sessionPrincipal } from '@/lib/auth/session-principal';
 import { getServerSession } from '@/lib/auth/utils';
 import type { AdminReach, AdminViewerTier, LockedAdminSwitch } from '@/lib/auth/admin-tier';
 import { administersPlatformIn, lockedSwitchesOf, orgAdminReachOf } from '@/lib/auth/admin-reach';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { requestOrg } from '@/lib/tenancy/request-org';
 import { prisma } from '@/lib/db/client';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
@@ -45,8 +44,7 @@ import { SUPPORT_GRANT_LIST_LIMIT } from '@/lib/tenancy/support-grants';
 export const requestPrincipal = cache(async () => {
   const session = await getServerSession();
   if (!session) return null;
-  const requestHeaders = await headers();
-  return sessionPrincipal(session, requestHeaders.get(TENANT_HEADER_NAME) || null);
+  return sessionPrincipal(session, await requestOrg());
 });
 
 /**
@@ -173,7 +171,7 @@ export const requestSupportSession = cache(async (): Promise<SupportSessionView 
   if (!entry) return null;
 
   if (entry.support && entry.principal.orgId) {
-    const viaResolver = Boolean((await headers()).get(TENANT_HEADER_NAME));
+    const viaResolver = Boolean(await requestOrg());
     const org = await prisma.org.findUnique({
       where: { id: entry.principal.orgId },
       select: { name: true },
@@ -190,11 +188,7 @@ export const requestSupportSession = cache(async (): Promise<SupportSessionView 
 
   if (entry.refused !== 'not-a-member' || !isPlatformAdmin(entry.principal)) return null;
   const session = await getServerSession();
-  const requestHeaders = await headers();
-  const orgId = sessionActingOrgId(
-    requestHeaders.get(TENANT_HEADER_NAME) || null,
-    session?.session.activeOrgId
-  );
+  const orgId = sessionActingOrgId(await requestOrg(), session?.session.activeOrgId);
   if (!orgId || orgId === INSTALL_ORG_ID) return null;
 
   // Ended means THIS admin entered this org under one of its grants: the
@@ -265,16 +259,16 @@ export const requestMemberPlatformAdmin = cache(
     const session = await getServerSession();
     if (!isPlatformAdmin(session?.user)) return null;
 
-    const [org, installOrg, requestHeaders] = await Promise.all([
+    const [org, installOrg, namedOrg] = await Promise.all([
       prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }),
       prisma.org.findUnique({ where: { id: INSTALL_ORG_ID }, select: { name: true } }),
-      headers(),
+      requestOrg(),
     ]);
     return {
       orgName: org?.name ?? null,
       orgRole,
       installOrgName: installOrg?.name ?? null,
-      viaResolver: Boolean(requestHeaders.get(TENANT_HEADER_NAME)),
+      viaResolver: Boolean(namedOrg),
     };
   }
 );

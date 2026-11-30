@@ -71,6 +71,7 @@ import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 import { orgKeyPrefix } from '@/lib/storage/org-keys';
 import { cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
+import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
 import { holdNamesOfErasedOrg, liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 
 export interface EraseOrgParams {
@@ -191,6 +192,10 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     }
     throw error;
   }
+
+  // After the commit, so a request racing the transaction cannot cache the
+  // name's old LIVE row again in this process (§140 t-1138).
+  for (const name of liveSubdomains) forgetSubdomainHost(name);
 
   const erasedAt = new Date();
   const storageSwept = await sweepOrgStorage(orgId);

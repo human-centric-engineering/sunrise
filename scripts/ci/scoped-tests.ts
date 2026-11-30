@@ -233,6 +233,15 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'fails naming any but `lib/tenancy/lifecycle.ts`. A new caller is a file no import chain connects to this test (t-1084).',
   },
   {
+    path: 'tests/unit/lib/tenancy/request-org-readers.test.ts',
+    reason:
+      'scans every non-test source file in the checkout, root files included, with the ' +
+      'TypeScript scanner for code that names `TENANT_HEADER_NAME` or the `x-sunrise-org` ' +
+      'literal, and fails naming any file but the proxy, the resolver and `requestOrg()`; and ' +
+      'holds the files that read a session’s `activeOrgId` to a pinned list. A new reader is a ' +
+      'file no import chain connects to this test (§140 t-1138).',
+  },
+  {
     path: 'tests/unit/scripts/ci/shared-settings-writes.test.ts',
     reason:
       'parses every route and module under app/ and lib/ and fails naming any route ' +

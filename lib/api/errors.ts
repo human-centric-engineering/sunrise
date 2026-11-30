@@ -57,6 +57,9 @@ export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
  * ```
  */
 export class APIError extends Error {
+  /** Extra response headers `handleAPIError` sends with this error (a 503's `Retry-After`). */
+  public headers?: Record<string, string>;
+
   constructor(
     message: string,
     public code?: string,
@@ -239,6 +242,7 @@ export function handleAPIError(error: unknown): Response {
       code: error.code,
       status: error.status,
       details: error.details,
+      ...(error.headers ? { headers: error.headers } : {}),
     });
   }
 

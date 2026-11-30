@@ -289,6 +289,23 @@ describe('handleAPIError', () => {
     return (await response.json()) as ErrorResponse;
   }
 
+  describe('headers an APIError carries (§140 t-1138)', () => {
+    it('sends them with the response', async () => {
+      const error = new APIError('Try again shortly.', 'HOST_UNAVAILABLE', 503);
+      error.headers = { 'Retry-After': '5', 'Cache-Control': 'no-store' };
+      const response = handleAPIError(error);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('5');
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect((await parseResponse(response)).error.code).toBe('HOST_UNAVAILABLE');
+    });
+
+    it('sends none when the error carries none', () => {
+      const response = handleAPIError(new APIError('Nope', 'X', 409));
+      expect(response.headers.get('retry-after')).toBeNull();
+    });
+  });
+
   describe('OwnerReadRefusedError handling (§115 t-801)', () => {
     it('answers a narrowed read of another member’s row as the 404 a missing row gets', async () => {
       const response = handleAPIError(

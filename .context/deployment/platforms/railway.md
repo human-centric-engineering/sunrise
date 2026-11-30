@@ -196,6 +196,30 @@ For multiple environments (staging, production):
    - CNAME record pointing to Railway
 5. SSL is automatically provisioned
 
+## Org subdomains (wildcard domain)
+
+Only if you turn org subdomains on (`ORG_SUBDOMAINS_PARENT`, at
+`TENANCY_MODE=multi`; see [`domains.md`](../../tenancy/domains.md#turning-org-subdomains-on)).
+Every org subdomain is a host under one parent domain, so `*.<parent>` must
+reach the app with a wildcard certificate.
+
+- Use a domain you own. A provider's own host (`*.vercel.app`,
+  `*.onrender.com`, `*.up.railway.app`, `*.fly.dev`) is on the Public Suffix
+  List, so you cannot put org subdomains under it.
+- Use the parent for nothing else. The session cookie is set on the parent
+  from t-1139, and production HSTS is sent with `includeSubDomains`, so every
+  host under it receives members' cookies and must be HTTPS.
+- `BETTER_AUTH_URL` stays the install host (`https://app.example.com` or the
+  bare parent): the admin and sign-in are served there only.
+
+On Railway (supported for wildcards):
+
+1. Service > Settings > Domains: add `*.example.com` as a custom domain and
+   add the DNS records it shows.
+2. A wildcard and an explicit subdomain under it cannot belong to different
+   services, so keep every host under the parent on this one service.
+3. Set `ORG_SUBDOMAINS_PARENT=example.com` and redeploy.
+
 ## Cost Considerations
 
 | Tier       | Price        | Includes                     |

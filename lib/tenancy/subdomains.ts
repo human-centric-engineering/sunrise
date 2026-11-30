@@ -48,6 +48,7 @@ import { isSerializableConflict } from '@/lib/db/serializable-conflict';
 import { isUniqueViolationOn, UNIQUE_CONSTRAINTS } from '@/lib/db/unique-violation';
 import { logger } from '@/lib/logging';
 import { runAsSystem } from '@/lib/tenancy/context';
+import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
 import {
   countSubdomainsForClaim,
   METER_LIMIT_REASON,
@@ -436,6 +437,8 @@ export async function claimSubdomain(
     reclaimed: created.reclaimed,
     actorUserId: actor.userId,
   });
+  // A new live name resolves at once here rather than after a cached 404.
+  forgetSubdomainHost(created.row.name);
   return { subdomain: toRecord(created.row), reclaimed: created.reclaimed };
 }
 
@@ -514,6 +517,8 @@ export async function releaseSubdomain(
     held: result.heldUntil !== null,
     actorUserId: actor.userId,
   });
+  // This process stops serving it at once; every other within the TTL.
+  forgetSubdomainHost(result.name);
   return result;
 }
 
@@ -647,6 +652,7 @@ export async function approveSubdomain(
     subdomainId,
     actorUserId: actor.userId,
   });
+  forgetSubdomainHost(row.name);
   return toStaffRecord(row);
 }
 
@@ -680,6 +686,7 @@ export async function refuseSubdomain(
     subdomainId,
     actorUserId: actor.userId,
   });
+  forgetSubdomainHost(row.name);
   return { name: row.name, orgId: row.orgId };
 }
 
@@ -776,6 +783,7 @@ export async function revokeSubdomain(
     })
   );
   logger.info('Subdomain revoked', { ...taken, actorUserId: actor.userId });
+  forgetSubdomainHost(taken.name);
   await tellOwners(taken);
   return taken;
 }
@@ -843,7 +851,10 @@ export async function blockSubdomainName(
     takenAway: result.takenAway,
     actorUserId: actor.userId,
   });
-  if (result.takenAway) await tellOwners(result.takenAway);
+  if (result.takenAway) {
+    forgetSubdomainHost(result.takenAway.name);
+    await tellOwners(result.takenAway);
+  }
   return result;
 }
 

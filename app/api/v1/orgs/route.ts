@@ -14,12 +14,11 @@
  * caller can see why a switch to one would be refused.
  */
 
-import { headers } from 'next/headers';
 import { withAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
 import { sessionActingOrgId } from '@/lib/tenancy/entry';
-import { TENANT_HEADER_NAME } from '@/lib/tenancy/resolver';
+import { requestOrg } from '@/lib/tenancy/request-org';
 
 export const GET = withAuth(
   async (_request, session) => {
@@ -37,15 +36,15 @@ export const GET = withAuth(
     // guard (`entersOrg: false` only skips the cookie-session entry), so the
     // principal already says which org — the key's own. A cookie session was
     // not entered here, so the answer is derived in the entry rule's own
-    // precedence: the proxy's resolver header (the proxy is its sole writer —
-    // a fork resolving by hostname means "this host IS this org", whatever
-    // the cookie last recorded), else the session's pointer, else the install
-    // org at `single` and no org at `multi`. Read from `headers()` as the
-    // guard does, so the two never disagree; read, not entered — this route
+    // precedence: the org the request names (`requestOrg()`: an org
+    // host's own org, else the fork resolver's — "this host IS this org",
+    // whatever the cookie last recorded), else the session's pointer, else the
+    // install org at `single` and no org at `multi`. Read as the guard reads
+    // it, so the two never disagree; read, not entered — this route
     // stays outside any scope so a refused org still gets its list.
     const activeOrgId =
       session.principal.orgId ??
-      sessionActingOrgId((await headers()).get(TENANT_HEADER_NAME), session.session.activeOrgId);
+      sessionActingOrgId(await requestOrg(), session.session.activeOrgId);
 
     return successResponse({
       activeOrgId,

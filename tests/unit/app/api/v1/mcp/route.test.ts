@@ -72,6 +72,13 @@ vi.mock('@/lib/orchestration/mcp', () => ({
   getMcpRateLimiter: vi.fn(() => mockRateLimiter),
 }));
 
+// Whether the token is served on this host (§140 t-1138); null off an org host.
+const hostCheck = vi.hoisted(() => ({ credentialHostRefusal: vi.fn() }));
+vi.mock('@/lib/tenancy/request-org', () => hostCheck);
+beforeEach(() => {
+  hostCheck.credentialHostRefusal.mockResolvedValue(null);
+});
+
 // ─── Imports ────────────────────────────────────────────────────────────
 
 import {
@@ -188,6 +195,36 @@ describe('POST /mcp', () => {
     expect(response.status).toBe(401);
     const body = await parseJson<{ error: { code: number } }>(response);
     expect(body.error.code).toBe(JsonRpcErrorCode.UNAUTHORIZED);
+  });
+
+  it('returns 403 on an org host whose org is not the key’s (§140 t-1138)', async () => {
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'This credential is not for this address',
+    });
+
+    const response = await POST(makePostRequest(makeRpcRequest('tools/list')));
+
+    expect(response.status).toBe(403);
+    const body = await parseJson<{ error: { message: string } }>(response);
+    expect(body.error.message).toBe('This key is not for this address');
+  });
+
+  it('answers a host that could not be checked with a 503, Retry-After and no auth error (§140 t-1138)', async () => {
+    hostCheck.credentialHostRefusal.mockResolvedValue({
+      status: 503,
+      code: 'HOST_UNAVAILABLE',
+      message: 'This address could not be checked just now. Try again shortly.',
+      retryAfter: 5,
+    });
+
+    const response = await POST(makePostRequest(makeRpcRequest('tools/list')));
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    const body = await parseJson<{ error: { code: number } }>(response);
+    expect(body.error.code).toBe(JsonRpcErrorCode.INTERNAL_ERROR);
   });
 
   it('includes WWW-Authenticate Bearer challenge on 401', async () => {

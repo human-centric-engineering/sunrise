@@ -38,8 +38,8 @@ release process.
   **A new fork seam, `lib/app/subdomains.ts`**, ships empty:
   `appReservedSubdomains` and `initAppSubdomains()`, in which an app calls
   `registerSubdomainNameCheck()` (`lib/tenancy/subdomain-names.ts`) to answer
-  `allow`, `hold` or `refuse` for each claim. Nothing routes on a subdomain
-  yet (t-1138). See `.context/tenancy/domains.md`.
+  `allow`, `hold` or `refuse` for each claim. Routing on a subdomain is
+  t-1138, below. See `.context/tenancy/domains.md`.
 
 - **Subdomain screens (§140 t-1137).** An org's OWNER and ADMIN get
   **Domains** (`/admin/domains`, org-tier, `multi` only): its names with
@@ -54,6 +54,32 @@ release process.
   since t-1136). **`domains` and `subdomains` join `CORE_ADMIN_SECTIONS`**:
   a fork that registered an org-tier admin page under `/admin/domains` or
   `/admin/subdomains` must move it.
+
+- **Org subdomains route to their org (§140 t-1138).** New, optional
+  `ORG_SUBDOMAINS_PARENT` (applies only at `TENANCY_MODE=multi`; unset, every
+  request is handled as before and nothing is read): `acme.<parent>` is
+  served as the org holding the live name `acme`. An unknown, held or
+  released name, or a suspended org's, is a 404. A failed lookup is a 503
+  with `Retry-After` that never falls back to the session's org. On an org
+  host the fork's tenant resolver is not asked. `/admin/**` and the sign-in
+  pages redirect to the install host with a 308; `/api/v1/admin/**` and the
+  sign-in APIs answer 404; an API key, embed token or MCP key of another org
+  answers 403. **New server reads in `lib/tenancy/request-org.ts`:
+  `requestOrg()`**, the org a request names before its session (an org
+  host's own, derived from `Host` and never from a header, else
+  `x-sunrise-org`), **`getRequestHostOrg()`** for public pages, and
+  `credentialServesHost()`, `refuseCredentialOffHost()` and
+  `credentialHostRefusal()`. **Every reader of
+  `TENANT_HEADER_NAME` now goes through `requestOrg()`, and a whole-tree test
+  fails on any other**: a fork that reads `x-sunrise-org` itself must call
+  `requestOrg()` instead. **`resolveAppFrameAncestors(request, context)` is
+  passed a second argument**, `{ orgId, hostKind }` (`ResolvedRequestOrg`,
+  `lib/tenancy/host-routing.ts`); the scaffold is unchanged, so a
+  one-argument resolver keeps working, and a fork that answers per org adds
+  the parameter. An `APIError` may carry `headers`, which `handleAPIError()`
+  sends (`HostLookupError` carries `Retry-After`). `applyRateLimit(request, namedOrgId?)` takes the org the
+  proxy resolved. The proxy's matcher gains `'/api/:path*'`. See
+  `.context/tenancy/domains.md` and the deployment guides' wildcard sections.
 
 - **Embedding results say whether the org's own key paid (#1369).**
   `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)

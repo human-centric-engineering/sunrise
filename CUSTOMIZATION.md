@@ -1392,7 +1392,10 @@ under a listed prefix, and `next.config.js` leaves those prefixes out of its
 static `DENY`; a listed prefix frames nothing until the resolver names a site.
 Return exact `https://` origins (no wildcard, no path) and cache any lookup — it
 runs on every request under a listed prefix. A framed page on another site gets
-no session cookie, so frame pages that work signed out. See
+no session cookie, so frame pages that work signed out. To answer per org, add a
+second parameter, `context: ResolvedRequestOrg` (`{ orgId, hostKind }`, from
+`lib/tenancy/host-routing.ts`), and read the org from it, never from the request's
+headers. See
 [`.context/security/overview.md`](./.context/security/overview.md#letting-named-sites-frame-a-page--the-frame-ancestors-seam).
 
 **Database drift probes — `lib/app/db-drift.ts`.** Register the Prisma-_unmodelled_

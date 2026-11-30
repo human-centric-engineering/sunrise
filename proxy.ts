@@ -25,6 +25,23 @@ import { resolveTenantFromRequest, TENANT_HEADER_NAME } from '@/lib/tenancy/reso
 import { AUTH_LANDING_ROUTE, AUTH_WELCOME_ROUTE, isAuthRoutePath } from '@/lib/auth-landing/route';
 import { welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
+import {
+  HOST_KIND_HEADER_NAME,
+  HostLookupError,
+  normaliseHost,
+  resolveHostOrg,
+  type HostKind,
+  type HostOrgAnswer,
+  type ResolvedRequestOrg,
+} from '@/lib/tenancy/host-routing';
+import {
+  HOST_NOT_FOUND_PATH,
+  hostNotFoundApiResponse,
+  hostUnavailableResponse,
+  isApiPath,
+  orgHostInstallOnly,
+  orgHostLoginUrl,
+} from '@/lib/tenancy/host-proxy';
 
 // The fork's tenant resolver, registered once at module load — the
 // `registerAppRateLimits` shape. Ships empty; a throw here aborts the proxy
@@ -36,6 +53,13 @@ registerAppTenantResolver();
 // leave them out of its static DENY. Only these paths consult the fork's
 // frame-ancestors resolver, so the two files cannot disagree about a page.
 const FRAMEABLE_PREFIXES = frameablePrefixes(appFrameablePaths);
+
+// The fork's frame-ancestors resolver, asked with the org the platform
+// resolved as a second argument (§140 t-1138). Widened here rather than in the
+// fork-owned scaffold, so a fork's one-argument resolver still compiles and
+// merges; a fork that answers per org adds the parameter to its own.
+const askFrameAncestors: (request: Request, context: ResolvedRequestOrg) => Promise<string[]> =
+  resolveAppFrameAncestors;
 
 /**
  * Next.js Proxy
@@ -256,6 +280,70 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   }
 
   // ==========================================================================
+  // Tenancy: which org the host names (§140 t-1138)
+  // ==========================================================================
+  // An org subdomain sets the org; a host under the parent that names none is
+  // a 404; a lookup that cannot be made is a 503, logged, and never falls back
+  // to the session's org. Every other host is handled exactly as before, and
+  // with ORG_SUBDOMAINS_PARENT unset nothing is read.
+  let hostAnswer: HostOrgAnswer;
+  try {
+    hostAnswer = await resolveHostOrg(request.headers.get('host'));
+  } catch (error) {
+    logger.error('Host lookup failed; answering 503', error, {
+      requestId,
+      host:
+        error instanceof HostLookupError ? error.host : normaliseHost(request.headers.get('host')),
+      reason: error instanceof HostLookupError ? error.reason : undefined,
+    });
+    return setVisitorCookie(hostUnavailableResponse(pathname, requestId));
+  }
+
+  if (hostAnswer.kind === 'unknown') {
+    if (isApiPath(pathname)) return setVisitorCookie(hostNotFoundApiResponse(requestId));
+    // The app's own not-found page, with a 404. The sole-writer headers are
+    // set as on any other request, so nothing a client sent reaches it.
+    const notFoundHeaders = new Headers(request.headers);
+    notFoundHeaders.set('x-nonce', nonce);
+    notFoundHeaders.set('x-surface', classifySurface(pathname));
+    notFoundHeaders.set(ADMIN_PATHNAME_HEADER, HOST_NOT_FOUND_PATH);
+    notFoundHeaders.delete(VISITOR_HEADER_NAME);
+    notFoundHeaders.delete(TENANT_HEADER_NAME);
+    notFoundHeaders.delete(HOST_KIND_HEADER_NAME);
+    const notFound = NextResponse.rewrite(new URL(HOST_NOT_FOUND_PATH, request.url), {
+      request: { headers: notFoundHeaders },
+    });
+    notFound.headers.set('x-request-id', requestId);
+    setSecurityHeaders(notFound, nonce, { frameAncestors: [] });
+    return setVisitorCookie(notFound);
+  }
+
+  const orgHost = hostAnswer.kind === 'org' ? hostAnswer : null;
+  const hostKind: HostKind = hostAnswer.kind === 'org' ? hostAnswer.hostKind : hostAnswer.kind;
+
+  // The admin and sign-in live on the install host only.
+  if (orgHost) {
+    const elsewhere = orgHostInstallOnly(request, requestId);
+    if (elsewhere) return setVisitorCookie(elsewhere);
+  }
+
+  // The org this request names before its session. On an org host the host's
+  // answer is final and the fork's resolver is not asked: two answers that
+  // could disagree would be a second way for the session's org to leak in.
+  // Anywhere else, the fork's resolver (§106), as before.
+  const namedOrgId = orgHost
+    ? orgHost.orgId
+    : resolveTenantFromRequest(request, (error) => {
+        logger.error(
+          'Tenant resolver threw; treating as no answer and stripping the org header',
+          error,
+          {
+            hint: 'lib/app/tenant-resolver.ts registered a resolver that throws on this request. Every request it throws on falls back to the session’s org.',
+          }
+        );
+      });
+
+  // ==========================================================================
   // Security: Rate limiting via central policy table
   // ==========================================================================
   // The policy table at `lib/security/rate-limit-policy.ts` declares which
@@ -263,7 +351,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   // matching rule, builds a token, calls the limiter, and returns a 429
   // response if the cap is exceeded. Anonymous, no-rule, and bypass paths
   // return null and we fall through.
-  const rateLimitResponse = await applyRateLimit(request);
+  const rateLimitResponse = await applyRateLimit(request, namedOrgId);
   if (rateLimitResponse) {
     // Re-wrap so the request ID propagates to the client alongside the
     // standard rate-limit envelope and headers from `createRateLimitResponse`.
@@ -298,8 +386,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
 
   // Redirect unauthenticated users away from protected routes
   if (isProtectedRoute && !authenticated) {
-    const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('callbackUrl', pathname);
+    // On an org host, straight to the install host's login, returning here.
+    const loginUrl = orgHost ? orgHostLoginUrl(request) : new URL('/login', request.url);
+    if (!orgHost) loginUrl.searchParams.set('callbackUrl', pathname);
     const redirectResponse = NextResponse.redirect(loginUrl, pageRedirectStatus);
     redirectResponse.headers.set('x-request-id', requestId);
     return setVisitorCookie(redirectResponse);
@@ -360,27 +449,22 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
     requestHeaders.delete(VISITOR_HEADER_NAME);
   }
 
-  // The org a fork's tenant resolver names for this request (§106) — the
-  // same sole-writer shape as the visitor id, and the `else` is the security
-  // property: with no resolver, or a resolver that answers nothing, any
-  // inbound copy is stripped so a client cannot pick its org by header. The
-  // guard trusts this header for WHICH org only because of that, and still
-  // verifies membership. Sunrise ships no resolver; the header is absent on
-  // every request until a fork registers one in lib/app/tenant-resolver.ts.
-  const tenantOrgId = resolveTenantFromRequest(request, (error) => {
-    logger.error(
-      'Tenant resolver threw; treating as no answer and stripping the org header',
-      error,
-      {
-        hint: 'lib/app/tenant-resolver.ts registered a resolver that throws on this request. Every request it throws on falls back to the session’s org.',
-      }
-    );
-  });
-  if (tenantOrgId) {
-    requestHeaders.set(TENANT_HEADER_NAME, tenantOrgId);
+  // The org this request names (an org host's, else the fork resolver's,
+  // §106) — the same sole-writer shape as the visitor id, and the `else` is
+  // the security property: with no answer, any inbound copy is stripped so a
+  // client cannot pick its org by header. Off an org host the guard trusts
+  // this header for WHICH org only because of that, and still verifies
+  // membership; on an org host the server derives the org from `Host` itself
+  // (`requestOrg()`), so a path this proxy never sees is no gap. Sunrise
+  // ships no resolver; off an org host the header is absent on every request
+  // until a fork registers one in lib/app/tenant-resolver.ts.
+  if (namedOrgId) {
+    requestHeaders.set(TENANT_HEADER_NAME, namedOrgId);
   } else {
     requestHeaders.delete(TENANT_HEADER_NAME);
   }
+  // A hint for logging and rendering; nothing decides access from it.
+  requestHeaders.set(HOST_KIND_HEADER_NAME, hostKind);
 
   // An OWNER or ADMIN of an org whose onboarding is unfinished, reaching the
   // landing route with a GET, goes to the app's welcome route instead (§134
@@ -389,7 +473,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   // link (`callbackUrl`) does not, and is not redirected. With no
   // welcome route set in lib/app/welcome.ts nothing is read.
   if (AUTH_WELCOME_ROUTE !== null && authenticated) {
-    const welcome = await welcomeRedirectFor(request, tenantOrgId);
+    const welcome = await welcomeRedirectFor(request, namedOrgId);
     if (welcome) {
       const redirectResponse = NextResponse.redirect(
         new URL(welcome, request.url),
@@ -407,7 +491,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   let frameAncestors: string[] = [];
   try {
     if (FRAMEABLE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
-      frameAncestors = await resolveAppFrameAncestors(request);
+      frameAncestors = await askFrameAncestors(request, { orgId: namedOrgId, hostKind });
     }
   } catch (error) {
     logger.error('Frame-ancestors resolver threw; refusing framing for this request', error, {
@@ -465,5 +549,11 @@ export const config = {
      * the layout carrying a client's copy.
      */
     '/admin/:path*',
+    /*
+     * Every API path, image-like or not (§140 t-1138), so an org host's 404s
+     * for the admin and sign-in APIs hold whatever a path ends in. Not for
+     * safety: the server derives the host's org from `Host` itself.
+     */
+    '/api/:path*',
   ],
 };

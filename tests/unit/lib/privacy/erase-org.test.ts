@@ -52,6 +52,10 @@ vi.mock('@/lib/storage/client', () => ({ getStorageClient: storage.getStorageCli
 const billing = vi.hoisted(() => ({ cancelOrgSubscriptionsAtProvider: vi.fn() }));
 vi.mock('@/lib/billing/erase', () => billing);
 
+// The host cache (§140 t-1138): an erased org's names are dropped after the commit.
+const hostCache = vi.hoisted(() => ({ forgetSubdomainHost: vi.fn() }));
+vi.mock('@/lib/tenancy/host-routing', () => hostCache);
+
 import { eraseOrg, sweepErasedOrgStorage } from '@/lib/privacy/erase-org';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 
@@ -75,6 +79,25 @@ beforeEach(() => {
 });
 
 describe('eraseOrg', () => {
+  it('drops the erased org’s names from the host cache once the erasure commits (§140 t-1138)', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }, { name: 'acme-two' }]);
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await eraseOrg({ orgId: ORG, actorUserId: ADMIN });
+
+    expect(hostCache.forgetSubdomainHost.mock.calls).toEqual([['acme'], ['acme-two']]);
+  });
+
+  it('keeps the names cached when the erasure fails, since nothing changed', async () => {
+    db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }]);
+    tx.org.delete.mockRejectedValueOnce(new Error('FK'));
+    hostCache.forgetSubdomainHost.mockClear();
+
+    await expect(eraseOrg({ orgId: ORG, actorUserId: ADMIN })).rejects.toThrow('FK');
+
+    expect(hostCache.forgetSubdomainHost).not.toHaveBeenCalled();
+  });
+
   it('holds each live subdomain with no org id, and clears the org id from its holds, before the org goes (§140)', async () => {
     db.orgSubdomain.findMany.mockResolvedValue([{ name: 'acme' }, { name: 'acme-two' }]);
     tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 1 });

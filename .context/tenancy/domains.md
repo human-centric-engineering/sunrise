@@ -2,9 +2,11 @@
 
 **Status: binding spec for §140 (t-1135).** Built so far: the names, the
 holds, the primary, the `subdomains` meter and their APIs (t-1136, "Names"
-and "Several subdomains per org, one primary"), and their screens (t-1137,
-"The screens"). Nothing routes on a name yet:
-that is t-1138. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
+and "Several subdomains per org, one primary"), their screens (t-1137,
+"The screens"), and host routing (t-1138, "Where a host becomes an org",
+"How this sits beside a fork's own resolver" and "Admin only on the install
+host"): a live subdomain is served as its org. Sign-in across subdomains is
+t-1139, and links built on an org's host are t-1140. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
 rule here is wrong, change this page in that task's PR and say so in the PR
 body. Do not build around it.
 
@@ -75,6 +77,43 @@ before everything else on this page:
 - **Signing in on an org host or a custom domain.** Sign-in is on the install
   host only (owner ruling). Custom domains never have a session at all.
 
+## Turning org subdomains on
+
+Set `ORG_SUBDOMAINS_PARENT` to the domain the subdomains sit under, at
+`TENANCY_MODE=multi`:
+
+```bash
+ORG_SUBDOMAINS_PARENT="example.com"   # acme.example.com → the org holding "acme"
+BETTER_AUTH_URL="https://app.example.com"  # the install host: admin and sign-in
+```
+
+- **At `single` it does nothing**, even when set. A subdomain picks one org
+  among several, and at `single` every member's org is the install org,
+  whose membership the entry rule projects rather than reads.
+- **The install host is the host of `BETTER_AUTH_URL`.** It may sit under the
+  parent (`app.example.com`) or be the bare parent itself. It is checked
+  first, so it is never taken for an org, and its first label is reserved
+  from claims.
+- **DNS and a certificate for `*.<parent>`** must reach the app: see
+  "Wildcard certificates for org subdomains" below and the deployment guide
+  for your target.
+- **Locally**, `*.localhost` resolves to your machine in most browsers. Put
+  the install on `app.localhost`, not bare `localhost`:
+  `ORG_SUBDOMAINS_PARENT=localhost` with
+  `BETTER_AUTH_URL=http://app.localhost:3000` serves `acme.localhost:3000` as
+  the org holding `acme`. With the install on bare `localhost`, every
+  redirect from an org host to the admin or sign-in loops. Next.js makes a
+  redirect relative when its host is the server's own listening
+  `hostname:port` (`localhost:3000` under `next dev`), so the browser
+  resolves it against the org host again. A deployed install is not
+  affected unless the server itself listens under the install host's own
+  name and port (`HOSTNAME`, or `next start -H`); the usual `0.0.0.0` is
+  fine.
+
+Unset, every request is handled exactly as before and nothing is read
+(`tests/unit/lib/security/proxy-host-routing.test.ts`, "with nothing
+configured").
+
 ## Where a host becomes an org
 
 **Decision: the platform looks the host up in the proxy.** A new module,
@@ -132,20 +171,33 @@ Exactly one of:
   as today) and `x-sunrise-host-kind` to `subdomain` or `custom`. The org must
   be `ACTIVE`; a suspended org's host answers as an unknown name (404), so its
   public pages go dark with it.
-- **No such name.** 404, rendered by the app's not-found page. Both headers are
-  stripped.
+- **No such name.** 404, rendered by the app's not-found page: the proxy
+  rewrites the request to `/sunrise-host-not-found`, a static route that
+  calls `notFound()`. Static, so a fork's root catch-all (`[...slug]`)
+  cannot answer it instead. An API path gets
+  the JSON envelope instead. Both headers are stripped. A host two or more
+  labels deep, or a label no org could hold, is the same 404 without a read.
 - **Could not look.** The database read failed or timed out. **503 with
   `Retry-After: 5`**, logged at `error` with the host and the reason. Never the
   install's pages, never the session's org.
 
 On the install host the proxy sets `x-sunrise-host-kind: install` and asks the
-fork's resolver exactly as today.
+fork's resolver exactly as today. Any other host that names no org (`www`,
+the bare parent, a provider's own host) gets `other`, and the resolver too.
+
+A lookup slower than 3 seconds counts as failed. The host lookup runs before
+rate limiting, so the rate limiter can key on the host's org; its 404s, 503s
+and redirects are not rate limited. So a client sending a fresh random label
+on every request costs one indexed read of `org_subdomain.name` per request,
+with no cap. That trade was taken in t-1138: revisit it, with a per-IP cap on
+lookup misses, if it shows up as load.
 
 ### The cache, and how every instance sees a change
 
 The lookup keeps a per-process cache: host → answer. A found answer is kept
-for **30 seconds**, a not-found answer for **10 seconds** (so random-host
-scanning cannot turn into a read per request). The cache holds at most
+for **30 seconds**, a not-found answer for **10 seconds**, so asking for the
+same unknown name again is not a read each time. (A new random name each
+time still is; see above.) The cache holds at most
 10,000 entries, oldest dropped first. A failed lookup is never cached. The
 cache is process-global state, so it is registered in
 `lib/tenancy/process-state.ts` with its reason, and the scanner holds it to
@@ -156,7 +208,8 @@ instance sees a change within 30 seconds:
 
 - **A release or a revocation** stops the name resolving within 30 seconds on
   every instance. The instance that made the change drops its own entry at
-  once.
+  once (`forgetSubdomainHost()`, called by claim, approve, release, refuse,
+  revoke, block, suspending or reinstating the org, and org erasure).
 - **A name moving to another org** cannot happen inside that window, because a
   released name is held for 90 days. So a stale cache can serve a name's last
   org for up to 30 seconds after release. It can never serve another org's
@@ -181,26 +234,38 @@ install's pages) there. That is property 2 broken.
 So **the server never takes the host's org from a header.** Correctness does
 not rest on the proxy having run (t-1138):
 
-- **`requestOrg()`** (in `lib/tenancy/`) is the one server read of the
-  request's org. It derives the host's org itself, from `Host`, through the
-  same `lib/tenancy/host-routing.ts` module and its cache (a separate cache in
-  the server realm). On an org host or custom domain that answer is the org,
-  and any `x-sunrise-org` header is ignored. A lookup that fails throws, and
-  the request is a 503. A host that names no org is a 404. On a custom domain
-  it also enforces the custom-domain path list (below), so a page outside it
-  is a 404 even when the proxy did not run. Only on the install host does it
-  read `x-sunrise-org`, as today.
-- **Every current reader of the header moves behind it.** Today
-  `TENANT_HEADER_NAME` is read in `lib/auth/guards.ts` (the guards' org),
-  `lib/auth/admin-page-viewer.ts` (four places), `lib/tenancy/shared-settings-access.ts`
-  and `app/api/v1/orgs/route.ts`. t-1138 changes each to call
-  `requestOrg()`, and adds a whole-tree test that fails on any other import
-  of `TENANT_HEADER_NAME` outside `proxy.ts`, `lib/tenancy/resolver.ts` and
-  `requestOrg()` itself. On an org host, code that reads the session's
-  `activeOrgId` directly to pick an org is the same mistake, and the same
-  test lists the places that do.
+- **`requestOrg()`** (`lib/tenancy/request-org.ts`) is the one server read
+  of the org a request names before its session. It derives the host's org
+  itself, from `Host`, through the same `lib/tenancy/host-routing.ts` module
+  and the same per-process cache (held on `globalThis`, so the proxy and the
+  server share one copy). On an org host that answer is the org, and any
+  `x-sunrise-org` header is ignored. A lookup that fails throws
+  `HostLookupError` (503), logged at `error`. A host that names no org throws
+  `NotFoundError` (404). Off an org host it returns `x-sunrise-org`, as
+  today. Callers pass it where the entry rule takes the "header" org
+  (`enterSessionOrg`, `sessionActingOrgId`), so it wins over the session's
+  `activeOrgId` and is verified like it. (Custom domains, t-1141, add the
+  path list here.)
+- **Every reader of the header is behind it:** `lib/auth/guards.ts` (the
+  guards' org), `lib/auth/admin-page-viewer.ts` (four places),
+  `lib/tenancy/shared-settings-access.ts`, `app/api/v1/orgs/route.ts`, and
+  `components/maintenance-wrapper.tsx` (twice), which the first draft of
+  this list missed. A whole-tree test,
+  `tests/unit/lib/tenancy/request-org-readers.test.ts`, fails on any code
+  naming `TENANT_HEADER_NAME` or the `x-sunrise-org` literal outside
+  `proxy.ts`, `lib/tenancy/resolver.ts` and `lib/tenancy/request-org.ts`. It
+  also pins the files that read a session's `activeOrgId`, each with why it
+  is safe on an org host. A new one fails until it is listed.
 - `getRequestHostOrg()`, for public pages, is `requestOrg()` without a
-  session: it answers the host's org, or null on the install host.
+  session: it answers `{ orgId, hostKind }` for an org host, or null on any
+  other, and never reads a header.
+- **Credentials** check the host too: `credentialServesHost()` and
+  `refuseCredentialOffHost()` in the same module. The guards (API keys), the
+  embed routes and the MCP route answer 403 when the credential's org is not
+  the host's. An unbound platform key is refused on every org host. The
+  embed and MCP routes have no guard to turn a thrown error into a response,
+  so they use `credentialHostRefusal()`, which returns the 403, the host's
+  404 or the 503 (with `Retry-After`) as a value rather than throwing.
 - **The matcher gains `'/api/:path*'`**, as it gained `'/admin/:path*'` in
   §111, so every API path gets the proxy's 404s and redirects whatever it
   ends in. This is for the redirects and the clean 404s, not for safety,
@@ -497,6 +562,32 @@ The credential row exists because a key is bound to the org it was minted in
 (`entry.ts`). A request on org A's host carrying org B's key would otherwise
 act in B while the host says A.
 
+How t-1138 built the table (`lib/tenancy/host-proxy.ts`):
+
+- **Which auth endpoints are refused.** Sign-in, sign-up, OAuth start and
+  callback, and the steps the sign-in pages drive: `sign-in`, `sign-up`,
+  `callback`, `oauth2`, `link-social`, `magic-link`, `forget-password`,
+  `request-password-reset`, `reset-password`, `verify-email`,
+  `send-verification-email` and `accept-invite` under `/api/auth`. Everything
+  else under `/api/auth` is served, so an account's own settings work on the
+  org host.
+- **The sign-in pages** are `/login`, `/signup`, `/reset-password`,
+  `/verify-email` and `/accept-invite`. A POST to one of these pages, or to
+  `/admin/**`, gets a 303 instead of a 308, so the browser does not send a
+  form body, password included, on to the install host. The redirect keeps
+  every query parameter (a
+  reset or invitation token) and sets `callbackUrl` to this host: the page's
+  own `callbackUrl` when it is a root-relative path, else `/`. The org host's
+  origin is rebuilt from its normalised name and a numeric port, never copied
+  from `Host`, so a `Host` carrying userinfo cannot point it elsewhere.
+- **A signed-out visitor to a protected page** goes straight to the install
+  host's `/login` with `callbackUrl` set to the page here, one hop rather
+  than two.
+- **Until t-1139**, `safeCallbackUrl()` accepts only root-relative paths, so
+  a sign-in started on an org host lands on the install host's landing route
+  rather than back on the org host. t-1139 widens it to the org hosts and
+  carries the session across them.
+
 ## Cookies, CORS, CSP and frame-ancestors on an org host
 
 - **Cookies:** the session cookie as above. The visitor-id cookie stays
@@ -514,10 +605,14 @@ act in B while the host says A.
   under `lib/app/frameable-paths.json`, where the fork's
   `resolveAppFrameAncestors(request)` is asked. The `request` it receives is
   the **inbound** request, so its headers are whatever the client sent: a
-  fork must never read `x-sunrise-org` from it. t-1138 passes the resolved
-  org as a new, optional second argument, `{ orgId, hostKind }` (additive, so
-  a fork's existing one-argument resolver still merges cleanly), and a fork
-  that answers per org reads it from there.
+  fork must never read `x-sunrise-org` from it. The proxy passes the
+  resolved org as a second argument, `{ orgId, hostKind }`
+  (`ResolvedRequestOrg` in `lib/tenancy/host-routing.ts`): the host's org on
+  an org host, else the fork resolver's answer, else `null`. The fork-owned
+  scaffold `lib/app/frame-ancestors.ts` is not edited. The proxy calls it
+  through a type that takes the second argument, so a fork's existing
+  one-argument resolver still compiles and merges, and a fork that answers
+  per org adds the parameter to its own.
 - **HSTS:** unchanged. Production already sends
   `max-age=31536000; includeSubDomains` on every host. When the install host
   is the bare parent (`example.com`), that tells browsers every host under the
@@ -665,13 +760,13 @@ Org subdomains need `*.<parent>` routed to the app with a wildcard
 certificate. Per supported target (the deployment guides gain a section each,
 in t-1138):
 
-| Target      | Wildcard                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Vercel      | Add `*.<parent>` and the apex to the project. Vercel's guidance for wildcards is to put the parent on Vercel's nameservers (`ns1.vercel-dns.com`, `ns2.vercel-dns.com`), which is how it issues the wildcard certificate. Treat this as required; confirm on a real project in t-1138.                                                                                         |
-| Render      | Supported. Needs CNAMEs for `*`, `_acme-challenge` (to `<service>.verify.renderdns.com`) and `_cf-custom-hostname`, plus the root pointing at Render. Remove AAAA records; allow `letsencrypt.org` and `pki.goog` in CAA.                                                                                                                                                      |
-| Railway     | Supported. A wildcard and an explicit subdomain under it cannot belong to different services.                                                                                                                                                                                                                                                                                  |
-| Fly.io      | `fly certs add "*.<parent>"`. Wildcards need the DNS-01 challenge: an `_acme-challenge` CNAME.                                                                                                                                                                                                                                                                                 |
-| Self-hosted | A wildcard needs Caddy's DNS challenge, with a DNS-provider plugin and credentials. **Do not use on-demand TLS for org subdomains**: Let's Encrypt allows 50 new certificates per registered domain per week, so one certificate per subdomain caps the install at about 50 new names a week. On-demand TLS is for custom domains, which are each their own registered domain. |
+| Target      | Wildcard                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel      | Add `*.<parent>` and the apex to the project. Vercel's guidance for wildcards is to put the parent on Vercel's nameservers (`ns1.vercel-dns.com`, `ns2.vercel-dns.com`), which is how it issues the wildcard certificate. Treat this as required; confirm on a real project in t-1138.                                                                                                                                                                                           |
+| Render      | Supported. Needs CNAMEs for `*`, `_acme-challenge` (to `<service>.verify.renderdns.com`) and `_cf-custom-hostname`, plus the root pointing at Render. Remove AAAA records; allow `letsencrypt.org` and `pki.goog` in CAA.                                                                                                                                                                                                                                                        |
+| Railway     | Supported. A wildcard and an explicit subdomain under it cannot belong to different services.                                                                                                                                                                                                                                                                                                                                                                                    |
+| Fly.io      | `fly certs add "*.<parent>"`. Wildcards need the DNS-01 challenge: an `_acme-challenge` CNAME.                                                                                                                                                                                                                                                                                                                                                                                   |
+| Self-hosted | A wildcard needs the DNS-01 challenge: Caddy's DNS challenge with a DNS-provider plugin and credentials, or a Certbot DNS plugin behind Nginx (the setup in `docker-self-hosted.md`). **Do not use on-demand TLS for org subdomains**: Let's Encrypt allows 50 new certificates per registered domain per week, so one certificate per subdomain caps the install at about 50 new names a week. On-demand TLS is for custom domains, which are each their own registered domain. |
 
 ## Spike: the hosting providers' domain APIs
 
