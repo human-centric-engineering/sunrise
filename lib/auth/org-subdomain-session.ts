@@ -27,7 +27,8 @@ export interface OrgSubdomainAuthOptions {
  * better-auth's cookie and trusted-origin options for org subdomains.
  *
  * The trusted origin has the install's scheme and port, so a development
- * install on `http://app.localhost:3000` trusts `http://*.localhost:3000`.
+ * install on `http://app.sunrise.localhost:3000` trusts
+ * `http://*.sunrise.localhost:3000`.
  * Trusting every host under the parent is safe only because the parent is
  * dedicated to the install (see the anti-patterns in the spec).
  */

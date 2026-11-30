@@ -87,7 +87,7 @@ release process.
   `https://*.<parent>` is a better-auth trusted origin, so a member signed in
   on the install host is signed in on every live org subdomain. **Boot now
   fails when `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL`
-  is not the parent or under it.** Turning subdomains on signs out anyone
+  is not the parent or under it, or when the parent is a single label such as `localhost`, whose cookie browsers drop (use `sunrise.localhost` locally).** Turning subdomains on signs out anyone
   whose only session predates the switch: the proxy deletes each better-auth
   cookie's host-only copy. `/api/auth/clear-session` and account deletion
   also delete the parent-domain copies. **`safeCallbackUrl(url, fallback,

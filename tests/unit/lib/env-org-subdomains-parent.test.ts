@@ -67,13 +67,23 @@ describe('checkOrgSubdomainsParent', () => {
     ).toEqual({});
   });
 
-  it('accepts a local install on app.localhost', async () => {
+  it('accepts a local install under sunrise.localhost', async () => {
     expect(
       await check({
-        ORG_SUBDOMAINS_PARENT: 'localhost',
-        BETTER_AUTH_URL: 'http://app.localhost:3000',
+        ORG_SUBDOMAINS_PARENT: 'sunrise.localhost',
+        BETTER_AUTH_URL: 'http://app.sunrise.localhost:3000',
       })
     ).toEqual({});
+  });
+
+  // Checked by hand in Chromium: Domain=localhost is dropped, so sign-in
+  // answers 200 and no session is stored, even on the install host.
+  it('refuses a single-label parent such as localhost, whose cookie browsers drop', async () => {
+    const errors = await check({
+      ORG_SUBDOMAINS_PARENT: 'localhost',
+      BETTER_AUTH_URL: 'http://app.localhost:3000',
+    });
+    expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/single label.*sunrise\.localhost/);
   });
 
   it('refuses an install host outside the parent', async () => {

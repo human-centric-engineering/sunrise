@@ -399,8 +399,8 @@ function checkSealedSecretKeyring(
 }
 
 /**
- * The install host must be the org-subdomain parent or a host under it (§140
- * t-1139). With `ORG_SUBDOMAINS_PARENT` set, the session cookie is set on the
+ * The org-subdomain parent must have a dot, and the install host must be the
+ * parent or a host under it (§140 t-1139). With `ORG_SUBDOMAINS_PARENT` set, the session cookie is set on the
  * parent at sign-in, which happens on the install host only. A browser
  * refuses a cookie for a domain the host is not under, so with the install
  * elsewhere nobody could stay signed in on an org host. That would show up
@@ -413,7 +413,19 @@ export function checkOrgSubdomainsParent(
   values: Record<string, string | undefined>
 ): Record<string, string[]> {
   const parent = values.ORG_SUBDOMAINS_PARENT?.trim().toLowerCase();
-  if (!parent || !values.BETTER_AUTH_URL) return {};
+  if (!parent) return {};
+  // Browsers refuse a cookie whose Domain is a single label, `localhost`
+  // included: sign-in answers 200 and stores no session, on any host.
+  if (!parent.includes('.')) {
+    return {
+      ORG_SUBDOMAINS_PARENT: [
+        `${parent} is a single label, and browsers refuse a session cookie set on one, so ` +
+          'nobody could stay signed in. Use a name with a dot: locally, sunrise.localhost with ' +
+          'BETTER_AUTH_URL=http://app.sunrise.localhost:3000. See .context/tenancy/domains.md.',
+      ],
+    };
+  }
+  if (!values.BETTER_AUTH_URL) return {};
   let installHost: string;
   try {
     installHost = new URL(values.BETTER_AUTH_URL).hostname.toLowerCase();

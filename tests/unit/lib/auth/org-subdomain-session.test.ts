@@ -69,10 +69,13 @@ describe('orgSubdomainAuthOptions', () => {
   });
 
   it('keeps the install’s scheme and port in the trusted origin', () => {
-    const local: HostRoutingConfig = { parent: 'localhost', installHost: 'app.localhost' };
-    expect(orgSubdomainAuthOptions(local, 'http://app.localhost:3000').trustedOrigins).toEqual([
-      'http://*.localhost:3000',
-    ]);
+    const local: HostRoutingConfig = {
+      parent: 'sunrise.localhost',
+      installHost: 'app.sunrise.localhost',
+    };
+    expect(
+      orgSubdomainAuthOptions(local, 'http://app.sunrise.localhost:3000').trustedOrigins
+    ).toEqual(['http://*.sunrise.localhost:3000']);
   });
 
   it('changes nothing when org subdomains are off', () => {
