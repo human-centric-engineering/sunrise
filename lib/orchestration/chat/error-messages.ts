@@ -19,8 +19,8 @@ const ERROR_MAP: Record<string, UserFacingError> = {
     action: 'Contact an admin to increase the limit or switch to a local model.',
   },
   org_budget_exceeded: {
-    title: 'Monthly Budget Reached',
-    message: 'Your organisation has reached its monthly AI budget.',
+    title: 'AI Budget Reached',
+    message: 'Your organisation has reached its AI budget for this period.',
     action: 'Contact a platform admin to raise the limit or switch to a local model.',
   },
   global_budget_exceeded: {

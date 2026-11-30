@@ -17,6 +17,14 @@
  * refuses a turn before it starts so the user gets a message rather than a
  * failed stream, and adds the agent's own cap, which only it can know.
  *
+ * **An org's budget counts over its budget window** (t-1150): the UTC
+ * calendar month unless the app registers a window function
+ * (`registerOrgBudgetWindow()` in `lib/tenancy/entitlements.ts`), such as a
+ * trial's dates or a billing cycle. {@link orgBudgetWindow} answers it, cached
+ * per org for {@link CAP_SETTING_TTL_MS}; a window function that throws or
+ * answers no window leaves that org on the month and is logged, so a broken
+ * window never lifts a cap. The global cap always counts over the month.
+ *
  * **A local provider is never refused.** It costs $0 (`cost-tracker.ts`), so a
  * reached cap is no reason to stop it, and a cap of `0` means "no paid calls"
  * rather than "no calls".
@@ -71,7 +79,9 @@ import {
   invalidateOrchestrationSettingsCache,
 } from '@/lib/orchestration/settings';
 import { loadOrgQuotas } from '@/lib/tenancy/org-settings';
-import { orgIdForCall } from '@/lib/tenancy/context';
+import { registeredOrgBudgetWindow, type OrgBudgetWindow } from '@/lib/tenancy/entitlements';
+import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
+import { runAcrossOwners } from '@/lib/auth/subject-context';
 
 /** How long a month-to-date total is served from the cache. */
 export const SPEND_TOTAL_TTL_MS = 10_000;
@@ -106,9 +116,15 @@ function orgCapSetting(orgId: string): Promise<number | null> {
   return entry.value;
 }
 
-/** Drop one org's cached cap after a write, so this process enforces the new one at once. */
+/**
+ * Drop one org's cached cap, budget window and total after a write, so this
+ * process enforces the new cap at once, over the window the app now answers
+ * (a plan change can start a new billing cycle).
+ */
 export function forgetOrgCap(orgId: string): void {
   orgCapEntries.delete(orgId);
+  windowEntries.delete(orgId);
+  orgEntries.delete(orgId);
 }
 
 /** Midnight UTC on the first of `now`'s month: where every monthly budget starts. */
@@ -116,13 +132,113 @@ export function utcMonthStart(now: Date = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
+/** The UTC calendar month containing `now`: the default budget window. */
+export function utcMonthWindow(now: Date = new Date()): OrgBudgetWindow {
+  return {
+    from: utcMonthStart(now),
+    to: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
+  };
+}
+
+function isBudgetWindow(value: unknown): value is OrgBudgetWindow {
+  if (typeof value !== 'object' || value === null) return false;
+  const { from, to } = value as Record<string, unknown>;
+  return (
+    from instanceof Date &&
+    to instanceof Date &&
+    !Number.isNaN(from.getTime()) &&
+    !Number.isNaN(to.getTime()) &&
+    from < to
+  );
+}
+
+/** A cached app-registered window for one org. */
+interface WindowEntry {
+  cachedAt: number;
+  value: Promise<OrgBudgetWindow>;
+}
+
+const windowEntries = new Map<string, WindowEntry>();
+
 /**
- * One cached total. The LOOKUP is cached, not its answer, so concurrent misses
- * share one query (the shape `org-provider-policy.ts` uses). `added` is what
- * this process has spent since the lookup started.
+ * The window the org's budget counts within at `now`: the app's registered
+ * window function's answer, or the UTC calendar month when it registered none.
+ * Never throws: an app window that throws, answers no window, or answers one
+ * that does not contain `now` is logged and the org falls back to the month,
+ * so a broken window never lifts a cap. The window must have fixed
+ * boundaries (a trial's dates, a billing cycle): one that moves with `now`,
+ * such as the last 30 days, misses both caches and costs a window call and a
+ * spend read on every paid call. The app's function runs as the org
+ * and across its owners, whoever asks, as a meter's window does. Its answer is
+ * cached per org for {@link CAP_SETTING_TTL_MS}, and read again once `now`
+ * passes its end.
+ */
+export async function orgBudgetWindow(
+  orgId: string,
+  now: Date = new Date()
+): Promise<OrgBudgetWindow> {
+  const windowFn = registeredOrgBudgetWindow();
+  if (!windowFn) return utcMonthWindow(now);
+
+  const current = windowEntries.get(orgId);
+  if (current && Date.now() - current.cachedAt < CAP_SETTING_TTL_MS) {
+    const cached = await current.value;
+    if (now >= cached.from && now < cached.to) return cached;
+    // The cached window has ended. Another caller that found the same may
+    // already have asked again while this one awaited: share its answer
+    // rather than asking once per caller.
+    const newer = windowEntries.get(orgId);
+    if (newer && newer !== current) {
+      const answer = await newer.value;
+      if (now >= answer.from && now < answer.to) return answer;
+    }
+  }
+  const entry: WindowEntry = {
+    cachedAt: Date.now(),
+    value: (async () => {
+      try {
+        // As the org and across its owners, as a meter's window is: the
+        // caller may be in another org (the agents list reads every org's
+        // cap from the install org), where the app's read of this org's
+        // record would be hidden.
+        const answer: unknown = await runAcrossOwners(
+          "spend caps: an org's budget window is the org's, whoever asks",
+          () => runAsOrg(orgId, async () => windowFn({ orgId, now }))
+        );
+        if (!isBudgetWindow(answer)) {
+          throw new Error('it did not return { from, to } as dates, from before to');
+        }
+        if (now < answer.from || now >= answer.to) {
+          throw new Error(
+            `its window ${answer.from.toISOString()}–${answer.to.toISOString()} does not contain now`
+          );
+        }
+        return answer;
+      } catch (err) {
+        logger.warn(
+          "Spend caps: the app's budget window failed, so the org's budget counts over the calendar month",
+          {
+            orgId,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        );
+        return utcMonthWindow(now);
+      }
+    })(),
+  };
+  windowEntries.set(orgId, entry);
+  return entry.value;
+}
+
+/**
+ * One cached total, over one window. The LOOKUP is cached, not its answer, so
+ * concurrent misses share one query (the shape `org-provider-policy.ts` uses).
+ * `added` is what this process has spent in the window since the lookup
+ * started.
  */
 interface SpendEntry {
-  monthStart: number;
+  from: number;
+  to: number;
   cachedAt: number;
   value: Promise<number>;
   added: number;
@@ -131,24 +247,40 @@ interface SpendEntry {
 let globalEntry: SpendEntry | null = null;
 const orgEntries = new Map<string, SpendEntry>();
 
-function freshFor(entry: SpendEntry | null | undefined, monthStart: Date): entry is SpendEntry {
+function freshFor(
+  entry: SpendEntry | null | undefined,
+  window: OrgBudgetWindow
+): entry is SpendEntry {
   return (
     entry !== null &&
     entry !== undefined &&
-    entry.monthStart === monthStart.getTime() &&
+    entry.from === window.from.getTime() &&
+    entry.to === window.to.getTime() &&
+    Date.now() - entry.cachedAt < SPEND_TOTAL_TTL_MS
+  );
+}
+
+/** A fresh entry whose window contains `at`: where a cost row written at `at` belongs. */
+function freshAt(entry: SpendEntry | null | undefined, at: Date): entry is SpendEntry {
+  return (
+    entry !== null &&
+    entry !== undefined &&
+    at.getTime() >= entry.from &&
+    at.getTime() < entry.to &&
     Date.now() - entry.cachedAt < SPEND_TOTAL_TTL_MS
   );
 }
 
 /** Start a lookup, and drop the entry again if it rejects: a failed read is not an answer. */
 function startEntry(
-  monthStart: Date,
+  window: OrgBudgetWindow,
   read: () => Promise<number>,
   store: (entry: SpendEntry | null) => void,
   current: () => SpendEntry | null | undefined
 ): SpendEntry {
   const entry: SpendEntry = {
-    monthStart: monthStart.getTime(),
+    from: window.from.getTime(),
+    to: window.to.getTime(),
     cachedAt: Date.now(),
     value: read(),
     added: 0,
@@ -174,12 +306,12 @@ async function totalOf(entry: SpendEntry): Promise<number> {
  * every other org's rows.
  */
 export function getMonthToDateGlobalSpend(): Promise<number> {
-  const monthStart = utcMonthStart();
-  const entry = freshFor(globalEntry, monthStart)
+  const month = utcMonthWindow();
+  const entry = freshFor(globalEntry, month)
     ? globalEntry
     : startEntry(
-        monthStart,
-        () => globalSpendSince(monthStart),
+        month,
+        () => globalSpendSince(month.from),
         (next) => {
           globalEntry = next;
         },
@@ -189,26 +321,45 @@ export function getMonthToDateGlobalSpend(): Promise<number> {
 }
 
 /**
- * One org's spend since the start of the current UTC month on the platform's
- * keys: its calls on its own key are left out. Cached; see the module
- * docblock.
+ * One org's spend in its budget window ({@link orgBudgetWindow}: the current
+ * UTC month unless the app registers a window) on the platform's keys: its
+ * calls on its own key are left out. Cached; see the module docblock.
  *
  * Filtered on `orgId` explicitly rather than left to the `org_isolation`
  * policy, so it is the org's total whatever scope the caller is in, and at
  * `single` too, where there is no policy and a total with no filter would be
  * the whole install's.
  */
-export function getMonthToDateOrgSpend(orgId: string): Promise<number> {
-  const monthStart = utcMonthStart();
+export async function getMonthToDateOrgSpend(orgId: string): Promise<number> {
+  return orgSpendIn(orgId, await orgBudgetWindow(orgId));
+}
+
+/**
+ * The org's spend in `budgetWindow`, which must be the org's CURRENT budget
+ * window: the cache holds one total per org, for that window, and
+ * {@link noteSpend} adds to it. Not exported, so no caller can ask for another
+ * window and evict the one the caps read.
+ */
+function orgSpendIn(orgId: string, budgetWindow: OrgBudgetWindow): Promise<number> {
+  // The current month needs no upper bound: no row is written in a month to
+  // come, and leaving it off keeps the default query as it always was. An
+  // app's window can end before the month does, so it gets one.
+  const appWindow = registeredOrgBudgetWindow() !== null;
   const cached = orgEntries.get(orgId);
-  const entry = freshFor(cached, monthStart)
+  const entry = freshFor(cached, budgetWindow)
     ? cached
     : startEntry(
-        monthStart,
+        budgetWindow,
         async () => {
           const aggregate = await prisma.aiCostLog.aggregate({
             // Own-key rows are the org's vendor bill, not the platform's spend.
-            where: { orgId, createdAt: { gte: monthStart }, ownKey: false },
+            where: {
+              orgId,
+              createdAt: appWindow
+                ? { gte: budgetWindow.from, lt: budgetWindow.to }
+                : { gte: budgetWindow.from },
+              ownKey: false,
+            },
             _sum: { totalCostUsd: true },
           });
           return aggregate._sum.totalCostUsd ?? 0;
@@ -230,11 +381,10 @@ export function getMonthToDateOrgSpend(orgId: string): Promise<number> {
  */
 export function noteSpend(orgId: string | null, costUsd: number, at: Date = new Date()): void {
   if (!(costUsd > 0)) return;
-  const monthStart = utcMonthStart(at);
-  if (freshFor(globalEntry, monthStart)) globalEntry.added += costUsd;
+  if (freshAt(globalEntry, at)) globalEntry.added += costUsd;
   if (orgId !== null) {
     const entry = orgEntries.get(orgId);
-    if (freshFor(entry, monthStart)) entry.added += costUsd;
+    if (freshAt(entry, at)) entry.added += costUsd;
   }
 }
 
@@ -243,6 +393,7 @@ export function forgetSpendCaps(): void {
   globalEntry = null;
   orgEntries.clear();
   orgCapEntries.clear();
+  windowEntries.clear();
   invalidateOrchestrationSettingsCache();
 }
 
@@ -269,24 +420,27 @@ export async function getGlobalCapState(): Promise<GlobalCapState> {
 
 /** An org's cap and what it is checked against. */
 export interface OrgCapState {
-  /** `Org.settings.quotas.monthlyBudgetUsd`. */
+  /** `Org.settings.quotas.monthlyBudgetUsd`, the budget for one window. */
   limit: number;
-  /** The org's month-to-date spend on the platform's keys: its own-key calls are left out. */
+  /** The org's spend in `window` on the platform's keys: its own-key calls are left out. */
   spent: number;
   exceeded: boolean;
+  /** The budget window `spent` counts over: the UTC month unless the app registers one. */
+  window: OrgBudgetWindow;
 }
 
 /**
- * The org's cap, if it has one, and whether its month-to-date spend has
- * reached it. `null` when there is no org or the org has set no cap. Throws
- * when the org or its total cannot be read.
+ * The org's cap, if it has one, and whether its spend in its budget window
+ * has reached it. `null` when there is no org or the org has set no cap.
+ * Throws when the org or its total cannot be read.
  */
 export async function getOrgCapState(orgId: string | null): Promise<OrgCapState | null> {
   if (!orgId) return null;
   const monthlyBudgetUsd = await orgCapSetting(orgId);
   if (monthlyBudgetUsd === null) return null;
-  const spent = await getMonthToDateOrgSpend(orgId);
-  return { limit: monthlyBudgetUsd, spent, exceeded: spent >= monthlyBudgetUsd };
+  const window = await orgBudgetWindow(orgId);
+  const spent = await orgSpendIn(orgId, window);
+  return { limit: monthlyBudgetUsd, spent, exceeded: spent >= monthlyBudgetUsd, window };
 }
 
 /** What a cap-read failure is logged with, beside the error. */
@@ -407,7 +561,7 @@ export class SpendCapExceededError extends ProviderError {
 const OPERATOR_MESSAGES: Record<SpendCap, string> = {
   agent:
     "This agent has reached its monthly budget, so the call to a paid provider was refused. An admin can raise the agent's budget, or the agent can use a local model.",
-  org: "This organisation has reached its monthly AI budget, so the call to a paid provider was refused. A platform admin can raise the organisation's cap (PATCH /api/v1/admin/orgs/[id], settings.quotas), or the work can use a local model.",
+  org: "This organisation has reached its AI budget for this period, so the call to a paid provider was refused. A platform admin can raise the organisation's cap (PATCH /api/v1/admin/orgs/[id], settings.quotas), or the work can use a local model.",
   global:
     'This platform has reached its global monthly AI budget, so the call to a paid provider was refused. A platform admin can raise the global cap in the orchestration settings, or the work can use a local model.',
 };

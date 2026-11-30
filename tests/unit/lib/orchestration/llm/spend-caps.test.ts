@@ -50,7 +50,9 @@ import {
   noteSpend,
   orgCapStateOrSkip,
   spendCapRefusal,
+  orgBudgetWindow,
   utcMonthStart,
+  utcMonthWindow,
   withPaidCallHold,
   type PaidCallHold,
   type SpendCap,
@@ -58,7 +60,11 @@ import {
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { isRequestFault } from '@/lib/orchestration/llm/provider';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
-import { runAsOrg } from '@/lib/tenancy/context';
+import { getTenantContext, runAsOrg } from '@/lib/tenancy/context';
+import {
+  __resetEntitlementRegistryForTests,
+  registerOrgBudgetWindow,
+} from '@/lib/tenancy/entitlements';
 
 const ORG_A = 'cmorg0000000000000000orga';
 const ORG_B = 'cmorg0000000000000000orgb';
@@ -240,11 +246,173 @@ describe('getOrgCapState', () => {
       limit: 25,
       spent: 30,
       exceeded: true,
+      window: utcMonthWindow(),
     });
     expect(db.aiCostLog.aggregate).toHaveBeenCalledWith({
       where: { orgId: ORG_A, createdAt: { gte: utcMonthStart() }, ownKey: false },
       _sum: { totalCostUsd: true },
     });
+  });
+});
+
+describe("an org's budget window (t-1150)", () => {
+  const NOW = new Date('2026-11-20T12:00:00Z');
+  /** A trial that straddles two calendar months. */
+  const TRIAL = { from: new Date('2026-11-10T00:00:00Z'), to: new Date('2026-12-10T00:00:00Z') };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    __resetEntitlementRegistryForTests();
+  });
+
+  afterEach(() => {
+    __resetEntitlementRegistryForTests();
+  });
+
+  it('is the UTC calendar month when the app registers no window', async () => {
+    await expect(orgBudgetWindow(ORG_A)).resolves.toEqual({
+      from: new Date('2026-11-01T00:00:00Z'),
+      to: new Date('2026-12-01T00:00:00Z'),
+    });
+  });
+
+  it("sums the org's spend over the app's window, and reports it on the cap state", async () => {
+    const windowFn = vi.fn(() => TRIAL);
+    registerOrgBudgetWindow(windowFn);
+    capOrg(ORG_A, 25);
+    spendByOrg[ORG_A] = 30;
+
+    await expect(getOrgCapState(ORG_A)).resolves.toEqual({
+      limit: 25,
+      spent: 30,
+      exceeded: true,
+      window: TRIAL,
+    });
+    expect(windowFn).toHaveBeenCalledWith({ orgId: ORG_A, now: NOW });
+    expect(db.aiCostLog.aggregate).toHaveBeenCalledWith({
+      where: {
+        orgId: ORG_A,
+        createdAt: { gte: TRIAL.from, lt: TRIAL.to },
+        ownKey: false,
+      },
+      _sum: { totalCostUsd: true },
+    });
+  });
+
+  it("refuses a paid call once the org's spend in its window reaches the cap", async () => {
+    registerOrgBudgetWindow(() => TRIAL);
+    capOrg(ORG_A, 25);
+    spendByOrg[ORG_A] = 25;
+
+    expect(await refusal(() => runAsOrg(ORG_A, () => assertWithinSpendCaps('openai', false)))).toBe(
+      'org'
+    );
+  });
+
+  it('runs the window function as the org it answers for, whatever org asks', async () => {
+    let seenOrg: string | null | undefined;
+    registerOrgBudgetWindow(() => {
+      seenOrg = getTenantContext()?.orgId;
+      return TRIAL;
+    });
+
+    await runAsOrg(ORG_B, () => orgBudgetWindow(ORG_A));
+
+    expect(seenOrg).toBe(ORG_A);
+  });
+
+  it.each([
+    ['throws', () => Promise.reject(new Error('trial row missing'))],
+    ['answers no window', () => ({ from: 'yesterday', to: 'tomorrow' })],
+    [
+      'answers a window that has ended',
+      () => ({ from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-11-01T00:00:00Z') }),
+    ],
+  ])('falls back to the month, and logs it, when the window function %s', async (_, fn) => {
+    registerOrgBudgetWindow(fn as unknown as () => typeof TRIAL);
+
+    await expect(orgBudgetWindow(ORG_A)).resolves.toEqual(utcMonthWindow(NOW));
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Spend caps: the app's budget window failed, so the org's budget counts over the calendar month",
+      expect.objectContaining({ orgId: ORG_A })
+    );
+  });
+
+  it('keeps the cap enforced when the window fails, over the month', async () => {
+    registerOrgBudgetWindow(() => {
+      throw new Error('down');
+    });
+    capOrg(ORG_A, 10);
+    spendByOrg[ORG_A] = 12;
+
+    await expect(getOrgCapState(ORG_A)).resolves.toMatchObject({
+      exceeded: true,
+      window: utcMonthWindow(NOW),
+    });
+  });
+
+  it('caches the window per org, and asks again after the TTL or once now passes its end', async () => {
+    const short = { from: new Date('2026-11-20T00:00:00Z'), to: new Date('2026-11-20T12:00:20Z') };
+    const windowFn = vi.fn(() => short);
+    registerOrgBudgetWindow(windowFn);
+
+    await orgBudgetWindow(ORG_A);
+    await orgBudgetWindow(ORG_A);
+    await orgBudgetWindow(ORG_B);
+    expect(windowFn).toHaveBeenCalledTimes(2); // once per org
+
+    // Past the window's end, inside the TTL: asked again.
+    vi.setSystemTime(new Date('2026-11-20T12:00:25Z'));
+    windowFn.mockReturnValue({ from: short.to, to: new Date('2026-11-21T00:00:00Z') });
+    await orgBudgetWindow(ORG_A);
+    expect(windowFn).toHaveBeenCalledTimes(3);
+
+    // Past the TTL: asked again.
+    vi.setSystemTime(new Date(Date.now() + CAP_SETTING_TTL_MS));
+    await orgBudgetWindow(ORG_A);
+    expect(windowFn).toHaveBeenCalledTimes(4);
+  });
+
+  it('asks once, not once per caller, when concurrent callers find the cached window ended', async () => {
+    const first = { from: new Date('2026-11-20T00:00:00Z'), to: new Date('2026-11-20T12:00:10Z') };
+    const next = { from: first.to, to: new Date('2026-11-21T00:00:00Z') };
+    const windowFn = vi.fn(() => first);
+    registerOrgBudgetWindow(windowFn);
+    await orgBudgetWindow(ORG_A);
+
+    vi.setSystemTime(new Date('2026-11-20T12:00:15Z')); // past `first`, inside the TTL
+    windowFn.mockReturnValue(next);
+    const answers = await Promise.all([
+      orgBudgetWindow(ORG_A),
+      orgBudgetWindow(ORG_A),
+      orgBudgetWindow(ORG_A),
+    ]);
+
+    expect(answers).toEqual([next, next, next]);
+    expect(windowFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for the window again after forgetOrgCap, as a plan change can start a new cycle', async () => {
+    const windowFn = vi.fn(() => TRIAL);
+    registerOrgBudgetWindow(windowFn);
+    await orgBudgetWindow(ORG_A);
+
+    forgetOrgCap(ORG_A);
+    await orgBudgetWindow(ORG_A);
+
+    expect(windowFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("adds this process's spend to the org's total only when it falls inside the window", async () => {
+    registerOrgBudgetWindow(() => TRIAL);
+    spendByOrg[ORG_A] = 10;
+    await getMonthToDateOrgSpend(ORG_A);
+
+    noteSpend(ORG_A, 2, NOW);
+    noteSpend(ORG_A, 5, new Date('2026-11-05T00:00:00Z')); // before the trial began
+
+    expect(await getMonthToDateOrgSpend(ORG_A)).toBe(12);
   });
 });
 
@@ -476,6 +644,7 @@ describe('globalCapStateOrSkip / orgCapStateOrSkip', () => {
       limit: 10,
       spent: 12,
       exceeded: true,
+      window: utcMonthWindow(),
     });
   });
 });

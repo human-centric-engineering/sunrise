@@ -559,7 +559,7 @@ describe('StreamingChatHandler', () => {
       { limit: null, orgCapExceeded: true, org: { limit: 40, spent: 41 } },
       'org_budget_exceeded',
       'org',
-      /Your organisation has reached its monthly AI budget/,
+      /Your organisation has reached its AI budget for this period/,
     ],
     [
       'the platform',

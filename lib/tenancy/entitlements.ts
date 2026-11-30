@@ -354,18 +354,70 @@ export function registerMeter(definition: MeterDefinition): void {
   );
 }
 
+/** The window an org's AI budget counts within: `from` before `to`, both dates. */
+export interface OrgBudgetWindow {
+  from: Date;
+  to: Date;
+}
+
+/**
+ * Works out the window an org's AI budget (`quotas.monthlyBudgetUsd`) counts
+ * within at `now`: a trial's dates, a billing cycle. Return the window that
+ * contains `now`. May be async, so it can read the org's own record.
+ */
+export type OrgBudgetWindowFn = (input: {
+  orgId: string;
+  now: Date;
+}) => OrgBudgetWindow | Promise<OrgBudgetWindow>;
+
+let budgetWindow: OrgBudgetWindowFn | null = null;
+
+/**
+ * Register the window every org's AI budget counts within (t-1150), in place
+ * of the UTC calendar month. Give it fixed boundaries, such as a trial's dates
+ * or a billing cycle: a window that moves with `now` (the last 30 days) defeats
+ * the caches and costs a call and a spend read on every paid AI call. Call from `initAppEntitlements()` in
+ * `lib/app/entitlements.ts`, beside the meters. One function answers for every
+ * org: return the calendar month for an org whose budget should stay monthly.
+ * Registering again replaces it. Not a function throws, which rolls back
+ * everything the init registered and logs why.
+ *
+ * The spend caps (`lib/orchestration/llm/spend-caps.ts`) sum the org's spend
+ * on the platform's keys from `from` up to `to`. If the function throws, or
+ * answers something that is not a window, that org's budget counts over the
+ * calendar month and the failure is logged, so a broken window never lifts a
+ * cap. The global cap stays monthly.
+ */
+export function registerOrgBudgetWindow(window: OrgBudgetWindowFn): void {
+  if (typeof window !== 'function') {
+    throw new Error('The org budget window must be a function returning { from, to }');
+  }
+  budgetWindow = window;
+}
+
 const appInit = createAppInitGate({
   label: 'entitlements: initAppEntitlements',
   // Half an app's switches registered would give some orgs some of what they
-  // bought, which is harder to notice than none. Its meters go with them.
-  subject: 'app entitlement switches and meters',
+  // bought, which is harder to notice than none. Its meters and its budget
+  // window go with them.
+  subject: 'app entitlement switches, meters and budget window',
   init: initAppEntitlements,
-  snapshot: () => ({ switches: new Map(switches), meters: new Map(meters) }),
+  snapshot: () => ({ switches: new Map(switches), meters: new Map(meters), budgetWindow }),
   restore: (before) => {
     restoreMap(switches, before.switches);
     restoreMap(meters, before.meters);
+    budgetWindow = before.budgetWindow;
   },
 });
+
+/**
+ * The window function the app registered for org AI budgets, or `null` when
+ * it registered none (vanilla Sunrise) and budgets count over the UTC month.
+ */
+export function registeredOrgBudgetWindow(): OrgBudgetWindowFn | null {
+  appInit.ensure();
+  return budgetWindow;
+}
 
 /**
  * Every meter the app registers, in registration order. Empty on vanilla
@@ -644,5 +696,6 @@ export async function orgSwitchState(
 export function __resetEntitlementRegistryForTests(): void {
   switches.clear();
   meters.clear();
+  budgetWindow = null;
   appInit.reset();
 }
