@@ -26,17 +26,18 @@
  * ---------------------------------------------------------------------------
  * WHAT THIS DOES NOT COVER
  * ---------------------------------------------------------------------------
- * Six named seams live outside `lib/app/` and nothing derives them, so they
+ * Seven named seams live outside `lib/app/` and nothing derives them, so they
  * stay hand-maintained in `VERSIONING.md`:
  *
  *   - the erasure-hook registry (`lib/privacy/erasure-hooks.ts`)
  *   - the tenancy seam (`TENANCY_MODE` + `lib/db/client.ts`)
  *   - the ESLint app-boundary rule governing `lib/app/**` (root `eslint.config.mjs`)
  *   - the brand mark component (`components/brand/brand-mark.tsx`)
+ *   - the sign-in brand slots (`components/brand/auth-brand.tsx`)
  *   - the fork theme (`app/brand-theme.css`)
  *   - the fork schema tier (`prisma/schema/app.prisma`)
  *
- * Three of those six were themselves missing when this guard was written, and
+ * Three of the first six were themselves missing when this guard was written, and
  * were found by the review round that also caught the extension allowlist. That
  * is the standing risk in this half: it is a hand-maintained list inside a
  * document that calls itself the public surface. Check it against the tree.

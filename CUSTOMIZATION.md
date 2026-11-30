@@ -299,6 +299,22 @@ sync-safe.
   (It lives in `components/`, not `lib/app/`, because the `lib/app/**` boundary
   bans runtime `next/*` imports and a logo commonly needs `next/image`.)
 
+**Sign-in brand — the `<AuthBand>` and `<AuthBrand>` slots:**
+
+- The auth pages (sign-in, sign-up, password reset, email verification,
+  invitations) have no header, so `<BrandMark>` does not appear on them. They
+  get two slots of their own in **`components/brand/auth-brand.tsx`**, a
+  fork-owned scaffold like `brand-mark.tsx`: **`AuthBand`** renders full width
+  across the top of the page, and **`AuthBrand`** renders inside the centred
+  column directly above the form. Both ship rendering nothing. Fill one, both
+  or neither; `app/(auth)/layout.tsx` renders them, so you do not edit the
+  layout. To show your mark above the form, return
+  `<BrandMark />` in a wrapper from `AuthBrand`. The theme toggle sits in the
+  page's top-right corner, over the band, so leave room for it there.
+- `tests/unit/components/brand/auth-brand.test.tsx` pins both slots as empty.
+  Filling one fails its case: pin what it now renders rather than deleting the
+  case, so the slot you have not filled keeps its guard.
+
 **Public nav & footer links — replace-with-fallback:**
 
 - Forks **own** the marketing nav (remove/rename/reorder), so the model is

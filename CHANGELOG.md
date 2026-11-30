@@ -18,6 +18,16 @@ release process.
 
 ### Added
 
+- **Sign-in brand slots (§90 t-1153, #1198).** A new fork-owned scaffold,
+  `components/brand/auth-brand.tsx`, gives the auth pages two places for a
+  fork's brand: `AuthBand`, full width across the top of the page, and
+  `AuthBrand`, inside the centred column directly above the form. Both ship
+  rendering nothing, so an install that leaves them alone sees no change.
+  `app/(auth)/layout.tsx` renders both; its outer wrapper is now a flex column
+  so a band does not push the form below the fold. A fork that edited the auth
+  layout to add its mark can move that markup into `AuthBrand` and drop the
+  edit. See `CUSTOMIZATION.md` §2.
+
 - **Org subdomains: claim, release, reclaim and choose a primary (§140
   t-1136).** Three models in `prisma/schema/tenancy.prisma`: `OrgSubdomain`
   (org-owned, row-isolated, in the org export; `name` unique across the
