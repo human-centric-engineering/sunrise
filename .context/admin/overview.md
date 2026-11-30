@@ -66,7 +66,9 @@ unchanged until a fork fills it. The layout hands it `orgName` (the acting
 org, at `multi`) and `orgTierPages`. When the fork sets
 `adminBandCarriesHeaderActions` to `true`, the layout passes `actionsInBand`
 to `AdminHeader`, which then leaves out the acting org and the user actions
-because the band shows them. See `CUSTOMIZATION.md` §2.
+because the band shows them; the band renders them with the same
+`<ActingOrgLabel>` (`components/admin/acting-org-label.tsx`) and
+`<HeaderActions>` the header uses. See `CUSTOMIZATION.md` §2.
 
 ### AdminSidebar
 

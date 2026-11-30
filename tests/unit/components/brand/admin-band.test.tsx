@@ -19,10 +19,15 @@ import { render } from '@testing-library/react';
 import { AdminBand, adminBandCarriesHeaderActions } from '@/components/brand/admin-band';
 
 describe('admin band, as shipped', () => {
-  it('renders nothing, with or without an org name', () => {
+  it('renders nothing with an org name', () => {
     const { container } = render(
       <AdminBand orgName="Acme Ltd" orgTierPages={['/admin/members']} />
     );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('renders nothing without one', () => {
+    const { container } = render(<AdminBand orgTierPages={['/admin/members']} />);
     expect(container).toBeEmptyDOMElement();
   });
 

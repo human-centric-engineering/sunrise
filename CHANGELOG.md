@@ -25,7 +25,11 @@ release process.
   `multi`) and the org-tier page patterns (`orgTierPages`), the same values
   the admin header gets. `adminBandCarriesHeaderActions`, off by default, says
   the band shows the user actions and the acting org itself; `AdminHeader`
-  then leaves both out, through its new optional `actionsInBand` prop. **Merge
+  then leaves both out, through its new optional `actionsInBand` prop. The
+  header's "Acting in …" label is now its own client component,
+  `ActingOrgLabel` (`components/admin/acting-org-label.tsx`), which names the
+  org on org-tier pages only; a band that carries the header's actions renders
+  it beside `<HeaderActions />`. **Merge
   note:** `app/admin/layout.tsx` now wraps the sidebar and page in one more
   `div` under the shell, so that block is re-indented; a fork carrying edits
   inside it will conflict there and can re-apply them one level deeper. See

@@ -164,7 +164,12 @@ vi.mock('@/components/admin/admin-header', () => ({
 // The fork's admin band (t-1152). `filled: false` is the scaffold as it
 // ships, pinned in tests/unit/components/brand/admin-band.test.tsx; a test
 // fills it, and sets the switch, to stand in for a fork that has.
-const band = vi.hoisted(() => ({ filled: false, carries: false }));
+// `carries` is `unknown` so a case can hand over what a client module's export
+// would be: a reference, not a boolean.
+const band = vi.hoisted((): { filled: boolean; carries: unknown } => ({
+  filled: false,
+  carries: false,
+}));
 vi.mock('@/components/brand/admin-band', () => ({
   AdminBand: ({ orgName, orgTierPages }: { orgName?: string; orgTierPages: string[] }) =>
     band.filled ? (
@@ -198,6 +203,12 @@ import {
   registerAuthorizationPolicy,
   __resetAuthorizationPolicyForTests,
 } from '@/lib/auth/authorization';
+
+// Every suite starts with the band as it ships: empty, switch off.
+afterEach(() => {
+  band.filled = false;
+  band.carries = false;
+});
 
 describe('AdminLayout', () => {
   beforeEach(() => {
@@ -254,11 +265,6 @@ describe('AdminLayout renders the fork admin band (t-1152)', () => {
     vi.mocked(getServerSession).mockResolvedValue(createMockSession({ user: { role: 'ADMIN' } }));
   });
 
-  afterEach(() => {
-    band.filled = false;
-    band.carries = false;
-  });
-
   it('adds nothing above the sidebar when the band is empty, and the header keeps its actions', async () => {
     const { container } = render(await AdminLayout({ children: <div>page</div> }));
 
@@ -291,6 +297,14 @@ describe('AdminLayout renders the fork admin band (t-1152)', () => {
     render(await AdminLayout({ children: <div>page</div> }));
 
     expect(screen.getByTestId('admin-header')).toHaveAttribute('data-actions-in-band', 'true');
+  });
+
+  it('keeps the header actions when the switch is anything but true, as from a client module', async () => {
+    band.filled = true;
+    band.carries = { $$typeof: Symbol.for('react.client.reference') };
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.getByTestId('admin-header')).toHaveAttribute('data-actions-in-band', 'false');
   });
 });
 
@@ -436,7 +450,6 @@ describe('AdminLayout admits an org admin to org-tier pages only (§111 t-810)',
     membership.row = { orgId: 'install', role: 'OWNER', org: { status: 'ACTIVE' } };
     support.open = null;
     support.pastGrants = [];
-    band.filled = false;
     vi.mocked(headers).mockReset();
   });
 

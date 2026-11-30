@@ -194,7 +194,10 @@ export default async function AdminLayout({
             <AdminHeader
               orgName={actingOrg?.name}
               orgTierPages={orgScopedPages}
-              actionsInBand={adminBandCarriesHeaderActions}
+              // Exactly `true`: if a fork turned admin-band.tsx into a client
+              // module, this import is a client reference, not a boolean, and
+              // the header keeps its actions rather than losing them.
+              actionsInBand={adminBandCarriesHeaderActions === true}
             />
             {/* Config health reads a platform-only route, so an org admin is not shown it. */}
             {reach === 'platform' && <ConfigHealthGlobalBanner />}

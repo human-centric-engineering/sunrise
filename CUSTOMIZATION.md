@@ -321,15 +321,20 @@ sync-safe.
   across the top of the admin console, full width above the sidebar and the
   page. **`AdminBand`** ships rendering nothing. The layout hands it `orgName`
   (the org being acted in, at `TENANCY_MODE=multi` only) and `orgTierPages`
-  (the org-tier page patterns), the values the admin header gets. The header
-  names the org on org-tier pages only; to match, show the name where
-  `adminPageTier(usePathname(), orgTierPages) === 'org'`, in a client
-  component.
+  (the org-tier page patterns), the values the admin header gets.
 - **`adminBandCarriesHeaderActions`** (off by default): set it to `true` when
-  your band shows the user actions (`<HeaderActions />`: theme toggle and
-  account menu) and the acting org. The admin header then leaves both out, so
-  they are not shown twice. The header's `#admin-header-slot`, breadcrumbs and
-  title stay.
+  your band shows the user actions and the acting org. The admin header then
+  leaves both out, so they are not shown twice; its `#admin-header-slot`,
+  breadcrumbs and title stay. A band that sets it must render both, with the
+  header's own components: `<HeaderActions />` (theme toggle and account menu)
+  and `<ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />`
+  (`components/admin/acting-org-label.tsx`), which names the org on org-tier
+  pages only, as the header does.
+- **Keep `admin-band.tsx` a server module** (no `'use client'`): the server
+  layout reads the switch from it. Put anything that needs hooks in a client
+  component of your own and render that from the band. If the file does become
+  a client module, the layout treats the switch as off and the header keeps
+  its actions.
 - The band's height comes out of the screen; the sidebar and page scroll in
   what is left. `tests/unit/components/brand/admin-band.test.tsx` pins the
   band as empty and the switch as off; pin your values rather than deleting

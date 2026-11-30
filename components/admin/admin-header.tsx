@@ -13,12 +13,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { Building2, ChevronRight, Home } from 'lucide-react';
+import { ChevronRight, Home } from 'lucide-react';
 import { HeaderActions } from '@/components/layouts/header-actions';
+import { ActingOrgLabel } from '@/components/admin/acting-org-label';
 import { useBreadcrumbLabels } from '@/components/admin/breadcrumb-context';
 import { appSegmentLabels } from '@/lib/app/admin-breadcrumbs';
 import { authLandingLabel, AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
-import { adminPageTier } from '@/lib/auth/admin-tier';
 
 interface AdminHeaderProps {
   title?: string;
@@ -137,9 +137,6 @@ export function AdminHeader({
     return { href, label, isLast };
   });
 
-  const actingOrgName =
-    !actionsInBand && adminPageTier(pathname, orgTierPages) === 'org' ? orgName : undefined;
-
   // Use the last segment as the title if not provided. Only a known label: a
   // title-cased record id is worse than a generic heading.
   const lastSegment = segments[segments.length - 1] ?? '';
@@ -183,17 +180,7 @@ export function AdminHeader({
             last two move to the fork's admin band when it carries them. */}
         <div className="flex items-center gap-3">
           <div id="admin-header-slot" className="flex items-center" />
-          {actingOrgName && (
-            <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-              <Building2 className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {t.rich('actingIn', {
-                  org: actingOrgName,
-                  strong: (chunks) => <span className="text-foreground font-medium">{chunks}</span>,
-                })}
-              </span>
-            </p>
-          )}
+          {!actionsInBand && <ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />}
           {!actionsInBand && <HeaderActions />}
         </div>
       </div>

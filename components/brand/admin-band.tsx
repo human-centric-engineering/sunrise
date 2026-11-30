@@ -10,36 +10,45 @@
  * - `AdminBand` renders the band. The layout hands it the same two values it
  *   hands the admin header: `orgName`, the org being acted in (given at
  *   `TENANCY_MODE=multi` only), and `orgTierPages`, the org-tier page
- *   patterns. The header names the org on org-tier pages only, because a
- *   platform page is install-wide; to do the same, render the name only where
- *   `adminPageTier(usePathname(), orgTierPages) === 'org'` (from
- *   `@/lib/auth/admin-tier`), in a client component.
+ *   patterns.
  * - `adminBandCarriesHeaderActions`: set it to `true` when your band shows the
- *   user actions (theme toggle and account menu, `<HeaderActions />` from
- *   `@/components/layouts/header-actions`) and the org being acted in. The
- *   admin header then leaves both out, so they are not shown twice. Leave it
- *   `false` for a band that only carries your brand.
+ *   user actions (theme toggle and account menu) and the org being acted in.
+ *   The admin header then leaves both out, so they are not shown twice. A band
+ *   that sets it must render both, or nothing on screen names the org an
+ *   admin is changing. Leave it `false` for a band that only carries your
+ *   brand.
  *
- * For example, a band that takes over the header's actions:
+ * Render the two with the components the header uses: `<HeaderActions />`
+ * (`@/components/layouts/header-actions`) and `<ActingOrgLabel />`
+ * (`@/components/admin/acting-org-label`). The label names the org on
+ * org-tier pages only, as the header does, because a platform page is
+ * install-wide. For example:
  *
  * ```tsx
  * import { HeaderActions } from '@/components/layouts/header-actions';
+ * import { ActingOrgLabel } from '@/components/admin/acting-org-label';
  * import { BrandMark } from '@/components/brand/brand-mark';
  *
  * export const adminBandCarriesHeaderActions = true;
  *
- * export function AdminBand({ orgName }: AdminBandProps) {
+ * export function AdminBand({ orgName, orgTierPages }: AdminBandProps) {
  *   return (
  *     <div className="flex items-center justify-between bg-primary px-6 py-2 text-primary-foreground">
  *       <BrandMark />
  *       <div className="flex items-center gap-3">
- *         {orgName && <span>{orgName}</span>}
+ *         <ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />
  *         <HeaderActions />
  *       </div>
  *     </div>
  *   );
  * }
  * ```
+ *
+ * **Keep this file a server module: do not add `'use client'` here.** The
+ * server layout reads `adminBandCarriesHeaderActions` from it, and from a
+ * client module it would get a reference instead of `true`. Put anything that
+ * needs hooks in a client component of your own and render that from the
+ * band.
  *
  * The band's height comes out of the screen: the sidebar and the page scroll
  * in what is left below it.
