@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getLocale } from 'next-intl/server';
 import '@/app/globals.css';
 import '@/app/brand-theme.css'; // fork-owned per-surface palette; must cascade after globals
+import { brandFontClassName, brandRootMetadata } from '@/app/brand-root';
 import { ThemeProvider } from '@/hooks/use-theme';
 import { NO_FLASH_THEME_SCRIPT } from '@/lib/theme';
 import { ErrorHandlingProvider } from '@/app/error-handling-provider';
@@ -20,13 +21,16 @@ import { BRAND } from '@/lib/brand';
 // gives every page that sets only a plain string title consistent branding;
 // a route group declaring its own `title.template` still wins, so there is no
 // double-branding. Previously this hardcoded "- Next.js Starter" and the
-// starter blurb, which every fork inherited on any un-templated page.
+// starter blurb, which every fork inherited on any un-templated page. The
+// fork's own root metadata (app/brand-root.ts, empty in vanilla Sunrise) is
+// merged over it, so a fork adds a manifest without editing this file.
 export const metadata: Metadata = {
   title: {
     default: BRAND.name,
     template: `%s - ${BRAND.name}`,
   },
   description: BRAND.description,
+  ...brandRootMetadata,
 };
 
 export default async function RootLayout({
@@ -44,7 +48,19 @@ export default async function RootLayout({
   const locale = await getLocale();
 
   return (
-    <html lang={locale} data-surface={surface} suppressHydrationWarning>
+    // The fork's font classes (app/brand-root.ts) go on <html> beside the
+    // surface, so body-portaled overlays inherit them. None in vanilla Sunrise,
+    // and then the server renders no class attribute; the no-flash script and
+    // useTheme add `light`/`dark` in the browser through classList. The value
+    // is a constant, so React never re-commits it over that theme class in
+    // production; only a dev hot reload of app/brand-root.ts can, until the
+    // theme hook next runs.
+    <html
+      lang={locale}
+      data-surface={surface}
+      className={brandFontClassName || undefined}
+      suppressHydrationWarning
+    >
       <head>
         <script
           nonce={nonce}

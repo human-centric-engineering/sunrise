@@ -26,7 +26,7 @@
  * ---------------------------------------------------------------------------
  * WHAT THIS DOES NOT COVER
  * ---------------------------------------------------------------------------
- * Eight named seams live outside `lib/app/` and nothing derives them, so they
+ * Nine named seams live outside `lib/app/` and nothing derives them, so they
  * stay hand-maintained in `VERSIONING.md`:
  *
  *   - the erasure-hook registry (`lib/privacy/erasure-hooks.ts`)
@@ -36,6 +36,7 @@
  *   - the sign-in brand slots (`components/brand/auth-brand.tsx`)
  *   - the admin band (`components/brand/admin-band.tsx`)
  *   - the fork theme (`app/brand-theme.css`)
+ *   - the fork fonts and root metadata (`app/brand-root.ts`)
  *   - the fork schema tier (`prisma/schema/app.prisma`)
  *
  * Three of the first six were themselves missing when this guard was written, and

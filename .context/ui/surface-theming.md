@@ -33,6 +33,7 @@ Four moving parts, all shipped by Sunrise:
 | First-paint attribute                   | `app/layout.tsx`              | Reads `x-surface`, renders `<html data-surface={surface}>`.                   |
 | Client re-sync                          | `components/surface-sync.tsx` | `<SurfaceSync>` keeps the attribute correct across App Router navigation.     |
 | Fork theme                              | `app/brand-theme.css`         | **Fork-owned.** Per-surface CSS-variable overrides. Empty in vanilla Sunrise. |
+| Fork fonts and root metadata            | `app/brand-root.ts`           | **Fork-owned.** `next/font` classes for `<html>`, extra root metadata. Empty. |
 
 Flow: the proxy classifies each request and forwards `x-surface`; the root layout
 puts it on `<html data-surface>` for a correct first paint (and for portals — see
@@ -57,8 +58,55 @@ default. No component changes — pure CSS-variable inheritance.
   wiring, `<SurfaceSync>`) and **empty scaffolds**: the `classifySurface` policy
   with a sensible default (admin vs. consumer) and an empty `brand-theme.css`.
 - **The fork owns** `app/brand-theme.css` (the palette/typography per surface),
+  `app/brand-root.ts` (the web fonts it loads, and any extra root metadata),
   the `classifySurface` policy (its admin-vs-consumer split, or more surfaces),
   and any subtree pins.
+
+## Web fonts: `app/brand-root.ts`
+
+A fork's typography usually needs web fonts, and `next/font` returns a class
+that declares each face's CSS variable. That class has to sit on `<html>`, for
+the same reason the surface marker does (constraint 1): body-portaled overlays
+mount outside any route-group layout. The root layout reads
+`brandFontClassName` from the fork-owned `app/brand-root.ts` and puts it on
+`<html>` beside `data-surface`, so the fork never edits `app/layout.tsx`:
+
+```ts
+// app/brand-root.ts
+import { Figtree, Fraunces } from 'next/font/google';
+
+const display = Fraunces({ subsets: ['latin'], variable: '--font-display-brand' });
+const body = Figtree({ subsets: ['latin'], variable: '--font-sans-brand' });
+
+export const brandFontClassName = [display.variable, body.variable].join(' ');
+```
+
+Then map the variables onto the font tokens per surface in `brand-theme.css`,
+so `/admin` keeps the platform's fonts:
+
+```css
+[data-surface='consumer'] {
+  --font-sans: var(--font-sans-brand);
+}
+```
+
+- **Declared everywhere, applied per surface.** The variables are on `<html>`
+  on every surface; only the surfaces `brand-theme.css` maps use them. The
+  exception is `app/global-error.tsx`, which replaces the root layout when it
+  fails, renders its own plain `<html>` and loads neither stylesheet, so it
+  shows the system fonts.
+- **Preloading is the fork's choice.** `next/font` preloads each face on every
+  page unless the fork passes `preload: false`, so a consumer-only face is
+  still fetched on `/admin`.
+- **Root metadata too.** `brandRootMetadata` (for example `manifest`) is
+  merged over Sunrise's root metadata; a key set there replaces Sunrise's, so
+  leave `title` and `description` to the brand seam. Not `icons`: Sunrise's `app/favicon.ico` and `app/icon.svg` take priority over the `metadata` object, so replace those files to change the tab icon (sunrise#1210).
+- **Why `app/`, not `lib/app/`.** A font loader is framework glue, and the
+  `lib/app/**` ESLint boundary bans runtime `next/*` imports.
+- **Empty by default.** With nothing set, the server-rendered `<html>` gets no
+  class from this seam (the no-flash script still adds `light` or `dark` in the
+  browser) and
+  the root metadata is unchanged (`tests/unit/app/brand-root.test.tsx`).
 
 ## The six design constraints
 

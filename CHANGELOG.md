@@ -18,6 +18,18 @@ release process.
 
 ### Added
 
+- **Web fonts and root metadata without editing the root layout (t-1155,
+  #1200).** A new fork-owned scaffold, `app/brand-root.ts`, exports
+  `brandFontClassName` (the `next/font` variable classes, which
+  `app/layout.tsx` now puts on `<html>` beside `data-surface`) and
+  `brandRootMetadata` (merged over the root metadata, for a `manifest`; the
+  tab icon still comes from `app/favicon.ico` and `app/icon.svg`, which take
+  priority over `icons`). Both ship empty, and then the server-rendered
+  `<html>` gets no class from the seam and the root metadata is unchanged. A
+  fork that edited `app/layout.tsx` to load its fonts or add a manifest can
+  move that into `app/brand-root.ts` and drop the edit. See
+  `.context/ui/surface-theming.md`.
+
 - **An org's AI budget can count over the app's own window (t-1150, #1365).**
   `registerOrgBudgetWindow(({ orgId, now }) => ({ from, to }))`, from
   `lib/tenancy/entitlements.ts` and called in `initAppEntitlements()` beside

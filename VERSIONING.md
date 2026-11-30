@@ -189,6 +189,7 @@ covered by the version contract.
   - admin band (`components/brand/admin-band.tsx` — fork-owned scaffold; `AdminBand` (full width above the admin sidebar and page, handed `orgName` and `orgTierPages`) ships rendering nothing, and `adminBandCarriesHeaderActions` (off) moves the user actions and acting org out of `AdminHeader`, via its `actionsInBand` prop, for a band that renders `ActingOrgLabel` (`components/admin/acting-org-label.tsx`) and `HeaderActions` itself; `app/admin/layout.tsx` renders the band)
   - sign-in brand slots (`components/brand/auth-brand.tsx` — fork-owned scaffold; `AuthBand` (full width above the auth pages' centred column) and `AuthBrand` (above the form inside it) both ship rendering nothing, and `app/(auth)/layout.tsx` renders them)
   - fork theme (`app/brand-theme.css` — per-surface CSS-variable overrides, ships empty, imported by `app/layout.tsx`)
+  - fork fonts and root metadata (`app/brand-root.ts` — fork-owned scaffold; `brandFontClassName` (the `next/font` classes `app/layout.tsx` puts on `<html>`) and `brandRootMetadata` (merged over the root metadata) both ship empty)
   - browser-tab icons (`app/favicon.ico`, `app/icon.svg` — fork-replaced assets on the Next file convention, linked by Next with no `layout.tsx` entry)
   - fork schema tier (`prisma/schema/app.prisma` — ships empty; the reserved `/app` and `/framework` tiers generally, see [`CUSTOMIZATION.md`](./CUSTOMIZATION.md#the-appplatform-model))
 
