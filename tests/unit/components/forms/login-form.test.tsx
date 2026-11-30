@@ -364,6 +364,68 @@ describe('components/forms/login-form', () => {
     });
   });
 
+  // §140 t-1139: a sign-in started on an org host returns there, a full
+  // navigation to another origin; any other absolute URL is refused.
+  describe('returning to an org host', () => {
+    async function signInWith(callbackUrl: string, returnOrigins?: readonly string[]) {
+      const user = userEvent.setup();
+      const { authClient } = await import('@/lib/auth/client');
+      const { useSearchParams } = await import('next/navigation');
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams({ callbackUrl }) as unknown as ReturnType<typeof useSearchParams>
+      );
+      vi.mocked(authClient.signIn.email).mockImplementation(async (_data, callbacks) => {
+        void callbacks?.onSuccess?.(
+          {} as unknown as Parameters<NonNullable<typeof callbacks.onSuccess>>[0]
+        );
+      });
+
+      render(<LoginForm returnOrigins={returnOrigins} />);
+      await user.type(screen.getByLabelText(/email/i), 'test@example.com');
+      await user.type(screen.getByLabelText('Password'), 'Password123!');
+      await user.click(screen.getByRole('button', { name: /sign in/i }));
+    }
+
+    let assign: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      assign = vi.fn();
+      vi.stubGlobal('location', { ...window.location, assign });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('navigates to the org host the server allowed', async () => {
+      await signInWith('https://acme.example.com/dashboard', [
+        'https://app.example.com',
+        'https://acme.example.com',
+      ]);
+
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalledWith('https://acme.example.com/dashboard');
+      });
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    });
+
+    it('goes to the landing route for a host the server did not allow', async () => {
+      await signInWith('https://globex.example.com/dashboard', ['https://app.example.com']);
+
+      await waitFor(() => {
+        expect(mockRouter.push).toHaveBeenCalledWith(AUTH_LANDING_ROUTE);
+      });
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('with no allowed origins, refuses any absolute URL', async () => {
+      await signInWith('https://acme.example.com/dashboard');
+
+      await waitFor(() => {
+        expect(mockRouter.push).toHaveBeenCalledWith(AUTH_LANDING_ROUTE);
+      });
+      expect(assign).not.toHaveBeenCalled();
+    });
+  });
+
   describe('error handling', () => {
     it('should display error message on failed login', async () => {
       // Arrange

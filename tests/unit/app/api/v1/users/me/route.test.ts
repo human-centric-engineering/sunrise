@@ -15,7 +15,7 @@
  * @see app/api/v1/users/me/route.ts
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as meRoute from '@/app/api/v1/users/me/route';
 import { createMockRequest } from '@/tests/helpers/api';
 import { createMockLogger } from '@/tests/types/mocks';
@@ -139,6 +139,7 @@ import { verifyPassword } from 'better-auth/crypto';
 import { auth } from '@/lib/auth/config';
 import { humanAdminWhere } from '@/lib/auth/account';
 import { requestUserErasure } from '@/lib/privacy/erasure-requests';
+import { env } from '@/lib/env';
 import { serverTrack } from '@/lib/analytics/server';
 import { EVENTS } from '@/lib/analytics/events';
 
@@ -634,6 +635,59 @@ describe('DELETE /api/v1/users/me', () => {
 
     // Assert — analytics event must not fire for a blocked deletion
     expect(serverTrack).not.toHaveBeenCalled();
+  });
+
+  // §140 t-1139: with org subdomains on, the session lives on the parent
+  // domain, which the cookies() deletions do not reach.
+  describe('with org subdomains on', () => {
+    const saved = { parent: env.ORG_SUBDOMAINS_PARENT, mode: env.TENANCY_MODE };
+
+    afterEach(() => {
+      env.ORG_SUBDOMAINS_PARENT = saved.parent;
+      env.TENANCY_MODE = saved.mode;
+    });
+
+    it.each([
+      ['erased', { status: 'erased', receiptId: 'receipt-1', erasedAt: new Date() }, 200],
+      ['pending', { status: 'pending', requestedAt: new Date() }, 202],
+      ['in_progress', { status: 'in_progress', requestedAt: new Date() }, 409],
+    ] as const)(
+      'deletes the parent-domain session cookie when the erasure is %s',
+      async (_label, result, status) => {
+        env.ORG_SUBDOMAINS_PARENT = 'example.com';
+        env.TENANCY_MODE = 'multi';
+        vi.mocked(requestUserErasure).mockResolvedValue(result);
+
+        const response = await DELETE(
+          createMockRequest({
+            method: 'DELETE',
+            url: 'http://localhost:3000/api/v1/users/me',
+            body: { confirmation: 'DELETE' },
+          }),
+          buildUserSession('USER')
+        );
+
+        expect(response.status).toBe(status);
+        expect(response.headers.getSetCookie()).toContain(
+          '__Secure-better-auth.session_token=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'
+        );
+      }
+    );
+
+    it('with nothing configured, adds no Domain deletion', async () => {
+      env.ORG_SUBDOMAINS_PARENT = undefined;
+
+      const response = await DELETE(
+        createMockRequest({
+          method: 'DELETE',
+          url: 'http://localhost:3000/api/v1/users/me',
+          body: { confirmation: 'DELETE' },
+        }),
+        buildUserSession('USER')
+      );
+
+      expect(response.headers.getSetCookie().filter((c) => /domain=/i.test(c))).toEqual([]);
+    });
   });
 });
 

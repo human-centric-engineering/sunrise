@@ -398,6 +398,38 @@ function checkSealedSecretKeyring(
   return errors;
 }
 
+/**
+ * The install host must be the org-subdomain parent or a host under it (§140
+ * t-1139). With `ORG_SUBDOMAINS_PARENT` set, the session cookie is set on the
+ * parent at sign-in, which happens on the install host only. A browser
+ * refuses a cookie for a domain the host is not under, so with the install
+ * elsewhere nobody could stay signed in on an org host. That would show up
+ * only once someone tried it, so it is refused at boot instead.
+ *
+ * Checked beside the schema rather than as a refinement, for the reasons
+ * given on {@link checkSealedSecretKeyring}.
+ */
+export function checkOrgSubdomainsParent(
+  values: Record<string, string | undefined>
+): Record<string, string[]> {
+  const parent = values.ORG_SUBDOMAINS_PARENT?.trim().toLowerCase();
+  if (!parent || !values.BETTER_AUTH_URL) return {};
+  let installHost: string;
+  try {
+    installHost = new URL(values.BETTER_AUTH_URL).hostname.toLowerCase();
+  } catch {
+    return {};
+  }
+  if (installHost === parent || installHost.endsWith(`.${parent}`)) return {};
+  return {
+    ORG_SUBDOMAINS_PARENT: [
+      `The install host (${installHost}, from BETTER_AUTH_URL) must be ${parent} or a host under ` +
+        'it, because the session cookie is set on the parent domain at sign-in. See ' +
+        '.context/tenancy/domains.md, "Sign in once".',
+    ],
+  };
+}
+
 // Check if we're running in a browser
 /**
  * Drop blank `NEXT_PUBLIC_*` values, so "set but empty" means "unset" (#662).
@@ -469,12 +501,21 @@ const parsed = isBrowser
 
 // Server-only: the browser never sees the keyring's variables.
 const keyringErrors = isBrowser ? {} : checkSealedSecretKeyring(process.env);
+const subdomainErrors = isBrowser ? {} : checkOrgSubdomainsParent(process.env);
 
-if (!parsed.success || Object.keys(keyringErrors).length > 0) {
+if (
+  !parsed.success ||
+  Object.keys(keyringErrors).length > 0 ||
+  Object.keys(subdomainErrors).length > 0
+) {
   const fieldErrors: Record<string, string[] | undefined> = {
     ...(parsed.success ? {} : parsed.error.flatten().fieldErrors),
     ...keyringErrors,
   };
+  // A parent the schema already refused is left to the schema's message.
+  for (const [key, messages] of Object.entries(subdomainErrors)) {
+    fieldErrors[key] ??= messages;
+  }
   // eslint-disable-next-line no-console -- Startup logging before logger is initialized
   console.error('❌ Invalid environment variables:');
   // eslint-disable-next-line no-console -- Startup logging before logger is initialized

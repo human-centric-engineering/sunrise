@@ -13,6 +13,7 @@ import {
   visitorCookieOptions,
 } from '@/lib/logging/visitor-id';
 import { setSecurityHeaders } from '@/lib/security/headers';
+import { CROSS_ORIGIN_TOKEN_ROUTES } from '@/lib/security/cross-origin-token-routes';
 import { applyRateLimit } from '@/lib/security/rate-limit-middleware';
 import { classifySurface } from '@/lib/app/surface';
 import { ADMIN_PATHNAME_HEADER } from '@/lib/auth/admin-tier';
@@ -25,9 +26,11 @@ import { resolveTenantFromRequest, TENANT_HEADER_NAME } from '@/lib/tenancy/reso
 import { AUTH_LANDING_ROUTE, AUTH_WELCOME_ROUTE, isAuthRoutePath } from '@/lib/auth-landing/route';
 import { welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
+import { hostOnlySessionCookieClears } from '@/lib/auth/org-subdomain-session';
 import {
   HOST_KIND_HEADER_NAME,
   HostLookupError,
+  isHostRoutingEnabled,
   normaliseHost,
   resolveHostOrg,
   type HostKind,
@@ -130,27 +133,6 @@ function isAuthenticated(request: NextRequest): boolean {
     request.cookies.get('__Secure-better-auth.session_token');
   return !!sessionToken;
 }
-
-/**
- * Routes a partner site calls cross-origin by design, exempt from the Origin
- * check below (#705, t-765): the embed widget's API (`/api/v1/embed/*`) and its
- * in-chat approval buttons (`/approvals/:id/approve/embed`, `/reject/embed`).
- * The widget runs on someone else's domain, so its every POST carries a foreign
- * Origin, and the check refused them all: a visitor on a partner site could
- * never send a message.
- *
- * The exemption is safe because the check defends against CSRF, which rides on
- * credentials the browser attaches by itself — cookies. None of these routes
- * reads a session or cookie: they authenticate with a token the caller must
- * hold (the `X-Embed-Token` header, or a signed approval token), and each
- * enforces its own origin allowlist (the embed token's `allowedOrigins`,
- * `embedAllowedOrigins` for approvals). A route added here must keep both
- * properties.
- */
-const CROSS_ORIGIN_TOKEN_ROUTES = [
-  /^\/api\/v1\/embed\//,
-  /^\/api\/v1\/orchestration\/approvals\/[^/]+\/(approve|reject)\/embed$/,
-];
 
 /**
  * Validate origin for state-changing requests (additional CSRF protection)
@@ -515,7 +497,22 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   // NOTE: X-XSS-Protection is intentionally NOT set (deprecated, can cause issues)
   setSecurityHeaders(response, nonce, { frameAncestors });
 
-  return setVisitorCookie(response);
+  setVisitorCookie(response);
+
+  // With org subdomains on, the session cookie is on the parent domain. A
+  // host-only copy of the same name from before the switch is deleted here,
+  // on every request that reaches the app carrying one (a session read, a
+  // sign-out), so the two cannot name different sessions (§140 t-1139).
+  // Appended after the visitor cookie: setting a cookie through
+  // `response.cookies` rewrites the Set-Cookie header and would drop these.
+  if (isHostRoutingEnabled()) {
+    const names = request.cookies.getAll().map((cookie) => cookie.name);
+    for (const clear of hostOnlySessionCookieClears(names)) {
+      response.headers.append('Set-Cookie', clear);
+    }
+  }
+
+  return response;
 }
 
 /**

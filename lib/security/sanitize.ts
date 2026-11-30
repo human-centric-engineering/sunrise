@@ -233,15 +233,25 @@ export function sanitizeRedirectUrl(
 }
 
 /**
- * Validate that a callback URL is a safe relative path
+ * Validate that a callback URL is a safe relative path, or an absolute URL
+ * on one of the origins the caller allows.
  *
  * Use this in client components where a base URL is not readily available.
- * Only allows paths starting with `/` (but not `//` which browsers treat
+ * Allows paths starting with `/` (but not `//` which browsers treat
  * as protocol-relative URLs).
+ *
+ * `allowedOrigins` admits absolute URLs on exactly those origins (§140
+ * t-1139): a sign-in started on an org subdomain returns there. A client
+ * component cannot tell a live org host from any other, so the server decides
+ * the list (`signInReturnOrigins()` in `lib/tenancy/sign-in-return.ts`) and
+ * passes it down. Empty, the default, admits paths only. A URL carrying a
+ * username or password is refused whatever its origin. The parsed URL is
+ * returned, so the value checked is the value navigated to.
  *
  * @param url - URL to validate
  * @param fallback - Fallback path if URL is unsafe (default: '/')
- * @returns Safe relative path or fallback
+ * @param allowedOrigins - Origins an absolute URL may name (default: none)
+ * @returns Safe relative path, an absolute URL on an allowed origin, or fallback
  *
  * @example
  * ```typescript
@@ -249,11 +259,27 @@ export function sanitizeRedirectUrl(
  * safeCallbackUrl('https://evil.com');      // '/'
  * safeCallbackUrl('//evil.com');            // '/'
  * safeCallbackUrl('javascript:alert(1)');   // '/'
+ * safeCallbackUrl('https://acme.example.com/x', '/', ['https://acme.example.com']);
+ * //                                        // 'https://acme.example.com/x'
  * ```
  */
-export function safeCallbackUrl(url: string | null, fallback: string = '/'): string {
+export function safeCallbackUrl(
+  url: string | null,
+  fallback: string = '/',
+  allowedOrigins: readonly string[] = []
+): string {
   if (!url || typeof url !== 'string') return fallback;
-  return normalizeRootRelativePath(url.trim()) ?? fallback;
+  const trimmed = url.trim();
+  const path = normalizeRootRelativePath(trimmed);
+  if (path !== null) return path;
+  if (allowedOrigins.length === 0) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return fallback;
+    return allowedOrigins.includes(parsed.origin) ? parsed.href : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 /**
