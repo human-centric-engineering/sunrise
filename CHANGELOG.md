@@ -42,7 +42,7 @@ release process.
 >   longer collide.
 >
 > Measured against `v0.21.0`: 29 PRs merged, no direct commits, 20 issues
-> closed as fixed; the suite is SUITE_FILES files and SUITE_TESTS tests.
+> closed as fixed; the suite is 1,752 files and 37,236 tests.
 >
 > ## What a fork has to do
 >
