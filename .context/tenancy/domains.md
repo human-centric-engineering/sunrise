@@ -552,6 +552,17 @@ host** (owner ruling).
   copy it sent, so the deletion goes out whenever the name is present; it
   never touches the parent's copy. Someone whose only session predates the
   switch is signed out once and signs in again onto the parent.
+- **Server self-calls on an org host.** A page rendering on
+  `acme.example.com` that calls its own API through `serverFetch()` would
+  otherwise reach the install host or loopback and act in the session's org,
+  under acme's name. So on an org host `serverFetch()` sends the self-call
+  with the org host's `Host` (rebuilt from the normalised name and a numeric
+  port), and the proxy routes it like any request to that host. `fetch`
+  cannot set `Host`, so that one call goes through `node:http(s)`, and takes
+  a string body only. Rejected: a signed header naming the org, which would
+  break decision 3 (the org comes from `Host`, never a header) and add a
+  trusted input. On the install host, or with subdomains off, `serverFetch()`
+  is the plain `fetch` it was.
 - **Ending a session outside better-auth.** `/api/auth/clear-session` and
   account deletion delete the session cookies themselves, through
   `cookies()`, which reaches the host-only copies only. With subdomains on

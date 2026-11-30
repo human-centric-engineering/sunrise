@@ -15,7 +15,11 @@
  * ```
  */
 
-import { cookies } from 'next/headers';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
 
 export { parseApiResponse } from '@/lib/api/parse-response';
@@ -128,6 +132,21 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   const cookieHeader = await getCookieHeader();
   const baseUrl = getBaseUrl();
 
+  // On an org subdomain the self-call must be for that org (§140 t-1139).
+  const orgHost = await currentOrgHost();
+  if (orgHost) {
+    const requestHeaders = new Headers(init?.headers);
+    if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
+    return requestWithHost(
+      `${baseUrl}${path}`,
+      orgHost,
+      init?.method ?? 'GET',
+      requestHeaders,
+      init?.body,
+      init?.signal
+    );
+  }
+
   return fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
@@ -135,5 +154,97 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
       ...init?.headers,
     },
     cache: init?.cache ?? 'no-store',
+  });
+}
+
+/**
+ * The `Host` to send a self-call with when the request being rendered came
+ * in on an org subdomain, else `null` (§140 t-1139).
+ *
+ * The server works out a request's org from `Host` and never from a header
+ * (`.context/tenancy/domains.md`, decision 3). A self-call to
+ * {@link getBaseUrl} arrives on the install host or loopback, and the API
+ * would act in the session's org: a page on `acme.example.com` would show
+ * another org's data under acme's name. So the self-call carries the org
+ * host's `Host`, and the proxy routes it like any request to that host,
+ * membership check included. Classified without I/O: a page only renders
+ * on an org host once the proxy has found the name live, and the self-call
+ * is looked up again.
+ *
+ * Rebuilt from the normalised name and a numeric port, never copied, so a
+ * `Host` carrying userinfo cannot point the self-call elsewhere.
+ */
+async function currentOrgHost(): Promise<string | null> {
+  // Off: nothing is read, and the host-routing module (Prisma and the tenancy
+  // context with it) is not loaded into every page that fetches.
+  if (!env.ORG_SUBDOMAINS_PARENT) return null;
+  const { classifyHost, normaliseHost } = await import('@/lib/tenancy/host-routing');
+  const raw = (await headers()).get('host');
+  const host = classifyHost(raw);
+  if (host.kind !== 'subdomain') return null;
+  const name = normaliseHost(raw);
+  const port = /^[^:]+:(\d{1,5})$/.exec((raw ?? '').trim())?.[1];
+  return `${name}${port ? `:${port}` : ''}`;
+}
+
+/**
+ * A self-call with a `Host` of our choosing. `fetch` cannot make one: it
+ * always sends the URL's own host. So this connects to `url` (TLS checked
+ * against the URL's host) and sends `host` as the `Host` header.
+ *
+ * Bodies are strings or absent, which is what server components send; any
+ * other body is refused rather than sent wrongly. Not cached, like every
+ * `serverFetch`.
+ */
+function requestWithHost(
+  url: string,
+  host: string,
+  method: string,
+  requestHeaders: Headers,
+  body: BodyInit | null | undefined,
+  signal: AbortSignal | null | undefined
+): Promise<Response> {
+  if (body !== undefined && body !== null && typeof body !== 'string') {
+    return Promise.reject(
+      new TypeError('serverFetch on an org host sends a string body only (§140 t-1139)')
+    );
+  }
+  const target = new URL(url);
+  const client = target.protocol === 'https:' ? https : http;
+  const outgoing: Record<string, string> = Object.fromEntries(requestHeaders.entries());
+  outgoing.host = host;
+  if (body) outgoing['content-length'] = String(Buffer.byteLength(body));
+
+  return new Promise((resolve, reject) => {
+    const request = client.request(
+      target,
+      {
+        method,
+        headers: outgoing,
+        signal: signal ?? undefined,
+        // SNI names the host connected to; Node refuses an IP address there.
+        ...(isIP(target.hostname) ? {} : { servername: target.hostname }),
+      },
+      (response) => {
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+          else if (value !== undefined) responseHeaders.set(key, value);
+        }
+        const status = response.statusCode ?? 502;
+        const nullBody = method === 'HEAD' || status === 204 || status === 304;
+        if (nullBody) response.resume();
+        resolve(
+          new Response(nullBody ? null : (Readable.toWeb(response) as ReadableStream<Uint8Array>), {
+            status,
+            statusText: response.statusMessage,
+            headers: responseHeaders,
+          })
+        );
+      }
+    );
+    request.on('error', reject);
+    if (body) request.write(body);
+    request.end();
   });
 }

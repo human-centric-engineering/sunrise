@@ -98,8 +98,11 @@ release process.
   `lib/tenancy/sign-in-return.ts`), so a sign-in started on an org host
   returns there. `LoginForm`, `OAuthButtons` and `OAuthButton` take an
   optional `returnOrigins` prop. `CROSS_ORIGIN_TOKEN_ROUTES` moved from
-  `proxy.ts` to `lib/security/cross-origin-token-routes.ts`. With nothing
-  configured, cookies, trusted origins, CORS and CSP are unchanged.
+  `proxy.ts` to `lib/security/cross-origin-token-routes.ts`. **On an org
+  host, `serverFetch()` sends its self-call with that host's `Host`**, so the
+  API acts for the host's org rather than the session's. It goes through
+  `node:http(s)` and accepts a string body only. With nothing configured,
+  cookies, trusted origins, CORS, CSP and `serverFetch()` are unchanged.
 
 - **Embedding results say whether the org's own key paid (#1369).**
   `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)
