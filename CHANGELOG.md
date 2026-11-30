@@ -81,6 +81,26 @@ release process.
   proxy resolved. The proxy's matcher gains `'/api/:path*'`. See
   `.context/tenancy/domains.md` and the deployment guides' wildcard sections.
 
+- **One sign-in across org subdomains (§140 t-1139).** With
+  `ORG_SUBDOMAINS_PARENT` set at `TENANCY_MODE=multi`, the session cookie is
+  set on the parent domain (better-auth's `crossSubDomainCookies`), and
+  `https://*.<parent>` is a better-auth trusted origin, so a member signed in
+  on the install host is signed in on every live org subdomain. **Boot now
+  fails when `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL`
+  is not the parent or under it.** Turning subdomains on signs out anyone
+  whose only session predates the switch: the proxy deletes each better-auth
+  cookie's host-only copy. `/api/auth/clear-session` and account deletion
+  also delete the parent-domain copies. **`safeCallbackUrl(url, fallback,
+  allowedOrigins?)` takes an optional third argument**: absolute URLs on
+  exactly those origins. Without it, behaviour is unchanged. The login page
+  passes the install origin, plus the `callbackUrl`'s own origin when it is
+  a live org subdomain (`signInReturnOrigins()`,
+  `lib/tenancy/sign-in-return.ts`), so a sign-in started on an org host
+  returns there. `LoginForm`, `OAuthButtons` and `OAuthButton` take an
+  optional `returnOrigins` prop. `CROSS_ORIGIN_TOKEN_ROUTES` moved from
+  `proxy.ts` to `lib/security/cross-origin-token-routes.ts`. With nothing
+  configured, cookies, trusted origins, CORS and CSP are unchanged.
+
 - **Embedding results say whether the org's own key paid (#1369).**
   `EmbedTextResult` and `EmbedBatchResult` (`lib/orchestration/knowledge/embedder.ts`)
   carry `ownKey`: the flag their cost row already records. It is `true` for a

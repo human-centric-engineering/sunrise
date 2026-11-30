@@ -456,15 +456,15 @@ import {
 
 ### Function Reference
 
-| Function                | Purpose                       | Example                        |
-| ----------------------- | ----------------------------- | ------------------------------ |
-| `escapeHtml()`          | HTML entity encoding          | `<script>` → `&lt;script&gt;`  |
-| `stripHtml()`           | Remove all HTML tags          | `<p>Hello</p>` → `Hello`       |
-| `sanitizeUrl()`         | Block dangerous protocols     | `javascript:...` → `''`        |
-| `sanitizeRedirectUrl()` | Prevent open redirects        | External URLs → `/`            |
-| `sanitizeObject()`      | Recursive object sanitization | Escapes all string values      |
-| `sanitizeFilename()`    | Prevent path traversal        | `../etc/passwd` → `etc_passwd` |
-| `safeCallbackUrl()`     | Safe relative URL extraction  | External URLs → fallback       |
+| Function                | Purpose                       | Example                                                            |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| `escapeHtml()`          | HTML entity encoding          | `<script>` → `&lt;script&gt;`                                      |
+| `stripHtml()`           | Remove all HTML tags          | `<p>Hello</p>` → `Hello`                                           |
+| `sanitizeUrl()`         | Block dangerous protocols     | `javascript:...` → `''`                                            |
+| `sanitizeRedirectUrl()` | Prevent open redirects        | External URLs → `/`                                                |
+| `sanitizeObject()`      | Recursive object sanitization | Escapes all string values                                          |
+| `sanitizeFilename()`    | Prevent path traversal        | `../etc/passwd` → `etc_passwd`                                     |
+| `safeCallbackUrl()`     | Safe relative URL extraction  | External URLs → fallback, unless on a passed allowed origin (§140) |
 
 ### Examples
 
