@@ -16,6 +16,149 @@ release process.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-11-30
+
+> **Alpha release.** Twenty-ninth tagged Sunrise release. **MINOR bump**: new
+> fork seams, new public API, six migrations and four new optional env vars.
+> The headlines are **billing** (§139: plans as bundles of entitlements,
+> taking payment through a provider with Stripe first, the org's billing page,
+> choosing a plan at signup, and usage reported each period with an overage
+> rule) and **org subdomains** (§140: an org claims `acme.<parent>`, which is
+> served as that org, with one sign-in across them). Both are off unless
+> configured, and only at `TENANCY_MODE=multi`. Also in this release:
+>
+> - **Brand seams for a fork's own look:** a band above the admin sidebar,
+>   two brand slots on the sign-in pages, and a file for its web fonts and
+>   root metadata, so none of them means editing a platform layout.
+> - **An org's AI budget can count over the app's own window**, such as a
+>   trial's dates or a billing cycle, instead of the calendar month.
+> - **Named admin tiers can be granted to a MEMBER**, and carried by an org
+>   invitation.
+> - **MCP keys stop working** once their creator leaves the key's org or could
+>   no longer mint one, and the MCP audit log no longer keeps the arguments of
+>   a tool that processes personal data.
+> - **Embedding results say whether the org's own key paid.**
+> - Knowledge chunks keep their place in the document, and chunk keys no
+>   longer collide.
+>
+> Measured against `v0.21.0`: 29 PRs merged, no direct commits, 20 issues
+> closed as fixed; the suite is 1,752 files and 37,236 tests.
+>
+> ## What a fork has to do
+>
+> **Run the six migrations** (`npm run db:migrate:deploy`):
+> `20261126090000_knowledge_chunk_position`,
+> `20261127090000_org_billing_subscription`,
+> `20261128090000_billing_webhook_event`,
+> `20261129090000_billing_usage_report`,
+> `20261130090000_org_membership_grant` and
+> `20261201090000_org_subdomains`. All are additive. No seed changes. The
+> last is dated 2026-12-01, so timestamp any migration of your own after
+> `20261201090000`; one dated earlier sorts before it, and a fresh database
+> would then apply the two in a different order from an existing one.
+>
+> **Four new env vars, all optional and read only at `multi`:**
+> `BILLING_PROVIDER`, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (billing,
+> see `.context/billing/billing.md`), and `ORG_SUBDOMAINS_PARENT` (subdomains,
+> see `.context/tenancy/domains.md`). Leave them unset and nothing changes.
+> **With `ORG_SUBDOMAINS_PARENT` set, boot fails** unless the host of
+> `BETTER_AUTH_URL` is the parent or under it, and the parent is not a single
+> label such as `localhost`. Turning subdomains on signs out every session
+> that predates the switch.
+>
+> **Run `npm install`.** It brings `stripe` (exact, `23.1.0`, loaded only when
+> `BILLING_PROVIDER=stripe`), and `picomatch` and `@types/picomatch` as dev
+> dependencies. When you merge `package.json`, keep `stripe` exact and keep
+> your own `version`.
+>
+> **Five new fork-owned scaffolds** ship empty. Take each as it is, and fill
+> the ones you need:
+>
+> - `lib/app/billing.ts` (`initAppBilling()`): register plans, a fallback
+>   plan, another payment provider, or how usage notices are sent.
+> - `lib/app/subdomains.ts` (`appReservedSubdomains`, `initAppSubdomains()`):
+>   names you reserve, and a check on each claim.
+> - `app/brand-root.ts`: your `next/font` classes for `<html>`, and extra root
+>   metadata such as a `manifest`. **If you edited `app/layout.tsx` to load
+>   fonts or add a manifest, move that here and take Sunrise's layout.**
+> - `components/brand/admin-band.tsx`: a band above the admin sidebar, with a
+>   switch that moves the user actions and the acting org into it.
+> - `components/brand/auth-brand.tsx`: a band and a mark for the sign-in
+>   pages. **If you edited `app/(auth)/layout.tsx` to add your mark, move it
+>   into `AuthBrand` and take Sunrise's layout.**
+>
+> **Core admin sections grew:** `billing`, `domains` and `subdomains`. A page
+> you registered under `/admin/billing`, `/admin/domains` or
+> `/admin/subdomains` is now refused at init. Move it.
+>
+> **Read `x-sunrise-org` only through `requestOrg()`**
+> (`lib/tenancy/request-org.ts`). A whole-tree test now fails on any other
+> reader of `TENANT_HEADER_NAME`.
+>
+> **Conflicts to expect,** each resolved by taking Sunrise's version unless
+> said otherwise:
+>
+> - **`app/admin/layout.tsx`:** the sidebar and page now sit one `div`
+>   deeper, so that block is re-indented. Re-apply your own edits inside it,
+>   one level in.
+> - **`app/layout.tsx` and `app/(auth)/layout.tsx`:** see the scaffolds above.
+> - **`proxy.ts`:** host routing for org subdomains, the matcher gains
+>   `'/api/:path*'`, and `CROSS_ORIGIN_TOKEN_ROUTES` moved to
+>   `lib/security/cross-origin-token-routes.ts`. Keep your own additions.
+> - **`lib/auth/config.ts`:** cross-subdomain cookies and trusted origins.
+> - **`prisma/schema/tenancy.prisma`, `auth.prisma` and `platform.prisma`:**
+>   new models; `Org` gains six relation lines (billing and subdomains),
+>   `OrgMembership` one (its grant), and `User` the field `signupOrgTiers` and
+>   three subdomain relations. Keep your own relations beside them.
+> - **`tests/setup.ts`:** four new seam pins, for `lib/app/billing`,
+>   `lib/app/subdomains`, `lib/app/authorization` and
+>   `lib/app/sealed-stores`. Keep your own pins and take all four. **Your
+>   authorization policy and sealed stores no longer run in Sunrise's tests**;
+>   test them in `tests/unit/lib/app/authorization.test.ts` and
+>   `sealed-stores.test.ts`, as the Fixed entry below says.
+> - **`.github/workflows/ci.yml`:** `smoke-multi` runs the billing smokes
+>   against a pinned `stripe/stripe-mock` service, and `test-changed` runs the
+>   always-run tests.
+> - **`lib/i18n/messages/en.json`:** new keys for billing, org domains and
+>   member tiers.
+> - **`lib/app/ci.ts`:** its header comment changed. Keep your entries and
+>   take the new comment.
+>
+> **Your tests will flag:**
+>
+> - `tests/unit/lib/app/defaults.test.ts`: it gains rows for
+>   `lib/app/billing.ts` and `lib/app/subdomains.ts`. Pin your values; don't
+>   delete the rows.
+> - `tests/unit/app/brand-root.test.tsx`,
+>   `tests/unit/components/brand/admin-band.test.tsx` and
+>   `auth-brand.test.tsx`: each pins its scaffold as empty. Pin what yours
+>   renders.
+> - A test double that sets `McpAuthContext.createdBy: null` no longer
+>   type-checks; give it a user id.
+>
+> **Changes a build will not catch:**
+>
+> - An MCP key stops working (`401`) once its creator leaves the key's org,
+>   or could no longer mint one under your policy.
+> - `McpAuditLog.toolSlug` now holds the capability slug the call ran, not
+>   the name it was sent as, and personal-data tools' arguments are withheld.
+> - New chunk keys carry the whole document id and may end in `~N`; code that
+>   parses them should allow both.
+> - The chat refusal for `org_budget_exceeded` now reads "AI Budget Reached" /
+>   "…its AI budget for this period."
+> - Billing audit rows record the plan as `metadata.plan`, not `planKey`.
+> - Org erasure cancels the org's live subscriptions first, and refuses
+>   (`409 BILLING_NOT_CANCELLED`) while the org may be paying at a provider
+>   that is switched off.
+> - On an org host, `serverFetch()` acts for the host's org, not the
+>   session's.
+>
+> **For ConQuest in particular:** its agency access can move to the member
+> tier grant (`OrgMembershipGrant`), a trial's AI budget can count over the
+> trial's dates (`registerOrgBudgetWindow()`), its embedding spend can leave
+> out own-key calls (`ownKey`), and its root-layout, admin-band and sign-in
+> brand edits can move into the new scaffolds.
+
 ### Added
 
 - **Web fonts and root metadata without editing the root layout (t-1155,
@@ -480,6 +623,14 @@ release process.
   prices each attempt at its own tier.
 
 ### Security
+
+- **An event-hook send for a customer org connects only to a checked address
+  (t-1122, #1371).** `postHook` used a plain fetch, so at `multi` a customer
+  org's hook URL was checked as text but not where its host resolved. Its
+  sends, first attempts and retries, now go through
+  `withOutboundDispatcher()` as webhook subscriptions' do; a refused address
+  fails the delivery at once rather than retrying, and its `lastError` names
+  no internal host. Nothing changes at `single`.
 
 - **An MCP key stops working once its creator could no longer mint it
   (t-1132).** Beyond membership (#1358), `authenticateMcpRequest` now asks the
@@ -13428,7 +13579,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.18.0...v0.19.0
