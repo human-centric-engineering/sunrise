@@ -90,7 +90,9 @@ describe('checkOrgSubdomainsParent', () => {
       TENANCY_MODE: 'multi',
       BETTER_AUTH_URL: 'http://app.localhost:3000',
     });
-    expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/single label.*sunrise\.localhost/);
+    const message = errors.ORG_SUBDOMAINS_PARENT?.[0] ?? '';
+    expect(message).toContain('is a single label');
+    expect(message).toContain('locally, sunrise.localhost with');
   });
 
   it('reads the install host without a trailing dot, as host routing does', async () => {
@@ -109,7 +111,9 @@ describe('checkOrgSubdomainsParent', () => {
       TENANCY_MODE: 'multi',
       BETTER_AUTH_URL: 'https://app.other.test',
     });
-    expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/app\.other\.test.*example\.com/);
+    const message = errors.ORG_SUBDOMAINS_PARENT?.[0] ?? '';
+    expect(message).toContain('The install host (app.other.test, from BETTER_AUTH_URL)');
+    expect(message).toContain('must be example.com or a host under');
   });
 
   it('refuses a host that only ends in the parent’s letters', async () => {
