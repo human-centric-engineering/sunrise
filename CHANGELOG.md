@@ -30,8 +30,12 @@ release process.
   the month as before. A window function that throws, or answers a window that
   does not contain now, leaves that org on the month and is logged, so a
   broken window never lifts a cap. The global cap, agents' own budgets and the
-  per-org usage report stay monthly. See
-  `.context/admin/orchestration-costs.md`.
+  per-org usage report stay monthly. Give the window fixed boundaries: one
+  that moves with now misses the caches. `forgetOrgCap()` now also drops the
+  org's cached window and total. The chat refusal for `org_budget_exceeded`
+  now reads "AI Budget Reached" / "Your organisation has reached its AI budget
+  for this period." in place of "Monthly Budget Reached" / "…its monthly AI
+  budget." See `.context/admin/orchestration-costs.md`.
 
 - **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
   `components/brand/admin-band.tsx`, puts a full-width band across the top of
