@@ -24,7 +24,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GET, PATCH, DELETE } from '@/app/api/v1/users/[id]/route';
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -2036,7 +2036,9 @@ describe('GET /api/v1/users/[id] — the read decision is the policy’s', () =>
       rateLimitRpm: null,
     });
 
-    const response = await GET({} as NextRequest, { params: createMockParams(OTHER_ID) });
+    const response = await GET(new NextRequest('http://localhost:3000/api/v1/users/x'), {
+      params: createMockParams(OTHER_ID),
+    });
 
     expect(response.status).toBe(403);
     expect(prisma.user.findUnique).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the key must not reach the row
@@ -2095,7 +2097,9 @@ describe('GET /api/v1/users/[id] — the read decision is the policy’s', () =>
       updatedAt: new Date(),
     } as unknown as Awaited<ReturnType<typeof prisma.user.findUnique>>);
 
-    const response = await GET({} as NextRequest, { params: createMockParams(OTHER_ID) });
+    const response = await GET(new NextRequest('http://localhost:3000/api/v1/users/x'), {
+      params: createMockParams(OTHER_ID),
+    });
 
     expect(response.status).toBe(200);
   });

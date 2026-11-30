@@ -45,6 +45,11 @@ function request(headers: Record<string, string>): void {
   inbound.headers = new Headers(headers);
 }
 
+/** The Request a handler is handed, for the credential checks. */
+function handed(host: string): Request {
+  return new Request(`https://${host}/api/v1/x`, { headers: { host } });
+}
+
 beforeEach(() => {
   __resetHostRoutingForTests();
   db.findUnique.mockReset();
@@ -125,40 +130,49 @@ describe('credentials on an org host', () => {
   });
 
   it('serves a credential of the host’s org', async () => {
-    request({ host: 'acme.example.com' });
-    await expect(credentialServesHost('org-acme')).resolves.toBe(true);
-    await expect(refuseCredentialOffHost('org-acme')).resolves.toBeUndefined();
+    await expect(credentialServesHost(handed('acme.example.com'), 'org-acme')).resolves.toBe(true);
+    await expect(
+      refuseCredentialOffHost(handed('acme.example.com'), 'org-acme')
+    ).resolves.toBeUndefined();
   });
 
   it('refuses another org’s credential with a 403', async () => {
-    request({ host: 'acme.example.com' });
-    await expect(credentialServesHost('org-other')).resolves.toBe(false);
-    await expect(refuseCredentialOffHost('org-other')).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(credentialServesHost(handed('acme.example.com'), 'org-other')).resolves.toBe(
+      false
+    );
+    await expect(
+      refuseCredentialOffHost(handed('acme.example.com'), 'org-other')
+    ).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it('refuses an unbound platform credential', async () => {
-    request({ host: 'acme.example.com' });
-    await expect(refuseCredentialOffHost(null)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(refuseCredentialOffHost(handed('acme.example.com'), null)).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
+  });
+
+  it('reads the handed request, not the ambient request scope', async () => {
+    request({ host: 'app.example.com' });
+    await expect(credentialServesHost(handed('acme.example.com'), 'org-other')).resolves.toBe(
+      false
+    );
   });
 
   it('serves any credential off an org host', async () => {
-    request({ host: 'app.example.com' });
-    await expect(credentialServesHost('org-other')).resolves.toBe(true);
-    await expect(credentialServesHost(null)).resolves.toBe(true);
+    await expect(credentialServesHost(handed('app.example.com'), 'org-other')).resolves.toBe(true);
+    await expect(credentialServesHost(handed('app.example.com'), null)).resolves.toBe(true);
   });
 });
 
 describe('credentialHostRefusal', () => {
   it('is null for a credential served here', async () => {
     db.findUnique.mockResolvedValue({ status: 'LIVE', org: { id: 'org-acme', status: 'ACTIVE' } });
-    request({ host: 'acme.example.com' });
-    await expect(credentialHostRefusal('org-acme')).resolves.toBeNull();
+    await expect(credentialHostRefusal(handed('acme.example.com'), 'org-acme')).resolves.toBeNull();
   });
 
   it('is a 403 for another org’s credential', async () => {
     db.findUnique.mockResolvedValue({ status: 'LIVE', org: { id: 'org-acme', status: 'ACTIVE' } });
-    request({ host: 'acme.example.com' });
-    await expect(credentialHostRefusal('org-other')).resolves.toEqual({
+    await expect(credentialHostRefusal(handed('acme.example.com'), 'org-other')).resolves.toEqual({
       status: 403,
       code: 'FORBIDDEN',
       message: 'This credential is not for this address',
@@ -167,8 +181,9 @@ describe('credentialHostRefusal', () => {
 
   it('is the host’s 404 for a name no org holds, not a thrown error', async () => {
     db.findUnique.mockResolvedValue(null);
-    request({ host: 'gone.example.com' });
-    await expect(credentialHostRefusal('org-acme')).resolves.toMatchObject({
+    await expect(
+      credentialHostRefusal(handed('gone.example.com'), 'org-acme')
+    ).resolves.toMatchObject({
       status: 404,
       code: 'NOT_FOUND',
     });
@@ -176,8 +191,9 @@ describe('credentialHostRefusal', () => {
 
   it('is a 503 with retryAfter when the lookup fails, not a bare 500', async () => {
     db.findUnique.mockRejectedValue(new Error('connection refused'));
-    request({ host: 'acme.example.com' });
-    await expect(credentialHostRefusal('org-acme')).resolves.toMatchObject({
+    await expect(
+      credentialHostRefusal(handed('acme.example.com'), 'org-acme')
+    ).resolves.toMatchObject({
       status: 503,
       code: 'HOST_UNAVAILABLE',
       retryAfter: 5,

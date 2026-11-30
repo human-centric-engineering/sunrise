@@ -45,8 +45,17 @@ export interface RequestHostOrg {
  * `HostLookupError` (503) when the lookup could not be made. Neither falls
  * back to the session's org. For public pages, which have no session.
  */
-export const getRequestHostOrg = cache(async (): Promise<RequestHostOrg | null> => {
-  const host = (await headers()).get('host');
+export const getRequestHostOrg = cache(async (): Promise<RequestHostOrg | null> =>
+  hostOrgOf((await headers()).get('host'))
+);
+
+/**
+ * {@link getRequestHostOrg} for a given `Host` value. The credential checks
+ * use it with the request a route handler was handed, so they do not need a
+ * Next request scope (a handler called directly, as the smoke harness does,
+ * has none).
+ */
+async function hostOrgOf(host: string | null): Promise<RequestHostOrg | null> {
   let answer;
   try {
     answer = await resolveHostOrg(host);
@@ -62,7 +71,7 @@ export const getRequestHostOrg = cache(async (): Promise<RequestHostOrg | null> 
   if (answer.kind === 'unknown') throw new NotFoundError('Not found');
   if (answer.kind === 'org') return { orgId: answer.orgId, hostKind: answer.hostKind };
   return null;
-});
+}
 
 /**
  * The org this request names before its session: the host's org on an org
@@ -84,16 +93,22 @@ export async function requestOrg(): Promise<string | null> {
  * key is bound to the org it was minted in, so org B's key on org A's host
  * would act in B while the address says A. Always true off an org host.
  * `credentialOrgId` is `null` for an unbound platform key, which no org host
- * serves.
+ * serves. Reads `Host` from `request`, the one the handler was handed.
  */
-export async function credentialServesHost(credentialOrgId: string | null): Promise<boolean> {
-  const host = await getRequestHostOrg();
+export async function credentialServesHost(
+  request: Request,
+  credentialOrgId: string | null
+): Promise<boolean> {
+  const host = await hostOrgOf(request.headers.get('host'));
   return !host || credentialOrgId === host.orgId;
 }
 
 /** {@link credentialServesHost}, as a 403 for the guards. */
-export async function refuseCredentialOffHost(credentialOrgId: string | null): Promise<void> {
-  if (!(await credentialServesHost(credentialOrgId))) {
+export async function refuseCredentialOffHost(
+  request: Request,
+  credentialOrgId: string | null
+): Promise<void> {
+  if (!(await credentialServesHost(request, credentialOrgId))) {
     throw new ForbiddenError('This credential is not for this address');
   }
 }
@@ -115,10 +130,11 @@ export interface CredentialHostRefusal {
  * checked, so none of them reaches the client as a bare 500.
  */
 export async function credentialHostRefusal(
+  request: Request,
   credentialOrgId: string | null
 ): Promise<CredentialHostRefusal | null> {
   try {
-    if (await credentialServesHost(credentialOrgId)) return null;
+    if (await credentialServesHost(request, credentialOrgId)) return null;
     return { status: 403, code: 'FORBIDDEN', message: 'This credential is not for this address' };
   } catch (error) {
     if (!(error instanceof APIError)) throw error;

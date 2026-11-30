@@ -77,7 +77,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   }
 
   // An org host serves only its own org's tokens (§140 t-1138).
-  const hostRefusal = await credentialHostRefusal(ctx.orgId);
+  const hostRefusal = await credentialHostRefusal(request, ctx.orgId);
   if (hostRefusal) {
     return NextResponse.json(
       { success: false, error: { code: hostRefusal.code, message: hostRefusal.message } },

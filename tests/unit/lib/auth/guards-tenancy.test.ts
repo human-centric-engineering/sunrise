@@ -880,6 +880,23 @@ describe('on an org host (§140 t-1138)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('checks a key against the handed request, needing no request scope', async () => {
+    // A handler called directly (the smoke harness) has no Next request scope,
+    // so `headers()` throws; a key's host check must not depend on it.
+    const outsideScope = new Error('`headers` was called outside a request scope');
+    vi.mocked(headers).mockRejectedValue(outsideScope);
+
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['chat'], OTHER));
+    memberOf(DEFAULT_ORG_ROLE);
+    expect((await probe().handler(onAcme())).status).toBe(403);
+
+    vi.mocked(resolveApiKey).mockResolvedValue(apiKey(['admin'], null));
+    const offHost = new NextRequest('https://app.example.com/api/v1/admin/x', {
+      headers: { host: 'app.example.com' },
+    });
+    expect((await withAdminAuth(() => ok())(offHost)).status).toBe(200);
+  });
+
   it('is a 404 for a name no org holds, never the session’s org', async () => {
     mockSubdomainFindUnique.mockResolvedValue(null);
     vi.mocked(auth.api.getSession).mockResolvedValue(session('USER', OTHER));

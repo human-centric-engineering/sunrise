@@ -94,7 +94,7 @@ async function withMcpKey(
   }
   // A key acts in the org it was minted in; on an org host that must be the
   // host's org (§140 t-1138).
-  const hostRefusal = await credentialHostRefusal(auth.orgId);
+  const hostRefusal = await credentialHostRefusal(request, auth.orgId);
   if (hostRefusal) {
     // 403: the key is not for this host. 404 or 503: the host itself names
     // no org or could not be checked, which is not the key's fault.

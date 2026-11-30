@@ -991,7 +991,7 @@ export function withAuth(
         // A key acts in the org it was minted in; on an org host that must be
         // the host's org, or the request would act in one org under another's
         // address (§140 t-1138). An unbound platform key has no org host.
-        await refuseCredentialOffHost(keyEntry?.orgId ?? null);
+        await refuseCredentialOffHost(request as NextRequest, keyEntry?.orgId ?? null);
         entry = keyEntry;
         principal = principalOf(session, 'api-key', apiKey.scopes, entry);
       } else {
@@ -1391,7 +1391,7 @@ export function withAdminAuth(
         // finding 13). `enterApiKeyOrg` answers null for it by the same rule.
         entry = null;
         // No org host serves a platform credential (§140 t-1138).
-        await refuseCredentialOffHost(null);
+        await refuseCredentialOffHost(request as NextRequest, null);
         principal = principalOf(session, 'api-key', apiKey.scopes);
       } else {
         const requestHeaders = await headers();

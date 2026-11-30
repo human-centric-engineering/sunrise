@@ -138,7 +138,10 @@ describe('GET /api/v1/embed/widget-config', () => {
     expect(response.status).toBe(403);
     const body = await parseJson<{ error: { code: string } }>(response);
     expect(body.error.code).toBe('FORBIDDEN');
-    expect(hostCheck.credentialHostRefusal).toHaveBeenCalledWith(VALID_CONTEXT.orgId);
+    expect(hostCheck.credentialHostRefusal).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: expect.anything() }),
+      VALID_CONTEXT.orgId
+    );
     expect(prisma.aiAgent.findUnique).not.toHaveBeenCalled();
   });
 
