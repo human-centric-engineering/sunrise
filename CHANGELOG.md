@@ -52,7 +52,10 @@ release process.
 > `20261128090000_billing_webhook_event`,
 > `20261129090000_billing_usage_report`,
 > `20261130090000_org_membership_grant` and
-> `20261201090000_org_subdomains`. All are additive. No seed changes.
+> `20261201090000_org_subdomains`. All are additive. No seed changes. The
+> last is dated 2026-12-01, so timestamp any migration of your own after
+> `20261201090000`; one dated earlier sorts before it, and a fresh database
+> would then apply the two in a different order from an existing one.
 >
 > **Four new env vars, all optional and read only at `multi`:**
 > `BILLING_PROVIDER`, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (billing,
@@ -13576,7 +13579,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.18.0...v0.19.0
