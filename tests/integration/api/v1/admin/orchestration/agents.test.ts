@@ -302,10 +302,14 @@ describe('GET /api/v1/admin/orchestration/agents', () => {
       vi.mocked(prisma.aiAgent.count).mockResolvedValue(2);
       vi.mocked(prisma.aiCostLog.groupBy).mockResolvedValue([] as never);
       const { orgCapStateOrSkip } = await import('@/lib/orchestration/llm/spend-caps');
+      const window = {
+        from: new Date('2026-11-01T00:00:00Z'),
+        to: new Date('2026-12-01T00:00:00Z'),
+      };
       vi.mocked(orgCapStateOrSkip).mockImplementation(async (orgId) =>
         orgId === 'org-over'
-          ? { limit: 40, spent: 41, exceeded: true }
-          : { limit: 40, spent: 1, exceeded: false }
+          ? { limit: 40, spent: 41, exceeded: true, window }
+          : { limit: 40, spent: 1, exceeded: false, window }
       );
 
       const response = await GET(makeGetRequest());

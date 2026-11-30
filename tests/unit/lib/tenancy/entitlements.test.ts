@@ -41,6 +41,8 @@ import {
   switchUnverifiedMessage,
   registerEntitlementSwitch,
   registerMeter,
+  registerOrgBudgetWindow,
+  registeredOrgBudgetWindow,
   registeredEntitlementSwitches,
   registeredMeters,
   resolveOrgSwitches,
@@ -729,5 +731,49 @@ describe('registerMeter (§135 t-1035)', () => {
     expect(registeredEntitlementSwitches().map((s) => s.key)).toEqual(['reports']);
     expect(registeredMeters().map((m) => m.key)).toEqual(['convos']);
     expect(initAppEntitlements).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the org budget window (t-1150)', () => {
+  /** Register through the init, as an app does, so a throw takes the rollback path. */
+  function initRegisters(fn: () => void) {
+    vi.mocked(initAppEntitlements).mockImplementation(fn);
+  }
+
+  const window = () => ({ from: new Date('2026-11-10'), to: new Date('2026-11-24') });
+
+  it('is null when the app registers none, so budgets stay monthly', () => {
+    initRegisters(() => {});
+
+    expect(registeredOrgBudgetWindow()).toBeNull();
+  });
+
+  it('is the function the app registers', () => {
+    initRegisters(() => registerOrgBudgetWindow(window));
+
+    expect(registeredOrgBudgetWindow()).toBe(window);
+  });
+
+  it('refuses something that is not a function, rolling back the whole init', () => {
+    initRegisters(() => {
+      registerEntitlementSwitch({ key: 'reports', label: 'Reports', description: '' });
+      registerOrgBudgetWindow({ from: new Date(), to: new Date() } as unknown as () => {
+        from: Date;
+        to: Date;
+      });
+    });
+
+    expect(registeredOrgBudgetWindow()).toBeNull();
+    expect(registeredEntitlementSwitches()).toEqual([]);
+    expect(entitlementSwitchesFailed()).toBe(true);
+  });
+
+  it('is rolled back with the switches and meters when the init throws after registering it', () => {
+    initRegisters(() => {
+      registerOrgBudgetWindow(window);
+      throw new Error('boom');
+    });
+
+    expect(registeredOrgBudgetWindow()).toBeNull();
   });
 });

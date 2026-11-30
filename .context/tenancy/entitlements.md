@@ -417,6 +417,35 @@ request is narrowed to that member's own rows, so without both the count above
 would read another org's conversations through the wrong org, or count only
 the asker's. A meter is an org-wide total that returns a number.
 
+### The AI budget window
+
+An org's AI budget (`quotas.monthlyBudgetUsd`, §110) counts over the UTC
+calendar month unless the app says otherwise. Register one window function
+beside the meters, and the spend caps sum each org's spend over the window it
+answers (t-1150):
+
+```ts
+// lib/app/entitlements.ts
+export function initAppEntitlements(): void {
+  registerOrgBudgetWindow(async ({ orgId, now }) => {
+    const trial = await trialWindowFor(orgId, now); // the app's own record
+    return trial ?? calendarMonth(now);
+  });
+}
+```
+
+- **One function answers for every org.** Return the calendar month for an org
+  whose budget should stay monthly.
+- **Return the window that contains `now`**, `from` inclusive and `to`
+  exclusive. A window that has ended, a throw, or an answer that is not a
+  window is logged and that org counts over the calendar month, so a broken
+  window never lifts a cap.
+- **The answer is cached per org for 30 seconds**, and asked again once `now`
+  passes its end.
+- It runs inside the spend gate, before paid AI calls, so keep it to one
+  indexed read. The global cap stays monthly. See
+  [Costs → Per-org monthly budget cap](../admin/orchestration-costs.md#per-org-monthly-budget-cap).
+
 ### Seats
 
 Seats are the platform's own meter, because the platform owns the ways a

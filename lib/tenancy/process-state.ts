@@ -220,10 +220,10 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/llm/spend-caps.ts',
-    holders: ['orgEntries', 'orgCapEntries'],
+    holders: ['orgEntries', 'orgCapEntries', 'windowEntries'],
     posture: 'row-keyed',
     keyedBy: 'org id',
-    why: "Each org's month-to-date spend and its monthly cap (§110 t-788), filled by an `aggregate` filtered on `orgId` and a `findUnique` on the org id, so an entry is that org's whatever scope filled it. A caps write through the orgs API clears that org's cap; `logCost` adds this process's rows to its total. The 10-second (spend) and 30-second (cap) TTLs are how long another process's spend or write can go unseen.",
+    why: "Each org's spend in its budget window, its cap (§110 t-788) and the window itself (t-1150), filled by an `aggregate` filtered on `orgId`, a `findUnique` on the org id, and the app's window function called with that org id, so an entry is that org's whatever scope filled it. A caps write through the orgs API clears that org's cap; `logCost` adds this process's rows to its total. The 10-second (spend) and 30-second (cap, window) TTLs are how long another process's spend or write, or a changed window, can go unseen; a cached window is read again once now passes its end.",
   },
   {
     file: 'lib/security/org-request-cap.ts',
@@ -937,9 +937,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/tenancy/entitlements.ts',
-    holders: ['switches', 'meters', 'appInit'],
+    holders: ['switches', 'meters', 'budgetWindow', 'appInit'],
     posture: 'no-tenant-data',
-    why: 'The entitlement switches and meters an app registers from code (§135 t-1033, t-1035), the same for every org. Which switches an org has, its meter limits and its counts are read on every call and never held here.',
+    why: 'The entitlement switches, meters and org budget window function an app registers from code (§135 t-1033, t-1035; t-1150), the same for every org. Which switches an org has, its meter limits, its counts and its budget window are worked out on every call and never held here.',
   },
   {
     file: 'lib/tenancy/subdomain-names.ts',
