@@ -204,6 +204,8 @@ const res = await serverFetch('/api/v1/users/invite', {
 });
 ```
 
+**On an org subdomain** (`ORG_SUBDOMAINS_PARENT`, §140), `serverFetch` sends the self-call with that host's `Host`, so the API acts for the host's org rather than the session's. That one call goes through `node:http(s)` and accepts a string body only (`JSON.stringify(...)`, as above). Anything else is refused rather than sent wrongly. See `.context/tenancy/domains.md`, "Sign in once".
+
 ### Server Fetch Helpers
 
 The `serverFetch` module provides helpers for internal API calls:
