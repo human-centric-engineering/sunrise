@@ -30,6 +30,25 @@ release process.
   move that into `app/brand-root.ts` and drop the edit. See
   `.context/ui/surface-theming.md`.
 
+- **An org's AI budget can count over the app's own window (t-1150, #1365).**
+  `registerOrgBudgetWindow(({ orgId, now }) => ({ from, to }))`, from
+  `lib/tenancy/entitlements.ts` and called in `initAppEntitlements()` beside
+  the meters, sets the window every org's `quotas.monthlyBudgetUsd` counts
+  over: a trial's dates or a billing cycle, in place of the UTC calendar
+  month. The spend gate and `checkBudget()` sum the org's spend from `from` up
+  to `to`. `orgBudgetWindow()` and `utcMonthWindow()` in
+  `lib/orchestration/llm/spend-caps.ts` answer the window, and
+  `OrgCapState` gains `window`. With nothing registered the budget counts over
+  the month as before. A window function that throws, or answers a window that
+  does not contain now, leaves that org on the month and is logged, so a
+  broken window never lifts a cap. The global cap, agents' own budgets and the
+  per-org usage report stay monthly. Give the window fixed boundaries: one
+  that moves with now misses the caches. `forgetOrgCap()` now also drops the
+  org's cached window and total. The chat refusal for `org_budget_exceeded`
+  now reads "AI Budget Reached" / "Your organisation has reached its AI budget
+  for this period." in place of "Monthly Budget Reached" / "…its monthly AI
+  budget." See `.context/admin/orchestration-costs.md`.
+
 - **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
   `components/brand/admin-band.tsx`, puts a full-width band across the top of
   the admin console, above the sidebar and the page. `AdminBand` ships

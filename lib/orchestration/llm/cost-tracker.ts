@@ -305,11 +305,12 @@ export interface BudgetStatus {
   globalCapExceeded?: boolean;
   /**
    * Set when the agent's org has a cap of its own (`Org.settings.quotas
-   * .monthlyBudgetUsd`, §110 t-788): the cap and the org's month-to-date
-   * spend. Absent when the org has none, which is the default.
+   * .monthlyBudgetUsd`, §110 t-788): the cap and the org's spend in its
+   * budget window (the UTC month unless the app registers one, t-1150).
+   * Absent when the org has none, which is the default.
    */
   org?: { limit: number; spent: number };
-  /** Set when the org's month-to-date spend has met or passed its cap. */
+  /** Set when the org's spend in its budget window has met or passed its cap. */
   orgCapExceeded?: boolean;
 }
 
@@ -669,7 +670,9 @@ export async function getAgentCosts(
 /**
  * Report whether an agent is within its monthly budget.
  *
- * "Month" is the current calendar month in UTC. Three caps apply, and the
+ * "Month" is the current calendar month in UTC, for the agent's and the
+ * global cap; the org's cap counts over the org's budget window, which is the
+ * month unless the app registers one (t-1150). Three caps apply, and the
  * agent is within budget only when it is within all three:
  *
  * - the agent's own `monthlyBudgetUsd` (none when unset), on all of the
