@@ -13,12 +13,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { Building2, ChevronRight, Home } from 'lucide-react';
+import { ChevronRight, Home } from 'lucide-react';
 import { HeaderActions } from '@/components/layouts/header-actions';
+import { ActingOrgLabel } from '@/components/admin/acting-org-label';
 import { useBreadcrumbLabels } from '@/components/admin/breadcrumb-context';
 import { appSegmentLabels } from '@/lib/app/admin-breadcrumbs';
 import { authLandingLabel, AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
-import { adminPageTier } from '@/lib/auth/admin-tier';
 
 interface AdminHeaderProps {
   title?: string;
@@ -32,6 +32,12 @@ interface AdminHeaderProps {
   orgName?: string;
   /** Every org-tier page pattern, core's and the fork's, as the layout read them. */
   orgTierPages: readonly string[];
+  /**
+   * The fork's admin band shows the user actions and the org being acted in
+   * (`adminBandCarriesHeaderActions` in `components/brand/admin-band.tsx`), so
+   * the header leaves both out rather than showing them twice.
+   */
+  actionsInBand?: boolean;
 }
 
 /**
@@ -94,7 +100,13 @@ function humanizeSegment(segment: string): string {
     .join(' ');
 }
 
-export function AdminHeader({ title, description, orgName, orgTierPages }: AdminHeaderProps) {
+export function AdminHeader({
+  title,
+  description,
+  orgName,
+  orgTierPages,
+  actionsInBand = false,
+}: AdminHeaderProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
   const tLayout = useTranslations('layout.nav');
@@ -124,8 +136,6 @@ export function AdminHeader({ title, description, orgName, orgTierPages }: Admin
 
     return { href, label, isLast };
   });
-
-  const actingOrgName = adminPageTier(pathname, orgTierPages) === 'org' ? orgName : undefined;
 
   // Use the last segment as the title if not provided. Only a known label: a
   // title-cased record id is worse than a generic heading.
@@ -166,21 +176,12 @@ export function AdminHeader({ title, description, orgName, orgTierPages }: Admin
 
         {/* Right cluster: an empty slot a page can portal into by its id
             (`#admin-header-slot`, e.g. a section's brand mark or actions), the
-            org being acted in at `multi`, then the shared user actions. */}
+            org being acted in at `multi`, then the shared user actions. The
+            last two move to the fork's admin band when it carries them. */}
         <div className="flex items-center gap-3">
           <div id="admin-header-slot" className="flex items-center" />
-          {actingOrgName && (
-            <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-              <Building2 className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {t.rich('actingIn', {
-                  org: actingOrgName,
-                  strong: (chunks) => <span className="text-foreground font-medium">{chunks}</span>,
-                })}
-              </span>
-            </p>
-          )}
-          <HeaderActions />
+          {!actionsInBand && <ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />}
+          {!actionsInBand && <HeaderActions />}
         </div>
       </div>
     </header>

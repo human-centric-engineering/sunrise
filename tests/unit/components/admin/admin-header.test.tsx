@@ -75,6 +75,16 @@ describe('AdminHeader', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Admin');
   });
 
+  it('leaves out the acting org and the user actions when the band carries them (t-1152)', () => {
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} orgName="Acme Ltd" actionsInBand />);
+
+    expect(screen.queryByText(/Acting in/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('header-actions')).not.toBeInTheDocument();
+    // The page's portal slot and the breadcrumbs stay.
+    expect(document.getElementById('admin-header-slot')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Members');
+  });
+
   it('prefers an explicit title and shows a description', () => {
     render(
       <AdminHeader

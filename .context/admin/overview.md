@@ -51,11 +51,24 @@ All admin API endpoints (`/api/v1/admin/*`) use `withAdminAuth()` from `lib/auth
 
 ```mermaid
 graph LR
-    A[Admin Layout] --> B[AdminSidebar]
+    A[Admin Layout] --> F[AdminBand]
+    A --> B[AdminSidebar]
     A --> C[Main Content Area]
     C --> D[AdminHeader]
     C --> E[Page Content]
 ```
+
+### AdminBand
+
+A fork-owned scaffold (`components/brand/admin-band.tsx`), rendered full width
+above the sidebar and the page. It ships rendering nothing, so the console is
+unchanged until a fork fills it. The layout hands it `orgName` (the acting
+org, at `multi`) and `orgTierPages`. When the fork sets
+`adminBandCarriesHeaderActions` to `true`, the layout passes `actionsInBand`
+to `AdminHeader`, which then leaves out the acting org and the user actions
+because the band shows them; the band renders them with the same
+`<ActingOrgLabel>` (`components/admin/acting-org-label.tsx`) and
+`<HeaderActions>` the header uses. See `CUSTOMIZATION.md` §2.
 
 ### AdminSidebar
 
@@ -77,7 +90,7 @@ Client component (`components/admin/admin-header.tsx`) providing:
 - **Breadcrumb navigation**: Auto-generated from URL pathname. A segment's label comes from, in order: a `<BreadcrumbLabel>` the page registered (`components/admin/breadcrumb-context.tsx`, for record ids), the fork's `appSegmentLabels` (`lib/app/admin-breadcrumbs.ts`), core's own labels, then the segment title-cased (a segment with a digit, almost always a record id, is left as typed). The page title uses only the first three, so it never shows a title-cased id; it falls back to "Admin"
 - **Header slot**: an empty `#admin-header-slot` beside the user actions, which a page can render into with `createPortal`
 - **Page title**: Derived from route or explicitly set
-- **User actions**: Session controls via `HeaderActions` component
+- **User actions**: Session controls via `HeaderActions` component, with the acting org beside them at `multi`. Both are left out when `actionsInBand` is set, because the fork's admin band shows them
 
 ## Error Handling
 

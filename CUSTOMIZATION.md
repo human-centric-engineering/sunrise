@@ -315,6 +315,31 @@ sync-safe.
   Filling one fails its case: pin what it now renders rather than deleting the
   case, so the slot you have not filled keeps its guard.
 
+**Admin band — the `<AdminBand>` slot:**
+
+- **`components/brand/admin-band.tsx`** is a fork-owned scaffold for a band
+  across the top of the admin console, full width above the sidebar and the
+  page. **`AdminBand`** ships rendering nothing. The layout hands it `orgName`
+  (the org being acted in, at `TENANCY_MODE=multi` only) and `orgTierPages`
+  (the org-tier page patterns), the values the admin header gets.
+- **`adminBandCarriesHeaderActions`** (off by default): set it to `true` when
+  your band shows the user actions and the acting org. The admin header then
+  leaves both out, so they are not shown twice; its `#admin-header-slot`,
+  breadcrumbs and title stay. A band that sets it must render both, with the
+  header's own components: `<HeaderActions />` (theme toggle and account menu)
+  and `<ActingOrgLabel orgName={orgName} orgTierPages={orgTierPages} />`
+  (`components/admin/acting-org-label.tsx`), which names the org on org-tier
+  pages only, as the header does.
+- **Keep `admin-band.tsx` a server module** (no `'use client'`): the server
+  layout reads the switch from it. Put anything that needs hooks in a client
+  component of your own and render that from the band. If the file does become
+  a client module, the layout treats the switch as off and the header keeps
+  its actions.
+- The band's height comes out of the screen; the sidebar and page scroll in
+  what is left. `tests/unit/components/brand/admin-band.test.tsx` pins the
+  band as empty and the switch as off; pin your values rather than deleting
+  the cases.
+
 **Public nav & footer links — replace-with-fallback:**
 
 - Forks **own** the marketing nav (remove/rename/reorder), so the model is

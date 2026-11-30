@@ -26,7 +26,7 @@
  * ---------------------------------------------------------------------------
  * WHAT THIS DOES NOT COVER
  * ---------------------------------------------------------------------------
- * Seven named seams live outside `lib/app/` and nothing derives them, so they
+ * Eight named seams live outside `lib/app/` and nothing derives them, so they
  * stay hand-maintained in `VERSIONING.md`:
  *
  *   - the erasure-hook registry (`lib/privacy/erasure-hooks.ts`)
@@ -34,6 +34,7 @@
  *   - the ESLint app-boundary rule governing `lib/app/**` (root `eslint.config.mjs`)
  *   - the brand mark component (`components/brand/brand-mark.tsx`)
  *   - the sign-in brand slots (`components/brand/auth-brand.tsx`)
+ *   - the admin band (`components/brand/admin-band.tsx`)
  *   - the fork theme (`app/brand-theme.css`)
  *   - the fork schema tier (`prisma/schema/app.prisma`)
  *
