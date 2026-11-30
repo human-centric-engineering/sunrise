@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { AuthBand, AuthBrand } from '@/components/brand/auth-brand';
 import { BRAND } from '@/lib/brand';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -19,7 +20,12 @@ export async function generateMetadata(): Promise<Metadata> {
  * Auth Layout
  *
  * Minimal centered layout for authentication pages (login, signup, etc.)
- * No navigation or footer - just centered content on a clean background
+ * No navigation or footer - just centered content on a clean background.
+ *
+ * Two fork-owned brand slots from `components/brand/auth-brand.tsx`, both
+ * empty by default: `AuthBand` full width across the top, and `AuthBrand`
+ * above the form inside the centred column. With both empty the page looks
+ * as it did before the slots existed.
  */
 export default function AuthLayout({
   children,
@@ -27,12 +33,16 @@ export default function AuthLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <div className="bg-background min-h-screen">
-      <div className="absolute top-4 right-4">
+    <div className="bg-background relative flex min-h-screen flex-col">
+      <AuthBand />
+      <div className="absolute top-4 right-4 z-10">
         <ThemeToggle />
       </div>
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <div className="w-full max-w-md">{children}</div>
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <AuthBrand />
+          {children}
+        </div>
       </div>
     </div>
   );

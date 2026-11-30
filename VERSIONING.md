@@ -186,6 +186,7 @@ covered by the version contract.
   - the ESLint app-boundary rule governing `lib/app/**` (root `eslint.config.mjs`)
   - admin breadcrumb labels and header slot (`BreadcrumbLabel` / `useBreadcrumbLabels` from `components/admin/breadcrumb-context.tsx`, and the `#admin-header-slot` element in `components/admin/admin-header.tsx`) — how a page names its record-id segment, and where it can render header content
   - brand mark component (`components/brand/brand-mark.tsx` — fork-owned scaffold; the default returns `BRAND.name` as a bare string, so a fork replaces markup rather than filling a blank)
+  - sign-in brand slots (`components/brand/auth-brand.tsx` — fork-owned scaffold; `AuthBand` (full width above the auth pages' centred column) and `AuthBrand` (above the form inside it) both ship rendering nothing, and `app/(auth)/layout.tsx` renders them)
   - fork theme (`app/brand-theme.css` — per-surface CSS-variable overrides, ships empty, imported by `app/layout.tsx`)
   - browser-tab icons (`app/favicon.ico`, `app/icon.svg` — fork-replaced assets on the Next file convention, linked by Next with no `layout.tsx` entry)
   - fork schema tier (`prisma/schema/app.prisma` — ships empty; the reserved `/app` and `/framework` tiers generally, see [`CUSTOMIZATION.md`](./CUSTOMIZATION.md#the-appplatform-model))

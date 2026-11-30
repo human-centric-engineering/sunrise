@@ -297,15 +297,20 @@ For authentication pages (login, signup, forgot password).
 
 ```tsx
 import { ThemeToggle } from '@/components/theme-toggle';
+import { AuthBand, AuthBrand } from '@/components/brand/auth-brand';
 
 export default function AuthLayout({ children }) {
   return (
-    <div className="min-h-screen bg-background">
-      <div className="absolute right-4 top-4">
+    <div className="relative flex min-h-screen flex-col bg-background">
+      <AuthBand />
+      <div className="absolute right-4 top-4 z-10">
         <ThemeToggle />
       </div>
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <div className="w-full max-w-md">{children}</div>
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <AuthBrand />
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -317,6 +322,12 @@ export default function AuthLayout({ children }) {
 - Minimal layout with no header/footer
 - Centered content area (max-width 448px)
 - Theme toggle in top-right corner
+- Two fork-owned brand slots from `components/brand/auth-brand.tsx`, both
+  empty by default: `AuthBand` full width across the top, and `AuthBrand`
+  above the form inside the column. The page is a flex column, so a band's
+  height comes out of the centring row: the page stays one screen high while
+  the form still fits, and the form sits lower by half the band's height. The
+  theme toggle is `z-10`, so it stays over a band. See `CUSTOMIZATION.md` §2.
 - Clean, distraction-free authentication experience
 
 ### Admin Layout
