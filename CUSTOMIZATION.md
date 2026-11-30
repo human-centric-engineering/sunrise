@@ -305,8 +305,10 @@ sync-safe.
   scaffold, and export their `variable` classes as `brandFontClassName`. The
   root layout puts them on `<html>`, so you never edit `app/layout.tsx`; map
   the variables onto the font tokens per surface in `app/brand-theme.css`.
-  `brandRootMetadata` adds root metadata such as `manifest` or `icons`, merged
-  over Sunrise's; leave `title` and `description` to `lib/app/brand.ts`. Both
+  `brandRootMetadata` adds root metadata such as `manifest`, merged over
+  Sunrise's; leave `title` and `description` to `lib/app/brand.ts`, and change
+  the tab icon by replacing `app/favicon.ico` and `app/icon.svg`, which take
+  priority over `icons` in metadata. Both
   ship empty, and `tests/unit/app/brand-root.test.tsx` pins that: pin your
   values there rather than deleting the cases. See
   `.context/ui/surface-theming.md#web-fonts-appbrand-rootts`.

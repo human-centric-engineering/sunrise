@@ -23,7 +23,7 @@ import { BRAND } from '@/lib/brand';
 // double-branding. Previously this hardcoded "- Next.js Starter" and the
 // starter blurb, which every fork inherited on any un-templated page. The
 // fork's own root metadata (app/brand-root.ts, empty in vanilla Sunrise) is
-// merged over it, so a fork adds a manifest or icons without editing this file.
+// merged over it, so a fork adds a manifest without editing this file.
 export const metadata: Metadata = {
   title: {
     default: BRAND.name,
@@ -49,8 +49,12 @@ export default async function RootLayout({
 
   return (
     // The fork's font classes (app/brand-root.ts) go on <html> beside the
-    // surface, so body-portaled overlays inherit them. None in vanilla
-    // Sunrise, and then no class attribute is rendered at all.
+    // surface, so body-portaled overlays inherit them. None in vanilla Sunrise,
+    // and then the server renders no class attribute; the no-flash script and
+    // useTheme add `light`/`dark` in the browser through classList. The value
+    // is a constant, so React never re-commits it over that theme class in
+    // production; only a dev hot reload of app/brand-root.ts can, until the
+    // theme hook next runs.
     <html
       lang={locale}
       data-surface={surface}

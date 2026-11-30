@@ -22,11 +22,13 @@ release process.
   #1200).** A new fork-owned scaffold, `app/brand-root.ts`, exports
   `brandFontClassName` (the `next/font` variable classes, which
   `app/layout.tsx` now puts on `<html>` beside `data-surface`) and
-  `brandRootMetadata` (merged over the root metadata, for a `manifest` or
-  `icons`). Both ship empty, and then `<html>` has no class attribute and the
-  root metadata is unchanged. A fork that edited `app/layout.tsx` to load its
-  fonts or add a manifest can move that into `app/brand-root.ts` and drop the
-  edit. See `.context/ui/surface-theming.md`.
+  `brandRootMetadata` (merged over the root metadata, for a `manifest`; the
+  tab icon still comes from `app/favicon.ico` and `app/icon.svg`, which take
+  priority over `icons`). Both ship empty, and then the server-rendered
+  `<html>` gets no class from the seam and the root metadata is unchanged. A
+  fork that edited `app/layout.tsx` to load its fonts or add a manifest can
+  move that into `app/brand-root.ts` and drop the edit. See
+  `.context/ui/surface-theming.md`.
 
 - **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
   `components/brand/admin-band.tsx`, puts a full-width band across the top of

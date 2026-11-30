@@ -91,16 +91,21 @@ so `/admin` keeps the platform's fonts:
 ```
 
 - **Declared everywhere, applied per surface.** The variables are on `<html>`
-  on every surface; only the surfaces `brand-theme.css` maps use them.
+  on every surface; only the surfaces `brand-theme.css` maps use them. The
+  exception is `app/global-error.tsx`, which replaces the root layout when it
+  fails, renders its own plain `<html>` and loads neither stylesheet, so it
+  shows the system fonts.
 - **Preloading is the fork's choice.** `next/font` preloads each face on every
   page unless the fork passes `preload: false`, so a consumer-only face is
   still fetched on `/admin`.
-- **Root metadata too.** `brandRootMetadata` (for example `manifest` or
-  `icons`) is merged over Sunrise's root metadata; a key set there replaces
-  Sunrise's, so leave `title` and `description` to the brand seam.
+- **Root metadata too.** `brandRootMetadata` (for example `manifest`) is
+  merged over Sunrise's root metadata; a key set there replaces Sunrise's, so
+  leave `title` and `description` to the brand seam. Not `icons`: Sunrise's `app/favicon.ico` and `app/icon.svg` take priority over the `metadata` object, so replace those files to change the tab icon (sunrise#1210).
 - **Why `app/`, not `lib/app/`.** A font loader is framework glue, and the
   `lib/app/**` ESLint boundary bans runtime `next/*` imports.
-- **Empty by default.** With nothing set, `<html>` has no class attribute and
+- **Empty by default.** With nothing set, the server-rendered `<html>` gets no
+  class from this seam (the no-flash script still adds `light` or `dark` in the
+  browser) and
   the root metadata is unchanged (`tests/unit/app/brand-root.test.tsx`).
 
 ## The six design constraints

@@ -13,9 +13,11 @@
  *   inherit them too. Map the variables onto the font tokens per surface in
  *   `app/brand-theme.css`, so `/admin` can keep the platform's fonts.
  * - `brandRootMetadata`: extra root metadata, merged over Sunrise's (the
- *   brand title template and description), such as `manifest` or `icons`.
- *   A key you set here replaces Sunrise's for that key, so leave `title` and
- *   `description` to the brand seam (`lib/app/brand.ts`).
+ *   brand title template and description), such as `manifest`. A key you set
+ *   here replaces Sunrise's for that key, so leave `title` and `description`
+ *   to the brand seam (`lib/app/brand.ts`). Not `icons`: Sunrise's
+ *   `app/favicon.ico` and `app/icon.svg` take priority over the `metadata`
+ *   object, so replace those files to change the tab icon.
  *
  * For example:
  *
