@@ -315,6 +315,26 @@ sync-safe.
   Filling one fails its case: pin what it now renders rather than deleting the
   case, so the slot you have not filled keeps its guard.
 
+**Admin band — the `<AdminBand>` slot:**
+
+- **`components/brand/admin-band.tsx`** is a fork-owned scaffold for a band
+  across the top of the admin console, full width above the sidebar and the
+  page. **`AdminBand`** ships rendering nothing. The layout hands it `orgName`
+  (the org being acted in, at `TENANCY_MODE=multi` only) and `orgTierPages`
+  (the org-tier page patterns), the values the admin header gets. The header
+  names the org on org-tier pages only; to match, show the name where
+  `adminPageTier(usePathname(), orgTierPages) === 'org'`, in a client
+  component.
+- **`adminBandCarriesHeaderActions`** (off by default): set it to `true` when
+  your band shows the user actions (`<HeaderActions />`: theme toggle and
+  account menu) and the acting org. The admin header then leaves both out, so
+  they are not shown twice. The header's `#admin-header-slot`, breadcrumbs and
+  title stay.
+- The band's height comes out of the screen; the sidebar and page scroll in
+  what is left. `tests/unit/components/brand/admin-band.test.tsx` pins the
+  band as empty and the switch as off; pin your values rather than deleting
+  the cases.
+
 **Public nav & footer links — replace-with-fallback:**
 
 - Forks **own** the marketing nav (remove/rename/reorder), so the model is

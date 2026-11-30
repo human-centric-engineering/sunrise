@@ -32,6 +32,12 @@ interface AdminHeaderProps {
   orgName?: string;
   /** Every org-tier page pattern, core's and the fork's, as the layout read them. */
   orgTierPages: readonly string[];
+  /**
+   * The fork's admin band shows the user actions and the org being acted in
+   * (`adminBandCarriesHeaderActions` in `components/brand/admin-band.tsx`), so
+   * the header leaves both out rather than showing them twice.
+   */
+  actionsInBand?: boolean;
 }
 
 /**
@@ -94,7 +100,13 @@ function humanizeSegment(segment: string): string {
     .join(' ');
 }
 
-export function AdminHeader({ title, description, orgName, orgTierPages }: AdminHeaderProps) {
+export function AdminHeader({
+  title,
+  description,
+  orgName,
+  orgTierPages,
+  actionsInBand = false,
+}: AdminHeaderProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
   const tLayout = useTranslations('layout.nav');
@@ -125,7 +137,8 @@ export function AdminHeader({ title, description, orgName, orgTierPages }: Admin
     return { href, label, isLast };
   });
 
-  const actingOrgName = adminPageTier(pathname, orgTierPages) === 'org' ? orgName : undefined;
+  const actingOrgName =
+    !actionsInBand && adminPageTier(pathname, orgTierPages) === 'org' ? orgName : undefined;
 
   // Use the last segment as the title if not provided. Only a known label: a
   // title-cased record id is worse than a generic heading.
@@ -166,7 +179,8 @@ export function AdminHeader({ title, description, orgName, orgTierPages }: Admin
 
         {/* Right cluster: an empty slot a page can portal into by its id
             (`#admin-header-slot`, e.g. a section's brand mark or actions), the
-            org being acted in at `multi`, then the shared user actions. */}
+            org being acted in at `multi`, then the shared user actions. The
+            last two move to the fork's admin band when it carries them. */}
         <div className="flex items-center gap-3">
           <div id="admin-header-slot" className="flex items-center" />
           {actingOrgName && (
@@ -180,7 +194,7 @@ export function AdminHeader({ title, description, orgName, orgTierPages }: Admin
               </span>
             </p>
           )}
-          <HeaderActions />
+          {!actionsInBand && <HeaderActions />}
         </div>
       </div>
     </header>

@@ -18,6 +18,19 @@ release process.
 
 ### Added
 
+- **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
+  `components/brand/admin-band.tsx`, puts a full-width band across the top of
+  the admin console, above the sidebar and the page. `AdminBand` ships
+  rendering nothing and is handed the org being acted in (`orgName`, at
+  `multi`) and the org-tier page patterns (`orgTierPages`), the same values
+  the admin header gets. `adminBandCarriesHeaderActions`, off by default, says
+  the band shows the user actions and the acting org itself; `AdminHeader`
+  then leaves both out, through its new optional `actionsInBand` prop. **Merge
+  note:** `app/admin/layout.tsx` now wraps the sidebar and page in one more
+  `div` under the shell, so that block is re-indented; a fork carrying edits
+  inside it will conflict there and can re-apply them one level deeper. See
+  `CUSTOMIZATION.md` §2.
+
 - **Sign-in brand slots (§90 t-1153, #1198).** A new fork-owned scaffold,
   `components/brand/auth-brand.tsx`, gives the auth pages two places for a
   fork's brand: `AuthBand`, full width across the top of the page, and

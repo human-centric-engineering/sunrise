@@ -143,13 +143,40 @@ vi.mock('@/components/admin/config-health-global-banner', () => ({
 }));
 
 vi.mock('@/components/admin/admin-header', () => ({
-  AdminHeader: ({ orgName, orgTierPages }: { orgName?: string; orgTierPages: string[] }) => (
+  AdminHeader: ({
+    orgName,
+    orgTierPages,
+    actionsInBand,
+  }: {
+    orgName?: string;
+    orgTierPages: string[];
+    actionsInBand?: boolean;
+  }) => (
     <div
       data-testid="admin-header"
       data-org-name={orgName ?? ''}
       data-org-tier-pages={orgTierPages.join(' ')}
+      data-actions-in-band={String(!!actionsInBand)}
     />
   ),
+}));
+
+// The fork's admin band (t-1152). `filled: false` is the scaffold as it
+// ships, pinned in tests/unit/components/brand/admin-band.test.tsx; a test
+// fills it, and sets the switch, to stand in for a fork that has.
+const band = vi.hoisted(() => ({ filled: false, carries: false }));
+vi.mock('@/components/brand/admin-band', () => ({
+  AdminBand: ({ orgName, orgTierPages }: { orgName?: string; orgTierPages: string[] }) =>
+    band.filled ? (
+      <div
+        data-testid="admin-band"
+        data-org-name={orgName ?? ''}
+        data-org-tier-pages={orgTierPages.join(' ')}
+      />
+    ) : null,
+  get adminBandCarriesHeaderActions() {
+    return band.carries;
+  },
 }));
 
 import { redirect } from 'next/navigation';
@@ -217,6 +244,53 @@ describe('AdminLayout', () => {
     expect(screen.getByTestId('admin-sidebar')).toBeInTheDocument();
     expect(screen.getByTestId('admin-header')).toBeInTheDocument();
     expect(screen.getByTestId('admin-content')).toBeInTheDocument();
+  });
+});
+
+describe('AdminLayout renders the fork admin band (t-1152)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetAuthorizationPolicyForTests();
+    vi.mocked(getServerSession).mockResolvedValue(createMockSession({ user: { role: 'ADMIN' } }));
+  });
+
+  afterEach(() => {
+    band.filled = false;
+    band.carries = false;
+  });
+
+  it('adds nothing above the sidebar when the band is empty, and the header keeps its actions', async () => {
+    const { container } = render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.queryByTestId('admin-band')).not.toBeInTheDocument();
+    // The shell's only child is the sidebar-and-page row.
+    const shell = container.firstElementChild;
+    expect(shell?.children).toHaveLength(1);
+    expect(shell?.firstElementChild).toContainElement(screen.getByTestId('admin-sidebar'));
+    expect(screen.getByTestId('admin-header')).toHaveAttribute('data-actions-in-band', 'false');
+  });
+
+  it('renders a filled band above the sidebar and the page, full width', async () => {
+    band.filled = true;
+    const { container } = render(await AdminLayout({ children: <div>page</div> }));
+
+    const shell = container.firstElementChild;
+    const bandEl = screen.getByTestId('admin-band');
+    expect(shell?.firstElementChild).toBe(bandEl);
+    expect(bandEl).not.toContainElement(screen.getByTestId('admin-sidebar'));
+    expect(shell?.children[1]).toContainElement(screen.getByTestId('admin-sidebar'));
+    // The band is handed the same org-tier list the header is.
+    expect(bandEl.getAttribute('data-org-tier-pages')).toBe(
+      screen.getByTestId('admin-header').getAttribute('data-org-tier-pages')
+    );
+  });
+
+  it('tells the header to leave out its actions when the band carries them', async () => {
+    band.filled = true;
+    band.carries = true;
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.getByTestId('admin-header')).toHaveAttribute('data-actions-in-band', 'true');
   });
 });
 
@@ -362,6 +436,7 @@ describe('AdminLayout admits an org admin to org-tier pages only (§111 t-810)',
     membership.row = { orgId: 'install', role: 'OWNER', org: { status: 'ACTIVE' } };
     support.open = null;
     support.pastGrants = [];
+    band.filled = false;
     vi.mocked(headers).mockReset();
   });
 
@@ -595,6 +670,16 @@ describe('AdminLayout admits an org admin to org-tier pages only (§111 t-810)',
     expect(screen.getByTestId('admin-sidebar')).toHaveAttribute('data-viewer-tier', 'platform');
     // #865: a platform admin gets the config-health strip on every page.
     expect(screen.getByTestId('config-health-global-banner')).toBeInTheDocument();
+  });
+
+  it('hands a filled band the org being acted in (t-1152)', async () => {
+    band.filled = true;
+    actingAs('OWNER');
+    onPage(ORG_PAGE);
+
+    render(await AdminLayout({ children: <div>agents</div> }));
+
+    expect(screen.getByTestId('admin-band')).toHaveAttribute('data-org-name', `Org ${CUSTOMER}`);
   });
 
   it('names no org and hides the multi-only nav at single (t-813)', async () => {
