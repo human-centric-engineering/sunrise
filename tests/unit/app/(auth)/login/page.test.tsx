@@ -23,6 +23,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import LoginPage, { generateMetadata } from '@/app/(auth)/login/page';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
+import { LoginForm } from '@/components/forms/login-form';
+import { signInReturnOrigins } from '@/lib/tenancy/sign-in-return';
 
 /**
  * Mock the LoginForm component
@@ -43,6 +45,20 @@ vi.mock('@/components/forms/login-form', () => ({
 vi.mock('@/lib/auth/signup-mode', () => ({
   isInviteOnly: vi.fn(() => false),
 }));
+
+/**
+ * Mock the sign-in return check (§140 t-1139), which reads the database
+ * through the host lookup. Its own rules are tested in
+ * tests/unit/lib/tenancy/sign-in-return.test.ts.
+ */
+vi.mock('@/lib/tenancy/sign-in-return', () => ({
+  signInReturnOrigins: vi.fn(async () => []),
+}));
+
+/** The page is an async server component: resolve it, then render the tree. */
+async function renderLoginPage(params: Record<string, string> = {}) {
+  return LoginPage({ searchParams: Promise.resolve(params) });
+}
 
 /**
  * Test Suite: Login Page
@@ -82,17 +98,17 @@ describe('LoginPage', () => {
    * Tests that the page renders all required elements correctly.
    */
   describe('rendering', () => {
-    it('should render without crashing', () => {
+    it('should render without crashing', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Page renders successfully
       expect(screen.getByText('Welcome back')).toBeInTheDocument();
     });
 
-    it('should render the welcome title', () => {
+    it('should render the welcome title', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Title is displayed
       const title = screen.getByText('Welcome back');
@@ -100,9 +116,9 @@ describe('LoginPage', () => {
       expect(title.tagName).toBe('DIV'); // CardTitle renders as div
     });
 
-    it('should render the page description', () => {
+    it('should render the page description', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Description text is displayed
       expect(
@@ -110,20 +126,34 @@ describe('LoginPage', () => {
       ).toBeInTheDocument();
     });
 
-    it('should render the LoginForm component', () => {
+    it('should render the LoginForm component', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: LoginForm is rendered
       expect(screen.getByTestId('login-form')).toBeInTheDocument();
       expect(screen.getByText('Login Form Mock')).toBeInTheDocument();
     });
 
-    it('should render the login form inside a Suspense boundary', () => {
+    it('hands the form the origins the callbackUrl may return to (§140 t-1139)', async () => {
+      vi.mocked(signInReturnOrigins).mockResolvedValueOnce([
+        'https://app.example.com',
+        'https://acme.example.com',
+      ]);
+
+      render(await renderLoginPage({ callbackUrl: 'https://acme.example.com/dashboard' }));
+
+      expect(signInReturnOrigins).toHaveBeenCalledWith('https://acme.example.com/dashboard');
+      expect(vi.mocked(LoginForm).mock.calls[0][0]).toEqual({
+        returnOrigins: ['https://app.example.com', 'https://acme.example.com'],
+      });
+    });
+
+    it('should render the login form inside a Suspense boundary', async () => {
       // Arrange & Act
       // Note: In test environment, Suspense doesn't suspend, so we just verify
       // the component renders (no fallback visible)
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: LoginForm is rendered (Suspense doesn't block in tests)
       expect(screen.getByTestId('login-form')).toBeInTheDocument();
@@ -139,43 +169,43 @@ describe('LoginPage', () => {
    * Tests the link to the signup page for new users.
    */
   describe('sign up link', () => {
-    it('should render the sign up link', () => {
+    it('should render the sign up link', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link is present
       const signUpLink = screen.getByRole('link', { name: /sign up/i });
       expect(signUpLink).toBeInTheDocument();
     });
 
-    it('should link to the signup page', () => {
+    it('should link to the signup page', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has correct href
       const signUpLink = screen.getByRole('link', { name: /sign up/i });
       expect(signUpLink).toHaveAttribute('href', '/signup');
     });
 
-    it('should omit the sign up link under SIGNUP_MODE=invite_only', () => {
+    it('should omit the sign up link under SIGNUP_MODE=invite_only', async () => {
       // Arrange: a deployment that only creates accounts by invitation (#463).
       // /signup redirects straight back to /login there, so the link would be a
       // round trip to nowhere.
       vi.mocked(isInviteOnly).mockReturnValue(true);
 
       // Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: link and its prompt text are both gone
       expect(screen.queryByRole('link', { name: /sign up/i })).not.toBeInTheDocument();
       expect(screen.queryByText(/don't have an account\?/i)).not.toBeInTheDocument();
     });
 
-    it('should keep the password reset link under SIGNUP_MODE=invite_only', () => {
+    it('should keep the password reset link under SIGNUP_MODE=invite_only', async () => {
       // invite_only closes account creation, not account recovery.
       vi.mocked(isInviteOnly).mockReturnValue(true);
 
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       expect(screen.getByRole('link', { name: /forgot your password\?/i })).toHaveAttribute(
         'href',
@@ -183,26 +213,26 @@ describe('LoginPage', () => {
       );
     });
 
-    it('should render "Don\'t have an account?" text', () => {
+    it('should render "Don\'t have an account?" text', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Prompt text is displayed
       expect(screen.getByText(/don't have an account\?/i)).toBeInTheDocument();
     });
 
-    it('should render sign up link with primary color styling', () => {
+    it('should render sign up link with primary color styling', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has primary color class
       const signUpLink = screen.getByRole('link', { name: /sign up/i });
       expect(signUpLink.className).toContain('text-primary');
     });
 
-    it('should render sign up link with hover underline', () => {
+    it('should render sign up link with hover underline', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has hover underline class
       const signUpLink = screen.getByRole('link', { name: /sign up/i });
@@ -216,36 +246,36 @@ describe('LoginPage', () => {
    * Tests the link to the password reset page.
    */
   describe('password reset link', () => {
-    it('should render the password reset link', () => {
+    it('should render the password reset link', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link is present
       const resetLink = screen.getByRole('link', { name: /forgot your password\?/i });
       expect(resetLink).toBeInTheDocument();
     });
 
-    it('should link to the reset password page', () => {
+    it('should link to the reset password page', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has correct href
       const resetLink = screen.getByRole('link', { name: /forgot your password\?/i });
       expect(resetLink).toHaveAttribute('href', '/reset-password');
     });
 
-    it('should render password reset link with muted text color', () => {
+    it('should render password reset link with muted text color', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has muted text class
       const resetLink = screen.getByRole('link', { name: /forgot your password\?/i });
       expect(resetLink.className).toContain('text-muted-foreground');
     });
 
-    it('should render password reset link with hover styling', () => {
+    it('should render password reset link with hover styling', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Link has hover classes
       const resetLink = screen.getByRole('link', { name: /forgot your password\?/i });
@@ -260,9 +290,9 @@ describe('LoginPage', () => {
    * Tests the overall card layout and organization.
    */
   describe('layout structure', () => {
-    it('should render content inside a card', () => {
+    it('should render content inside a card', async () => {
       // Arrange & Act
-      const { container } = render(<LoginPage />);
+      const { container } = render(await renderLoginPage());
 
       // Assert: Card structure is present
       // Note: Card components use specific class patterns
@@ -270,9 +300,9 @@ describe('LoginPage', () => {
       expect(cardElement).toBeInTheDocument();
     });
 
-    it('should render card header with correct spacing', () => {
+    it('should render card header with correct spacing', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Card header contains title and description
       const title = screen.getByText('Welcome back');
@@ -284,18 +314,18 @@ describe('LoginPage', () => {
       expect(description).toBeInTheDocument();
     });
 
-    it('should render card content with proper spacing', () => {
+    it('should render card content with proper spacing', async () => {
       // Arrange & Act
-      const { container } = render(<LoginPage />);
+      const { container } = render(await renderLoginPage());
 
       // Assert: CardContent has spacing class
       const cardContent = container.querySelector('[class*="space-y-4"]');
       expect(cardContent).toBeInTheDocument();
     });
 
-    it('should render title with correct styling classes', () => {
+    it('should render title with correct styling classes', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Title has proper size and weight classes
       const title = screen.getByText('Welcome back');
@@ -303,9 +333,9 @@ describe('LoginPage', () => {
       expect(title.className).toContain('font-bold');
     });
 
-    it('should render both navigation links in separate sections', () => {
+    it('should render both navigation links in separate sections', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Both links are present and separated
       const signUpLink = screen.getByRole('link', { name: /sign up/i });
@@ -315,18 +345,18 @@ describe('LoginPage', () => {
       expect(resetLink).toBeInTheDocument();
     });
 
-    it('should center text for navigation links', () => {
+    it('should center text for navigation links', async () => {
       // Arrange & Act
-      const { container } = render(<LoginPage />);
+      const { container } = render(await renderLoginPage());
 
       // Assert: Text center class is applied to link containers
       const textCenterElements = container.querySelectorAll('[class*="text-center"]');
       expect(textCenterElements.length).toBeGreaterThanOrEqual(2); // At least 2 centered sections
     });
 
-    it('should render small text size for navigation sections', () => {
+    it('should render small text size for navigation sections', async () => {
       // Arrange & Act
-      const { container } = render(<LoginPage />);
+      const { container } = render(await renderLoginPage());
 
       // Assert: Small text class is applied
       const smallTextElements = container.querySelectorAll('[class*="text-sm"]');
@@ -340,9 +370,9 @@ describe('LoginPage', () => {
    * Tests accessibility features of the login page.
    */
   describe('accessibility', () => {
-    it('should have title element with appropriate styling', () => {
+    it('should have title element with appropriate styling', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Title is rendered with proper classes for visual hierarchy
       const title = screen.getByText('Welcome back');
@@ -352,18 +382,18 @@ describe('LoginPage', () => {
       expect(title.className).toContain('text-2xl'); // Custom class from page
     });
 
-    it('should have accessible link text', () => {
+    it('should have accessible link text', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Links have descriptive text
       expect(screen.getByRole('link', { name: /sign up/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /forgot your password\?/i })).toBeInTheDocument();
     });
 
-    it('should render all navigation links as proper anchor tags', () => {
+    it('should render all navigation links as proper anchor tags', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Both links are anchor elements
       const links = screen.getAllByRole('link');
@@ -380,9 +410,9 @@ describe('LoginPage', () => {
    * Tests how components work together in the page.
    */
   describe('integration', () => {
-    it('should render all major sections together', () => {
+    it('should render all major sections together', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: All sections are present
       expect(screen.getByText('Welcome back')).toBeInTheDocument();
@@ -394,9 +424,9 @@ describe('LoginPage', () => {
       expect(screen.getByRole('link', { name: /forgot your password\?/i })).toBeInTheDocument();
     });
 
-    it('should maintain correct visual order of elements', () => {
+    it('should maintain correct visual order of elements', async () => {
       // Arrange & Act
-      render(<LoginPage />);
+      render(await renderLoginPage());
 
       // Assert: Elements appear in expected order
       const container = screen.getByText('Welcome back').closest('[class*="space-y"]');
@@ -434,7 +464,7 @@ describe('LoginPage — waitlist link', () => {
     const signupMode = await import('@/lib/auth/signup-mode');
     vi.mocked(signupMode.isInviteOnly).mockReturnValue(inviteOnly);
     const { default: Page } = await import('@/app/(auth)/login/page');
-    return render(<Page />);
+    return render(await Page({ searchParams: Promise.resolve({}) }));
   }
 
   afterEach(() => {

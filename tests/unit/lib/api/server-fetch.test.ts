@@ -11,7 +11,9 @@
  * @see lib/api/server-fetch.ts
  */
 
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { describe, it, expect, afterEach, beforeEach, afterAll, beforeAll, vi } from 'vitest';
 import { getCookieHeader, getBaseUrl, getPublicUrl, serverFetch } from '@/lib/api/server-fetch';
 
 /**
@@ -21,6 +23,8 @@ import { getCookieHeader, getBaseUrl, getPublicUrl, serverFetch } from '@/lib/ap
 // Mock Next.js headers
 vi.mock('next/headers', () => ({
   cookies: vi.fn(),
+  // The request being rendered: on the install host unless a test says otherwise.
+  headers: vi.fn(async () => new Headers({ host: 'localhost:3000' })),
 }));
 
 // Mock environment
@@ -30,8 +34,11 @@ vi.mock('@/lib/env', () => ({
   },
 }));
 
+// host-routing is imported for its pure classifier; nothing here reads the database.
+vi.mock('@/lib/db/client', () => ({ prisma: {} }));
+
 // Import mocked modules
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
 
 /**
@@ -484,5 +491,199 @@ describe('serverFetch', () => {
         },
       })
     );
+  });
+});
+
+/**
+ * Test Suite: serverFetch on an org subdomain (§140 t-1139)
+ *
+ * The server works out a request's org from `Host`. A self-call made while
+ * rendering a page on `acme.example.com` must carry that `Host`, or the API
+ * acts in the session's org. `fetch` cannot send one, so these run against a
+ * real local server and read the `Host` it received.
+ */
+describe('serverFetch on an org subdomain', () => {
+  interface Seen {
+    host?: string;
+    cookie?: string;
+    method?: string;
+    body: string;
+    contentType?: string;
+  }
+  let seen: Seen;
+  let server: http.Server;
+  let base: string;
+  const envState = env as unknown as Record<string, string | undefined>;
+  const saved = { ...envState };
+
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      req.on('end', () => {
+        seen = {
+          host: req.headers.host,
+          cookie: req.headers.cookie,
+          method: req.method,
+          body,
+          contentType: req.headers['content-type'],
+        };
+        if (req.url === '/empty') {
+          res.writeHead(204).end();
+          return;
+        }
+        res.setHeader('content-type', 'application/json');
+        res.setHeader('set-cookie', ['a=1', 'b=2']);
+        res.writeHead(req.url === '/missing' ? 404 : 200);
+        res.end(JSON.stringify({ success: true, data: { path: req.url } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seen = { body: '' };
+    envState.BETTER_AUTH_URL = 'https://app.example.com';
+    envState.INTERNAL_API_URL = base;
+    envState.ORG_SUBDOMAINS_PARENT = 'example.com';
+    envState.TENANCY_MODE = 'multi';
+    global.fetch = vi.fn(() => Promise.reject(new Error('fetch must not be used on an org host')));
+    vi.mocked(cookies).mockResolvedValue(
+      createMockCookieStore([
+        { name: '__Secure-better-auth.session_token', value: 'tok' },
+      ]) as unknown as Awaited<ReturnType<typeof cookies>>
+    );
+  });
+
+  afterEach(() => {
+    for (const key of Object.keys(envState)) delete envState[key];
+    Object.assign(envState, saved);
+    vi.mocked(headers).mockImplementation(async () => new Headers({ host: 'localhost:3000' }));
+  });
+
+  function renderingOn(host: string): void {
+    vi.mocked(headers).mockImplementation(async () => new Headers({ host }));
+  }
+
+  it('sends the self-call with the org host’s Host and the member’s cookies', async () => {
+    renderingOn('acme.example.com');
+
+    const res = await serverFetch('/api/v1/things?x=1');
+
+    expect(seen.host).toBe('acme.example.com');
+    expect(seen.cookie).toBe('__Secure-better-auth.session_token=tok');
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      success: true,
+      data: { path: '/api/v1/things?x=1' },
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the port, and drops anything else a Host carried', async () => {
+    renderingOn('acme.example.com:3000');
+    await serverFetch('/api/v1/things');
+    expect(seen.host).toBe('acme.example.com:3000');
+
+    // userinfo in Host normalises to the org's name; copied whole it would name evil.test.
+    renderingOn('acme.example.com:1@evil.test');
+    await serverFetch('/api/v1/things');
+    expect(seen.host).toBe('acme.example.com');
+  });
+
+  it('sends a string body with its method and headers', async () => {
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'é' }),
+    });
+
+    expect(seen.method).toBe('POST');
+    expect(seen.contentType).toBe('application/json');
+    expect(seen.body).toBe('{"name":"é"}');
+  });
+
+  it('passes the status and every Set-Cookie back', async () => {
+    renderingOn('acme.example.com');
+
+    const res = await serverFetch('/missing');
+
+    expect(res.status).toBe(404);
+    expect(res.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
+  });
+
+  it('answers a 204 with no body', async () => {
+    renderingOn('acme.example.com');
+
+    const res = await serverFetch('/empty');
+
+    expect(res.status).toBe(204);
+    expect(res.body).toBeNull();
+  });
+
+  it('sends any body fetch takes, encoded as fetch would', async () => {
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things', { method: 'POST', body: new URLSearchParams({ a: '1' }) });
+
+    expect(seen.body).toBe('a=1');
+    expect(seen.contentType).toBe('application/x-www-form-urlencoded;charset=UTF-8');
+  });
+
+  it('through the public URL, calls the org host’s own address with fetch, so TLS names it', async () => {
+    envState.INTERNAL_API_URL = undefined;
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://acme.example.com/api/v1/things',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
+        cache: 'no-store',
+      })
+    );
+  });
+
+  it('keeps a path the install is served under', async () => {
+    envState.INTERNAL_API_URL = undefined;
+    envState.BETTER_AUTH_URL = 'https://app.example.com/portal';
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://acme.example.com/portal/api/v1/things',
+      expect.any(Object)
+    );
+  });
+
+  it('uses fetch as before on the install host', async () => {
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('app.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledWith(`${base}/api/v1/things`, expect.any(Object));
+  });
+
+  it('with nothing configured, uses fetch as before on any host', async () => {
+    envState.ORG_SUBDOMAINS_PARENT = undefined;
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

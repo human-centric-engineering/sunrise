@@ -314,6 +314,44 @@ describe('Input Sanitization', () => {
     it('preserves a space in a legitimate query string', () => {
       expect(safeCallbackUrl('/search?q=two words')).toBe('/search?q=two words');
     });
+
+    // §140 t-1139: a sign-in started on an org host returns there. The
+    // server decides the allowed origins; this only applies them.
+    describe('with allowed origins', () => {
+      const ALLOWED = ['https://app.example.com', 'https://acme.example.com'];
+
+      it('accepts an absolute URL on an allowed origin, returning the parsed URL', () => {
+        expect(safeCallbackUrl('https://acme.example.com/dashboard?tab=2', '/', ALLOWED)).toBe(
+          'https://acme.example.com/dashboard?tab=2'
+        );
+        expect(safeCallbackUrl(' https://ACME.example.com', '/', ALLOWED)).toBe(
+          'https://acme.example.com/'
+        );
+      });
+
+      it('refuses any other origin, scheme or port', () => {
+        expect(safeCallbackUrl('https://globex.example.com/', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('http://acme.example.com/', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('https://acme.example.com:444/', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('https://acme.example.com.evil.test/', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('javascript:alert(1)', '/x', ALLOWED)).toBe('/x');
+      });
+
+      it('refuses a URL carrying a username or password', () => {
+        expect(safeCallbackUrl('https://evil.test@acme.example.com/', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('https://u:p@acme.example.com/', '/x', ALLOWED)).toBe('/x');
+      });
+
+      it('still applies the path rules', () => {
+        expect(safeCallbackUrl('/settings', '/x', ALLOWED)).toBe('/settings');
+        expect(safeCallbackUrl('//evil.com', '/x', ALLOWED)).toBe('/x');
+        expect(safeCallbackUrl('/\t/evil.com', '/x', ALLOWED)).toBe('/x');
+      });
+
+      it('with none allowed, refuses an absolute URL on the install host too', () => {
+        expect(safeCallbackUrl('https://app.example.com/', '/x')).toBe('/x');
+      });
+    });
   });
 
   describe('isRootRelativePath', () => {

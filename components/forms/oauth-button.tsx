@@ -13,6 +13,8 @@ interface OAuthButtonProps {
   provider: 'google'; // Can add more providers later: 'github' | 'facebook' etc.
   children: React.ReactNode;
   callbackUrl?: string;
+  /** Origins an absolute `callbackUrl` may name (§140 t-1139); see `safeCallbackUrl()`. */
+  returnOrigins?: readonly string[];
   errorCallbackUrl?: string;
   invitationToken?: string;
   invitationEmail?: string;
@@ -54,6 +56,7 @@ export function OAuthButton({
   provider,
   children,
   callbackUrl,
+  returnOrigins,
   errorCallbackUrl,
   invitationToken,
   invitationEmail,
@@ -64,7 +67,8 @@ export function OAuthButton({
   const searchParams = useSearchParams();
   const redirect = safeCallbackUrl(
     callbackUrl || searchParams.get('callbackUrl'),
-    AUTH_LANDING_ROUTE
+    AUTH_LANDING_ROUTE,
+    returnOrigins
   );
 
   const handleOAuthSignIn = async () => {

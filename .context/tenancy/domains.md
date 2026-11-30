@@ -5,8 +5,9 @@ holds, the primary, the `subdomains` meter and their APIs (t-1136, "Names"
 and "Several subdomains per org, one primary"), their screens (t-1137,
 "The screens"), and host routing (t-1138, "Where a host becomes an org",
 "How this sits beside a fork's own resolver" and "Admin only on the install
-host"): a live subdomain is served as its org. Sign-in across subdomains is
-t-1139, and links built on an org's host are t-1140. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
+host"): a live subdomain is served as its org; and sign-in across
+subdomains (t-1139, "Sign in once"). Links built on an org's host are
+t-1140. Every later §140 task (t-1137 to t-1143) builds to this page. If a task finds a
 rule here is wrong, change this page in that task's PR and say so in the PR
 body. Do not build around it.
 
@@ -46,7 +47,8 @@ before everything else on this page:
 | Review, revoke, block (staff)       | `/api/v1/admin/subdomains`                                                         | t-1136 |
 | Org's page; staff review queue      | `/admin/domains` (org-tier); `/admin/subdomains` and `/admin/orgs/[id]` (staff)    | t-1137 |
 | Links built for an org              | the org's primary subdomain host                                                   | t-1140 |
-| Cookie, CORS, CSP per host          | `lib/auth/config.ts`, `lib/security/headers.ts`, `safeCallbackUrl()`               | t-1139 |
+| Cookie, CORS, CSP per host          | `lib/auth/org-subdomain-session.ts`, `lib/security/headers.ts`                     | t-1139 |
+| Where a sign-in may return to       | `signInReturnOrigins()` (`lib/tenancy/sign-in-return.ts`), `safeCallbackUrl()`     | t-1139 |
 | Custom domain records and checks    | `/api/v1/orgs/[id]/domains`                                                        | t-1141 |
 | Hosting-provider adapter            | `lib/domains/providers/`                                                           | t-1142 |
 | Org's custom-domain page            | org-tier admin page with the DNS records to add                                    | t-1143 |
@@ -97,13 +99,16 @@ BETTER_AUTH_URL="https://app.example.com"  # the install host: admin and sign-in
 - **DNS and a certificate for `*.<parent>`** must reach the app: see
   "Wildcard certificates for org subdomains" below and the deployment guide
   for your target.
-- **Locally**, `*.localhost` resolves to your machine in most browsers. Put
-  the install on `app.localhost`, not bare `localhost`:
-  `ORG_SUBDOMAINS_PARENT=localhost` with
-  `BETTER_AUTH_URL=http://app.localhost:3000` serves `acme.localhost:3000` as
-  the org holding `acme`. With the install on bare `localhost`, every
-  redirect from an org host to the admin or sign-in loops. Next.js makes a
-  redirect relative when its host is the server's own listening
+- **Locally**, `*.localhost` resolves to your machine in most browsers. Use
+  a parent with a dot, and put the install under it:
+  `ORG_SUBDOMAINS_PARENT=sunrise.localhost` with
+  `BETTER_AUTH_URL=http://app.sunrise.localhost:3000` serves
+  `acme.sunrise.localhost:3000` as the org holding `acme`. **The parent
+  cannot be `localhost` itself:** browsers drop a cookie whose `Domain` is a
+  single label, so sign-in would answer 200 and store no session anywhere,
+  and the app refuses to start with one (t-1139). With the install on bare
+  `localhost`, every redirect from an org host to the admin or sign-in
+  loops. Next.js makes a redirect relative when its host is the server's own listening
   `hostname:port` (`localhost:3000` under `next dev`), so the browser
   resolves it against the org host again. A deployed install is not
   affected unless the server itself listens under the install host's own
@@ -488,18 +493,29 @@ host** (owner ruling).
 - **What it requires of the install host:** it must be the parent itself or a
   host under it (`app.example.com` or `example.com` for parent
   `example.com`). Otherwise the cookie set at sign-in never reaches an org
-  host. t-1139 refuses to start (an env-validation error) when
-  `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL` is not
-  under it. The parent must be a domain the install owns. It cannot be on the
+  host. At `multi`, the app refuses to start (an env-validation error,
+  `checkOrgSubdomainsParent()` in `lib/env.ts`) when `ORG_SUBDOMAINS_PARENT`
+  is set and the host of `BETTER_AUTH_URL` is neither the parent nor under
+  it. At `single` the parent does nothing, so it is not checked. The parent must be a domain the install owns. It cannot be on the
   Public Suffix List, and it must not be shared with services run by anyone
   else (see the anti-patterns).
 - **Returning after sign-in.** An org host sends a signed-out visitor to
   `https://<install-host>/login?callbackUrl=https://acme.example.com/path`.
-  `safeCallbackUrl()` today accepts same-origin paths only. t-1139 widens it to
-  accept absolute URLs on the install host and on **live** org subdomains,
-  checked by the host-routing lookup. Any other host falls back to the
-  landing route. Without that check, an open redirect on the sign-in page is
-  the obvious attack.
+  The login page, on the server, asks `signInReturnOrigins()` which origins
+  that URL may name: the install host's, and the callback's own when the
+  host-routing lookup finds it a **live** org subdomain served with the
+  install's scheme and port. It passes them to the form, whose
+  `safeCallbackUrl(url, fallback, allowedOrigins)` follows an absolute URL
+  on exactly those origins. Any other host, a released or held name, a URL
+  with a username in it, or a lookup that fails falls back to the landing
+  route. Without that check, an open redirect on the sign-in page is the
+  obvious attack. The check is split because the form is a client
+  component, and only the server can ask whether a name is live. A member
+  **already signed in** who reaches the install host's sign-in pages from an
+  org host (an existing member opening an invitation there, say) is sent
+  straight back by the proxy when the `callbackUrl` passes the same check,
+  and to the landing route otherwise. Sign-up does not return to the org
+  host yet.
 - **Sign-out and session reads on an org host** go to that host's own
   `/api/auth/*`, so better-auth's trusted origins include
   `https://*.<parent>`. This is safe only because the parent is dedicated to
@@ -514,27 +530,58 @@ host** (owner ruling).
   and it has two gaps to keep in view. It admits a state-changing request with
   no `Origin` header (browsers send one on every cross-origin POST, and the
   gap is for non-browser clients, which carry no cookie of the victim's). It
-  also exempts `CROSS_ORIGIN_TOKEN_ROUTES` (`proxy.ts`), which is safe only
-  because those routes read no cookie or session. t-1139 adds tests that a
-  POST from one org host to another is refused, and that every exempt route
-  still reads no session. No
-  org may ever have script of its own served from its host. A fork that wants
+  also exempts `CROSS_ORIGIN_TOKEN_ROUTES`
+  (`lib/security/cross-origin-token-routes.ts`), which is safe only because
+  those routes read no cookie or session. Tests hold both:
+  `proxy-sign-in-once.test.ts` refuses a POST from one org host to another,
+  and `cross-origin-token-routes.test.ts` fails when a route the list
+  matches, or the module it authenticates through, imports a session reader
+  or reads a cookie. No org may ever have script of its own served from its
+  host. A fork that wants
   org-authored HTML must serve it from a separate, cookie-less domain.
-- **Passkeys (§142, journal note).** A passkey is bound to its relying-party
-  id. With org subdomains on, the relying-party id is the parent domain, so
-  one passkey works on the install host and every org subdomain. Custom
-  domains have no sign-in, so they need no passkeys. **Passkeys made before
-  the switch stop working:** one registered under `app.example.com` fails the
-  check once the id is `example.com`. So an install that will use org
-  subdomains sets the relying-party id to the parent from its first passkey.
-  One that turns subdomains on later has its people re-enrol, and t-1139
-  reports that on the config-health page when passkeys exist.
+- **Passkeys (§142, journal note). Sunrise ships none**: no passkey plugin,
+  table or relying-party id, so there is nothing here to set or count (owner
+  ruling at t-1139). **A fork that adds better-auth's passkey plugin with
+  org subdomains on sets `rpID` to `ORG_SUBDOMAINS_PARENT`.** A passkey is
+  bound to its relying-party id, so with the parent as the id one passkey
+  works on the install host and every org subdomain. Custom domains have no
+  sign-in, so they need no passkeys. **Passkeys made before the switch stop
+  working:** one registered under `app.example.com` fails the check once the
+  id is `example.com`. An install that will use org subdomains sets the id
+  to the parent from its first passkey; one that turns them on later has its
+  people re-enrol, and the fork should say so to its operators.
 - **The old host-only cookie.** Turning `crossSubDomainCookies` on changes the
   session cookie from host-only to `Domain=<parent>` under the same name, so a
-  browser signed in before the switch holds both. t-1139 clears a host-only
-  copy (a `Set-Cookie` of the same name with no `Domain` and `Max-Age=0`) on
-  every session read and on sign-out, so the two cannot disagree about who is
-  signed in.
+  browser signed in before the switch holds both. The proxy clears the
+  host-only copy (a `Set-Cookie` of the same name with no `Domain` and
+  `Max-Age=0`) of every better-auth cookie a request carries, on every
+  request that reaches the app: session reads and sign-out included. So the
+  two cannot disagree about who is signed in. The browser does not say which
+  copy it sent, so the deletion goes out whenever the name is present; it
+  never touches the parent's copy. Someone whose only session predates the
+  switch is signed out once and signs in again onto the parent.
+- **Server self-calls on an org host.** A page rendering on
+  `acme.example.com` that calls its own API through `serverFetch()` would
+  otherwise reach the install host or loopback and act in the session's org,
+  under acme's name. So on an org host `serverFetch()` sends the self-call
+  for the org host, and the proxy routes it like any request to that host.
+  Through the install's public URL it calls the org host's own address
+  (`https://acme.example.com/...`), so TLS names the host the request is for;
+  sending another host's `Host` over the install host's TLS is refused by
+  many front ends. Through an internal address (loopback in development,
+  `INTERNAL_API_URL`) it sends the org host's `Host` (rebuilt from the
+  normalised name and a numeric port). `fetch` cannot set `Host`, so that
+  call goes through `node:http(s)` and returns a 3xx as it is. Rejected: a signed header naming the org, which would
+  break decision 3 (the org comes from `Host`, never a header) and add a
+  trusted input. On the install host, or with subdomains off, `serverFetch()`
+  is the plain `fetch` it was.
+- **Ending a session outside better-auth.** `/api/auth/clear-session` and
+  account deletion delete the session cookies themselves, through
+  `cookies()`, which reaches the host-only copies only. With subdomains on
+  they also send the parent-domain deletions (`parentSessionCookieClears()`).
+  Without them the session would survive, and clear-session, whose job is
+  to break a redirect loop, would loop. A fork route that ends a session itself
+  must do the same.
 
 ## Admin only on the install host
 
@@ -583,10 +630,7 @@ How t-1138 built the table (`lib/tenancy/host-proxy.ts`):
 - **A signed-out visitor to a protected page** goes straight to the install
   host's `/login` with `callbackUrl` set to the page here, one hop rather
   than two.
-- **Until t-1139**, `safeCallbackUrl()` accepts only root-relative paths, so
-  a sign-in started on an org host lands on the install host's landing route
-  rather than back on the org host. t-1139 widens it to the org hosts and
-  carries the session across them.
+- **The return to the org host** is t-1139's: see "Sign in once" above.
 
 ## Cookies, CORS, CSP and frame-ancestors on an org host
 

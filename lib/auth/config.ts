@@ -57,6 +57,7 @@ import {
 } from '@/lib/auth/signup-mode';
 import { parseEmailChangeToken, getVerificationTokenFromRequest } from '@/lib/auth/change-email';
 import { revokeUserSessions } from '@/lib/auth/sessions';
+import { orgSubdomainAuthOptions } from '@/lib/auth/org-subdomain-session';
 import { isPlatformAdmin, PLATFORM_ADMIN_ROLE, DEFAULT_USER_ROLE } from '@/lib/auth/roles';
 
 /**
@@ -1262,6 +1263,10 @@ export async function sessionCreateBeforeHook(
  *
  * @see .context/environment/reference.md for complete environment variable reference
  */
+// With org subdomains on, one session cookie on the parent domain and the org
+// hosts as trusted origins (§140 t-1139); both absent when they are off.
+const orgSubdomainOptions = orgSubdomainAuthOptions();
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: 'postgresql',
@@ -1269,6 +1274,13 @@ export const auth = betterAuth({
 
   // Base URL for the application
   baseURL: env.BETTER_AUTH_URL,
+
+  // The org hosts, so a session read or sign-out there passes better-auth's
+  // origin check, and a sign-in on the install host may return to one. Sign-in
+  // itself is refused on an org host by the proxy (lib/tenancy/host-proxy.ts).
+  ...(orgSubdomainOptions.trustedOrigins
+    ? { trustedOrigins: orgSubdomainOptions.trustedOrigins }
+    : {}),
 
   // Secret for JWT signing
   secret: env.BETTER_AUTH_SECRET,
@@ -1440,6 +1452,12 @@ export const auth = betterAuth({
        */
       generateId: () => false,
     },
+    // The session cookie on ORG_SUBDOMAINS_PARENT, so a member signed in on the
+    // install host is signed in on every org subdomain. Still HttpOnly, Secure
+    // over HTTPS and SameSite=Lax; the `__Secure-` prefix allows a Domain.
+    ...(orgSubdomainOptions.crossSubDomainCookies
+      ? { crossSubDomainCookies: orgSubdomainOptions.crossSubDomainCookies }
+      : {}),
   },
 
   // Endpoint hooks. `hooks.before` runs for every better-auth endpoint —

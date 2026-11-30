@@ -21,6 +21,15 @@ import { OAuthButtons } from '@/components/forms/oauth-buttons';
 import { AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
 
+interface LoginFormProps {
+  /**
+   * Origins an absolute `callbackUrl` may name: the install host and a live
+   * org subdomain, decided by the login page on the server (§140 t-1139).
+   * Empty, the default, follows root-relative paths only.
+   */
+  returnOrigins?: readonly string[];
+}
+
 /**
  * Login Form Component
  *
@@ -35,10 +44,14 @@ import { useSaveFailure } from '@/lib/hooks/use-save-failure';
  * - Error handling and display (including OAuth errors from URL)
  * - Callback URL preservation for post-login redirect
  */
-export function LoginForm() {
+export function LoginForm({ returnOrigins = [] }: LoginFormProps = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = safeCallbackUrl(searchParams.get('callbackUrl'), AUTH_LANDING_ROUTE);
+  const callbackUrl = safeCallbackUrl(
+    searchParams.get('callbackUrl'),
+    AUTH_LANDING_ROUTE,
+    returnOrigins
+  );
   const { track, identify } = useAnalytics();
   const t = useTranslations('auth');
   const tv = useTranslations('validation');
@@ -138,9 +151,14 @@ export function LoginForm() {
               await identify(session.user.id);
             }
             await track(EVENTS.USER_LOGGED_IN, { method: 'email' });
-            // Redirect to callback URL or dashboard
-            router.push(callbackUrl);
-            router.refresh();
+            // Redirect to callback URL or dashboard. An absolute one is an org
+            // host (§140 t-1139): another origin, so a full navigation.
+            if (callbackUrl.startsWith('/')) {
+              router.push(callbackUrl);
+              router.refresh();
+            } else {
+              window.location.assign(callbackUrl);
+            }
           },
           onError: (ctx) => {
             if (ctx.response?.status === 429) {
@@ -165,7 +183,7 @@ export function LoginForm() {
       <NoScriptNotice />
 
       {/* OAuth Buttons */}
-      <OAuthButtons callbackUrl={callbackUrl} />
+      <OAuthButtons callbackUrl={callbackUrl} returnOrigins={returnOrigins} />
 
       {/* Email/Password Form */}
       <form

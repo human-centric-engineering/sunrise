@@ -204,6 +204,8 @@ const res = await serverFetch('/api/v1/users/invite', {
 });
 ```
 
+**On an org subdomain** (`ORG_SUBDOMAINS_PARENT`, §140), `serverFetch` sends the self-call for that host, so the API acts for the host's org rather than the session's: to the org host's own public address, or, through an internal address (loopback in development, `INTERNAL_API_URL`), with the org host's `Host`. That internal call goes through `node:http(s)` and returns a 3xx without following it. See `.context/tenancy/domains.md`, "Sign in once".
+
 ### Server Fetch Helpers
 
 The `serverFetch` module provides helpers for internal API calls:

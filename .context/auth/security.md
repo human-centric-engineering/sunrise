@@ -294,13 +294,17 @@ function validateOrigin(request: NextRequest): boolean {
 **Cross-origin token routes are exempt** (#705, t-765). The embed widget runs on
 a partner's domain, so every POST it makes carries a foreign `Origin`; until
 the exemption, the check refused them all and no visitor on a partner site could
-send a message. `CROSS_ORIGIN_TOKEN_ROUTES` in `proxy.ts` lists them:
+send a message. `CROSS_ORIGIN_TOKEN_ROUTES`
+(`lib/security/cross-origin-token-routes.ts`) lists them:
 `/api/v1/embed/*` and `/api/v1/orchestration/approvals/:id/{approve,reject}/embed`.
 Skipping the check is safe there because CSRF rides on cookies the browser
 attaches by itself, and these routes read none: they authenticate with a token
 the caller must hold (`X-Embed-Token`, or a signed approval token) and enforce
 their own origin allowlist. A route added to the list must keep both
-properties.
+properties. `tests/unit/lib/security/cross-origin-token-routes.test.ts` fails
+when a listed route imports a session reader or reads a cookie. With org
+subdomains on (§140) every org host is the same site under one session cookie,
+so this check is what stops one org's host posting to another's.
 
 ## Auth Rate Limiting
 

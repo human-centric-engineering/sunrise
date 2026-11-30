@@ -21,6 +21,7 @@ import { withAuth } from '@/lib/auth/guards';
 import { humanAdminWhere } from '@/lib/auth/account';
 import { isApiKeySession } from '@/lib/auth/api-keys';
 import { requestUserErasure } from '@/lib/privacy/erasure-requests';
+import { parentSessionCookieClears } from '@/lib/auth/org-subdomain-session';
 import { getRouteLogger } from '@/lib/api/context';
 import { serverTrack } from '@/lib/analytics/server';
 import { EVENTS } from '@/lib/analytics/events';
@@ -290,6 +291,19 @@ export const PATCH = withAuth(
 );
 
 /**
+ * Add the deletions of the session's parent-domain cookies to a response.
+ * The `cookies()` deletions in DELETE reach the host-only copies only; with
+ * org subdomains on, the session lives on the parent (§140 t-1139). A no-op
+ * when subdomains are off.
+ */
+function clearParentSessionCookies<T extends Response>(request: Request, response: T): T {
+  for (const clear of parentSessionCookieClears(request.headers.get('cookie'))) {
+    response.headers.append('Set-Cookie', clear);
+  }
+  return response;
+}
+
+/**
  * DELETE /api/v1/users/me
  *
  * Permanently deletes the current user's account.
@@ -397,10 +411,13 @@ export const DELETE = withAuth(
       // A repeat while another attempt holds it: an answer, not a failure,
       // so returned rather than thrown into the error log below.
       if (erasure.status === 'in_progress') {
-        return errorResponse('This account is already being deleted.', {
-          status: 409,
-          code: ErrorCodes.CONFLICT,
-        });
+        return clearParentSessionCookies(
+          request,
+          errorResponse('This account is already being deleted.', {
+            status: 409,
+            code: ErrorCodes.CONFLICT,
+          })
+        );
       }
 
       // Track account deletion server-side (bypasses ad blockers for critical events)
@@ -413,19 +430,25 @@ export const DELETE = withAuth(
       // account is disabled and the maintenance tick finishes the erasure.
       if (erasure.status === 'pending') {
         log.info('User account deletion pending; the maintenance tick finishes it');
-        return successResponse(
-          { pending: true, requestedAt: erasure.requestedAt.toISOString() },
-          undefined,
-          { status: 202 }
+        return clearParentSessionCookies(
+          request,
+          successResponse(
+            { pending: true, requestedAt: erasure.requestedAt.toISOString() },
+            undefined,
+            { status: 202 }
+          )
         );
       }
 
       log.info('User account deleted successfully');
 
-      return successResponse({
-        deleted: true,
-        message: 'Account deleted successfully',
-      });
+      return clearParentSessionCookies(
+        request,
+        successResponse({
+          deleted: true,
+          message: 'Account deleted successfully',
+        })
+      );
     } catch (error) {
       log.error('Failed to delete user account', error);
       throw error;

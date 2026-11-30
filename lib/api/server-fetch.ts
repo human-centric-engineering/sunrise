@@ -15,7 +15,11 @@
  * ```
  */
 
-import { cookies } from 'next/headers';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
 
 export { parseApiResponse } from '@/lib/api/parse-response';
@@ -128,12 +132,146 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   const cookieHeader = await getCookieHeader();
   const baseUrl = getBaseUrl();
 
-  return fetch(`${baseUrl}${path}`, {
+  // On an org subdomain the self-call must be for that org (§140 t-1139).
+  const orgHost = await currentOrgHost();
+  // Through the public URL, call the org host's own address: DNS and the
+  // wildcard certificate cover it, so TLS names the host the request is for.
+  // Sending another host's Host over the install host's TLS is refused by
+  // many front ends (421 Misdirected Request).
+  const base = orgHost ? orgHostBase(baseUrl, orgHost) : baseUrl;
+  if (orgHost && base === baseUrl) {
+    const requestHeaders = new Headers(init?.headers);
+    if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
+    return requestWithHost(
+      `${baseUrl}${path}`,
+      orgHost,
+      init?.method ?? 'GET',
+      requestHeaders,
+      init?.body,
+      init?.signal
+    );
+  }
+
+  return fetch(`${base}${path}`, {
     ...init,
     headers: {
       Cookie: cookieHeader,
       ...init?.headers,
     },
     cache: init?.cache ?? 'no-store',
+  });
+}
+
+/**
+ * The base a self-call on an org host is sent to. When the base is the
+ * install's public URL, the org host's own public origin (same scheme and
+ * port); otherwise, an internal address that cannot be reached by the org's
+ * name (loopback, `INTERNAL_API_URL`), the base unchanged, and the caller
+ * sends the org host's `Host` to it.
+ */
+function orgHostBase(baseUrl: string, orgHost: string): string {
+  const publicUrl = env.BETTER_AUTH_URL.replace(/\/+$/, '');
+  if (baseUrl.replace(/\/+$/, '') !== publicUrl) return baseUrl;
+  const { protocol, pathname } = new URL(publicUrl);
+  // An install served under a path keeps it on the org host too.
+  return `${protocol}//${orgHost}${pathname.replace(/\/+$/, '')}`;
+}
+
+/**
+ * The `Host` to send a self-call with when the request being rendered came
+ * in on an org subdomain, else `null` (§140 t-1139).
+ *
+ * The server works out a request's org from `Host` and never from a header
+ * (`.context/tenancy/domains.md`, decision 3). A self-call to
+ * {@link getBaseUrl} arrives on the install host or loopback, and the API
+ * would act in the session's org: a page on `acme.example.com` would show
+ * another org's data under acme's name. So the self-call carries the org
+ * host's `Host`, and the proxy routes it like any request to that host,
+ * membership check included. Classified without I/O: a page only renders
+ * on an org host once the proxy has found the name live, and the self-call
+ * is looked up again.
+ *
+ * Rebuilt from the normalised name and a numeric port, never copied, so a
+ * `Host` carrying userinfo cannot point the self-call elsewhere.
+ */
+async function currentOrgHost(): Promise<string | null> {
+  // Off: nothing is read, and the host-routing module (Prisma and the tenancy
+  // context with it) is not loaded into every page that fetches.
+  if (!env.ORG_SUBDOMAINS_PARENT) return null;
+  const { classifyHost, normaliseHost } = await import('@/lib/tenancy/host-routing');
+  const raw = (await headers()).get('host');
+  const host = classifyHost(raw);
+  if (host.kind !== 'subdomain') return null;
+  const name = normaliseHost(raw);
+  const port = /^[^:]+:(\d{1,5})$/.exec((raw ?? '').trim())?.[1];
+  return `${name}${port ? `:${port}` : ''}`;
+}
+
+/**
+ * A self-call with a `Host` of our choosing. `fetch` cannot make one: it
+ * always sends the URL's own host. So this connects to `url` (TLS checked
+ * against the URL's host) and sends `host` as the `Host` header.
+ *
+ * Takes any body `fetch` does. Not cached, like every `serverFetch`, so
+ * `init.cache` and `init.next` do not apply. A 3xx comes back as it is, never
+ * followed, whatever `init.redirect` says: no API route redirects, and
+ * following one elsewhere would carry the member's cookies.
+ * Used only for an internal address; through the public URL the org host is
+ * called with `fetch` (see {@link orgHostBase}).
+ */
+async function requestWithHost(
+  url: string,
+  host: string,
+  method: string,
+  requestHeaders: Headers,
+  body: BodyInit | null | undefined,
+  signal: AbortSignal | null | undefined
+): Promise<Response> {
+  const target = new URL(url);
+  const client = target.protocol === 'https:' ? https : http;
+  // Any body fetch accepts, encoded as fetch would encode it (the
+  // Content-Type of a URLSearchParams or FormData body included).
+  const prepared =
+    body === undefined || body === null
+      ? null
+      : new Request(target, { method, headers: requestHeaders, body });
+  const bytes = prepared ? Buffer.from(await prepared.arrayBuffer()) : null;
+  const outgoing: Record<string, string> = Object.fromEntries(
+    (prepared?.headers ?? requestHeaders).entries()
+  );
+  outgoing.host = host;
+  if (bytes) outgoing['content-length'] = String(bytes.byteLength);
+
+  return new Promise((resolve, reject) => {
+    const request = client.request(
+      target,
+      {
+        method,
+        headers: outgoing,
+        signal: signal ?? undefined,
+        // SNI names the host connected to; Node refuses an IP address there.
+        ...(isIP(target.hostname) ? {} : { servername: target.hostname }),
+      },
+      (response) => {
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+          else if (value !== undefined) responseHeaders.set(key, value);
+        }
+        const status = response.statusCode ?? 502;
+        const nullBody = method === 'HEAD' || status === 204 || status === 304;
+        if (nullBody) response.resume();
+        resolve(
+          new Response(nullBody ? null : (Readable.toWeb(response) as ReadableStream<Uint8Array>), {
+            status,
+            statusText: response.statusMessage,
+            headers: responseHeaders,
+          })
+        );
+      }
+    );
+    request.on('error', reject);
+    if (bytes) request.write(bytes);
+    request.end();
   });
 }

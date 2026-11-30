@@ -15,9 +15,10 @@
  * @see app/api/auth/clear-session/route.ts
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GET } from '@/app/api/auth/clear-session/route';
 import type { NextRequest } from 'next/server';
+import { env } from '@/lib/env';
 
 /**
  * Mock dependencies
@@ -197,6 +198,41 @@ describe('GET /api/auth/clear-session', () => {
         '',
         secureCookieOptions
       );
+    });
+  });
+
+  // §140 t-1139: with org subdomains on, the session lives on the parent
+  // domain, which the host-only deletions above do not reach. Left there,
+  // the session survives and this endpoint loops.
+  describe('With org subdomains on', () => {
+    const saved = { parent: env.ORG_SUBDOMAINS_PARENT, mode: env.TENANCY_MODE };
+
+    afterEach(() => {
+      env.ORG_SUBDOMAINS_PARENT = saved.parent;
+      env.TENANCY_MODE = saved.mode;
+    });
+
+    it('also deletes the parent-domain copies of the session cookies', async () => {
+      env.ORG_SUBDOMAINS_PARENT = 'example.com';
+      env.TENANCY_MODE = 'multi';
+
+      const response = await GET(createMockGetRequest());
+
+      const cookies = response.headers.getSetCookie();
+      expect(cookies).toContain(
+        '__Secure-better-auth.session_token=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'
+      );
+      expect(cookies).toContain(
+        'better-auth.session_token=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
+      );
+    });
+
+    it('with nothing configured, adds no Domain deletion', async () => {
+      env.ORG_SUBDOMAINS_PARENT = undefined;
+
+      const response = await GET(createMockGetRequest());
+
+      expect(response.headers.getSetCookie().filter((c) => /domain=/i.test(c))).toEqual([]);
     });
   });
 

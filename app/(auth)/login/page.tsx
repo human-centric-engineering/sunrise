@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { useTranslations } from 'next-intl';
 import { getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 import { Suspense } from 'react';
@@ -8,6 +7,7 @@ import { LoginForm } from '@/components/forms/login-form';
 import { WaitlistLoginNotice } from '@/components/waitlist/waitlist-login-notice';
 import { BRAND } from '@/lib/brand';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
+import { signInReturnOrigins } from '@/lib/tenancy/sign-in-return';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('auth.login.meta');
@@ -22,9 +22,22 @@ export async function generateMetadata(): Promise<Metadata> {
  *
  * Allows users to sign in with email and password.
  * Protected by proxy - authenticated users are redirected to /dashboard
+ *
+ * With org subdomains on, a sign-in started on an org host carries a
+ * `callbackUrl` back to it. The form may only follow it to a live org host,
+ * which only the server can check, so the allowed origins are decided here
+ * (§140 t-1139).
  */
-export default function LoginPage() {
-  const t = useTranslations('auth');
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const t = await getTranslations('auth');
+  const { callbackUrl } = await searchParams;
+  const returnOrigins = await signInReturnOrigins(
+    typeof callbackUrl === 'string' ? callbackUrl : null
+  );
   return (
     <Card>
       <CardHeader className="space-y-1">
@@ -33,7 +46,7 @@ export default function LoginPage() {
       </CardHeader>
       <CardContent className="space-y-4">
         <Suspense fallback={<div>{t('shared.loading')}</div>}>
-          <LoginForm />
+          <LoginForm returnOrigins={returnOrigins} />
         </Suspense>
 
         {/* Sign Up Link — omitted under SIGNUP_MODE=invite_only, where /signup

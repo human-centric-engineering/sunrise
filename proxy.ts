@@ -13,6 +13,7 @@ import {
   visitorCookieOptions,
 } from '@/lib/logging/visitor-id';
 import { setSecurityHeaders } from '@/lib/security/headers';
+import { CROSS_ORIGIN_TOKEN_ROUTES } from '@/lib/security/cross-origin-token-routes';
 import { applyRateLimit } from '@/lib/security/rate-limit-middleware';
 import { classifySurface } from '@/lib/app/surface';
 import { ADMIN_PATHNAME_HEADER } from '@/lib/auth/admin-tier';
@@ -25,9 +26,14 @@ import { resolveTenantFromRequest, TENANT_HEADER_NAME } from '@/lib/tenancy/reso
 import { AUTH_LANDING_ROUTE, AUTH_WELCOME_ROUTE, isAuthRoutePath } from '@/lib/auth-landing/route';
 import { welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
+import { hostOnlySessionCookieClears } from '@/lib/auth/org-subdomain-session';
+import { auth } from '@/lib/auth/config';
+import { safeCallbackUrl } from '@/lib/security/sanitize';
+import { signInReturnOrigins } from '@/lib/tenancy/sign-in-return';
 import {
   HOST_KIND_HEADER_NAME,
   HostLookupError,
+  isHostRoutingEnabled,
   normaliseHost,
   resolveHostOrg,
   type HostKind,
@@ -130,27 +136,6 @@ function isAuthenticated(request: NextRequest): boolean {
     request.cookies.get('__Secure-better-auth.session_token');
   return !!sessionToken;
 }
-
-/**
- * Routes a partner site calls cross-origin by design, exempt from the Origin
- * check below (#705, t-765): the embed widget's API (`/api/v1/embed/*`) and its
- * in-chat approval buttons (`/approvals/:id/approve/embed`, `/reject/embed`).
- * The widget runs on someone else's domain, so its every POST carries a foreign
- * Origin, and the check refused them all: a visitor on a partner site could
- * never send a message.
- *
- * The exemption is safe because the check defends against CSRF, which rides on
- * credentials the browser attaches by itself — cookies. None of these routes
- * reads a session or cookie: they authenticate with a token the caller must
- * hold (the `X-Embed-Token` header, or a signed approval token), and each
- * enforces its own origin allowlist (the embed token's `allowedOrigins`,
- * `embedAllowedOrigins` for approvals). A route added here must keep both
- * properties.
- */
-const CROSS_ORIGIN_TOKEN_ROUTES = [
-  /^\/api\/v1\/embed\//,
-  /^\/api\/v1\/orchestration\/approvals\/[^/]+\/(approve|reject)\/embed$/,
-];
 
 /**
  * Validate origin for state-changing requests (additional CSRF protection)
@@ -394,14 +379,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
     return setVisitorCookie(redirectResponse);
   }
 
-  // Redirect authenticated users away from auth pages
+  // Redirect authenticated users away from auth pages: to the landing route,
+  // or back to the org host a sign-in started on (§140 t-1139). A member
+  // already signed in reaches the install host's /login from an org host's
+  // sign-in pages (accept-invite included) with that host as `callbackUrl`.
   if (isAuthRoute && authenticated) {
     const redirectResponse = NextResponse.redirect(
-      new URL(AUTH_LANDING_ROUTE, request.url),
+      await authenticatedAuthPageTarget(request, orgHost !== null),
       pageRedirectStatus
     );
     redirectResponse.headers.set('x-request-id', requestId);
-    return setVisitorCookie(redirectResponse);
+    setVisitorCookie(redirectResponse);
+    // A lone pre-switch copy goes here too, or a member holding only that
+    // would be sent to the org host, refused there, and sent back for ever.
+    clearHostOnlySessionCookies(request, redirectResponse);
+    return redirectResponse;
   }
 
   // Hide the signup page when the deployment only creates accounts by invitation,
@@ -515,7 +507,65 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   // NOTE: X-XSS-Protection is intentionally NOT set (deprecated, can cause issues)
   setSecurityHeaders(response, nonce, { frameAncestors });
 
-  return setVisitorCookie(response);
+  setVisitorCookie(response);
+  clearHostOnlySessionCookies(request, response);
+
+  return response;
+}
+
+/**
+ * With org subdomains on, the session cookie is on the parent domain. A
+ * host-only copy of the same name from before the switch is deleted on every
+ * request that reaches the app carrying one (a session read, a sign-out), so
+ * the two cannot name different sessions (§140 t-1139). Call it after the
+ * visitor cookie: setting a cookie through `response.cookies` rewrites the
+ * Set-Cookie header and would drop these.
+ *
+ * Safe on an install served from the bare parent too: browsers keep a
+ * host-only cookie and a `Domain` cookie of the same name apart there, and a
+ * deletion without `Domain` removes only the host-only one (checked in
+ * Chromium, t-1139).
+ */
+function clearHostOnlySessionCookies(request: NextRequest, response: NextResponse): void {
+  if (!isHostRoutingEnabled()) return;
+  const names = request.cookies.getAll().map((cookie) => cookie.name);
+  for (const clear of hostOnlySessionCookieClears(names)) {
+    response.headers.append('Set-Cookie', clear);
+  }
+}
+
+/**
+ * Where a signed-in visitor to a sign-in page goes: the org host its
+ * `callbackUrl` names when that is a live org subdomain (the check the login
+ * page makes, `signInReturnOrigins()`), else the landing route as before. Only
+ * with org subdomains on and on a host that is not an org's own; a
+ * root-relative `callbackUrl` still goes to the landing route, as it always has.
+ */
+async function authenticatedAuthPageTarget(request: NextRequest, onOrgHost: boolean): Promise<URL> {
+  const landing = new URL(AUTH_LANDING_ROUTE, request.url);
+  const asked = request.nextUrl.searchParams.get('callbackUrl');
+  if (!asked || onOrgHost || !isHostRoutingEnabled()) return landing;
+  const target = safeCallbackUrl(asked, '/', await signInReturnOrigins(asked));
+  if (target.startsWith('/')) return landing;
+  // The cookie alone says nothing: a revoked or expired session still sends
+  // one. Sent back to the org host, such a visitor would be refused there and
+  // sent here again, for ever. So only a session that reads back goes; any
+  // other visitor takes the landing route, whose clearInvalidSession() ends
+  // it, as before.
+  try {
+    // No refresh: a refreshed cookie could not reach the browser on this
+    // redirect, leaving the database expiry ahead of the cookie's.
+    const session = await auth.api.getSession({
+      headers: request.headers,
+      query: { disableRefresh: true },
+    });
+    return session?.user ? new URL(target) : landing;
+  } catch (error) {
+    logger.warn('Could not read the session for a sign-in return; using the landing route', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return landing;
+  }
 }
 
 /**

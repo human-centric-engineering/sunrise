@@ -5,6 +5,8 @@ import { OAuthButton } from '@/components/forms/oauth-button';
 
 interface OAuthButtonsProps {
   callbackUrl?: string;
+  /** Origins an absolute `callbackUrl` may name (§140 t-1139); see `safeCallbackUrl()`. */
+  returnOrigins?: readonly string[];
   errorCallbackUrl?: string;
   invitationToken?: string;
   invitationEmail?: string;
@@ -43,6 +45,7 @@ interface OAuthButtonsProps {
  */
 export function OAuthButtons({
   callbackUrl,
+  returnOrigins,
   errorCallbackUrl,
   invitationToken,
   invitationEmail,
@@ -70,6 +73,7 @@ export function OAuthButtons({
         <OAuthButton
           provider="google"
           callbackUrl={callbackUrl}
+          returnOrigins={returnOrigins}
           errorCallbackUrl={errorCallbackUrl}
           invitationToken={invitationToken}
           invitationEmail={invitationEmail}
