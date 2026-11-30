@@ -80,7 +80,8 @@ import {
 } from '@/lib/orchestration/settings';
 import { loadOrgQuotas } from '@/lib/tenancy/org-settings';
 import { registeredOrgBudgetWindow, type OrgBudgetWindow } from '@/lib/tenancy/entitlements';
-import { orgIdForCall } from '@/lib/tenancy/context';
+import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
+import { runAcrossOwners } from '@/lib/auth/subject-context';
 
 /** How long a month-to-date total is served from the cache. */
 export const SPEND_TOTAL_TTL_MS = 10_000;
@@ -158,8 +159,10 @@ const windowEntries = new Map<string, WindowEntry>();
  * window function's answer, or the UTC calendar month when it registered none.
  * Never throws: an app window that throws, answers no window, or answers one
  * that does not contain `now` is logged and the org falls back to the month,
- * so a broken window never lifts a cap. The app's answer is cached per org for
- * {@link CAP_SETTING_TTL_MS}, and read again once `now` passes its end.
+ * so a broken window never lifts a cap. The app's function runs as the org
+ * and across its owners, whoever asks, as a meter's window does. Its answer is
+ * cached per org for {@link CAP_SETTING_TTL_MS}, and read again once `now`
+ * passes its end.
  */
 export async function orgBudgetWindow(
   orgId: string,
@@ -177,7 +180,14 @@ export async function orgBudgetWindow(
     cachedAt: Date.now(),
     value: (async () => {
       try {
-        const answer: unknown = await windowFn({ orgId, now });
+        // As the org and across its owners, as a meter's window is: the
+        // caller may be in another org (the agents list reads every org's
+        // cap from the install org), where the app's read of this org's
+        // record would be hidden.
+        const answer: unknown = await runAcrossOwners(
+          "spend caps: an org's budget window is the org's, whoever asks",
+          () => runAsOrg(orgId, async () => windowFn({ orgId, now }))
+        );
         if (!isBudgetWindow(answer)) {
           throw new Error('it did not return { from, to } as dates, from before to');
         }

@@ -60,7 +60,7 @@ import {
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { isRequestFault } from '@/lib/orchestration/llm/provider';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
-import { runAsOrg } from '@/lib/tenancy/context';
+import { getTenantContext, runAsOrg } from '@/lib/tenancy/context';
 import {
   __resetEntitlementRegistryForTests,
   registerOrgBudgetWindow,
@@ -308,6 +308,18 @@ describe("an org's budget window (t-1150)", () => {
     expect(await refusal(() => runAsOrg(ORG_A, () => assertWithinSpendCaps('openai', false)))).toBe(
       'org'
     );
+  });
+
+  it('runs the window function as the org it answers for, whatever org asks', async () => {
+    let seenOrg: string | null | undefined;
+    registerOrgBudgetWindow(() => {
+      seenOrg = getTenantContext()?.orgId;
+      return TRIAL;
+    });
+
+    await runAsOrg(ORG_B, () => orgBudgetWindow(ORG_A));
+
+    expect(seenOrg).toBe(ORG_A);
   });
 
   it.each([

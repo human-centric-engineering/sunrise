@@ -440,6 +440,9 @@ export function initAppEntitlements(): void {
   exclusive. A window that has ended, a throw, or an answer that is not a
   window is logged and that org counts over the calendar month, so a broken
   window never lifts a cap.
+- **It runs as the org it answers for, and across its owners**, whoever asks,
+  as a meter's `period` does, so its read of the org's own record is never
+  hidden by the caller's org.
 - **The answer is cached per org for 30 seconds**, and asked again once `now`
   passes its end.
 - It runs inside the spend gate, before paid AI calls, so keep it to one
