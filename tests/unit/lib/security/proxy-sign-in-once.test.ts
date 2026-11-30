@@ -27,6 +27,11 @@ vi.mock('@/lib/app/frame-ancestors', () => ({
 }));
 
 const db = vi.hoisted(() => ({ findUnique: vi.fn() }));
+
+// The session read the proxy makes before sending a signed-in visitor back to
+// an org host. Signed in unless a test says the session no longer reads back.
+const session = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: session.getSession } } }));
 vi.mock('@/lib/db/client', () => ({ prisma: { orgSubdomain: { findUnique: db.findUnique } } }));
 
 import { proxy } from '@/proxy';
@@ -63,6 +68,7 @@ beforeEach(() => {
   env.ORG_SUBDOMAINS_PARENT = 'example.com';
   env.TENANCY_MODE = 'multi';
   env.BETTER_AUTH_URL = 'https://app.example.com';
+  session.getSession.mockResolvedValue({ user: { id: 'user-1' }, session: { id: 'session-1' } });
   db.findUnique.mockImplementation(({ where }: { where: { name: string } }) => {
     const orgs: Record<string, string> = { acme: 'org-acme', globex: 'org-globex' };
     const orgId = orgs[where.name];
@@ -182,6 +188,18 @@ describe('a signed-in member sent to the install host’s login from an org host
   it('deletes a host-only copy on the way, so a pre-switch session cannot bounce between hosts', async () => {
     const response = await proxy(loginWith('https://acme.example.com/'));
     expect(sessionClears(response)).toHaveLength(2);
+  });
+
+  it('goes to the landing route when the cookie names no live session, so a stale one cannot loop', async () => {
+    session.getSession.mockResolvedValueOnce(null);
+    const response = await proxy(loginWith('https://acme.example.com/'));
+    expect(response.headers.get('location')).toBe('https://app.example.com/dashboard');
+  });
+
+  it('goes to the landing route when the session cannot be read', async () => {
+    session.getSession.mockRejectedValueOnce(new Error('db down'));
+    const response = await proxy(loginWith('https://acme.example.com/'));
+    expect(response.headers.get('location')).toBe('https://app.example.com/dashboard');
   });
 
   it.each([

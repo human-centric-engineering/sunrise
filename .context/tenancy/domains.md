@@ -571,8 +571,7 @@ host** (owner ruling).
   many front ends. Through an internal address (loopback in development,
   `INTERNAL_API_URL`) it sends the org host's `Host` (rebuilt from the
   normalised name and a numeric port). `fetch` cannot set `Host`, so that
-  call goes through `node:http(s)`, takes a string body only, and returns a
-  3xx as it is. Rejected: a signed header naming the org, which would
+  call goes through `node:http(s)` and returns a 3xx as it is. Rejected: a signed header naming the org, which would
   break decision 3 (the org comes from `Host`, never a header) and add a
   trusted input. On the install host, or with subdomains off, `serverFetch()`
   is the plain `fetch` it was.

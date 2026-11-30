@@ -430,7 +430,8 @@ export function checkOrgSubdomainsParent(
   if (!values.BETTER_AUTH_URL) return {};
   let installHost: string;
   try {
-    installHost = new URL(values.BETTER_AUTH_URL).hostname.toLowerCase();
+    // Without a trailing dot, as hostRoutingConfig() reads it.
+    installHost = new URL(values.BETTER_AUTH_URL).hostname.toLowerCase().replace(/\.+$/, '');
   } catch {
     return {};
   }

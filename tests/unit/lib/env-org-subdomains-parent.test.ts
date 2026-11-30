@@ -93,6 +93,16 @@ describe('checkOrgSubdomainsParent', () => {
     expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/single label.*sunrise\.localhost/);
   });
 
+  it('reads the install host without a trailing dot, as host routing does', async () => {
+    expect(
+      await check({
+        ORG_SUBDOMAINS_PARENT: 'example.com',
+        TENANCY_MODE: 'multi',
+        BETTER_AUTH_URL: 'https://app.example.com./',
+      })
+    ).toEqual({});
+  });
+
   it('refuses an install host outside the parent', async () => {
     const errors = await check({
       ORG_SUBDOMAINS_PARENT: 'example.com',

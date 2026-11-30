@@ -172,7 +172,9 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
 function orgHostBase(baseUrl: string, orgHost: string): string {
   const publicUrl = env.BETTER_AUTH_URL.replace(/\/+$/, '');
   if (baseUrl.replace(/\/+$/, '') !== publicUrl) return baseUrl;
-  return `${new URL(publicUrl).protocol}//${orgHost}`;
+  const { protocol, pathname } = new URL(publicUrl);
+  // An install served under a path keeps it on the org host too.
+  return `${protocol}//${orgHost}${pathname.replace(/\/+$/, '')}`;
 }
 
 /**
@@ -210,14 +212,14 @@ async function currentOrgHost(): Promise<string | null> {
  * always sends the URL's own host. So this connects to `url` (TLS checked
  * against the URL's host) and sends `host` as the `Host` header.
  *
- * Bodies are strings or absent, which is what server components send; any
- * other body is refused rather than sent wrongly. Not cached, like every
- * `serverFetch`. A 3xx comes back as it is, never followed: no API route
- * redirects, and following one elsewhere would carry the member's cookies.
+ * Takes any body `fetch` does. Not cached, like every `serverFetch`, so
+ * `init.cache` and `init.next` do not apply. A 3xx comes back as it is, never
+ * followed, whatever `init.redirect` says: no API route redirects, and
+ * following one elsewhere would carry the member's cookies.
  * Used only for an internal address; through the public URL the org host is
  * called with `fetch` (see {@link orgHostBase}).
  */
-function requestWithHost(
+async function requestWithHost(
   url: string,
   host: string,
   method: string,
@@ -225,16 +227,20 @@ function requestWithHost(
   body: BodyInit | null | undefined,
   signal: AbortSignal | null | undefined
 ): Promise<Response> {
-  if (body !== undefined && body !== null && typeof body !== 'string') {
-    return Promise.reject(
-      new TypeError('serverFetch on an org host sends a string body only (§140 t-1139)')
-    );
-  }
   const target = new URL(url);
   const client = target.protocol === 'https:' ? https : http;
-  const outgoing: Record<string, string> = Object.fromEntries(requestHeaders.entries());
+  // Any body fetch accepts, encoded as fetch would encode it (the
+  // Content-Type of a URLSearchParams or FormData body included).
+  const prepared =
+    body === undefined || body === null
+      ? null
+      : new Request(target, { method, headers: requestHeaders, body });
+  const bytes = prepared ? Buffer.from(await prepared.arrayBuffer()) : null;
+  const outgoing: Record<string, string> = Object.fromEntries(
+    (prepared?.headers ?? requestHeaders).entries()
+  );
   outgoing.host = host;
-  if (body) outgoing['content-length'] = String(Buffer.byteLength(body));
+  if (bytes) outgoing['content-length'] = String(bytes.byteLength);
 
   return new Promise((resolve, reject) => {
     const request = client.request(
@@ -265,7 +271,7 @@ function requestWithHost(
       }
     );
     request.on('error', reject);
-    if (body) request.write(body);
+    if (bytes) request.write(bytes);
     request.end();
   });
 }

@@ -102,7 +102,7 @@ release process.
   host, `serverFetch()` sends its self-call for that host**, so the API acts
   for the host's org rather than the session's: to the org host's own public
   address, or through an internal address with the org host's `Host` (via
-  `node:http(s)`, string bodies only). A signed-in member sent to the install
+  `node:http(s)`). A signed-in member sent to the install
   host's sign-in pages with a live org host as `callbackUrl` is redirected
   back there. With nothing configured,
   cookies, trusted origins, CORS, CSP and `serverFetch()` are unchanged.

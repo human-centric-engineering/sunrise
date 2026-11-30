@@ -555,7 +555,9 @@ describe('serverFetch on an org subdomain', () => {
     envState.TENANCY_MODE = 'multi';
     global.fetch = vi.fn(() => Promise.reject(new Error('fetch must not be used on an org host')));
     vi.mocked(cookies).mockResolvedValue(
-      createMockCookieStore([{ name: '__Secure-better-auth.session_token', value: 'tok' }]) as any
+      createMockCookieStore([
+        { name: '__Secure-better-auth.session_token', value: 'tok' },
+      ]) as unknown as Awaited<ReturnType<typeof cookies>>
     );
   });
 
@@ -627,12 +629,13 @@ describe('serverFetch on an org subdomain', () => {
     expect(res.body).toBeNull();
   });
 
-  it('refuses a body it cannot send as written', async () => {
+  it('sends any body fetch takes, encoded as fetch would', async () => {
     renderingOn('acme.example.com');
 
-    await expect(
-      serverFetch('/api/v1/things', { method: 'POST', body: new URLSearchParams({ a: '1' }) })
-    ).rejects.toThrow(/string body only/);
+    await serverFetch('/api/v1/things', { method: 'POST', body: new URLSearchParams({ a: '1' }) });
+
+    expect(seen.body).toBe('a=1');
+    expect(seen.contentType).toBe('application/x-www-form-urlencoded;charset=UTF-8');
   });
 
   it('through the public URL, calls the org host’s own address with fetch, so TLS names it', async () => {
@@ -648,6 +651,20 @@ describe('serverFetch on an org subdomain', () => {
         headers: expect.objectContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
         cache: 'no-store',
       })
+    );
+  });
+
+  it('keeps a path the install is served under', async () => {
+    envState.INTERNAL_API_URL = undefined;
+    envState.BETTER_AUTH_URL = 'https://app.example.com/portal';
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://acme.example.com/portal/api/v1/things',
+      expect.any(Object)
     );
   });
 

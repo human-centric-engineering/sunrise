@@ -27,6 +27,7 @@ import { AUTH_LANDING_ROUTE, AUTH_WELCOME_ROUTE, isAuthRoutePath } from '@/lib/a
 import { welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
 import { hostOnlySessionCookieClears } from '@/lib/auth/org-subdomain-session';
+import { auth } from '@/lib/auth/config';
 import { safeCallbackUrl } from '@/lib/security/sanitize';
 import { signInReturnOrigins } from '@/lib/tenancy/sign-in-return';
 import {
@@ -519,6 +520,11 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
  * the two cannot name different sessions (§140 t-1139). Call it after the
  * visitor cookie: setting a cookie through `response.cookies` rewrites the
  * Set-Cookie header and would drop these.
+ *
+ * Safe on an install served from the bare parent too: browsers keep a
+ * host-only cookie and a `Domain` cookie of the same name apart there, and a
+ * deletion without `Domain` removes only the host-only one (checked in
+ * Chromium, t-1139).
  */
 function clearHostOnlySessionCookies(request: NextRequest, response: NextResponse): void {
   if (!isHostRoutingEnabled()) return;
@@ -540,7 +546,21 @@ async function authenticatedAuthPageTarget(request: NextRequest, onOrgHost: bool
   const asked = request.nextUrl.searchParams.get('callbackUrl');
   if (!asked || onOrgHost || !isHostRoutingEnabled()) return landing;
   const target = safeCallbackUrl(asked, '/', await signInReturnOrigins(asked));
-  return target.startsWith('/') ? landing : new URL(target);
+  if (target.startsWith('/')) return landing;
+  // The cookie alone says nothing: a revoked or expired session still sends
+  // one. Sent back to the org host, such a visitor would be refused there and
+  // sent here again, for ever. So only a session that reads back goes; any
+  // other visitor takes the landing route, whose clearInvalidSession() ends
+  // it, as before.
+  try {
+    const session = await auth.api.getSession({ headers: request.headers });
+    return session?.user ? new URL(target) : landing;
+  } catch (error) {
+    logger.warn('Could not read the session for a sign-in return; using the landing route', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return landing;
+  }
 }
 
 /**
