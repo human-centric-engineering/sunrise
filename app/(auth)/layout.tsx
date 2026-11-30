@@ -33,9 +33,9 @@ export default function AuthLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <div className="bg-background flex min-h-screen flex-col">
+    <div className="bg-background relative flex min-h-screen flex-col">
       <AuthBand />
-      <div className="absolute top-4 right-4">
+      <div className="absolute top-4 right-4 z-10">
         <ThemeToggle />
       </div>
       <div className="flex flex-1 items-center justify-center p-4">

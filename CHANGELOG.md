@@ -23,8 +23,9 @@ release process.
   fork's brand: `AuthBand`, full width across the top of the page, and
   `AuthBrand`, inside the centred column directly above the form. Both ship
   rendering nothing, so an install that leaves them alone sees no change.
-  `app/(auth)/layout.tsx` renders both; its outer wrapper is now a flex column
-  so a band does not push the form below the fold. A fork that edited the auth
+  `app/(auth)/layout.tsx` renders both; its outer wrapper is now a flex column,
+  so with a band the page stays one screen high while the form still fits, and
+  the theme toggle is raised (`z-10`) so it stays over a band. A fork that edited the auth
   layout to add its mark can move that markup into `AuthBrand` and drop the
   edit. See `CUSTOMIZATION.md` §2.
 

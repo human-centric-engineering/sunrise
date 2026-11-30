@@ -301,9 +301,9 @@ import { AuthBand, AuthBrand } from '@/components/brand/auth-brand';
 
 export default function AuthLayout({ children }) {
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="relative flex min-h-screen flex-col bg-background">
       <AuthBand />
-      <div className="absolute right-4 top-4">
+      <div className="absolute right-4 top-4 z-10">
         <ThemeToggle />
       </div>
       <div className="flex flex-1 items-center justify-center p-4">
@@ -324,9 +324,10 @@ export default function AuthLayout({ children }) {
 - Theme toggle in top-right corner
 - Two fork-owned brand slots from `components/brand/auth-brand.tsx`, both
   empty by default: `AuthBand` full width across the top, and `AuthBrand`
-  above the form inside the column. The page is a flex column, so a band takes
-  its height from the centring row rather than pushing the form down. See
-  `CUSTOMIZATION.md` §2.
+  above the form inside the column. The page is a flex column, so a band's
+  height comes out of the centring row: the page stays one screen high while
+  the form still fits, and the form sits lower by half the band's height. The
+  theme toggle is `z-10`, so it stays over a band. See `CUSTOMIZATION.md` §2.
 - Clean, distraction-free authentication experience
 
 ### Admin Layout

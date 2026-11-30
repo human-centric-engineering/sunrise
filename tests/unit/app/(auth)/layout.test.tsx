@@ -60,7 +60,8 @@ describe('AuthLayout with the slots empty (the shipped default)', () => {
 
     const page = container.firstElementChild;
     expect(page?.children).toHaveLength(2);
-    expect(page?.children[0]).toHaveClass('absolute', 'top-4', 'right-4');
+    // The toggle is raised so a fork's band cannot paint over it.
+    expect(page?.children[0]).toHaveClass('absolute', 'top-4', 'right-4', 'z-10');
     expect(page?.children[1]).toHaveClass('flex-1', 'items-center', 'justify-center');
   });
 });
@@ -88,9 +89,12 @@ describe('AuthLayout with a fork filling the slots', () => {
   it('renders both slots together', () => {
     slots.band = <div data-testid="band" />;
     slots.brand = <div data-testid="brand" />;
-    renderLayout();
+    const { container } = renderLayout();
 
-    expect(screen.getByTestId('band')).toBeInTheDocument();
-    expect(screen.getByTestId('brand')).toBeInTheDocument();
+    const band = screen.getByTestId('band');
+    const brand = screen.getByTestId('brand');
+    expect(container.firstElementChild?.firstElementChild).toBe(band);
+    expect(band.closest('.max-w-md')).toBeNull();
+    expect(brand.nextElementSibling).toBe(screen.getByRole('form', { name: 'sign in' }));
   });
 });

@@ -23,8 +23,10 @@
  * }
  * ```
  *
- * The theme toggle sits in the page's top-right corner, over the band. Leave
- * room for it on the right if your band carries content there.
+ * The theme toggle sits in the page's top-right corner, over the band (it is
+ * `z-10`; keep your band below that). Leave room for it on the right if your
+ * band carries content there. The band's height comes out of the screen the
+ * form is centred in, so a tall band on a tall form can make the page scroll.
  *
  * Lives in `components/` (not `lib/app/`) because the `lib/app/**` ESLint
  * boundary bans runtime `next/*` imports and a logo commonly needs
