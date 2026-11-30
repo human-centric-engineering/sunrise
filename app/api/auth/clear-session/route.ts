@@ -56,6 +56,8 @@ export async function GET(request: NextRequest): Promise<Response> {
   const response = NextResponse.redirect(loginUrl);
   // With org subdomains on, the session is on the parent domain, which the
   // deletions above do not reach (§140 t-1139).
-  for (const clear of parentSessionCookieClears()) response.headers.append('Set-Cookie', clear);
+  for (const clear of parentSessionCookieClears(request.headers.get('cookie'))) {
+    response.headers.append('Set-Cookie', clear);
+  }
   return response;
 }

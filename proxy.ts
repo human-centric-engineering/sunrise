@@ -27,6 +27,8 @@ import { AUTH_LANDING_ROUTE, AUTH_WELCOME_ROUTE, isAuthRoutePath } from '@/lib/a
 import { welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { isInviteOnly } from '@/lib/auth/signup-mode';
 import { hostOnlySessionCookieClears } from '@/lib/auth/org-subdomain-session';
+import { safeCallbackUrl } from '@/lib/security/sanitize';
+import { signInReturnOrigins } from '@/lib/tenancy/sign-in-return';
 import {
   HOST_KIND_HEADER_NAME,
   HostLookupError,
@@ -376,14 +378,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
     return setVisitorCookie(redirectResponse);
   }
 
-  // Redirect authenticated users away from auth pages
+  // Redirect authenticated users away from auth pages: to the landing route,
+  // or back to the org host a sign-in started on (§140 t-1139). A member
+  // already signed in reaches the install host's /login from an org host's
+  // sign-in pages (accept-invite included) with that host as `callbackUrl`.
   if (isAuthRoute && authenticated) {
     const redirectResponse = NextResponse.redirect(
-      new URL(AUTH_LANDING_ROUTE, request.url),
+      await authenticatedAuthPageTarget(request, orgHost !== null),
       pageRedirectStatus
     );
     redirectResponse.headers.set('x-request-id', requestId);
-    return setVisitorCookie(redirectResponse);
+    setVisitorCookie(redirectResponse);
+    // A lone pre-switch copy goes here too, or a member holding only that
+    // would be sent to the org host, refused there, and sent back for ever.
+    clearHostOnlySessionCookies(request, redirectResponse);
+    return redirectResponse;
   }
 
   // Hide the signup page when the deployment only creates accounts by invitation,
@@ -498,21 +507,40 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   setSecurityHeaders(response, nonce, { frameAncestors });
 
   setVisitorCookie(response);
-
-  // With org subdomains on, the session cookie is on the parent domain. A
-  // host-only copy of the same name from before the switch is deleted here,
-  // on every request that reaches the app carrying one (a session read, a
-  // sign-out), so the two cannot name different sessions (§140 t-1139).
-  // Appended after the visitor cookie: setting a cookie through
-  // `response.cookies` rewrites the Set-Cookie header and would drop these.
-  if (isHostRoutingEnabled()) {
-    const names = request.cookies.getAll().map((cookie) => cookie.name);
-    for (const clear of hostOnlySessionCookieClears(names)) {
-      response.headers.append('Set-Cookie', clear);
-    }
-  }
+  clearHostOnlySessionCookies(request, response);
 
   return response;
+}
+
+/**
+ * With org subdomains on, the session cookie is on the parent domain. A
+ * host-only copy of the same name from before the switch is deleted on every
+ * request that reaches the app carrying one (a session read, a sign-out), so
+ * the two cannot name different sessions (§140 t-1139). Call it after the
+ * visitor cookie: setting a cookie through `response.cookies` rewrites the
+ * Set-Cookie header and would drop these.
+ */
+function clearHostOnlySessionCookies(request: NextRequest, response: NextResponse): void {
+  if (!isHostRoutingEnabled()) return;
+  const names = request.cookies.getAll().map((cookie) => cookie.name);
+  for (const clear of hostOnlySessionCookieClears(names)) {
+    response.headers.append('Set-Cookie', clear);
+  }
+}
+
+/**
+ * Where a signed-in visitor to a sign-in page goes: the org host its
+ * `callbackUrl` names when that is a live org subdomain (the check the login
+ * page makes, `signInReturnOrigins()`), else the landing route as before. Only
+ * with org subdomains on and on a host that is not an org's own; a
+ * root-relative `callbackUrl` still goes to the landing route, as it always has.
+ */
+async function authenticatedAuthPageTarget(request: NextRequest, onOrgHost: boolean): Promise<URL> {
+  const landing = new URL(AUTH_LANDING_ROUTE, request.url);
+  const asked = request.nextUrl.searchParams.get('callbackUrl');
+  if (!asked || onOrgHost || !isHostRoutingEnabled()) return landing;
+  const target = safeCallbackUrl(asked, '/', await signInReturnOrigins(asked));
+  return target.startsWith('/') ? landing : new URL(target);
 }
 
 /**

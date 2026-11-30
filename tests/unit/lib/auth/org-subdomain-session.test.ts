@@ -114,7 +114,7 @@ describe('hostOnlySessionCookieClears', () => {
 
 describe('parentSessionCookieClears', () => {
   it('deletes the parent-domain copy of the session cookies, both prefixes', () => {
-    const clears = parentSessionCookieClears(ON);
+    const clears = parentSessionCookieClears(null, ON);
     expect(clears).toContain(
       'better-auth.session_token=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
     );
@@ -126,8 +126,22 @@ describe('parentSessionCookieClears', () => {
     );
   });
 
+  it('also deletes every better-auth cookie the request carries, a chunked cache included', () => {
+    const clears = parentSessionCookieClears(
+      '__Secure-better-auth.session_data.0=a; __Secure-better-auth.session_data.1=b; theme=dark',
+      ON
+    );
+    expect(clears).toContain(
+      '__Secure-better-auth.session_data.0=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'
+    );
+    expect(clears).toContain(
+      '__Secure-better-auth.session_data.1=; Domain=example.com; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'
+    );
+    expect(clears.some((c) => c.startsWith('theme='))).toBe(false);
+  });
+
   it('is empty when org subdomains are off', () => {
-    expect(parentSessionCookieClears(OFF)).toEqual([]);
+    expect(parentSessionCookieClears('better-auth.session_token=x', OFF)).toEqual([]);
   });
 });
 

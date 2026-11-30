@@ -413,7 +413,9 @@ export function checkOrgSubdomainsParent(
   values: Record<string, string | undefined>
 ): Record<string, string[]> {
   const parent = values.ORG_SUBDOMAINS_PARENT?.trim().toLowerCase();
-  if (!parent) return {};
+  // At single the parent does nothing (hostRoutingConfig()), so a leftover
+  // value is no reason to refuse to start.
+  if (!parent || values.TENANCY_MODE !== 'multi') return {};
   // Browsers refuse a cookie whose Domain is a single label, `localhost`
   // included: sign-in answers 200 and stores no session, on any host.
   if (!parent.includes('.')) {

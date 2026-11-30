@@ -67,17 +67,37 @@ const SESSION_COOKIES = [
  * without that `Domain` does not touch, so the session would survive and
  * clear-session would loop. Empty when subdomains are off.
  *
+ * Covers the fixed session cookies and every better-auth cookie the request
+ * carries (`cookieHeader`), so a cookie cache better-auth split into
+ * `session_data.0`, `.1` goes too.
+ *
  * Appended to the response as raw headers: `cookies()` keeps one entry per
  * name, so it cannot carry both copies' deletions.
  */
 export function parentSessionCookieClears(
+  cookieHeader: string | null,
   config: HostRoutingConfig = hostRoutingConfig()
 ): string[] {
   if (config.parent === null) return [];
-  return SESSION_COOKIES.flatMap((cookie) => [
-    `better-auth.${cookie}=; Domain=${config.parent}; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
-    `__Secure-better-auth.${cookie}=; Domain=${config.parent}; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure`,
-  ]);
+  const names = new Set<string>(
+    SESSION_COOKIES.flatMap((cookie) => [`better-auth.${cookie}`, `__Secure-better-auth.${cookie}`])
+  );
+  for (const name of cookieNamesOf(cookieHeader)) {
+    if (BETTER_AUTH_COOKIE.test(name)) names.add(name);
+  }
+  return [...names].map((name) => {
+    const secure = name.startsWith('__Secure-') ? '; Secure' : '';
+    return `${name}=; Domain=${config.parent}; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+  });
+}
+
+/** The cookie names in a `Cookie` request header. */
+function cookieNamesOf(cookieHeader: string | null): string[] {
+  if (!cookieHeader) return [];
+  return cookieHeader
+    .split(';')
+    .map((pair) => pair.split('=')[0].trim())
+    .filter(Boolean);
 }
 
 /**

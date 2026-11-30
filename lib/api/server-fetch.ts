@@ -134,7 +134,12 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
 
   // On an org subdomain the self-call must be for that org (§140 t-1139).
   const orgHost = await currentOrgHost();
-  if (orgHost) {
+  // Through the public URL, call the org host's own address: DNS and the
+  // wildcard certificate cover it, so TLS names the host the request is for.
+  // Sending another host's Host over the install host's TLS is refused by
+  // many front ends (421 Misdirected Request).
+  const base = orgHost ? orgHostBase(baseUrl, orgHost) : baseUrl;
+  if (orgHost && base === baseUrl) {
     const requestHeaders = new Headers(init?.headers);
     if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
     return requestWithHost(
@@ -147,7 +152,7 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
     );
   }
 
-  return fetch(`${baseUrl}${path}`, {
+  return fetch(`${base}${path}`, {
     ...init,
     headers: {
       Cookie: cookieHeader,
@@ -155,6 +160,19 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
     },
     cache: init?.cache ?? 'no-store',
   });
+}
+
+/**
+ * The base a self-call on an org host is sent to. When the base is the
+ * install's public URL, the org host's own public origin (same scheme and
+ * port); otherwise, an internal address that cannot be reached by the org's
+ * name (loopback, `INTERNAL_API_URL`), the base unchanged, and the caller
+ * sends the org host's `Host` to it.
+ */
+function orgHostBase(baseUrl: string, orgHost: string): string {
+  const publicUrl = env.BETTER_AUTH_URL.replace(/\/+$/, '');
+  if (baseUrl.replace(/\/+$/, '') !== publicUrl) return baseUrl;
+  return `${new URL(publicUrl).protocol}//${orgHost}`;
 }
 
 /**
@@ -194,7 +212,10 @@ async function currentOrgHost(): Promise<string | null> {
  *
  * Bodies are strings or absent, which is what server components send; any
  * other body is refused rather than sent wrongly. Not cached, like every
- * `serverFetch`.
+ * `serverFetch`. A 3xx comes back as it is, never followed: no API route
+ * redirects, and following one elsewhere would carry the member's cookies.
+ * Used only for an internal address; through the public URL the org host is
+ * called with `fetch` (see {@link orgHostBase}).
  */
 function requestWithHost(
   url: string,

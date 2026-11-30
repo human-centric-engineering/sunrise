@@ -493,10 +493,10 @@ host** (owner ruling).
 - **What it requires of the install host:** it must be the parent itself or a
   host under it (`app.example.com` or `example.com` for parent
   `example.com`). Otherwise the cookie set at sign-in never reaches an org
-  host. The app refuses to start (an env-validation error,
+  host. At `multi`, the app refuses to start (an env-validation error,
   `checkOrgSubdomainsParent()` in `lib/env.ts`) when `ORG_SUBDOMAINS_PARENT`
   is set and the host of `BETTER_AUTH_URL` is neither the parent nor under
-  it. The parent must be a domain the install owns. It cannot be on the
+  it. At `single` the parent does nothing, so it is not checked. The parent must be a domain the install owns. It cannot be on the
   Public Suffix List, and it must not be shared with services run by anyone
   else (see the anti-patterns).
 - **Returning after sign-in.** An org host sends a signed-out visitor to
@@ -510,7 +510,12 @@ host** (owner ruling).
   with a username in it, or a lookup that fails falls back to the landing
   route. Without that check, an open redirect on the sign-in page is the
   obvious attack. The check is split because the form is a client
-  component, and only the server can ask whether a name is live.
+  component, and only the server can ask whether a name is live. A member
+  **already signed in** who reaches the install host's sign-in pages from an
+  org host (an existing member opening an invitation there, say) is sent
+  straight back by the proxy when the `callbackUrl` passes the same check,
+  and to the landing route otherwise. Sign-up does not return to the org
+  host yet.
 - **Sign-out and session reads on an org host** go to that host's own
   `/api/auth/*`, so better-auth's trusted origins include
   `https://*.<parent>`. This is safe only because the parent is dedicated to
@@ -559,10 +564,15 @@ host** (owner ruling).
   `acme.example.com` that calls its own API through `serverFetch()` would
   otherwise reach the install host or loopback and act in the session's org,
   under acme's name. So on an org host `serverFetch()` sends the self-call
-  with the org host's `Host` (rebuilt from the normalised name and a numeric
-  port), and the proxy routes it like any request to that host. `fetch`
-  cannot set `Host`, so that one call goes through `node:http(s)`, and takes
-  a string body only. Rejected: a signed header naming the org, which would
+  for the org host, and the proxy routes it like any request to that host.
+  Through the install's public URL it calls the org host's own address
+  (`https://acme.example.com/...`), so TLS names the host the request is for;
+  sending another host's `Host` over the install host's TLS is refused by
+  many front ends. Through an internal address (loopback in development,
+  `INTERNAL_API_URL`) it sends the org host's `Host` (rebuilt from the
+  normalised name and a numeric port). `fetch` cannot set `Host`, so that
+  call goes through `node:http(s)`, takes a string body only, and returns a
+  3xx as it is. Rejected: a signed header naming the org, which would
   break decision 3 (the org comes from `Host`, never a header) and add a
   trusted input. On the install host, or with subdomains off, `serverFetch()`
   is the plain `fetch` it was.

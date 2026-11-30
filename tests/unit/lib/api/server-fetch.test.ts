@@ -635,6 +635,22 @@ describe('serverFetch on an org subdomain', () => {
     ).rejects.toThrow(/string body only/);
   });
 
+  it('through the public URL, calls the org host’s own address with fetch, so TLS names it', async () => {
+    envState.INTERNAL_API_URL = undefined;
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+    renderingOn('acme.example.com');
+
+    await serverFetch('/api/v1/things');
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://acme.example.com/api/v1/things',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
+        cache: 'no-store',
+      })
+    );
+  });
+
   it('uses fetch as before on the install host', async () => {
     global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
     renderingOn('app.example.com');

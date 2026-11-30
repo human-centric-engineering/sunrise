@@ -166,6 +166,36 @@ describe('the host-only copy of the session cookie', () => {
   });
 });
 
+describe('a signed-in member sent to the install host’s login from an org host', () => {
+  function loginWith(callbackUrl: string): NextRequest {
+    return on('app.example.com', `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`, {
+      headers: { cookie: SESSION },
+    });
+  }
+
+  it('goes back to the live org host it came from', async () => {
+    const response = await proxy(loginWith('https://acme.example.com/accept-invite?token=t'));
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toBe('https://acme.example.com/accept-invite?token=t');
+  });
+
+  it('deletes a host-only copy on the way, so a pre-switch session cannot bounce between hosts', async () => {
+    const response = await proxy(loginWith('https://acme.example.com/'));
+    expect(sessionClears(response)).toHaveLength(2);
+  });
+
+  it.each([
+    ['a name no org holds', 'https://nobody.example.com/'],
+    ['a host outside the parent', 'https://evil.test/'],
+    ['a root-relative path, as before', '/settings'],
+  ])('goes to the landing route for %s', async (_label, callbackUrl) => {
+    const response = await proxy(loginWith(callbackUrl));
+    expect(new URL(response.headers.get('location') ?? '').href).toBe(
+      'https://app.example.com/dashboard'
+    );
+  });
+});
+
 describe('with nothing configured', () => {
   beforeEach(() => {
     env.ORG_SUBDOMAINS_PARENT = undefined;
@@ -185,6 +215,20 @@ describe('with nothing configured', () => {
       on('app.example.com', '/dashboard', { headers: { cookie: SESSION } })
     );
     expect(sessionClears(response)).toEqual([]);
+  });
+
+  it('sends a signed-in visitor on /login to the landing route, whatever the callbackUrl', async () => {
+    const response = await proxy(
+      on(
+        'app.example.com',
+        `/login?callbackUrl=${encodeURIComponent('https://acme.example.com/')}`,
+        {
+          headers: { cookie: SESSION },
+        }
+      )
+    );
+    expect(response.headers.get('location')).toBe('https://app.example.com/dashboard');
+    expect(db.findUnique).not.toHaveBeenCalled();
   });
 
   it('still refuses a POST whose Origin is another host', async () => {

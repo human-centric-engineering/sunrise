@@ -85,8 +85,8 @@ release process.
   `ORG_SUBDOMAINS_PARENT` set at `TENANCY_MODE=multi`, the session cookie is
   set on the parent domain (better-auth's `crossSubDomainCookies`), and
   `https://*.<parent>` is a better-auth trusted origin, so a member signed in
-  on the install host is signed in on every live org subdomain. **Boot now
-  fails when `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL`
+  on the install host is signed in on every live org subdomain. **At `multi`,
+  boot now fails when `ORG_SUBDOMAINS_PARENT` is set and the host of `BETTER_AUTH_URL`
   is not the parent or under it, or when the parent is a single label such as `localhost`, whose cookie browsers drop (use `sunrise.localhost` locally).** Turning subdomains on signs out anyone
   whose only session predates the switch: the proxy deletes each better-auth
   cookie's host-only copy. `/api/auth/clear-session` and account deletion
@@ -99,9 +99,12 @@ release process.
   returns there. `LoginForm`, `OAuthButtons` and `OAuthButton` take an
   optional `returnOrigins` prop. `CROSS_ORIGIN_TOKEN_ROUTES` moved from
   `proxy.ts` to `lib/security/cross-origin-token-routes.ts`. **On an org
-  host, `serverFetch()` sends its self-call with that host's `Host`**, so the
-  API acts for the host's org rather than the session's. It goes through
-  `node:http(s)` and accepts a string body only. With nothing configured,
+  host, `serverFetch()` sends its self-call for that host**, so the API acts
+  for the host's org rather than the session's: to the org host's own public
+  address, or through an internal address with the org host's `Host` (via
+  `node:http(s)`, string bodies only). A signed-in member sent to the install
+  host's sign-in pages with a live org host as `callbackUrl` is redirected
+  back there. With nothing configured,
   cookies, trusted origins, CORS, CSP and `serverFetch()` are unchanged.
 
 - **Embedding results say whether the org's own key paid (#1369).**

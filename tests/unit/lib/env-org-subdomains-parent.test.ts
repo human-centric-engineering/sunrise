@@ -56,6 +56,7 @@ describe('checkOrgSubdomainsParent', () => {
     expect(
       await check({
         ORG_SUBDOMAINS_PARENT: 'example.com',
+        TENANCY_MODE: 'multi',
         BETTER_AUTH_URL: 'https://app.example.com',
       })
     ).toEqual({});
@@ -63,7 +64,11 @@ describe('checkOrgSubdomainsParent', () => {
 
   it('accepts the bare parent as the install host, in any case', async () => {
     expect(
-      await check({ ORG_SUBDOMAINS_PARENT: 'Example.com', BETTER_AUTH_URL: 'https://EXAMPLE.com' })
+      await check({
+        ORG_SUBDOMAINS_PARENT: 'Example.com',
+        TENANCY_MODE: 'multi',
+        BETTER_AUTH_URL: 'https://EXAMPLE.com',
+      })
     ).toEqual({});
   });
 
@@ -71,6 +76,7 @@ describe('checkOrgSubdomainsParent', () => {
     expect(
       await check({
         ORG_SUBDOMAINS_PARENT: 'sunrise.localhost',
+        TENANCY_MODE: 'multi',
         BETTER_AUTH_URL: 'http://app.sunrise.localhost:3000',
       })
     ).toEqual({});
@@ -81,6 +87,7 @@ describe('checkOrgSubdomainsParent', () => {
   it('refuses a single-label parent such as localhost, whose cookie browsers drop', async () => {
     const errors = await check({
       ORG_SUBDOMAINS_PARENT: 'localhost',
+      TENANCY_MODE: 'multi',
       BETTER_AUTH_URL: 'http://app.localhost:3000',
     });
     expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/single label.*sunrise\.localhost/);
@@ -89,6 +96,7 @@ describe('checkOrgSubdomainsParent', () => {
   it('refuses an install host outside the parent', async () => {
     const errors = await check({
       ORG_SUBDOMAINS_PARENT: 'example.com',
+      TENANCY_MODE: 'multi',
       BETTER_AUTH_URL: 'https://app.other.test',
     });
     expect(errors.ORG_SUBDOMAINS_PARENT?.[0]).toMatch(/app\.other\.test.*example\.com/);
@@ -97,9 +105,20 @@ describe('checkOrgSubdomainsParent', () => {
   it('refuses a host that only ends in the parent’s letters', async () => {
     const errors = await check({
       ORG_SUBDOMAINS_PARENT: 'example.com',
+      TENANCY_MODE: 'multi',
       BETTER_AUTH_URL: 'https://notexample.com',
     });
     expect(errors.ORG_SUBDOMAINS_PARENT).toHaveLength(1);
+  });
+
+  it('checks nothing at single, where the parent does nothing', async () => {
+    expect(
+      await check({
+        ORG_SUBDOMAINS_PARENT: 'localhost',
+        TENANCY_MODE: 'single',
+        BETTER_AUTH_URL: 'https://app.other.test',
+      })
+    ).toEqual({});
   });
 
   it('checks nothing when the parent is unset', async () => {

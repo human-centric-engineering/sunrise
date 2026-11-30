@@ -296,8 +296,10 @@ export const PATCH = withAuth(
  * org subdomains on, the session lives on the parent (§140 t-1139). A no-op
  * when subdomains are off.
  */
-function clearParentSessionCookies<T extends Response>(response: T): T {
-  for (const clear of parentSessionCookieClears()) response.headers.append('Set-Cookie', clear);
+function clearParentSessionCookies<T extends Response>(request: Request, response: T): T {
+  for (const clear of parentSessionCookieClears(request.headers.get('cookie'))) {
+    response.headers.append('Set-Cookie', clear);
+  }
   return response;
 }
 
@@ -410,6 +412,7 @@ export const DELETE = withAuth(
       // so returned rather than thrown into the error log below.
       if (erasure.status === 'in_progress') {
         return clearParentSessionCookies(
+          request,
           errorResponse('This account is already being deleted.', {
             status: 409,
             code: ErrorCodes.CONFLICT,
@@ -428,6 +431,7 @@ export const DELETE = withAuth(
       if (erasure.status === 'pending') {
         log.info('User account deletion pending; the maintenance tick finishes it');
         return clearParentSessionCookies(
+          request,
           successResponse(
             { pending: true, requestedAt: erasure.requestedAt.toISOString() },
             undefined,
@@ -439,6 +443,7 @@ export const DELETE = withAuth(
       log.info('User account deleted successfully');
 
       return clearParentSessionCookies(
+        request,
         successResponse({
           deleted: true,
           message: 'Account deleted successfully',
