@@ -18,6 +18,16 @@ release process.
 
 ### Added
 
+- **Web fonts and root metadata without editing the root layout (t-1155,
+  #1200).** A new fork-owned scaffold, `app/brand-root.ts`, exports
+  `brandFontClassName` (the `next/font` variable classes, which
+  `app/layout.tsx` now puts on `<html>` beside `data-surface`) and
+  `brandRootMetadata` (merged over the root metadata, for a `manifest` or
+  `icons`). Both ship empty, and then `<html>` has no class attribute and the
+  root metadata is unchanged. A fork that edited `app/layout.tsx` to load its
+  fonts or add a manifest can move that into `app/brand-root.ts` and drop the
+  edit. See `.context/ui/surface-theming.md`.
+
 - **Admin band (§90 t-1152, #1392).** A new fork-owned scaffold,
   `components/brand/admin-band.tsx`, puts a full-width band across the top of
   the admin console, above the sidebar and the page. `AdminBand` ships
