@@ -8,8 +8,19 @@
  */
 import { describe, it, expect } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { DriverAdapterError } from '@prisma/driver-adapter-utils';
 import { isSerializableConflict } from '@/lib/db/serializable-conflict';
+
+/**
+ * The pg adapter's error as @prisma/driver-adapter-utils 7.10.1 builds it
+ * (`class DriverAdapterError extends Error { name = 'DriverAdapterError' }`,
+ * the mapped error as `cause`). Built by shape: the package is not one this
+ * repo declares, only one @prisma/adapter-pg brings.
+ */
+function driverAdapterError(cause: unknown): Error {
+  const error = new Error('TransactionWriteConflict', { cause });
+  error.name = 'DriverAdapterError';
+  return error;
+}
 
 function knownError(code: string) {
   return new Prisma.PrismaClientKnownRequestError('failed', { code, clientVersion: '7.10.1' });
@@ -21,20 +32,9 @@ describe('isSerializableConflict', () => {
   });
 
   it("recognises the pg driver adapter's unmapped TransactionWriteConflict", () => {
-    // The real class the adapter throws, so a change to its shape breaks this test.
-    const error = new DriverAdapterError({ kind: 'TransactionWriteConflict' });
-
-    expect(error.name).toBe('DriverAdapterError');
-    expect(isSerializableConflict(error)).toBe(true);
-  });
-
-  it('recognises the adapter form by shape, without the class', () => {
-    const error = new Error('TransactionWriteConflict', {
-      cause: { kind: 'TransactionWriteConflict' },
-    });
-    error.name = 'DriverAdapterError';
-
-    expect(isSerializableConflict(error)).toBe(true);
+    expect(isSerializableConflict(driverAdapterError({ kind: 'TransactionWriteConflict' }))).toBe(
+      true
+    );
   });
 
   it('rejects another known request error', () => {
@@ -42,7 +42,7 @@ describe('isSerializableConflict', () => {
   });
 
   it('rejects a DriverAdapterError of another kind', () => {
-    const error = new DriverAdapterError({
+    const error = driverAdapterError({
       kind: 'UniqueConstraintViolation',
       constraint: { fields: ['slug'] },
     });

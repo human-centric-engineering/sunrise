@@ -11,7 +11,9 @@
  * - `PrismaClientKnownRequestError` with code `P2034`, which the client raises
  *   for a clash it maps itself.
  * - The pg driver adapter's `DriverAdapterError`, whose `cause.kind` is
- *   `TransactionWriteConflict` (Postgres SQLSTATE 40001). An interactive
+ *   `TransactionWriteConflict` (Postgres SQLSTATE 40001, and 40P01: the
+ *   adapter maps a deadlock to the same kind, so one reads as a clash here
+ *   too, which is as safe to retry). An interactive
  *   `$transaction(async (tx) => …, { isolationLevel: 'Serializable' })` on
  *   `@prisma/adapter-pg` throws this one unmapped (#1268).
  *
