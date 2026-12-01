@@ -16,6 +16,7 @@ import { useTranslations } from 'next-intl';
 import { ChevronRight, Home } from 'lucide-react';
 import { HeaderActions } from '@/components/layouts/header-actions';
 import { ActingOrgLabel } from '@/components/admin/acting-org-label';
+import { AdminMobileNavButton } from '@/components/admin/admin-mobile-nav';
 import { useBreadcrumbLabels } from '@/components/admin/breadcrumb-context';
 import { appSegmentLabels } from '@/lib/app/admin-breadcrumbs';
 import { authLandingLabel, AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
@@ -144,10 +145,12 @@ export function AdminHeader({
 
   return (
     <header className="bg-background border-b">
-      <div className="flex items-center justify-between px-6 py-4">
-        <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3 px-4 py-4 md:px-6">
+        {/* Below `md`, the button that opens the sidebar as a menu (#1390). */}
+        <AdminMobileNavButton />
+        <div className="min-w-0 flex-1 space-y-1">
           {/* Breadcrumbs */}
-          <nav className="text-muted-foreground flex items-center gap-1 text-sm">
+          <nav className="text-muted-foreground flex flex-wrap items-center gap-1 text-sm">
             <Link
               href={AUTH_LANDING_ROUTE}
               className="hover:text-foreground transition-colors"

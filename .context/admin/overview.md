@@ -74,7 +74,10 @@ because the band shows them; the band renders them with the same
 
 Client component (`components/admin/admin-sidebar.tsx`) providing navigation:
 
-- **Collapsible**: Toggle between expanded (256px) and collapsed (64px) states
+- **Collapsible**: Toggle between expanded (256px) and collapsed (64px) states. The choice is remembered in this browser (`localStorage` key `sunrise.admin-sidebar.collapsed`, #1390); with nothing stored it opens expanded
+- **Subgroups remember being opened**: a subgroup (Build, Operate, …) opens on an active child or a badge, and otherwise as the person last left it (`sunrise.admin-sidebar.open-groups`, by label). A stored choice to close it wins over an active child; a badge still opens it
+- **Go to filter**: a field at the top matches each item's label and description, every word of the query in any order. Matching subgroups open while it filters, sections with no match drop out, and Enter goes to the first match. `/` focuses it from anywhere but a text field; Escape clears it. On the collapsed rail it is a search icon that expands the sidebar and focuses the field. A page change clears it
+- **Phone layout**: below the `md` breakpoint (768px) the sidebar is an off-canvas menu over the page, off screen and out of the tab order until the menu button in `AdminHeader` opens it. It always shows labels there, whatever the collapse. It closes on navigation, on Escape (after clearing the filter), from its close button, and from the backdrop. The open state is shared through `AdminMobileNavProvider` (`components/admin/admin-mobile-nav.tsx`), which the layout wraps around both
 - **Active state**: Highlights current route based on pathname matching
 - **Viewer reach**: takes a required `reach` from the layout (`requestAdminReach()`): a platform viewer sees every item; anyone else only the items marked with a tier they hold whose page is in a tier they hold — `tier: 'org'` for an org admin, a fork's named tier for its holders (t-999)
 - **Sections**:
@@ -88,6 +91,7 @@ Client component (`components/admin/admin-sidebar.tsx`) providing navigation:
 Client component (`components/admin/admin-header.tsx`) providing:
 
 - **Breadcrumb navigation**: Auto-generated from URL pathname. A segment's label comes from, in order: a `<BreadcrumbLabel>` the page registered (`components/admin/breadcrumb-context.tsx`, for record ids), the fork's `appSegmentLabels` (`lib/app/admin-breadcrumbs.ts`), core's own labels, then the segment title-cased (a segment with a digit, almost always a record id, is left as typed). The page title uses only the first three, so it never shows a title-cased id; it falls back to "Admin"
+- **Menu button**: below `md` only, opens the sidebar as an off-canvas menu (`AdminMobileNavButton`)
 - **Header slot**: an empty `#admin-header-slot` beside the user actions, which a page can render into with `createPortal`
 - **Page title**: Derived from route or explicitly set
 - **User actions**: Session controls via `HeaderActions` component, with the acting org beside them at `multi`. Both are left out when `actionsInBand` is set, because the fork's admin band shows them
