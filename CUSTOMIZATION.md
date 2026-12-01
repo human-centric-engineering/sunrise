@@ -365,6 +365,12 @@ sync-safe.
   `lucide-react`; set `exact` so a parent link like `/docs` doesn't highlight on
   `/docs/intro`); the `next/link` / active-state glue stays in the platform
   components (`components/layouts/public-nav.tsx`, `public-footer.tsx`).
+- **Replaceable content vs. non-negotiable platform control:** the footer's
+  **Cookie Preferences** button is **always rendered** by the platform in the
+  legal cluster, regardless of your `footerLegalItems` override. The override
+  governs _links_; the consent control is not overridable (it's a legal
+  requirement in many jurisdictions). This principle recurs for any surface that
+  mixes fork copy with required platform behavior.
 - **Search engines — `lib/app/robots.ts` and `lib/app/sitemap.ts`.** List
   paths crawlers must not visit, such as a private share link, in
   `appDisallowedPaths` (`['/s/']`): `app/robots.ts` adds them after Sunrise's
@@ -375,12 +381,6 @@ sync-safe.
   database. Return `{ path, lastModified?, changeFrequency?, priority? }`;
   the site's URL is added. It fails soft: a throw is logged and the sitemap
   still lists Sunrise's pages. Both ship empty.
-- **Replaceable content vs. non-negotiable platform control:** the footer's
-  **Cookie Preferences** button is **always rendered** by the platform in the
-  legal cluster, regardless of your `footerLegalItems` override. The override
-  governs _links_; the consent control is not overridable (it's a legal
-  requirement in many jurisdictions). This principle recurs for any surface that
-  mixes fork copy with required platform behavior.
 
 **Authenticated nav & where users land — the pair that makes an app reachable:**
 
@@ -532,6 +532,8 @@ small and conflict-free.)
 | `lib/app/env.ts`                           | server env vars (`appEnvSchema`)                                                                       | `lib/env.ts` startup parse (server)                                                                                           |
 | `lib/app/rate-limit.ts`                    | rate-limit tiers / rules                                                                               | rate-limit middleware (middleware runtime)                                                                                    |
 | `lib/app/protected-routes.ts`              | extra authed route prefixes (append)                                                                   | `proxy.ts` edge redirect-to-login (proxy runtime)                                                                             |
+| `lib/app/robots.ts`                        | paths search engines must not crawl (`appDisallowedPaths`)                                             | `app/robots.ts` (server)                                                                                                      |
+| `lib/app/sitemap.ts`                       | your own public pages in the sitemap (`appSitemapEntries`, async)                                      | `app/sitemap.ts` (server), fails soft                                                                                         |
 | `lib/app/credential-paths.ts`              | route patterns whose segments are credentials (`[param]` in logs)                                      | `collapseDynamicSegments()` → proxy, guards, error reports, Sentry, analytics (every runtime)                                 |
 | `lib/app/capabilities.ts`                  | agent capabilities (tools)                                                                             | the capability registry (server route-handler)                                                                                |
 | `lib/app/context-contributors.ts`          | prompt-context loaders (`buildContext` types)                                                          | the chat context builder (server route-handler)                                                                               |
@@ -547,8 +549,6 @@ small and conflict-free.)
 | `lib/app/llm-providers.ts`                 | which LLM providers may be used                                                                        | `resolveEligibleProviders` on first use (server)                                                                              |
 | `lib/app/public-nav.ts`                    | public nav / footer link lists                                                                         | `public-nav.tsx`, `public-footer.tsx` (client)                                                                                |
 | `lib/app/protected-nav.ts`                 | authenticated nav link list                                                                            | `protected-nav.tsx` (client)                                                                                                  |
-| `lib/app/robots.ts`                        | paths search engines must not crawl (`appDisallowedPaths`)                                             | `app/robots.ts` (server)                                                                                                      |
-| `lib/app/sitemap.ts`                       | your own public pages in the sitemap (`appSitemapEntries`, async)                                      | `app/sitemap.ts` (server), fails soft                                                                                         |
 | `lib/app/footer.ts`                        | the footer's attribution / copyright line (`footerCopyright`)                                          | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                          |
 | `lib/app/auth-landing.ts`                  | where a signed-in user lands, and its label                                                            | `lib/auth-landing/route.ts` → a dozen sites (proxy + server + client)                                                         |
 | `lib/app/welcome.ts`                       | where an OWNER or ADMIN of an org with unfinished onboarding lands                                     | `lib/auth-landing/route.ts` → `welcomeRedirectFor()` in `proxy.ts` (proxy)                                                    |
