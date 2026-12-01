@@ -6,7 +6,8 @@
  * `app/brand-root.ts` is a fork-owned scaffold: no font classes and no extra
  * root metadata. This file reads it for real and pins that the root layout is
  * then exactly as it was before the seam existed: no class attribute on
- * `<html>`, and root metadata of the brand title and description only. A
+ * `<html>`, and root metadata of the app URL (#1205), brand title and
+ * description only. A
  * filled scaffold is covered in brand-root-filled.test.tsx.
  *
  * FORK NOTE: a fork that fills the scaffold is expected to fail the matching
@@ -36,8 +37,10 @@ describe('app/brand-root.ts, as shipped', () => {
     expect(brandRootMetadata).toEqual({});
   });
 
-  it('leaves the root metadata as the brand title and description alone', () => {
+  it('leaves the root metadata as the app URL, brand title and description alone', () => {
+    // tests/setup.ts sets NEXT_PUBLIC_APP_URL to http://localhost:3000.
     expect(metadata).toEqual({
+      metadataBase: new URL('http://localhost:3000'),
       title: { default: BRAND.name, template: `%s - ${BRAND.name}` },
       description: BRAND.description,
     });

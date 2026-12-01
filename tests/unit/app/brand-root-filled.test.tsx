@@ -23,7 +23,10 @@ vi.mock('next/headers', () => ({
 
 vi.mock('@/app/brand-root', () => ({
   brandFontClassName: '__variable_display __variable_body',
-  brandRootMetadata: { manifest: '/site.webmanifest' },
+  brandRootMetadata: {
+    manifest: '/site.webmanifest',
+    metadataBase: new URL('https://www.example.com'),
+  },
 }));
 
 import RootLayout, { metadata } from '@/app/layout';
@@ -41,8 +44,10 @@ describe('the root layout with a fork filling app/brand-root.ts', () => {
     expect(html.props['data-surface']).toBe('admin');
   });
 
-  it('merges the fork metadata over the brand title and description', () => {
+  it('merges the fork metadata over the app URL, brand title and description', () => {
+    // The fork's metadataBase replaces the one from NEXT_PUBLIC_APP_URL (#1205).
     expect(metadata).toEqual({
+      metadataBase: new URL('https://www.example.com'),
       title: { default: BRAND.name, template: `%s - ${BRAND.name}` },
       description: BRAND.description,
       manifest: '/site.webmanifest',

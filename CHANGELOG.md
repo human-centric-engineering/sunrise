@@ -54,6 +54,17 @@ release process.
   changes its own annotation to `FooterCopyright`. `resolveFooterCopyright()`
   now returns the list as given (an empty one as `null`) as well as a string.
 
+### Fixed
+
+- **Shared links resolve against the configured app URL (t-1167, #1205).** The
+  root `metadata` in `app/layout.tsx` now sets `metadataBase` from
+  `NEXT_PUBLIC_APP_URL` (`resolveMetadataBase()` in
+  `lib/seo/metadata-base.ts`; `http://localhost:3000` when unset), so a
+  relative `og:image` or an `app/opengraph-image` no longer unfurls against
+  localhost. On Vercel, previews built with production's URL now show
+  production's image; set `metadataBase` in `brandRootMetadata` to choose
+  another. A fork carrying a `metadataBase` edit to `app/layout.tsx` can drop it.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one
