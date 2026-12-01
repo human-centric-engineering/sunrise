@@ -7,6 +7,11 @@
  * them as the membership's grant, with the membership.
  * POST /api/v1/orgs/[id]/invitations?resend=true — re-send this org's pending
  * invitation to that email, with a new token.
+ * GET /api/v1/orgs/[id]/invitations — this org's pending, unexpired
+ * invitations, newest first (t-1172): email, name, org role, named tiers,
+ * who sent it and when, and when it expires. A platform invitation into the
+ * org is the platform's (Users) and is left out, as is a row whose metadata
+ * cannot be read. Withdraw one at `./[email]` (DELETE).
  *
  * The org's own counterpart to `POST /api/v1/users/invite`, which stays the
  * platform's: that one sets a platform role and can name any org, so it is
@@ -66,7 +71,11 @@ import {
   resolveOrgResource,
   membershipActorOf,
 } from '@/lib/tenancy/lifecycle';
-import { isPlatformInvitation, pendingInvitationsFor } from '@/lib/utils/invitation-token';
+import {
+  isPlatformInvitation,
+  listOrgInvitations,
+  pendingInvitationsFor,
+} from '@/lib/utils/invitation-token';
 import { DEFAULT_ORG_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { grantableTiersAmong } from '@/lib/tenancy/tier-grants';
 import { deliverInvitation } from '@/lib/auth/invitation-delivery';
@@ -87,6 +96,18 @@ const RESOURCE = {
       'The policy admitted the caller to the org the URL names; the invitation is written for that resolved org id, and a pending invitation into any other org is refused rather than touched.',
   },
 } as const;
+
+export const GET = withAuth<{ id: string }>(async (request, session, { params }) => {
+  if (isApiKeySession(session)) {
+    const log = await getRouteLogger(request);
+    log.warn('Rejected API-key attempt to read org invitations', { userId: session.user.id });
+    throw new ForbiddenError('Reading invitations requires a browser session');
+  }
+
+  const { id } = validateQueryParams(new URLSearchParams(await params), orgIdParamSchema);
+
+  return successResponse({ orgId: id, invitations: await listOrgInvitations(id) });
+}, RESOURCE);
 
 export const POST = withAuth<{ id: string }>(async (request, session, { params }) => {
   const log = await getRouteLogger(request);
