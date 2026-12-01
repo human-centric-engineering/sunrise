@@ -21,7 +21,9 @@
  * the tick recovers a delivery whose process ended before it was attempted.
  *
  * Tenancy posture: org-keyed — `hookCacheByOrg`, because `eventType` is a
- * label two orgs share (lib/tenancy/process-state.ts).
+ * label two orgs share (lib/tenancy/process-state.ts). Every read of hooks or
+ * deliveries names the caller's org as well, so nothing crosses orgs on an
+ * install where row isolation is not enabled (#1404).
  */
 
 import { Prisma } from '@prisma/client';
@@ -153,8 +155,13 @@ async function loadHooks(): Promise<Map<string, CachedHook[]>> {
     return cached.byType;
   }
 
+  // The org predicate, not only the cache key (#1404): keying the cache by org
+  // keeps one org's entries from serving another only if each entry holds that
+  // org's hooks alone. Row isolation filters this read when it is enabled, and
+  // an install where it is not would otherwise fan every org's event out to
+  // every org's hooks. Rows with no org match nothing, as under the policy.
   const hooks = await prisma.aiEventHook.findMany({
-    where: { isEnabled: true },
+    where: { isEnabled: true, orgId },
     select: { id: true, eventType: true, action: true, filter: true, secret: true },
   });
 
@@ -906,16 +913,43 @@ function scheduleRetry(deliveryId: string, delayMs: number, armedFor: Date): voi
 }
 
 /**
- * Process pending hook-delivery retries. Called on a maintenance tick.
- * Picks up deliveries whose `nextRetryAt` has passed.
+ * The org whose deliveries this call stack may read and send (#1404).
+ *
+ * A delivery is sent under the caller's outbound rule
+ * (`withOutboundDispatcher`), which pins a customer org's sends to a checked
+ * address and leaves the platform's unpinned. So a caller that picks up
+ * another org's row sends it under the wrong rule as well as for the wrong
+ * org: the install org's tick would send a customer's URL unpinned. Row
+ * isolation filters these reads when it is enabled; the predicate keeps the
+ * answer the same when it is not. The system scope is refused for the reason
+ * {@link loadHooks} gives: it would read every org's rows and send them all
+ * as the platform.
+ */
+function deliveryOrgId(operation: string): string {
+  const { orgId } = requireTenantContext();
+  if (orgId === null) {
+    throw new Error(
+      `${operation} has no org: this call stack runs as the system scope, which sees every ` +
+        "org's hook deliveries. Run it inside runAsOrg or forEachOrg — see lib/tenancy/process-state.ts."
+    );
+  }
+  return orgId;
+}
+
+/**
+ * Process the calling org's pending hook-delivery retries. Called on a
+ * maintenance tick, once per org (`hookRetries`, a per-org job). Picks up
+ * deliveries whose `nextRetryAt` has passed.
  */
 export async function processPendingHookRetries(): Promise<number> {
+  const orgId = deliveryOrgId('The hook retry tick');
   // Before the read: each row and its hook are its attempt's copy (t-886).
   const takenAt = new Date();
   const pending = await prisma.aiEventHookDelivery.findMany({
     // `pending` too: a row whose first attempt never ran, its lease run out
     // (#834). A manual retry's reset holds one the same way.
     where: {
+      orgId,
       status: { in: [...AWAITING_RETRY_STATUSES] },
       nextRetryAt: { lte: new Date() },
       attempts: { lt: MAX_ATTEMPTS },
@@ -974,20 +1008,23 @@ export async function processPendingHookRetries(): Promise<number> {
  * Manually retry a specific hook delivery. Resets the attempt counter so
  * admin-initiated retries get a fresh set of retry attempts.
  *
- * Returns `false` if the delivery does not exist, its hook was deleted
+ * Returns `false` if the delivery does not exist or is another org's
+ * (#1404), its hook was deleted
  * (the row is kept as the record and left untouched) or is disabled, the
  * hook is no longer a webhook action, an erasure stopped it
  * (`stoppedByErasure`, t-793, t-809), or it changed between the read and the
  * reset.
  */
 export async function retryHookDelivery(deliveryId: string): Promise<boolean> {
+  const orgId = deliveryOrgId('A hook delivery retry');
   // Before the read: the row and its hook are this attempt's copy (t-886).
   const takenAt = new Date();
   const delivery = await prisma.aiEventHookDelivery.findUnique({
     where: { id: deliveryId },
     include: { hook: true },
   });
-  if (!delivery || !delivery.hook) return false;
+  // Another org's row is not this caller's to send (#1404).
+  if (!delivery || delivery.orgId !== orgId || !delivery.hook) return false;
   if (!delivery.hook.isEnabled) return false;
   // Stopped by an erasure: what it would send is about the erased person
   // (t-793). Refused, and left as the record.
