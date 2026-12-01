@@ -16,6 +16,61 @@ release process.
 
 ## [Unreleased]
 
+## [0.22.1] — 2026-12-01
+
+> **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one
+> fix for MCP keys that 0.22.0 stopped, and two dependency advisories
+> cleared. 0.22.0 made every MCP request check that the key's creator could
+> still mint it on core's admin route. An app
+> that lets customers make keys on its own route, and narrows `canAdminister`
+> to keep them out of the admin console, lost every customer key at the next
+> request. The fix is an optional face on the authorization policy,
+> `canUseMcpKey`, that an app answers to say who keeps a key working. It is
+> released as a patch because it repairs what 0.22.0 broke, and nothing
+> changes for an app that leaves the face out. Measured against `v0.22.0`:
+> 1 PR merged, no direct commits, 1 issue closed as fixed; the suite is
+> 1,752 files and 37,245 tests.
+>
+> ## What a fork has to do
+>
+> **Merge it.** No migration, seed or env var change. **Keep your own
+> `version`** in `package.json` and the lockfile if you set one.
+>
+> **If your policy narrows `canAdminister` so that org owners or admins can't
+> mint keys on the admin route**, and they make keys on a route of your own,
+> answer `canUseMcpKey(viewer, scope)` in `lib/app/authorization.ts`. Until you
+> do, their keys stop at the next request, as they did on 0.22.0. If your
+> policy recognises the standing check by its shape (a `'mcp-key'` source, no
+> resource, `tier: 'org'`), move that rule into `canUseMcpKey` and drop the
+> shape match. A policy that spreads `DEFAULT_AUTHORIZATION_POLICY` and adds
+> nothing behaves as on 0.22.0.
+>
+> **Conflicts to expect:** only if you edited `lib/auth/authorization.ts`,
+> `lib/orchestration/mcp/auth.ts` or
+> `app/api/v1/admin/orchestration/mcp/keys/route.ts`. Take Sunrise's version
+> and re-apply your edits.
+>
+> **Changes a build will not catch:** once you answer `canUseMcpKey`, the
+> admin mint route refuses with `409` a key its minter could not use, instead
+> of creating one that fails on first use.
+>
+> **Run `npm install`.** The lockfile moves `cross-spawn` to 7.1.2 and
+> `engine.io` to 6.6.13, which clear the two advisories in the Security
+> entry below. `package.json` is unchanged apart from the version.
+
+### Security
+
+- **Two dependency advisories cleared by a lockfile update (t-1157).**
+  `cross-spawn` 7.0.6 → 7.1.2 fixes command injection when spawning batch
+  files on Windows ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m),
+  critical); it sits under `eslint`, `prisma`'s local dev server and
+  `@vercel/blob`. `engine.io` 6.6.11 → 6.6.13, with its own `ws` 8.23.1,
+  fixes a denial of service through an unhandled upgrade error
+  ([GHSA-v775-f652-7rv6](https://github.com/advisories/GHSA-v775-f652-7rv6),
+  high); it sits under `react-email`'s preview server (`socket.io`), a
+  development tool that does not run in the app. `npm audit` reports no
+  vulnerabilities after the update.
+
 ### Added
 
 - **An app can say who keeps an MCP key working (t-1156, #1403).** The
@@ -13606,7 +13661,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.19.0...v0.20.0
