@@ -184,6 +184,18 @@ vi.mock('@/components/brand/admin-band', () => ({
   },
 }));
 
+// The app's admin banners (#1360). Empty is the list as it ships, pinned in
+// tests/unit/lib/app/defaults.test.ts; a test fills it to stand in for an app
+// that has.
+const appBanners = vi.hoisted(() => ({
+  list: [] as { id: string; render: () => unknown }[],
+}));
+vi.mock('@/lib/app/admin-banners', () => ({
+  get appAdminBanners() {
+    return appBanners.list;
+  },
+}));
+
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { getServerSession } from '@/lib/auth/utils';
@@ -208,6 +220,7 @@ import {
 afterEach(() => {
   band.filled = false;
   band.carries = false;
+  appBanners.list = [];
 });
 
 describe('AdminLayout', () => {
@@ -305,6 +318,85 @@ describe('AdminLayout renders the fork admin band (t-1152)', () => {
     render(await AdminLayout({ children: <div>page</div> }));
 
     expect(screen.getByTestId('admin-header')).toHaveAttribute('data-actions-in-band', 'false');
+  });
+});
+
+describe('AdminLayout renders the app admin banners (#1360)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetAuthorizationPolicyForTests();
+    vi.mocked(getServerSession).mockResolvedValue(createMockSession({ user: { role: 'ADMIN' } }));
+  });
+
+  /** The page column's children, by test id or tag, from the header down. */
+  function pageColumnFromHeader(): string[] {
+    const column = screen.getByTestId('admin-header').parentElement;
+    return [...(column?.children ?? [])].map(
+      (el) => el.getAttribute('data-testid') ?? el.tagName.toLowerCase()
+    );
+  }
+
+  it('adds nothing to the page column with the list as it ships: empty', async () => {
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(pageColumnFromHeader()).toEqual([
+      'admin-header',
+      'config-health-global-banner',
+      // InFlightExecutionBanner renders nothing until it has polled.
+      'main',
+    ]);
+  });
+
+  it('draws each banner, in order, under the header and above config health', async () => {
+    appBanners.list = [
+      { id: 'trial', render: () => <div data-testid="app-banner-trial">Trial</div> },
+      {
+        id: 'overdue',
+        render: () => Promise.resolve(<div data-testid="app-banner-overdue">Overdue</div>),
+      },
+    ];
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(pageColumnFromHeader()).toEqual([
+      'admin-header',
+      'app-banner-trial',
+      'app-banner-overdue',
+      'config-health-global-banner',
+      'main',
+    ]);
+  });
+
+  it('leaves out a banner that throws, and still renders the page and the other banners', async () => {
+    appBanners.list = [
+      {
+        id: 'broken',
+        render: () => {
+          throw new Error('subscription row missing');
+        },
+      },
+      { id: 'fine', render: () => <div data-testid="app-banner-fine">Fine</div> },
+    ];
+    render(await AdminLayout({ children: <div data-testid="admin-content">page</div> }));
+
+    expect(screen.getByTestId('admin-content')).toBeInTheDocument();
+    expect(screen.getByTestId('app-banner-fine')).toBeInTheDocument();
+    expect(pageColumnFromHeader()).toEqual([
+      'admin-header',
+      'app-banner-fine',
+      'config-health-global-banner',
+      'main',
+    ]);
+  });
+
+  it('runs no banner for a viewer the layout turns away', async () => {
+    const renderBanner = vi.fn(() => <div>Trial</div>);
+    appBanners.list = [{ id: 'trial', render: renderBanner }];
+    vi.mocked(getServerSession).mockResolvedValue(createMockSession({ user: { role: 'USER' } }));
+
+    await expect(AdminLayout({ children: <div>page</div> })).rejects.toThrow(
+      `NEXT_REDIRECT:${AUTH_LANDING_ROUTE}`
+    );
+    expect(renderBanner).not.toHaveBeenCalled();
   });
 });
 

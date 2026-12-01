@@ -94,6 +94,7 @@ covered by the version contract.
   Fork-owned scaffolds in `lib/app/` — a fork edits these, upstream ships them
   empty (or, for `surface.ts`, as a default it may replace):
   - `lib/app/account-sections.ts` → `initAppAccountSections()` — account-page section registry
+  - `lib/app/admin-banners.ts` → `appAdminBanners` — strips across the top of every admin page (type: `AdminBanner` in `lib/admin-banners/types.ts`; a `render()` that throws or rejects is logged and left out)
   - `lib/app/admin-landing.ts` → `appOrgAdminLandingRoute` — where an org admin lands at `/admin` (checked by `orgAdminLandingProblem()` in `lib/auth/admin-landing.ts`)
   - `lib/app/admin-breadcrumbs.ts` → `appSegmentLabels` — names for the fork's admin URL segments in the breadcrumb and page title
   - `lib/app/admin-nav.ts` → `initAppNav()` — admin nav registry (`registerNavSection()`)

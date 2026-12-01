@@ -92,6 +92,19 @@ Client component (`components/admin/admin-header.tsx`) providing:
 - **Page title**: Derived from route or explicitly set
 - **User actions**: Session controls via `HeaderActions` component, with the acting org beside them at `multi`. Both are left out when `actionsInBand` is set, because the fork's admin band shows them
 
+### App admin banners
+
+Strips an app lists in `lib/app/admin-banners.ts` (`appAdminBanners`, ships
+empty), drawn by `<AppAdminBanners>` (`components/admin/app-admin-banners.tsx`)
+under `AdminHeader` and above the config-health and in-flight strips, in list
+order. After the layout has admitted the viewer, it runs every banner's
+`render()` at once through `loadAdminBanners()` (`lib/admin-banners/load.ts`),
+alongside its own reads. A banner that returns `null`, `undefined` or `false`
+is left out. One that throws or rejects is logged with its `id` and left out,
+and the page and the other banners still render. Only `render()` itself is
+caught, so a banner does its reads there and returns elements that only draw.
+See `CUSTOMIZATION.md` §4.
+
 ## Error Handling
 
 The admin section includes a dedicated error boundary (`app/admin/error.tsx`) that catches errors in admin routes:

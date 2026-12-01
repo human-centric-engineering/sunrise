@@ -20,6 +20,8 @@ import {
 } from '@/lib/auth/admin-page-viewer';
 import { SupportBanner } from '@/components/admin/support-banner';
 import { MemberPlatformAdminBanner } from '@/components/layouts/member-platform-admin-banner';
+import { AppAdminBanners } from '@/components/admin/app-admin-banners';
+import { loadAdminBanners } from '@/lib/admin-banners/load';
 import { isWaitlistEnabled } from '@/lib/waitlist/config';
 import { billingEnabled } from '@/lib/billing/config';
 import { isMultiTenant } from '@/lib/tenancy/context';
@@ -158,11 +160,16 @@ export default async function AdminLayout({
         return null;
       })
     : Promise.resolve(null);
-  const [sharedSettings, actingOrg, supportSession, memberAdmin] = await Promise.all([
+  // The app's own banners (lib/app/admin-banners.ts, #1360), run alongside the
+  // reads above and only for a viewer the policy admitted. Each one that
+  // throws is logged and left out, so none can take the console down.
+  const appBannersRead = loadAdminBanners();
+  const [sharedSettings, actingOrg, supportSession, memberAdmin, appBanners] = await Promise.all([
     sharedSettingsRead,
     actingOrgRead,
     supportRead,
     memberAdminRead,
+    appBannersRead,
   ]);
 
   // Every org-tier page, closed sections included: a platform admin there is
@@ -199,6 +206,7 @@ export default async function AdminLayout({
               // the header keeps its actions rather than losing them.
               actionsInBand={adminBandCarriesHeaderActions === true}
             />
+            <AppAdminBanners banners={appBanners} />
             {/* Config health reads a platform-only route, so an org admin is not shown it. */}
             {reach === 'platform' && <ConfigHealthGlobalBanner />}
             <InFlightExecutionBanner />
