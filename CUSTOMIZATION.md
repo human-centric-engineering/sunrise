@@ -1009,6 +1009,50 @@ at `multi`, or one of your named tiers, which also shows it to that tier's
 holders (see named tiers below). Mark it only when the page and the routes behind it are org-tier
 too (see [Authorization → Admin tiers](./.context/auth/authorization.md#admin-tiers)).
 
+**Regrouping the sidebar — `registerNavArrangement()`.** Sections only add
+after core's four. To group the sidebar by job instead, core's pages included,
+set one arrangement from the same `initAppNav()`:
+
+```ts
+// lib/app/admin-nav.ts
+import { registerNavArrangement } from '@/lib/admin-nav/registry';
+
+export function initAppNav(): void {
+  registerNavArrangement({
+    groups: [
+      {
+        title: 'Your organisation',
+        hrefs: ['/admin/members', '/admin/team', '/admin/support-access'],
+      },
+      {
+        title: 'AI settings',
+        subgroups: [{ label: 'Agents', hrefs: ['/admin/orchestration/agents'] }],
+      },
+      { title: 'Platform', audience: 'staff', hrefs: ['/admin/users', '/admin/orgs'] },
+    ],
+  });
+}
+```
+
+Each group names its pages by `href`, core's or your own, in the order drawn;
+`subgroups` fold as core's do, and `titleNode` works as on a section. The
+groups are drawn first, in order. The arrangement **moves pages; it never
+decides who sees them**: the sidebar's viewer, mode, capability and lock rules
+run first, and the arrangement places only what they left. So:
+
+- a page the viewer may not open is skipped, and a group left empty is not drawn;
+- `audience: 'staff'` draws a group for a platform viewer only. For anyone else
+  the pages in it that they may open still show, in their own sections;
+- **nothing is dropped**: every page you do not place stays in its own section,
+  after your groups. A page a later Sunrise release adds still shows after the
+  sync that brings it, and you place it when you choose;
+- a page named twice is drawn where it is first named.
+
+Setting it again replaces it. With nothing set the sidebar is as it was. A
+group titled like a section that still has pages (one of core's four, or one
+you registered) takes those pages after its own, so each title is drawn once.
+Subgroups remember being opened by label, so give each a label of its own.
+
 **Admin breadcrumb labels — `lib/app/admin-breadcrumbs.ts`.** The admin
 breadcrumb is built from the URL. Name your own segments in `appSegmentLabels`;
 an entry also renames a core segment. A segment nobody names is title-cased

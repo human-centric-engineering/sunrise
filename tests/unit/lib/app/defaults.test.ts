@@ -100,7 +100,11 @@ import {
   hasProviderEligibilityResolver,
   resolveEligibleProviders,
 } from '@/lib/orchestration/llm/provider-eligibility';
-import { getRegisteredNavSections, __resetNavRegistryForTests } from '@/lib/admin-nav/registry';
+import {
+  getNavArrangement,
+  getRegisteredNavSections,
+  __resetNavRegistryForTests,
+} from '@/lib/admin-nav/registry';
 import {
   listAppMcpResourceTypes,
   listAllowedMcpResourceUriSchemes,
@@ -300,11 +304,12 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/admin-nav.ts',
-    risk: 'a stray section would appear in every install’s admin sidebar',
+    risk: 'a stray section would appear in every install’s admin sidebar, and a stray arrangement would regroup it',
     assert: () => {
       __resetNavRegistryForTests();
       initAppNav();
       expect(getRegisteredNavSections()).toHaveLength(0);
+      expect(getNavArrangement()).toBeNull();
     },
   },
   {

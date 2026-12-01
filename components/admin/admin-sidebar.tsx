@@ -57,7 +57,9 @@ import { API } from '@/lib/api/endpoints';
 import { executionCountsResponseSchema } from '@/lib/validations/orchestration';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import {
+  getNavArrangement,
   getRegisteredNavSections,
+  type NavArrangement,
   type NavItem,
   type NavSection,
   type NavSubgroup,
@@ -584,6 +586,93 @@ function CollapsibleSubgroup({
       </div>
     </li>
   );
+}
+
+/**
+ * Applies the app's arrangement (#1391) to the sections a viewer is shown,
+ * after every rule that decides what they may see. The arranged groups come
+ * first, holding the pages they name that are still shown; a staff group is
+ * left out unless the viewer is a platform viewer, and a group or subgroup
+ * left empty is dropped. Every shown page the arrangement does not place
+ * stays in its own section after them, so nothing is lost. With no
+ * arrangement the sections are returned unchanged.
+ */
+export function arrangeNavSections(
+  sections: NavSection[],
+  arrangement: NavArrangement | null,
+  reach: AdminReach
+): NavSection[] {
+  if (!arrangement) return sections;
+
+  const shown = new Map<string, NavItem>();
+  for (const section of sections) {
+    for (const item of [
+      ...(section.items ?? []),
+      ...(section.subgroups ?? []).flatMap((group) => group.items),
+    ]) {
+      if (!shown.has(item.href)) shown.set(item.href, item);
+    }
+  }
+
+  const placed = new Set<string>();
+  const take = (hrefs: readonly string[] = []): NavItem[] =>
+    hrefs.flatMap((href) => {
+      const item = shown.get(href);
+      if (!item || placed.has(href)) return [];
+      placed.add(href);
+      return [item];
+    });
+
+  const arranged: NavSection[] = [];
+  for (const group of arrangement.groups) {
+    if (group.audience === 'staff' && reach !== 'platform') continue;
+    const items = take(group.hrefs);
+    const subgroups: NavSubgroup[] = (group.subgroups ?? []).flatMap((sub) => {
+      const subItems = take(sub.hrefs);
+      return subItems.length > 0 ? [{ label: sub.label, icon: sub.icon, items: subItems }] : [];
+    });
+    if (items.length === 0 && subgroups.length === 0) continue;
+    arranged.push({
+      title: group.title,
+      ...(group.titleNode !== undefined ? { titleNode: group.titleNode } : {}),
+      ...(items.length > 0 ? { items } : {}),
+      ...(subgroups.length > 0 ? { subgroups } : {}),
+    });
+  }
+
+  const rest = (items: NavItem[]) => items.filter((item) => !placed.has(item.href));
+  const remaining = sections.flatMap((section) => {
+    const items = section.items ? rest(section.items) : undefined;
+    const subgroups = section.subgroups
+      ?.map((group) => ({ ...group, items: rest(group.items) }))
+      .filter((group) => group.items.length > 0);
+    if (!items?.length && !subgroups?.length) return [];
+    return [
+      {
+        ...section,
+        items: items?.length ? items : undefined,
+        subgroups: subgroups?.length ? subgroups : undefined,
+      },
+    ];
+  });
+
+  // A group titled like a section that still has pages takes them after its
+  // own, so a title is drawn once (it is the React key).
+  const mergedTitles = new Set<string>();
+  const merged = arranged.map((group) => {
+    const same = remaining.find((section) => section.title === group.title);
+    if (!same) return group;
+    mergedTitles.add(same.title);
+    const items = [...(group.items ?? []), ...(same.items ?? [])];
+    const subgroups = [...(group.subgroups ?? []), ...(same.subgroups ?? [])];
+    return {
+      ...group,
+      items: items.length > 0 ? items : undefined,
+      subgroups: subgroups.length > 0 ? subgroups : undefined,
+    };
+  });
+
+  return [...merged, ...remaining.filter((section) => !mergedTitles.has(section.title))];
 }
 
 /**
@@ -1129,20 +1218,26 @@ export function AdminSidebar({
       // Core sections first, then any app-registered sections. Registration
       // is module-import-time and synchronous, so reading it during render is
       // safe — see lib/admin-nav/registry.ts.
+      // The app's arrangement (#1391) runs last, on what the viewer is shown,
+      // so it moves pages and never decides who sees them.
       injectBadges(
-        itemsInLanguage(
-          sectionsForViewer(
-            sectionsForCapabilities(
-              sectionsForMode([...coreNavSections, ...getRegisteredNavSections()], multiTenant),
-              { waitlistEnabled, billingEnabled }
+        arrangeNavSections(
+          itemsInLanguage(
+            sectionsForViewer(
+              sectionsForCapabilities(
+                sectionsForMode([...coreNavSections, ...getRegisteredNavSections()], multiTenant),
+                { waitlistEnabled, billingEnabled }
+              ),
+              reach,
+              orgTierPages,
+              namedTierPages,
+              pageRequirements,
+              lockedSwitches
             ),
-            reach,
-            orgTierPages,
-            namedTierPages,
-            pageRequirements,
-            lockedSwitches
+            tNav
           ),
-          tNav
+          getNavArrangement(),
+          reach
         ),
         {
           '/admin/orchestration/approvals': approvalCount,

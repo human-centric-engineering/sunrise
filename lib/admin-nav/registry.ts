@@ -110,7 +110,70 @@ export function getRegisteredNavSections(): NavSection[] {
   return [...appSections.values()];
 }
 
+/**
+ * A folding group inside an arranged group, as `NavSubgroup` is inside a
+ * section: the pages it holds, by `href`, in the order drawn.
+ */
+export interface NavArrangementSubgroup {
+  label: string;
+  icon?: ComponentType<{ className?: string }>;
+  hrefs: readonly string[];
+}
+
+/**
+ * One group of the app's own arrangement of the admin sidebar (#1391): a
+ * heading and the pages under it, by `href`, core's or the app's.
+ */
+export interface NavArrangementGroup {
+  /** The heading, and the React key. Distinct from every other group's. */
+  title: string;
+  /** Drawn in place of the uppercase `title`, as on `NavSection`. */
+  titleNode?: ReactNode;
+  /**
+   * `'staff'`: drawn for a platform viewer only (`reach === 'platform'`).
+   * This hides the GROUP, never a page: for anyone else, the pages it holds
+   * that they may open still show, in the trailing sections.
+   */
+  audience?: 'staff';
+  /** The pages drawn as plain items, in this order. */
+  hrefs?: readonly string[];
+  /** Folding groups drawn after `hrefs`, as subgroups are. */
+  subgroups?: readonly NavArrangementSubgroup[];
+}
+
+/**
+ * The app's arrangement of the admin sidebar (#1391). Its groups are drawn
+ * first, in order. It moves pages; it never decides who sees them: the
+ * sidebar's viewer, mode, capability and lock rules run first, and the
+ * arrangement places only what they left. A page it names that the viewer
+ * may not open is skipped, and a group left empty is not drawn.
+ *
+ * Nothing is dropped: every page it does not place stays in its own section,
+ * after the arranged groups, so a page a later Sunrise release adds still
+ * shows. A page named twice is drawn where it is first named.
+ */
+export interface NavArrangement {
+  groups: readonly NavArrangementGroup[];
+}
+
+let appArrangement: NavArrangement | null = null;
+
+/**
+ * Set the app's arrangement of the admin sidebar. Call at module-import time
+ * from `initAppNav()` in `lib/app/admin-nav.ts`. One arrangement: setting it
+ * again replaces it (safe under HMR / repeated module imports).
+ */
+export function registerNavArrangement(arrangement: NavArrangement): void {
+  appArrangement = arrangement;
+}
+
+/** The app's arrangement, or `null` when it set none: the sidebar as it was. */
+export function getNavArrangement(): NavArrangement | null {
+  return appArrangement;
+}
+
 /** Test-only: clear the registry so each test starts from a known state. */
 export function __resetNavRegistryForTests(): void {
   appSections.clear();
+  appArrangement = null;
 }
