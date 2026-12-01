@@ -40,26 +40,33 @@ import type { KNOWN_STEP_TYPES, WorkflowDefinition } from '@/types/orchestration
 
 type KnownStepType = (typeof KNOWN_STEP_TYPES)[number];
 
-/** The schema each step type's executor parses its settings with. */
-export const STEP_CONFIG_SCHEMAS: Partial<Record<KnownStepType, z.ZodType>> = {
-  agent_call: agentCallConfigSchema,
-  chat_turn: chatTurnConfigSchema,
-  evaluate: evaluateConfigSchema,
-  external_call: externalCallConfigSchema,
-  guard: guardConfigSchema,
-  human_approval: humanApprovalConfigSchema,
-  judge_call: judgeCallConfigSchema,
-  llm_call: llmCallConfigSchema,
-  orchestrator: orchestratorConfigSchema,
-  plan: planConfigSchema,
-  rag_retrieve: ragRetrieveConfigSchema,
-  reflect: reflectConfigSchema,
-  report: reportConfigSchema,
-  route: routeConfigSchema,
-  send_notification: sendNotificationConfigSchema,
-  supervisor: supervisorConfigSchema,
-  tool_call: toolCallConfigSchema,
-};
+/**
+ * The schema each step type's executor parses its settings with. Built when
+ * called rather than at import, so a test that mocks part of
+ * `lib/validations/orchestration` can still load a module that imports the
+ * version service.
+ */
+export function stepConfigSchemas(): Partial<Record<KnownStepType, z.ZodType>> {
+  return {
+    agent_call: agentCallConfigSchema,
+    chat_turn: chatTurnConfigSchema,
+    evaluate: evaluateConfigSchema,
+    external_call: externalCallConfigSchema,
+    guard: guardConfigSchema,
+    human_approval: humanApprovalConfigSchema,
+    judge_call: judgeCallConfigSchema,
+    llm_call: llmCallConfigSchema,
+    orchestrator: orchestratorConfigSchema,
+    plan: planConfigSchema,
+    rag_retrieve: ragRetrieveConfigSchema,
+    reflect: reflectConfigSchema,
+    report: reportConfigSchema,
+    route: routeConfigSchema,
+    send_notification: sendNotificationConfigSchema,
+    supervisor: supervisorConfigSchema,
+    tool_call: toolCallConfigSchema,
+  };
+}
 
 /**
  * One message per setting a step's executor would refuse, naming the step
@@ -67,9 +74,10 @@ export const STEP_CONFIG_SCHEMAS: Partial<Record<KnownStepType, z.ZodType>> = {
  * Empty when every step's settings parse.
  */
 export function stepConfigErrors(definition: WorkflowDefinition): string[] {
+  const schemas = stepConfigSchemas();
   const errors: string[] = [];
   for (const step of definition.steps) {
-    const schema = STEP_CONFIG_SCHEMAS[step.type as KnownStepType];
+    const schema = schemas[step.type as KnownStepType];
     if (!schema) continue;
     const parsed = schema.safeParse(step.config);
     if (parsed.success) continue;

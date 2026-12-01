@@ -708,7 +708,11 @@ describe('publishVersion (#1248)', () => {
 
   it('writes nothing when the definition is the published one', async () => {
     // Key order differs from the stored JSON: still the same definition.
-    const reordered = { errorStrategy: VALID_DEF.errorStrategy, ...VALID_DEF };
+    const reordered = {
+      errorStrategy: VALID_DEF.errorStrategy,
+      entryStepId: VALID_DEF.entryStepId,
+      steps: VALID_DEF.steps,
+    };
     storedUnderLock({ version: 3, snapshot: reordered });
 
     const result = await publishVersion({

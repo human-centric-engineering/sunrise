@@ -73,7 +73,7 @@ release process.
 
 - **Publishing checks each step's settings (t-1166, #1133).** Publish and
   rollback now parse every step's `config` with the schema its executor uses
-  at run time (`STEP_CONFIG_SCHEMAS` in
+  at run time (`stepConfigSchemas()` in
   `lib/orchestration/workflows/step-config.ts`), so a setting the step would
   refuse, such as an `agent_call` with `maxToolIterations` over 20, is refused
   with a 400 naming the step instead of failing when the step runs. A stored

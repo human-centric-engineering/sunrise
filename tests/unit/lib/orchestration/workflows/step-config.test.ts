@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { STEP_CONFIG_SCHEMAS, stepConfigErrors } from '@/lib/orchestration/workflows/step-config';
+import { stepConfigErrors, stepConfigSchemas } from '@/lib/orchestration/workflows/step-config';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '@/prisma/seeds/data/templates';
 import * as validations from '@/lib/validations/orchestration';
 import { PROVIDER_MODEL_AUDIT_TEMPLATE } from '@/prisma/seeds/data/templates/provider-model-audit';
@@ -77,7 +77,7 @@ describe('stepConfigErrors', () => {
   );
 });
 
-describe('STEP_CONFIG_SCHEMAS', () => {
+describe(stepConfigSchemas, () => {
   // Each executor that parses `step.config` with a named schema, read from its
   // source: the map must hold a schema for the step type it registers.
   const executors = readdirSync(EXECUTORS_DIR)
@@ -100,14 +100,14 @@ describe('STEP_CONFIG_SCHEMAS', () => {
       .map((e) => e.registers)
       .sort();
 
-    expect(Object.keys(STEP_CONFIG_SCHEMAS).sort()).toEqual(parsing);
+    expect(Object.keys(stepConfigSchemas()).sort()).toEqual(parsing);
   });
 
   it("uses the executor's own schema where it imports one", () => {
     for (const { registers, parses } of executors) {
       // send_notification parses a local copy; its shared twin is the map's.
       if (!parses || registers === 'send_notification') continue;
-      const schema = STEP_CONFIG_SCHEMAS[registers as keyof typeof STEP_CONFIG_SCHEMAS];
+      const schema = stepConfigSchemas()[registers as keyof ReturnType<typeof stepConfigSchemas>];
       const shared: Record<string, unknown> = validations;
       expect(schema, registers).toBe(shared[parses]);
     }
