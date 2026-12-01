@@ -27,6 +27,15 @@ release process.
   logged with its `id` and left out, so one banner cannot take the console
   down. Only `render()` is caught: return elements that only draw.
 
+- **An app can regroup the admin sidebar, core's pages included (t-1161,
+  #1391).** `registerNavArrangement()` in `lib/admin-nav/registry.ts`, called
+  from `initAppNav()`, sets an ordered list of groups, each naming its pages by
+  `href` (core's or the app's), with optional folding subgroups and
+  `audience: 'staff'` for a group drawn to platform viewers only. It runs after
+  the sidebar's viewer, mode, capability and lock rules, so it moves pages and
+  never hides one: a page it does not place stays in its own section after the
+  groups. Nothing set leaves the sidebar as it was.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one

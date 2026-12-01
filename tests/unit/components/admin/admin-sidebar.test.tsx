@@ -15,6 +15,8 @@ import type { ComponentType } from 'react';
 
 import {
   AdminSidebar,
+  arrangeNavSections,
+  coreNavSections,
   filterNavSections,
   lockedNavItemSwitch,
   sectionsForViewer,
@@ -22,6 +24,7 @@ import {
   sectionsForCapabilities,
 } from '@/components/admin/admin-sidebar';
 import {
+  registerNavArrangement,
   registerNavSection,
   __resetNavRegistryForTests,
   type NavSection,
@@ -1537,6 +1540,177 @@ describe('filterNavSections (#1390)', () => {
         items: undefined,
         subgroups: [{ label: 'Build', items: [sections[1].subgroups![0].items[0]] }],
       },
+    ]);
+  });
+});
+
+/**
+ * #1391: an app regroups the sidebar, core's pages included, without editing
+ * it. The arrangement moves pages and never decides who sees them.
+ */
+describe('arrangeNavSections (#1391)', () => {
+  const icon = (() => null) as ComponentType<{ className?: string }>;
+  const item = (href: string) => ({ href, label: href, description: '', icon });
+  const sections: NavSection[] = [
+    { title: 'Overview', items: [item('/a/overview')] },
+    { title: 'Management', items: [item('/a/users'), item('/a/members'), item('/a/support')] },
+    {
+      title: 'AI',
+      subgroups: [
+        { label: '', items: [item('/a/ai')] },
+        { label: 'Build', items: [item('/a/agents'), item('/a/workflows')] },
+      ],
+    },
+  ];
+  const hrefsOf = (shown: NavSection[]) =>
+    shown.flatMap((s) => [
+      ...(s.items ?? []).map((i) => i.href),
+      ...(s.subgroups ?? []).flatMap((g) => g.items.map((i) => i.href)),
+    ]);
+
+  it('returns the sections unchanged with no arrangement', () => {
+    expect(arrangeNavSections(sections, null, 'platform')).toBe(sections);
+  });
+
+  it('draws the groups first, in order, then what they left in its own sections', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [
+          { title: 'Your organisation', hrefs: ['/a/members', '/a/support'] },
+          { title: 'Make', subgroups: [{ label: 'Agents', hrefs: ['/a/agents'] }] },
+        ],
+      },
+      'platform'
+    );
+
+    expect(shown.map((s) => s.title)).toEqual([
+      'Your organisation',
+      'Make',
+      'Overview',
+      'Management',
+      'AI',
+    ]);
+    expect(shown[0].items?.map((i) => i.href)).toEqual(['/a/members', '/a/support']);
+    expect(shown[1].subgroups).toEqual([
+      { label: 'Agents', icon: undefined, items: [sections[2].subgroups![1].items[0]] },
+    ]);
+    expect(shown[3].items?.map((i) => i.href)).toEqual(['/a/users']);
+    // The unlabelled subgroup keeps its place; Build keeps what was not moved.
+    expect(shown[4].subgroups?.map((g) => [g.label, g.items.map((i) => i.href)])).toEqual([
+      ['', ['/a/ai']],
+      ['Build', ['/a/workflows']],
+    ]);
+  });
+
+  it('draws every shown page exactly once, whatever the arrangement names', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [
+          { title: 'One', hrefs: ['/a/users', '/a/nope', '/a/users'] },
+          {
+            title: 'Two',
+            hrefs: ['/a/users', '/a/agents'],
+            subgroups: [{ label: 'X', hrefs: ['/a/ai'] }],
+          },
+          { title: 'Empty', hrefs: ['/a/missing'] },
+        ],
+      },
+      'platform'
+    );
+
+    expect([...hrefsOf(shown)].sort()).toEqual([...hrefsOf(sections)].sort());
+    // A page named twice is drawn where it is first named; a group left empty is not drawn.
+    expect(shown.find((s) => s.title === 'One')?.items?.map((i) => i.href)).toEqual(['/a/users']);
+    expect(shown.map((s) => s.title)).not.toContain('Empty');
+  });
+
+  it('holds every core page exactly once for each viewer, under a real arrangement', () => {
+    const allHrefs = hrefsOf(coreNavSections);
+    const arrangement = {
+      groups: [
+        { title: 'Org', hrefs: allHrefs.filter((_, i) => i % 3 === 0) },
+        {
+          title: 'Staff',
+          audience: 'staff' as const,
+          hrefs: allHrefs.filter((_, i) => i % 3 === 1),
+        },
+      ],
+    };
+    for (const reach of ['platform', ORG_REACH] as const) {
+      const visible = sectionsForViewer(coreNavSections, reach, ORG_TIER_ADMIN_PAGES);
+      const shown = arrangeNavSections(visible, arrangement, reach);
+      const hrefs = hrefsOf(shown);
+      expect(new Set(hrefs).size, 'a page drawn twice').toBe(hrefs.length);
+      expect([...hrefs].sort()).toEqual([...hrefsOf(visible)].sort());
+    }
+  });
+
+  it('draws a staff group for a platform viewer only, and never hides its pages', () => {
+    const arrangement = {
+      groups: [{ title: 'Platform', audience: 'staff' as const, hrefs: ['/a/members'] }],
+    };
+
+    const staff = arrangeNavSections(sections, arrangement, 'platform');
+    expect(staff[0].title).toBe('Platform');
+
+    const orgAdmin = arrangeNavSections(sections, arrangement, ORG_REACH);
+    expect(orgAdmin.map((s) => s.title)).not.toContain('Platform');
+    // The page stays, in its own section, for a viewer who may open it.
+    expect(orgAdmin.find((s) => s.title === 'Management')?.items?.map((i) => i.href)).toContain(
+      '/a/members'
+    );
+  });
+
+  it('keeps a group’s custom heading', () => {
+    const heading = <span>Brand</span>;
+    const shown = arrangeNavSections(
+      sections,
+      { groups: [{ title: 'Brand', titleNode: heading, hrefs: ['/a/users'] }] },
+      'platform'
+    );
+    expect(shown[0].titleNode).toBe(heading);
+  });
+});
+
+describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __resetNavRegistryForTests();
+  });
+
+  it('puts a core page in the app’s group, ahead of core’s sections, with nothing lost', () => {
+    registerNavArrangement({
+      groups: [{ title: 'People', hrefs: ['/admin/users', '/admin/orgs'] }],
+    });
+    const before = render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    const links = screen.getAllByRole('link').map((el) => el.getAttribute('href'));
+    before.unmount();
+
+    expect(headings[0]).toBe('People');
+    expect(headings.slice(1)).toEqual(['Overview', 'Management', 'AI Orchestration', 'System']);
+    // Users and Organisations now come before the Overview dashboard, and once each.
+    expect(links.indexOf('/admin/users')).toBeLessThan(links.indexOf('/admin/overview'));
+    expect(links.filter((href) => href === '/admin/users')).toHaveLength(1);
+    expect(links.filter((href) => href === '/admin/orgs')).toHaveLength(1);
+  });
+
+  it('is the sidebar as before with nothing set', () => {
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Overview',
+      'Management',
+      'AI Orchestration',
+      'System',
     ]);
   });
 });

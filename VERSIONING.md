@@ -97,7 +97,7 @@ covered by the version contract.
   - `lib/app/admin-banners.ts` → `appAdminBanners` — strips across the top of every admin page (type: `AdminBanner` in `lib/admin-banners/types.ts`; a `render()` that throws or rejects is logged and left out)
   - `lib/app/admin-landing.ts` → `appOrgAdminLandingRoute` — where an org admin lands at `/admin` (checked by `orgAdminLandingProblem()` in `lib/auth/admin-landing.ts`)
   - `lib/app/admin-breadcrumbs.ts` → `appSegmentLabels` — names for the fork's admin URL segments in the breadcrumb and page title
-  - `lib/app/admin-nav.ts` → `initAppNav()` — admin nav registry (`registerNavSection()`)
+  - `lib/app/admin-nav.ts` → `initAppNav()` — admin nav registry (`registerNavSection()`; the app's regrouping of the sidebar, `registerNavArrangement()` with `NavArrangement`, `NavArrangementGroup` and `NavArrangementSubgroup`, in `lib/admin-nav/registry.ts`)
   - `lib/app/admin-tier.ts` → `initAppOrgTierAdminPages()` — the fork's org-tier admin pages, and the core sections it keeps platform-only (primitives: `registerOrgTierAdminPage()` and its `{ tier }` option, `registerAdminTier()` and `closeCoreOrgTierSection()` in `lib/auth/admin-tier.ts`)
   - `lib/app/admin-tier-routes.ts` → `APP_ORG_TIER_ADMIN_ROUTES` — the fork's org-tier admin API routes and wrappers, as `path#NAME`, read by the roster test
   - `lib/app/agent-fields.ts` → `appAgentFields` — extra `AiAgent` config fields

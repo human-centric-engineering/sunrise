@@ -13,6 +13,8 @@ import type { ComponentType } from 'react';
 import {
   registerNavSection,
   getRegisteredNavSections,
+  registerNavArrangement,
+  getNavArrangement,
   __resetNavRegistryForTests,
   type NavItem,
   type NavSection,
@@ -114,5 +116,32 @@ describe('registerNavSection', () => {
     const freshRead = getRegisteredNavSections();
     expect(freshRead).toHaveLength(1);
     expect(freshRead[0]?.title).toBe('Immutable');
+  });
+});
+
+describe('registerNavArrangement (#1391)', () => {
+  it('is null until an app sets one', () => {
+    expect(getNavArrangement()).toBeNull();
+  });
+
+  it('holds the one arrangement set, and a second replaces it', () => {
+    const first = { groups: [{ title: 'Make', hrefs: ['/admin/a'] }] };
+    const second = { groups: [{ title: 'Results', hrefs: ['/admin/b'] }] };
+
+    registerNavArrangement(first);
+    expect(getNavArrangement()).toBe(first);
+
+    registerNavArrangement(second);
+    expect(getNavArrangement()).toBe(second);
+  });
+
+  it('is cleared by the test reset, with the sections', () => {
+    registerNavArrangement({ groups: [] });
+    registerNavSection(makeSection('App', 'Item'));
+
+    __resetNavRegistryForTests();
+
+    expect(getNavArrangement()).toBeNull();
+    expect(getRegisteredNavSections()).toHaveLength(0);
   });
 });
