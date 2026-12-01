@@ -82,4 +82,18 @@ describe('resolveFooterCopyright', () => {
 
     expect(await resolve(1999, 'Acme')).toBe('© 1999 Acme');
   });
+  it('returns a fork list as given, so the line can carry a link (#1389)', async () => {
+    const line = ['© 2026 ', { label: 'Acme Ltd', href: 'https://acme.example' }];
+    vi.resetModules();
+    vi.doMock('@/lib/app/footer', () => ({ footerCopyright: line }));
+
+    expect(await resolve(2026, 'Fallback Ltd')).toBe(line);
+  });
+
+  it('returns null for an empty list, rather than an empty line or the default', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/app/footer', () => ({ footerCopyright: [] }));
+
+    expect(await resolve(2026, 'Acme')).toBeNull();
+  });
 });

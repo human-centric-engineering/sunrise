@@ -128,7 +128,7 @@ covered by the version contract.
   - `lib/app/eslint.config.mjs` — the fork's own ESLint tier config, spread into the root config
   - `lib/app/evaluations.ts` → `initAppGraders()` — evaluation grader registry
   - `lib/app/evaluations.ts` → `initAppEvalCaseHooks()` — per-agent eval case hooks (`registerEvalCaseHooks`)
-  - `lib/app/footer.ts` → `footerCopyright` — footer copyright line
+  - `lib/app/footer.ts` → `footerCopyright` — footer copyright line: text, or text and links (types `FooterCopyright`, `FooterCopyrightPart` and `FooterLinkPart` in `lib/footer/copyright.ts`)
   - `lib/app/guard-event-contributors.ts` → `initAppGuardEventContributors()` — output-guard event contributors
   - `lib/app/guard-floor-contributors.ts` → `initAppGuardFloorContributors()` — output-guard floor contributors
   - `lib/app/jobs.ts` → `initAppJobs()` — maintenance-tick job registry

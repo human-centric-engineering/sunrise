@@ -75,4 +75,17 @@ describe('ProtectedFooter', () => {
     expect(screen.getByText('An All Too Human production')).toBeInTheDocument();
     expect(screen.queryByText(/©/)).not.toBeInTheDocument();
   });
+
+  it('renders a fork list with its link, the same way as the other footer (#1389)', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/app/footer', () => ({
+      footerCopyright: ['© 2026 ', { label: 'Acme Ltd', href: 'https://acme.example' }, '.'],
+    }));
+    const { ProtectedFooter } = await import('@/components/layouts/protected-footer');
+    render(React.createElement(ProtectedFooter));
+
+    const link = screen.getByRole('link', { name: 'Acme Ltd' });
+    expect(link).toHaveAttribute('href', 'https://acme.example');
+    expect(link.closest('p')).toHaveTextContent('© 2026 Acme Ltd.');
+  });
 });

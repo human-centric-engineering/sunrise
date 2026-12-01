@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useConsent } from '@/lib/consent';
 import { BRAND } from '@/lib/brand';
 import { resolveFooterCopyright } from '@/lib/footer/copyright';
+import { FooterAttribution } from '@/components/layouts/footer-attribution';
 
 /**
  * Protected Footer Component
@@ -26,7 +27,7 @@ export function ProtectedFooter() {
         <div className="text-muted-foreground flex flex-col items-center justify-between gap-2 text-sm sm:flex-row">
           {/* `<p>` renders only when the seam yields a line, so `false` collapses
               the row to its remaining controls rather than leaving a gap. */}
-          {copyright && <p>{copyright}</p>}
+          {copyright && <FooterAttribution line={copyright} />}
           <div className="flex items-center gap-4">
             <button onClick={openPreferences} className="hover:text-foreground transition-colors">
               {t('cookiePreferences')}

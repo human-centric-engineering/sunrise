@@ -12,15 +12,43 @@
 
 import { footerCopyright } from '@/lib/app/footer';
 
+/** A link in the footer line (#1389): its text, and where it goes. */
+export interface FooterLinkPart {
+  label: string;
+  href: string;
+}
+
+/** One part of a footer line given as a list: plain text, or a link. */
+export type FooterCopyrightPart = string | FooterLinkPart;
+
+/**
+ * What `footerCopyright` in `lib/app/footer.ts` may hold. The scaffold ships
+ * typed `string | false | null`; to link the line, change its annotation to
+ * this type and give a list, for example
+ * `['© 2026 ', { label: 'Acme Ltd', href: 'https://acme.example' }]`.
+ */
+export type FooterCopyright = string | readonly FooterCopyrightPart[] | false | null;
+
+/** The line both footers draw: plain text, or text and links in order. */
+export type FooterAttributionLine = string | readonly FooterCopyrightPart[];
+
 /**
  * @param year   Render-time year. Passed in rather than read here so the caller
  *               controls it — a page cached over New Year should not claim a
  *               copyright that has expired.
  * @param legalName `BRAND.legalName` — the entity, not the product.
- * @returns The line to render, or `null` to render nothing.
+ * @returns The line to render, or `null` to render nothing. A list is
+ *          returned as given; an empty one renders nothing.
  */
-export function resolveFooterCopyright(year: number, legalName: string): string | null {
-  if (footerCopyright === false) return null;
-  if (typeof footerCopyright === 'string') return footerCopyright;
+export function resolveFooterCopyright(
+  year: number,
+  legalName: string
+): FooterAttributionLine | null {
+  // Widened here, not in the scaffold: a fork that links the line changes its
+  // own annotation, and one that does not keeps the file Sunrise shipped.
+  const value = footerCopyright as FooterCopyright;
+  if (value === false) return null;
+  if (typeof value === 'string') return value;
+  if (value !== null) return value.length > 0 ? value : null;
   return `© ${year} ${legalName}`;
 }

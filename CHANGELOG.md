@@ -36,6 +36,14 @@ release process.
   never hides one: a page it does not place stays in its own section after the
   groups. Nothing set leaves the sidebar as it was.
 
+- **The footer's attribution line can carry a link (t-1162, #1389).**
+  `footerCopyright` in `lib/app/footer.ts` may now be a list of text and
+  `{ label, href }` parts, typed `FooterCopyright` from
+  `lib/footer/copyright.ts`; both footers draw it with one component, so they
+  cannot disagree. The scaffold is unchanged: a fork that links the line
+  changes its own annotation to `FooterCopyright`. `resolveFooterCopyright()`
+  now returns the list as given (an empty one as `null`) as well as a string.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one

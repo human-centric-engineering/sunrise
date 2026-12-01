@@ -365,6 +365,25 @@ sync-safe.
   `lucide-react`; set `exact` so a parent link like `/docs` doesn't highlight on
   `/docs/intro`); the `next/link` / active-state glue stays in the platform
   components (`components/layouts/public-nav.tsx`, `public-footer.tsx`).
+- **The attribution line — `lib/app/footer.ts`.** `footerCopyright` is `null`
+  (the platform's `© {year} {legalName}`), a string used verbatim, or `false`
+  for no line. To link it, give a list of text and `{ label, href }` parts, and
+  change the scaffold's annotation to `FooterCopyright` from
+  `@/lib/footer/copyright` (the scaffold ships typed for the first three, so a
+  fork that never links it keeps the file as shipped):
+
+  ```ts
+  import type { FooterCopyright } from '@/lib/footer/copyright';
+
+  export const footerCopyright: FooterCopyright = [
+    '© 2026 ',
+    { label: 'Acme Ltd', href: 'https://acme.example' },
+  ];
+  ```
+
+  Both footers draw the line with one component (`footer-attribution.tsx`), so
+  they cannot disagree. An empty list draws nothing.
+
 - **Replaceable content vs. non-negotiable platform control:** the footer's
   **Cookie Preferences** button is **always rendered** by the platform in the
   legal cluster, regardless of your `footerLegalItems` override. The override
@@ -537,7 +556,7 @@ small and conflict-free.)
 | `lib/app/llm-providers.ts`                 | which LLM providers may be used                                                                        | `resolveEligibleProviders` on first use (server)                                                                              |
 | `lib/app/public-nav.ts`                    | public nav / footer link lists                                                                         | `public-nav.tsx`, `public-footer.tsx` (client)                                                                                |
 | `lib/app/protected-nav.ts`                 | authenticated nav link list                                                                            | `protected-nav.tsx` (client)                                                                                                  |
-| `lib/app/footer.ts`                        | the footer's attribution / copyright line (`footerCopyright`)                                          | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                          |
+| `lib/app/footer.ts`                        | the footer's attribution / copyright line, text or with links (`footerCopyright`)                      | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                          |
 | `lib/app/auth-landing.ts`                  | where a signed-in user lands, and its label                                                            | `lib/auth-landing/route.ts` → a dozen sites (proxy + server + client)                                                         |
 | `lib/app/welcome.ts`                       | where an OWNER or ADMIN of an org with unfinished onboarding lands                                     | `lib/auth-landing/route.ts` → `welcomeRedirectFor()` in `proxy.ts` (proxy)                                                    |
 | `lib/app/emails.ts`                        | auth email template overrides                                                                          | `lib/email/registry.ts` (server)                                                                                              |
