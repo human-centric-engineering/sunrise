@@ -21,9 +21,9 @@
  * the tick recovers a delivery whose process ended before it was attempted.
  *
  * Tenancy posture: org-keyed — `hookCacheByOrg`, because `eventType` is a
- * label two orgs share (lib/tenancy/process-state.ts). Every read of hooks or
- * deliveries names the caller's org as well, so nothing crosses orgs on an
- * install where row isolation is not enabled (#1404).
+ * label two orgs share (lib/tenancy/process-state.ts). Dispatch and both
+ * retry paths also name the caller's org in their reads, so they do not cross
+ * orgs on an install where row isolation is not enabled (#1404).
  */
 
 import { Prisma } from '@prisma/client';
@@ -75,7 +75,7 @@ import {
   settleStoppedDelivery,
 } from '@/lib/privacy/stale-sends';
 import type { PayloadSubjects } from '@/lib/privacy/delivery-payloads';
-import { requireTenantContext } from '@/lib/tenancy/context';
+import { requireOrgId, requireTenantContext } from '@/lib/tenancy/context';
 
 /** Cache TTL — reload hooks from DB every 60 seconds */
 const CACHE_TTL_MS = 60_000;
@@ -913,36 +913,22 @@ function scheduleRetry(deliveryId: string, delayMs: number, armedFor: Date): voi
 }
 
 /**
- * The org whose deliveries this call stack may read and send (#1404).
- *
- * A delivery is sent under the caller's outbound rule
- * (`withOutboundDispatcher`), which pins a customer org's sends to a checked
- * address and leaves the platform's unpinned. So a caller that picks up
- * another org's row sends it under the wrong rule as well as for the wrong
- * org: the install org's tick would send a customer's URL unpinned. Row
- * isolation filters these reads when it is enabled; the predicate keeps the
- * answer the same when it is not. The system scope is refused for the reason
- * {@link loadHooks} gives: it would read every org's rows and send them all
- * as the platform.
- */
-function deliveryOrgId(operation: string): string {
-  const { orgId } = requireTenantContext();
-  if (orgId === null) {
-    throw new Error(
-      `${operation} has no org: this call stack runs as the system scope, which sees every ` +
-        "org's hook deliveries. Run it inside runAsOrg or forEachOrg — see lib/tenancy/process-state.ts."
-    );
-  }
-  return orgId;
-}
-
-/**
  * Process the calling org's pending hook-delivery retries. Called on a
  * maintenance tick, once per org (`hookRetries`, a per-org job). Picks up
  * deliveries whose `nextRetryAt` has passed.
+ *
+ * Only the caller's org's rows (#1404). A delivery is sent under the caller's
+ * outbound rule (`withOutboundDispatcher`), which pins a customer org's sends
+ * to a checked address and leaves the platform's unpinned, so a pass that
+ * picked up another org's row would send it under the wrong rule as well as
+ * for the wrong org: the install org's pass would send a customer's URL
+ * unpinned. Row isolation filters this read when it is enabled; the predicate
+ * keeps the answer the same when it is not. The system scope is refused
+ * (`requireOrgId`) for the reason {@link loadHooks} gives: it would read every
+ * org's rows and send them all as the platform.
  */
 export async function processPendingHookRetries(): Promise<number> {
-  const orgId = deliveryOrgId('The hook retry tick');
+  const orgId = requireOrgId();
   // Before the read: each row and its hook are its attempt's copy (t-886).
   const takenAt = new Date();
   const pending = await prisma.aiEventHookDelivery.findMany({
@@ -1016,7 +1002,8 @@ export async function processPendingHookRetries(): Promise<number> {
  * reset.
  */
 export async function retryHookDelivery(deliveryId: string): Promise<boolean> {
-  const orgId = deliveryOrgId('A hook delivery retry');
+  // The caller's org; the system scope is refused, as for the tick (#1404).
+  const orgId = requireOrgId();
   // Before the read: the row and its hook are this attempt's copy (t-886).
   const takenAt = new Date();
   const delivery = await prisma.aiEventHookDelivery.findUnique({

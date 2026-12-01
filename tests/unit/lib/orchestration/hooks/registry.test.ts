@@ -2552,10 +2552,10 @@ describe('org boundaries: one org’s hooks and deliveries stay out of another�
 
   it('refuses the system scope, which would read and send every org’s deliveries', async () => {
     await expect(runAsSystem('test', () => processPendingHookRetries())).rejects.toThrow(
-      /The hook retry tick has no org/
+      /No org in the tenant context/
     );
     await expect(runAsSystem('test', () => retryHookDelivery('del-a'))).rejects.toThrow(
-      /A hook delivery retry has no org/
+      /No org in the tenant context/
     );
     expect(prisma.aiEventHookDelivery.findMany).not.toHaveBeenCalled();
     expect(prisma.aiEventHookDelivery.findUnique).not.toHaveBeenCalled();
