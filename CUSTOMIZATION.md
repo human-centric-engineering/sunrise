@@ -306,7 +306,9 @@ sync-safe.
   root layout puts them on `<html>`, so you never edit `app/layout.tsx`; map
   the variables onto the font tokens per surface in `app/brand-theme.css`.
   `brandRootMetadata` adds root metadata such as `manifest`, merged over
-  Sunrise's; leave `title` and `description` to `lib/app/brand.ts`, and change
+  Sunrise's (`title`, `description`, and `metadataBase` from
+  `NEXT_PUBLIC_APP_URL`, which a fork may replace there); leave `title` and
+  `description` to `lib/app/brand.ts`, and change
   the tab icon by replacing `app/favicon.ico` and `app/icon.svg`, which take
   priority over `icons` in metadata. Both
   ship empty, and `tests/unit/app/brand-root.test.tsx` pins that: pin your

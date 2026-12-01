@@ -231,7 +231,20 @@ export const metadata: Metadata = {
 
 ## Environment Configuration
 
-The `NEXT_PUBLIC_APP_URL` environment variable is used for absolute URLs in sitemap and metadata:
+The `NEXT_PUBLIC_APP_URL` environment variable is used for absolute URLs in the
+sitemap (`app/sitemap.ts`) and as the root metadata's `metadataBase`
+(`app/layout.tsx`, via `resolveMetadataBase()` in `lib/seo/metadata-base.ts`).
+Next resolves relative metadata URLs against it, so an `og:image` of
+`/og.png`, or an `app/opengraph-image` file, unfurls against the live site
+rather than localhost. Unset or blank, the metadata leaves `metadataBase` to
+Next (the deployment's URL on Vercel, localhost elsewhere), and the sitemap
+uses `http://localhost:3000`; a value that is set but is not a URL fails the
+build. Because it is a `NEXT_PUBLIC_` variable it is fixed at build time, so a
+Vercel preview built with production's URL shows production's image, and a
+page served on an org's subdomain or custom domain (§140) resolves against the
+install's URL, not its own. To use another base, set `metadataBase` in
+`brandRootMetadata` (`app/brand-root.ts`): it is read first, so the app URL is
+then not used at all.
 
 ```bash
 # .env.local

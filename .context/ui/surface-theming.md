@@ -99,8 +99,9 @@ so `/admin` keeps the platform's fonts:
   page unless the fork passes `preload: false`, so a consumer-only face is
   still fetched on `/admin`.
 - **Root metadata too.** `brandRootMetadata` (for example `manifest`) is
-  merged over Sunrise's root metadata; a key set there replaces Sunrise's, so
-  leave `title` and `description` to the brand seam. Not `icons`: Sunrise's `app/favicon.ico` and `app/icon.svg` take priority over the `metadata` object, so replace those files to change the tab icon (sunrise#1210).
+  merged over Sunrise's root metadata (`title`, `description`, and
+  `metadataBase` from `NEXT_PUBLIC_APP_URL`, #1205); a key set there replaces
+  Sunrise's, so leave `title` and `description` to the brand seam. Not `icons`: Sunrise's `app/favicon.ico` and `app/icon.svg` take priority over the `metadata` object, so replace those files to change the tab icon (sunrise#1210).
 - **Why `app/`, not `lib/app/`.** A font loader is framework glue, and the
   `lib/app/**` ESLint boundary bans runtime `next/*` imports.
 - **Empty by default.** With nothing set, the server-rendered `<html>` gets no

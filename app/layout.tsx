@@ -16,6 +16,7 @@ import { AnalyticsScripts, UserIdentifier, PageTracker } from '@/components/anal
 import { SurfaceSync } from '@/components/surface-sync';
 import { DEFAULT_SURFACE } from '@/lib/app/surface';
 import { BRAND } from '@/lib/brand';
+import { resolveMetadataBase } from '@/lib/seo/metadata-base';
 
 // Root metadata, driven entirely by the BRAND seam (#519). The `template`
 // gives every page that sets only a plain string title consistent branding;
@@ -24,7 +25,12 @@ import { BRAND } from '@/lib/brand';
 // starter blurb, which every fork inherited on any un-templated page. The
 // fork's own root metadata (app/brand-root.ts, empty in vanilla Sunrise) is
 // merged over it, so a fork adds a manifest without editing this file.
+// `metadataBase` resolves relative metadata URLs (an og:image) against the
+// configured app URL rather than localhost (#1205). A fork's own, set there,
+// is read first, so the app URL is not even parsed when the fork chose another.
 export const metadata: Metadata = {
+  metadataBase:
+    brandRootMetadata.metadataBase ?? resolveMetadataBase(process.env.NEXT_PUBLIC_APP_URL),
   title: {
     default: BRAND.name,
     template: `%s - ${BRAND.name}`,
