@@ -31,6 +31,7 @@ anti-pattern below.
 | Change the org a session acts in  | `POST /api/v1/orgs/switch` — `app/api/v1/orgs/switch/route.ts`         |
 | Invite someone into an org        | `POST /api/v1/users/invite` with `orgId` (+ `orgRole`) — platform      |
 | …as that org's OWNER/ADMIN        | `POST /api/v1/orgs/[id]/invitations` — `checkInvitationInto()`         |
+| …list / withdraw the org's own    | `GET …/invitations`, `DELETE …/[email]` — `withdrawInvitation()`       |
 | Accept as an existing account     | `POST /api/v1/invitations/accept` — `lib/tenancy/accept-invitation.ts` |
 | Decline an invitation             | `POST /api/v1/invitations/decline` — same module                       |
 | Create / suspend / erase an org   | `/api/v1/admin/orgs` — `lib/tenancy/lifecycle.ts`, `erase-org.ts`      |
@@ -588,6 +589,12 @@ already a member of the org gets a different answer, `409 ALREADY_MEMBER`, and
 they are on the roster the caller can read. The email names the inviter and
 the org, and asks an existing account to sign in and accept rather than set a
 password; see [existing accounts](#accepting-as-an-existing-account).
+The same admins **list and withdraw their org's own pending invitations**
+(t-1172): `GET /api/v1/orgs/[id]/invitations` and
+`DELETE /api/v1/orgs/[id]/invitations/[email]`. "Own" leaves out the same two
+the route refuses to replace: a platform invitation into the org, and a row
+it cannot read. `withdrawInvitation()` needs owner standing for an `OWNER`
+invitation. See [org-endpoints.md](../api/org-endpoints.md#list-and-withdraw-the-orgs-invitations).
 The named org must exist and be `ACTIVE` _when the invitation
 is written_; a missing and a suspended org get the same 400, so the endpoint
 leaks nothing about orgs the caller may not administer. Acceptance does not
