@@ -92,6 +92,19 @@ describe('PublicFooter', () => {
     expect(screen.queryByText(/^©/)).not.toBeInTheDocument();
   });
 
+  it('renders a fork list with its link, the same way as the other footer (#1389)', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/app/footer', () => ({
+      footerCopyright: ['© 2026 ', { label: 'Acme Ltd', href: 'https://acme.example' }, '.'],
+    }));
+    const { PublicFooter } = await import('@/components/layouts/public-footer');
+    render(React.createElement(PublicFooter));
+
+    const link = screen.getByRole('link', { name: 'Acme Ltd' });
+    expect(link).toHaveAttribute('href', 'https://acme.example');
+    expect(link.closest('p')).toHaveTextContent('© 2026 Acme Ltd.');
+  });
+
   it('does not render the attribution on a row of its own (#561)', async () => {
     // The regression this guards: a dedicated centred row cost ~44px, which is
     // the whole complaint. Assert it shares the flex row with the nav clusters

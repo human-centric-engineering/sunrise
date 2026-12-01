@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useConsent } from '@/lib/consent';
 import { BRAND } from '@/lib/brand';
 import { resolveFooterCopyright } from '@/lib/footer/copyright';
+import { FooterAttribution } from '@/components/layouts/footer-attribution';
 import { footerNavItems, footerLegalItems } from '@/lib/app/public-nav';
 import { DEFAULT_FOOTER_NAV, DEFAULT_FOOTER_LEGAL } from '@/lib/public-nav/types';
 import { defaultNavLabelKey } from '@/components/layouts/default-nav-label';
@@ -96,7 +97,9 @@ export function PublicFooter({ languageSwitch }: PublicFooterProps = {}) {
               tree, so ordering it visually while leaving it first in the source
               would put the reading order and the visual order in disagreement
               (WCAG 1.3.2). Source order is the honest way to say "last". */}
-          {copyright && <p className="text-muted-foreground text-sm">{copyright}</p>}
+          {copyright && (
+            <FooterAttribution line={copyright} className="text-muted-foreground text-sm" />
+          )}
         </div>
       </div>
     </footer>
