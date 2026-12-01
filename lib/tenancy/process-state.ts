@@ -493,9 +493,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/admin-nav/registry.ts',
-    holders: ['appSections'],
+    holders: ['appSections', 'appArrangement'],
     posture: 'no-tenant-data',
-    why: 'Admin nav sections a fork registers from code.',
+    why: 'Admin nav sections, and the one nav arrangement, a fork registers from code.',
   },
   {
     file: 'lib/analytics/client.ts',
