@@ -365,6 +365,16 @@ sync-safe.
   `lucide-react`; set `exact` so a parent link like `/docs` doesn't highlight on
   `/docs/intro`); the `next/link` / active-state glue stays in the platform
   components (`components/layouts/public-nav.tsx`, `public-footer.tsx`).
+- **Search engines — `lib/app/robots.ts` and `lib/app/sitemap.ts`.** List
+  paths crawlers must not visit, such as a private share link, in
+  `appDisallowedPaths` (`['/s/']`): `app/robots.ts` adds them after Sunrise's
+  own. A trailing slash matters as robots.txt reads it, and `/` alone or a
+  non-path is dropped. `Disallow` keeps a polite crawler out; it does not
+  protect a page. Your own public pages go in the sitemap from
+  `appSitemapEntries()`, which `app/sitemap.ts` awaits, so it may read the
+  database. Return `{ path, lastModified?, changeFrequency?, priority? }`;
+  the site's URL is added. It fails soft: a throw is logged and the sitemap
+  still lists Sunrise's pages. Both ship empty.
 - **Replaceable content vs. non-negotiable platform control:** the footer's
   **Cookie Preferences** button is **always rendered** by the platform in the
   legal cluster, regardless of your `footerLegalItems` override. The override
@@ -537,6 +547,8 @@ small and conflict-free.)
 | `lib/app/llm-providers.ts`                 | which LLM providers may be used                                                                        | `resolveEligibleProviders` on first use (server)                                                                              |
 | `lib/app/public-nav.ts`                    | public nav / footer link lists                                                                         | `public-nav.tsx`, `public-footer.tsx` (client)                                                                                |
 | `lib/app/protected-nav.ts`                 | authenticated nav link list                                                                            | `protected-nav.tsx` (client)                                                                                                  |
+| `lib/app/robots.ts`                        | paths search engines must not crawl (`appDisallowedPaths`)                                             | `app/robots.ts` (server)                                                                                                      |
+| `lib/app/sitemap.ts`                       | your own public pages in the sitemap (`appSitemapEntries`, async)                                      | `app/sitemap.ts` (server), fails soft                                                                                         |
 | `lib/app/footer.ts`                        | the footer's attribution / copyright line (`footerCopyright`)                                          | `public-footer.tsx`, `protected-footer.tsx` (client)                                                                          |
 | `lib/app/auth-landing.ts`                  | where a signed-in user lands, and its label                                                            | `lib/auth-landing/route.ts` → a dozen sites (proxy + server + client)                                                         |
 | `lib/app/welcome.ts`                       | where an OWNER or ADMIN of an org with unfinished onboarding lands                                     | `lib/auth-landing/route.ts` → `welcomeRedirectFor()` in `proxy.ts` (proxy)                                                    |

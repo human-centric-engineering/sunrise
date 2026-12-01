@@ -51,6 +51,8 @@ import { initAppGuardFloorContributors } from '@/lib/app/guard-floor-contributor
 import { initAppGuardEventContributors } from '@/lib/app/guard-event-contributors';
 import { appAgentFields } from '@/lib/app/agent-fields';
 import { appProtectedRoutes } from '@/lib/app/protected-routes';
+import { appDisallowedPaths } from '@/lib/app/robots';
+import { appSitemapEntries } from '@/lib/app/sitemap';
 import { appCredentialPaths } from '@/lib/app/credential-paths';
 import { appEnvSchema } from '@/lib/app/env';
 import { footerCopyright } from '@/lib/app/footer';
@@ -460,6 +462,16 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/agent-fields.ts',
     risk: 'a stray descriptor would add a field to every install’s agent form',
     assert: () => expect(appAgentFields).toEqual([]),
+  },
+  {
+    seam: 'lib/app/robots.ts',
+    risk: 'a stray path would hide pages from search engines on every install',
+    assert: () => expect(appDisallowedPaths).toEqual([]),
+  },
+  {
+    seam: 'lib/app/sitemap.ts',
+    risk: 'a stray entry would list pages that do not exist in every install’s sitemap',
+    assert: async () => expect(await appSitemapEntries()).toEqual([]),
   },
   {
     seam: 'lib/app/protected-routes.ts',
