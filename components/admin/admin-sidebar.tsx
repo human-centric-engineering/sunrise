@@ -656,7 +656,23 @@ export function arrangeNavSections(
     ];
   });
 
-  return [...arranged, ...remaining];
+  // A group titled like a section that still has pages takes them after its
+  // own, so a title is drawn once (it is the React key).
+  const mergedTitles = new Set<string>();
+  const merged = arranged.map((group) => {
+    const same = remaining.find((section) => section.title === group.title);
+    if (!same) return group;
+    mergedTitles.add(same.title);
+    const items = [...(group.items ?? []), ...(same.items ?? [])];
+    const subgroups = [...(group.subgroups ?? []), ...(same.subgroups ?? [])];
+    return {
+      ...group,
+      items: items.length > 0 ? items : undefined,
+      subgroups: subgroups.length > 0 ? subgroups : undefined,
+    };
+  });
+
+  return [...merged, ...remaining.filter((section) => !mergedTitles.has(section.title))];
 }
 
 /**

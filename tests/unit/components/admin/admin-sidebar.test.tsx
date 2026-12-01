@@ -1663,6 +1663,22 @@ describe('arrangeNavSections (#1391)', () => {
     );
   });
 
+  it('draws a title once: a group named like a section takes its remaining pages after its own', () => {
+    const shown = arrangeNavSections(
+      sections,
+      { groups: [{ title: 'Management', hrefs: ['/a/agents', '/a/support'] }] },
+      'platform'
+    );
+
+    expect(shown.map((s) => s.title)).toEqual(['Management', 'Overview', 'AI']);
+    expect(shown[0].items?.map((i) => i.href)).toEqual([
+      '/a/agents',
+      '/a/support',
+      '/a/users',
+      '/a/members',
+    ]);
+  });
+
   it('keeps a group’s custom heading', () => {
     const heading = <span>Brand</span>;
     const shown = arrangeNavSections(

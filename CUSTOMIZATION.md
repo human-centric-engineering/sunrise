@@ -1048,8 +1048,10 @@ run first, and the arrangement places only what they left. So:
   sync that brings it, and you place it when you choose;
 - a page named twice is drawn where it is first named.
 
-Setting it again replaces it. With nothing set the sidebar is as it was. Give
-groups titles distinct from core's four sections, which may follow them.
+Setting it again replaces it. With nothing set the sidebar is as it was. A
+group titled like a section that still has pages (one of core's four, or one
+you registered) takes those pages after its own, so each title is drawn once.
+Subgroups remember being opened by label, so give each a label of its own.
 
 **Admin breadcrumb labels — `lib/app/admin-breadcrumbs.ts`.** The admin
 breadcrumb is built from the URL. Name your own segments in `appSegmentLabels`;
