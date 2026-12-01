@@ -9,15 +9,15 @@ import { resolveMetadataBase } from '@/lib/seo/metadata-base';
 
 describe('resolveMetadataBase', () => {
   it('uses the configured app URL', () => {
-    expect(resolveMetadataBase('https://app.example.com').href).toBe('https://app.example.com/');
+    expect(resolveMetadataBase('https://app.example.com')?.href).toBe('https://app.example.com/');
   });
 
   it('keeps a path on the configured URL', () => {
-    expect(resolveMetadataBase('https://example.com/app').href).toBe('https://example.com/app');
+    expect(resolveMetadataBase('https://example.com/app')?.href).toBe('https://example.com/app');
   });
 
   it('trims surrounding whitespace', () => {
-    expect(resolveMetadataBase('  https://app.example.com \n').href).toBe(
+    expect(resolveMetadataBase('  https://app.example.com \n')?.href).toBe(
       'https://app.example.com/'
     );
   });
@@ -26,8 +26,8 @@ describe('resolveMetadataBase', () => {
     ['unset', undefined],
     ['empty', ''],
     ['blank', '   '],
-  ])('falls back to localhost when %s', (_label, value) => {
-    expect(resolveMetadataBase(value).href).toBe('http://localhost:3000/');
+  ])("leaves it to Next's own fallback when %s", (_label, value) => {
+    expect(resolveMetadataBase(value)).toBeUndefined();
   });
 
   it('throws, naming the variable, when the value is not a URL', () => {

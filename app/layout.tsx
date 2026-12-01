@@ -26,9 +26,11 @@ import { resolveMetadataBase } from '@/lib/seo/metadata-base';
 // fork's own root metadata (app/brand-root.ts, empty in vanilla Sunrise) is
 // merged over it, so a fork adds a manifest without editing this file.
 // `metadataBase` resolves relative metadata URLs (an og:image) against the
-// configured app URL rather than localhost (#1205); a fork may override it there.
+// configured app URL rather than localhost (#1205). A fork's own, set there,
+// is read first, so the app URL is not even parsed when the fork chose another.
 export const metadata: Metadata = {
-  metadataBase: resolveMetadataBase(process.env.NEXT_PUBLIC_APP_URL),
+  metadataBase:
+    brandRootMetadata.metadataBase ?? resolveMetadataBase(process.env.NEXT_PUBLIC_APP_URL),
   title: {
     default: BRAND.name,
     template: `%s - ${BRAND.name}`,

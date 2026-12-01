@@ -4,22 +4,22 @@
  * an `app/opengraph-image` file adds.
  *
  * Without it Next falls back to localhost (or, on Vercel, the deployment's
- * own URL), so a shared link off Vercel unfurls with a broken preview.
+ * own URL), so a shared link off Vercel unfurls with a broken preview. It is
+ * one URL per build: a page served on an org's subdomain or custom domain
+ * (§140) still resolves against the install's.
  *
  * @see app/layout.tsx
  */
 
-/** Matches the fallback `app/sitemap.ts` uses when the URL is not set. */
-const LOCAL_FALLBACK = 'http://localhost:3000';
-
 /**
- * `NEXT_PUBLIC_APP_URL` as a URL, or localhost when it is unset or blank.
- * A value that is set but is not a URL throws, naming the variable, rather
- * than letting every shared link point somewhere wrong.
+ * `NEXT_PUBLIC_APP_URL` as a URL, or `undefined` when it is unset or blank,
+ * which leaves Next its own fallback: the deployment's URL on Vercel,
+ * localhost elsewhere. A value that is set but is not a URL throws, naming
+ * the variable, rather than letting every shared link point somewhere wrong.
  */
-export function resolveMetadataBase(configured: string | undefined): URL {
+export function resolveMetadataBase(configured: string | undefined): URL | undefined {
   const value = configured?.trim();
-  if (!value) return new URL(LOCAL_FALLBACK);
+  if (!value) return undefined;
   try {
     return new URL(value);
   } catch {
