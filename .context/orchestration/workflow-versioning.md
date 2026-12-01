@@ -76,15 +76,16 @@ recovery path needs to resume them.
 ## Service layer
 
 `lib/orchestration/workflows/version-service.ts` is the only module that
-writes version rows or flips `publishedVersionId`. Routes call into it; nothing
-else touches the underlying tables directly.
+writes version rows or flips `publishedVersionId`. Routes and seeds call into
+it; nothing else touches the underlying tables directly.
 
 | Function               | Purpose                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `saveDraft`            | Writes `draftDefinition`. **No** structural / semantic validation — drafts can be partial.                                                                                                                                                                                                                                                        |
 | `discardDraft`         | Clears `draftDefinition`.                                                                                                                                                                                                                                                                                                                         |
-| `publishDraft`         | Promotes the draft. Runs Zod + `validateWorkflow` + `semanticValidateWorkflow` first.                                                                                                                                                                                                                                                             |
-| `rollback`             | Creates a NEW version copied from `targetVersionId` and pins it. Validates the snapshot.                                                                                                                                                                                                                                                          |
+| `publishDraft`         | Promotes the draft. Runs Zod + `validateWorkflow` + each step's settings against its executor's schema (`stepConfigErrors`, #1133) + `semanticValidateWorkflow` first.                                                                                                                                                                            |
+| `rollback`             | Creates a NEW version copied from `targetVersionId` and pins it. Validates the snapshot as `publishDraft` does.                                                                                                                                                                                                                                   |
+| `publishVersion`       | Publishes a definition code holds (a seed's template, #1248): a NEW version, pinned, draft cleared, a `workflow.publish` row written in its transaction through the `client` it is given. Writes nothing when the definition equals the published one. Zod + `validateWorkflow` + step settings, not the semantic check. No `If-Match`.           |
 | `createInitialVersion` | Helper used by POST `/workflows` and `save-as-template` inside their transactions.                                                                                                                                                                                                                                                                |
 | `lockRepinSubjects`    | The model move's first step in an org's transaction (§136 t-1066): erasure's locks for everyone the workflows name, before any row lock, and the definition version each was read at.                                                                                                                                                             |
 | `repinWorkflow`        | The model move's (§136 t-1066): refuses a workflow changed since `lockRepinSubjects` (412), then rewrites the draft and publishes a NEW version differing only in a model pin, inside the caller's transaction. Zod + `validateWorkflow`, not the semantic check; one failing them is not written (`refused`). No audit row (the move writes it). |
@@ -211,7 +212,9 @@ currently published snapshot survives a round-trip.
   creates a new version.
 - **Don't** call `prisma.aiWorkflowVersion.create` outside `version-service`
   and the migration. Routes should always go through `publishDraft` /
-  `rollback` / `createInitialVersion` so audit + validation stays consistent.
+  `rollback` / `createInitialVersion` so audit + validation stays consistent,
+  and a seed that owns a workflow publishes it with `publishVersion`, passing
+  the client it is handed (#1248).
 - **Don't** assume `publishedVersionId` is non-null without an explicit guard.
   POST `/workflows` always seeds v1, but legacy code paths or future schema
   changes might invalidate that — every read site that expects a published

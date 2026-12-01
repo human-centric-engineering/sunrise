@@ -14,13 +14,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SeedContext } from '@/prisma/runner';
 
 const mockCreateInitialVersion = vi.hoisted(() => vi.fn());
+const mockPublishVersion = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/orchestration/workflows/version-service', () => ({
   createInitialVersion: mockCreateInitialVersion,
+  publishVersion: mockPublishVersion,
 }));
 
 import patternAdvisorSeed, { CAPABILITY_DEFINITIONS } from '@/prisma/seeds/005-pattern-advisor';
 import modelAuditorSeed from '@/prisma/seeds/010-model-auditor';
 import mcpServerSeed from '@/prisma/seeds/008-mcp-server';
+import { PROVIDER_MODEL_AUDIT_TEMPLATE } from '@/prisma/seeds/data/templates/provider-model-audit';
 import { serviceAccountWhere } from '@/lib/auth/account';
 
 function makeCtx({ owner = true, existingWorkflow = null as null | { id: string } } = {}) {
@@ -33,18 +36,18 @@ function makeCtx({ owner = true, existingWorkflow = null as null | { id: string 
     };
   const tx = {
     aiWorkflow: {
-      findUnique: vi.fn(record('aiWorkflow.findUnique', existingWorkflow)),
       create: vi.fn(record('aiWorkflow.create', { id: 'wf-1' })),
-      update: vi.fn(record('aiWorkflow.update')),
-    },
-    aiWorkflowVersion: {
-      findFirst: vi.fn(record('aiWorkflowVersion.findFirst', { version: 3 })),
-      create: vi.fn(record('aiWorkflowVersion.create', { id: 'v-4' })),
     },
   };
   const prisma = {
     user: { findFirst: vi.fn(record('user.findFirst', owner ? { id: 'service-1' } : null)) },
     aiCapability: { upsert: vi.fn(record('aiCapability.upsert')) },
+    aiWorkflow: {
+      findUnique: vi.fn(record('aiWorkflow.findUnique', existingWorkflow)),
+      update: vi.fn(record('aiWorkflow.update')),
+    },
+    // No aiWorkflowVersion delegate: the seed writes no version row itself
+    // (#1248), so a stand-in for one would hide a regression.
     $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -107,20 +110,30 @@ describe('010-model-auditor', () => {
     expect(mockCreateInitialVersion).toHaveBeenCalledWith(
       expect.objectContaining({ workflowId: 'wf-1', userId: 'service-1' })
     );
+    expect(mockPublishVersion).not.toHaveBeenCalled(); // test-review:accept no_arg_called — a new workflow gets v1 from createInitialVersion
   });
 
-  it('promotes the current definition to a new version of an existing workflow', async () => {
-    const { ctx, tx } = makeCtx({ existingWorkflow: { id: 'wf-9' } });
+  it('publishes the template to an existing workflow through the version service (#1248)', async () => {
+    const { ctx, prisma } = makeCtx({ existingWorkflow: { id: 'wf-9' } });
 
     await modelAuditorSeed.run(ctx);
 
-    expect(tx.aiWorkflowVersion.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ workflowId: 'wf-9', version: 4, createdBy: 'service-1' }),
+    expect(mockPublishVersion).toHaveBeenCalledWith({
+      client: prisma,
+      workflowId: 'wf-9',
+      definition: PROVIDER_MODEL_AUDIT_TEMPLATE.workflowDefinition,
+      changeSummary: 'Seeded by 010-model-auditor',
+      userId: 'service-1',
     });
-    expect(tx.aiWorkflow.update).toHaveBeenCalledWith({
-      where: { id: 'wf-9' },
-      data: expect.objectContaining({ isSystem: true, publishedVersionId: 'v-4' }),
-    });
+    // The seed rewrites only the code-owned metadata; the version service
+    // alone pins the published version.
+    const update = prisma.aiWorkflow.update.mock.calls[0]?.[0] as {
+      where: { id: string };
+      data: Record<string, unknown>;
+    };
+    expect(update.where).toEqual({ id: 'wf-9' });
+    expect(update.data).toMatchObject({ isSystem: true, isTemplate: false });
+    expect(update.data).not.toHaveProperty('publishedVersionId');
     expect(mockCreateInitialVersion).not.toHaveBeenCalled(); // test-review:accept no_arg_called — an existing workflow is versioned, never re-created
   });
 

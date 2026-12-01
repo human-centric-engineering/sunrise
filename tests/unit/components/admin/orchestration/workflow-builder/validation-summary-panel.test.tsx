@@ -87,6 +87,23 @@ describe('ValidationSummaryPanel', () => {
       expect(screen.getByText(/missing required configuration/i)).toBeInTheDocument();
     });
 
+    it('labels a step setting publish refuses and shows its message, which names the setting (#1133)', async () => {
+      const user = userEvent.setup();
+      const onFocusNode = vi.fn();
+      const error: CombinedError = {
+        code: 'INVALID_STEP_CONFIG',
+        stepId: 'research',
+        message:
+          'Step "Research" (agent_call) maxToolIterations: Too big: expected number to be <=20',
+      };
+      render(<ValidationSummaryPanel errors={[error]} onFocusNode={onFocusNode} />);
+
+      expect(screen.getByText('Invalid step setting')).toBeInTheDocument();
+      expect(screen.getByText(/maxToolIterations: Too big/)).toBeInTheDocument();
+      await user.click(screen.getByText('Invalid step setting'));
+      expect(onFocusNode).toHaveBeenCalledWith('research');
+    });
+
     it('calls onFocusNode with stepId when an error row with stepId is clicked', async () => {
       const user = userEvent.setup();
       const onFocusNode = vi.fn();

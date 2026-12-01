@@ -72,7 +72,9 @@ safe.
   are intentionally allowed.
 - **Publish…** — opens `<PublishDialog>` with an optional change-summary
   textarea (max 500 chars). On confirm, POSTs `/publish`, which validates
-  Zod + structural + semantic before writing the new version. Disabled when
+  Zod + structural + each step's settings against its executor's schema +
+  semantic before writing the new version, so a setting the step would refuse
+  at run time (an agent step's tool-call cap over 20) is refused here. Disabled when
   there is no draft, when validation errors are present, or while a publish
   is in flight.
 - **Discard draft** — only renders when a draft exists. Confirms via a native

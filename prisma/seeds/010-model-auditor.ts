@@ -1,6 +1,8 @@
 import { PROVIDER_MODEL_AUDIT_TEMPLATE } from '@/prisma/seeds/data/templates/provider-model-audit';
-import { Prisma } from '@prisma/client';
-import { createInitialVersion } from '@/lib/orchestration/workflows/version-service';
+import {
+  createInitialVersion,
+  publishVersion,
+} from '@/lib/orchestration/workflows/version-service';
 import type { SeedUnit } from '@/prisma/runner';
 import { CAPABILITIES } from '@/lib/orchestration/model-audit/enums';
 import { serviceAccountWhere } from '@/lib/auth/account';
@@ -417,43 +419,38 @@ const unit: SeedUnit = {
       useCases: tpl.useCases,
       patterns: tpl.patterns,
     } as unknown as object;
-    // System workflows are framework-managed: every re-seed promotes the
-    // current template definition to a new version, so the audit chain is
-    // intact across upgrades and admins can compare today's behaviour with
-    // any prior seed.
-    await prisma.$transaction(async (tx) => {
-      const existing = await tx.aiWorkflow.findUnique({
-        where: { slug: tpl.slug },
-        select: { id: true, publishedVersionId: true },
+    // System workflows are framework-managed: every re-seed publishes the
+    // current template definition through the version service, which adds a
+    // version only when the template changed, so the audit chain is intact
+    // across upgrades and admins can compare today's behaviour with any prior
+    // seed. The service is the only writer of version rows (#1248).
+    const existing = await prisma.aiWorkflow.findUnique({
+      where: { slug: tpl.slug },
+      select: { id: true },
+    });
+    if (existing) {
+      // The version first: a template it refuses then leaves the row as it
+      // was, rather than renamed beside the old version.
+      await publishVersion({
+        client: prisma,
+        workflowId: existing.id,
+        definition: tpl.workflowDefinition,
+        changeSummary: 'Seeded by 010-model-auditor',
+        userId: createdBy,
       });
-      if (existing) {
-        const lastVersion = await tx.aiWorkflowVersion.findFirst({
-          where: { workflowId: existing.id },
-          orderBy: { version: 'desc' },
-          select: { version: true },
-        });
-        const newVersion = await tx.aiWorkflowVersion.create({
-          data: {
-            workflowId: existing.id,
-            version: (lastVersion?.version ?? 0) + 1,
-            snapshot: tpl.workflowDefinition as unknown as Prisma.InputJsonValue,
-            changeSummary: 'Seeded by 010-model-auditor',
-            createdBy,
-          },
-        });
-        await tx.aiWorkflow.update({
-          where: { id: existing.id },
-          data: {
-            name: tpl.name,
-            description: tpl.shortDescription,
-            patternsUsed,
-            metadata,
-            isSystem: true,
-            isTemplate: false,
-            publishedVersionId: newVersion.id,
-          },
-        });
-      } else {
+      await prisma.aiWorkflow.update({
+        where: { id: existing.id },
+        data: {
+          name: tpl.name,
+          description: tpl.shortDescription,
+          patternsUsed,
+          metadata,
+          isSystem: true,
+          isTemplate: false,
+        },
+      });
+    } else {
+      await prisma.$transaction(async (tx) => {
         const created = await tx.aiWorkflow.create({
           data: {
             slug: tpl.slug,
@@ -473,8 +470,8 @@ const unit: SeedUnit = {
           definition: tpl.workflowDefinition,
           userId: createdBy,
         });
-      }
-    });
+      });
+    }
 
     logger.info('✅ Seeded 3 provider-model audit capabilities + system workflow');
   },

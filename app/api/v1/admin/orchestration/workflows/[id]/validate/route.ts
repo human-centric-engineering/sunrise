@@ -26,6 +26,7 @@ import { getRouteLogger } from '@/lib/api/context';
 import { validateWorkflow, semanticValidateWorkflow } from '@/lib/orchestration/workflows';
 import { cuidSchema } from '@/lib/validations/common';
 import { workflowDefinitionSchema } from '@/lib/validations/orchestration';
+import { stepConfigErrors } from '@/lib/orchestration/workflows/step-config';
 
 export const POST = withAdminAuth<{ id: string }>(async (request, _session, { params }) => {
   const log = await getRouteLogger(request);
@@ -63,13 +64,16 @@ export const POST = withAdminAuth<{ id: string }>(async (request, _session, { pa
     approval: { onUnreadable: 'skip' },
   });
 
-  const errors = [...structural.errors, ...semantic.errors];
+  // The step settings publish checks (#1133), so this agrees with publish.
+  const settings = stepConfigErrors(definition);
+  const errors = [...structural.errors, ...settings, ...semantic.errors];
   const result = { ok: errors.length === 0, errors };
 
   log.info('Workflow validated', {
     workflowId: id,
     ok: result.ok,
     structuralErrors: structural.errors.length,
+    settingsErrors: settings.length,
     semanticErrors: semantic.errors.length,
   });
 

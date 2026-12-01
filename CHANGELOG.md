@@ -54,7 +54,38 @@ release process.
   changes its own annotation to `FooterCopyright`. `resolveFooterCopyright()`
   now returns the list as given (an empty one as `null`) as well as a string.
 
+- **Seeds publish their workflows through the version service (t-1165,
+  #1248).** `publishVersion()` in
+  `lib/orchestration/workflows/version-service.ts` publishes a definition code
+  holds as a workflow's next version: it takes erasure's locks and the row
+  lock, pins the version, clears any draft and writes the `workflow.publish`
+  audit row in the same transaction, through the `client` it is given (a seed
+  passes the one it is handed). A definition equal to the published one writes
+  nothing, so `010-model-auditor` no longer adds a version on every reseed. It
+  runs the schema, DAG and step-settings checks, not the semantic ones, which
+  read rows a seed may not have written yet. A fork seed that writes
+  `AiWorkflowVersion` rows itself should call it instead.
+  `adminAuditLogData()` in `lib/orchestration/audit/admin-audit-logger.ts`
+  returns the row `logAdminAction()` writes, for a caller writing it in its
+  own transaction.
+
 ### Fixed
+
+- **Publishing checks each step's settings (t-1166, #1133).** Publish and
+  rollback now parse every step's `config` as the engine does when it runs:
+  the error settings every step has, and the schema its executor uses
+  (`stepConfigSchemas()` in `lib/orchestration/workflows/step-config.ts`). A
+  setting the step would refuse, such as an `agent_call` with
+  `maxToolIterations` over 20, is refused with a 400 naming the step instead
+  of failing when the step runs, and the Validate and dry-run reports list it
+  as `INVALID_STEP_CONFIG`, as does the builder's issue panel. Creating a workflow still publishes v1 without it,
+  as without the DAG and semantic checks. A stored workflow with such a
+  setting keeps running its published version, failing at that step as
+  before; its next publish, and a rollback to such a version, are refused
+  until the setting is fixed. Two built-in templates carry one:
+  `tpl-inbound-conversation-handler` until its agent is chosen, and
+  `tpl-autonomous-research`, whose guard asks for `failAction: 'retry'`, which
+  the guard has never accepted.
 
 - **Shared links resolve against the configured app URL (t-1167, #1205).** The
   root `metadata` in `app/layout.tsx` now sets `metadataBase` from

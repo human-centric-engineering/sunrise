@@ -96,12 +96,14 @@ import {
 import { describeDestination } from '@/lib/orchestration/webhooks/destination';
 import { RETRY_CLAIM_LEASE_MS } from '@/lib/orchestration/webhooks/not-retried';
 import { findErasedSubjects } from '@/lib/privacy/erased-subjects';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────
 
 function makeHook(overrides: Record<string, unknown> = {}) {
   return {
-    orgId: null,
+    orgId: INSTALL_ORG_ID,
     id: 'hook-1',
     name: 'Test Hook',
     eventType: 'conversation.started',
@@ -118,7 +120,7 @@ function makeHook(overrides: Record<string, unknown> = {}) {
 
 function makeDelivery(overrides: Record<string, unknown> = {}) {
   return {
-    orgId: null,
+    orgId: INSTALL_ORG_ID,
     id: 'del-1',
     hookId: 'hook-1',
     eventType: 'conversation.started',
@@ -2414,6 +2416,149 @@ describe('a hook delivery built from an event taken before an erasure (t-886)', 
     const [, subjects, { since: takenAt }] = checkCall();
     expect(subjects).toEqual({ addresses: [], userIds: ['u-7'] });
     expect(takenAt.getTime()).toBeLessThanOrEqual(readAt);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Org boundaries (#1404) ─────────────────────────────────────────────
+
+describe('org boundaries: one org’s hooks and deliveries stay out of another’s (#1404)', () => {
+  const HOOK_A = makeHook({
+    id: 'hook-a',
+    orgId: 'org-a',
+    action: { type: 'webhook', url: 'https://a.example.com/hook' },
+  });
+  const HOOK_B = makeHook({
+    id: 'hook-b',
+    orgId: 'org-b',
+    action: { type: 'webhook', url: 'https://b.example.com/hook' },
+  });
+
+  /**
+   * The table as a database with row isolation OFF answers it: a `where`
+   * without an `orgId` returns every org's rows, which is the install this
+   * defect hurt. A read that names the org gets that org's rows alone.
+   */
+  function tableWithoutRowIsolation<T extends { orgId: string | null }>(rows: T[]) {
+    return (async (args: { where?: { orgId?: string } }) =>
+      rows.filter(
+        (row) => args.where?.orgId === undefined || row.orgId === args.where.orgId
+      )) as never;
+  }
+
+  const fetchedUrls = () => mockFetch.mock.calls.map((call) => call[0] as string);
+
+  it('fires only the emitting org’s hooks when two orgs share an event type', async () => {
+    vi.mocked(prisma.aiEventHook.findMany).mockImplementation(
+      tableWithoutRowIsolation([HOOK_A, HOOK_B])
+    );
+
+    await runAsOrg('org-a', async () => {
+      emitHookEvent('conversation.started', { conversationId: 'conv-1' });
+    });
+    await (mockAfter.mock.calls[0]?.[0] as Promise<unknown>);
+
+    expect(prisma.aiEventHook.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { isEnabled: true, orgId: 'org-a' } })
+    );
+    expect(fetchedUrls()).toEqual(['https://a.example.com/hook']);
+    expect(prisma.aiEventHookDelivery.create).toHaveBeenCalledTimes(1);
+    expect(prisma.aiEventHookDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ hookId: 'hook-a' }) })
+    );
+  });
+
+  it('the retry tick sends only its own org’s due deliveries', async () => {
+    const due = new Date(Date.now() - 1_000);
+    vi.mocked(prisma.aiEventHookDelivery.findMany).mockImplementation(
+      tableWithoutRowIsolation([
+        {
+          ...makeDelivery({
+            id: 'del-a',
+            orgId: 'org-a',
+            hookId: 'hook-a',
+            status: 'failed',
+            attempts: 1,
+            nextRetryAt: due,
+          }),
+          hook: HOOK_A,
+        },
+        {
+          ...makeDelivery({
+            id: 'del-b',
+            orgId: 'org-b',
+            hookId: 'hook-b',
+            status: 'failed',
+            attempts: 1,
+            nextRetryAt: due,
+          }),
+          hook: HOOK_B,
+        },
+      ])
+    );
+
+    const count = await runAsOrg('org-a', () => processPendingHookRetries());
+
+    expect(count).toBe(1);
+    expect(prisma.aiEventHookDelivery.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ orgId: 'org-a' }) })
+    );
+    expect(fetchedUrls()).toEqual(['https://a.example.com/hook']);
+    // Org B's row is neither claimed nor touched.
+    const touched = vi
+      .mocked(prisma.aiEventHookDelivery.updateManyAndReturn)
+      .mock.calls.map((call) => (call[0] as { where: { id: string } }).where.id);
+    expect(touched).toEqual(['del-a']);
+  });
+
+  it('a manual retry refuses another org’s delivery, and sends nothing', async () => {
+    vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+      ...makeDelivery({
+        id: 'del-b',
+        orgId: 'org-b',
+        hookId: 'hook-b',
+        status: 'failed',
+        attempts: 3,
+      }),
+      hook: HOOK_B,
+    } as never);
+
+    const ok = await runAsOrg('org-a', () => retryHookDelivery('del-b'));
+
+    expect(ok).toBe(false);
+    expect(prisma.aiEventHookDelivery.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockAfter).not.toHaveBeenCalled();
+  });
+
+  it('a manual retry of the caller’s own delivery still goes out', async () => {
+    vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+      ...makeDelivery({
+        id: 'del-a',
+        orgId: 'org-a',
+        hookId: 'hook-a',
+        status: 'failed',
+        attempts: 3,
+      }),
+      hook: HOOK_A,
+    } as never);
+
+    const ok = await runAsOrg('org-a', () => retryHookDelivery('del-a'));
+
+    expect(ok).toBe(true);
+    await (mockAfter.mock.calls[0]?.[0] as Promise<unknown>);
+    expect(fetchedUrls()).toEqual(['https://a.example.com/hook']);
+  });
+
+  it('refuses the system scope, which would read and send every org’s deliveries', async () => {
+    await expect(runAsSystem('test', () => processPendingHookRetries())).rejects.toThrow(
+      /No org in the tenant context/
+    );
+    await expect(runAsSystem('test', () => retryHookDelivery('del-a'))).rejects.toThrow(
+      /No org in the tenant context/
+    );
+    expect(prisma.aiEventHookDelivery.findMany).not.toHaveBeenCalled();
+    expect(prisma.aiEventHookDelivery.findUnique).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });

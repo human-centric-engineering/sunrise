@@ -82,6 +82,14 @@ All errors are typed — the `code` field is the contract, **never** assert on `
 | `MISSING_AGENT_SLUG`          | ✓         | —       | An `agent_call` step is missing `config.agentSlug`, which identifies the agent to invoke.                                                                                                                                                                                                |
 | `INSUFFICIENT_ROUTE_BRANCHES` | ✓         | —       | A `route` step has fewer than two branches in `config.routes`. Routes need at least two options to classify.                                                                                                                                                                             |
 
+`INVALID_STEP_CONFIG` is not the validator's: it comes from `stepConfigErrors()`
+(`lib/orchestration/workflows/step-config.ts`, #1133), which publish, rollback,
+the Validate report and dry-run run beside it. It names a step (`stepId`) whose
+`config` fails what the engine parses it with when the step runs (its error
+settings, and its executor's schema), such as an `agent_call` with
+`maxToolIterations` over 20. Publish answers it with a 400; the reports list it
+with the validator's codes.
+
 ### Example error payload
 
 ```json

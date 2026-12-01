@@ -255,6 +255,38 @@ describe('POST /api/v1/admin/orchestration/workflows/:id/dry-run', () => {
       expect(data.data.errors[0].message).toContain('Cycle detected in step graph');
     });
 
+    it('returns ok=false with INVALID_STEP_CONFIG for a step setting publish would refuse (#1133)', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiWorkflow.findUnique).mockResolvedValue(
+        makeWorkflowRow({
+          workflowDefinition: {
+            steps: [
+              {
+                id: 'research',
+                name: 'Research',
+                type: 'agent_call',
+                config: { agentSlug: 'researcher', message: 'Go', maxToolIterations: 22 },
+                nextSteps: [],
+              },
+            ],
+            entryStepId: 'research',
+            errorStrategy: 'fail',
+          },
+        }) as never
+      );
+
+      const response = await POST(makeRequest({ inputData: {} }), makeParams());
+
+      expect(response.status).toBe(200);
+      const data = await parseJson<{
+        data: { ok: boolean; errors: Array<{ code: string; stepId?: string }> };
+      }>(response);
+      expect(data.data.ok).toBe(false);
+      expect(data.data.errors).toEqual([
+        expect.objectContaining({ code: 'INVALID_STEP_CONFIG', stepId: 'research' }),
+      ]);
+    });
+
     it('returns ok=false when semantic validation finds errors', async () => {
       vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
       vi.mocked(prisma.aiWorkflow.findUnique).mockResolvedValue(makeWorkflowRow() as never);
