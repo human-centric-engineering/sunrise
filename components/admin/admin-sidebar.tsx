@@ -637,6 +637,12 @@ function openGroupsFrom(stored: unknown): Record<string, boolean> {
   return out;
 }
 
+/** At or above the `md` breakpoint, where the sidebar sits beside the page. */
+function isWideScreen(): boolean {
+  if (typeof window.matchMedia !== 'function') return true;
+  return window.matchMedia('(min-width: 768px)').matches;
+}
+
 /** True when a key press lands in something the person is typing into. */
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -1208,7 +1214,9 @@ export function AdminSidebar({
         !isTypingTarget(event.target)
       ) {
         event.preventDefault();
-        if (storedCollapsed === true) setStoredCollapsed(false);
+        // Below `md` the field is in the closed menu, so open it first.
+        if (!isWideScreen()) setMobileOpen(true);
+        else if (storedCollapsed === true) setStoredCollapsed(false);
         setFocusFilterPending(true);
       }
     }
@@ -1238,6 +1246,10 @@ export function AdminSidebar({
       if (filtering && first) {
         event.preventDefault();
         router.push(first.href);
+        // Done here, not only on the page change: the match may be the page
+        // already open, and then the pathname does not change.
+        setMobileOpen(false);
+        setQuery('');
       }
     }
   }

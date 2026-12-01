@@ -1450,6 +1450,33 @@ describe('AdminSidebar remembers, filters and folds away on a phone (#1390)', ()
       expect(isOpen()).toBe(false);
     });
 
+    it('opens on /, with the filter focused, when the menu is closed on a narrow screen', async () => {
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn((query: string) => ({ matches: false, media: query }) as MediaQueryList)
+      );
+      const user = userEvent.setup();
+      render(shell());
+
+      await user.keyboard('/');
+
+      expect(isOpen()).toBe(true);
+      await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveFocus());
+    });
+
+    it('closes and clears on Enter, even when the match is the page already open', async () => {
+      pathnameMock.mockReturnValue('/admin/users');
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'users{Enter}');
+
+      expect(routerPush).toHaveBeenCalledWith('/admin/users');
+      expect(isOpen()).toBe(false);
+      expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue('');
+    });
+
     it('closes on navigation', async () => {
       const user = userEvent.setup();
       const { rerender } = render(shell());
