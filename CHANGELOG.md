@@ -54,6 +54,36 @@ release process.
   changes its own annotation to `FooterCopyright`. `resolveFooterCopyright()`
   now returns the list as given (an empty one as `null`) as well as a string.
 
+- **Seeds publish their workflows through the version service (t-1165,
+  #1248).** `publishVersion()` in
+  `lib/orchestration/workflows/version-service.ts` publishes a definition code
+  holds as a workflow's next version: it takes erasure's locks and the row
+  lock, pins the version, clears any draft and writes the `workflow.publish`
+  audit row in the same transaction, through the `client` it is given (a seed
+  passes the one it is handed). A definition equal to the published one writes
+  nothing, so `010-model-auditor` no longer adds a version on every reseed. It
+  runs the schema, DAG and step-settings checks, not the semantic ones, which
+  read rows a seed may not have written yet. A fork seed that writes
+  `AiWorkflowVersion` rows itself should call it instead.
+  `adminAuditLogData()` in `lib/orchestration/audit/admin-audit-logger.ts`
+  returns the row `logAdminAction()` writes, for a caller writing it in its
+  own transaction.
+
+### Fixed
+
+- **Publishing checks each step's settings (t-1166, #1133).** Publish and
+  rollback now parse every step's `config` with the schema its executor uses
+  at run time (`STEP_CONFIG_SCHEMAS` in
+  `lib/orchestration/workflows/step-config.ts`), so a setting the step would
+  refuse, such as an `agent_call` with `maxToolIterations` over 20, is refused
+  with a 400 naming the step instead of failing when the step runs. A stored
+  workflow that has such a setting keeps running its published version, and
+  fails at that step as before; its next publish is refused until the setting
+  is fixed. Two built-in templates are refused unchanged:
+  `tpl-inbound-conversation-handler` until its agent is chosen, and
+  `tpl-autonomous-research`, whose guard asks for `failAction: 'retry'`, which
+  the guard has never accepted.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one

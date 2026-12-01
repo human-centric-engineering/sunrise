@@ -224,38 +224,44 @@ function actingOrgFor(entry: AdminAuditEntry, support: AuditSupportStamp | null)
  * actor's grant without the caller knowing a support session exists.
  */
 export function logAdminAction(entry: AdminAuditEntry): void {
+  void prisma.aiAdminAuditLog.create({ data: adminAuditLogData(entry) }).catch((err: unknown) => {
+    logger.error('Failed to write admin audit log', {
+      error: err instanceof Error ? err.message : String(err),
+      action: entry.action,
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+    });
+  });
+}
+
+/**
+ * The row {@link logAdminAction} writes, for a caller that writes it itself
+ * inside its own transaction (#1248): stamped with the acting org and any
+ * support session exactly as `logAdminAction` stamps it. The row then lands
+ * only if the change it records commits, through the caller's client. Call it
+ * where the action is taken, as both stamps are read from the tenant context
+ * synchronously.
+ */
+export function adminAuditLogData(
+  entry: AdminAuditEntry
+): Prisma.AiAdminAuditLogUncheckedCreateInput {
   const support = entry.support ?? supportStampFromContext();
   const actingOrgId = actingOrgFor(entry, support);
-  void prisma.aiAdminAuditLog
-    .create({
-      data: {
-        userId: entry.userId,
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId ?? null,
-        entityName: entry.entityName ?? null,
-        changes: (() => {
-          const s = sanitizeChanges(entry.changes);
-          return s === null ? Prisma.JsonNull : (s as Prisma.InputJsonValue);
-        })(),
-        metadata: (() => {
-          const s = sanitizeMetadata(entry.metadata);
-          return s === null ? Prisma.JsonNull : (s as Prisma.InputJsonValue);
-        })(),
-        clientIp: entry.clientIp ?? null,
-        supportGrantId: support?.grantId ?? null,
-        supportOrgId: support?.orgId ?? null,
-        actingOrgId,
-      },
-    })
-    .catch((err: unknown) => {
-      logger.error('Failed to write admin audit log', {
-        error: err instanceof Error ? err.message : String(err),
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-      });
-    });
+  const changes = sanitizeChanges(entry.changes);
+  const metadata = sanitizeMetadata(entry.metadata);
+  return {
+    userId: entry.userId,
+    action: entry.action,
+    entityType: entry.entityType,
+    entityId: entry.entityId ?? null,
+    entityName: entry.entityName ?? null,
+    changes: changes === null ? Prisma.JsonNull : (changes as Prisma.InputJsonValue),
+    metadata: metadata === null ? Prisma.JsonNull : (metadata as Prisma.InputJsonValue),
+    clientIp: entry.clientIp ?? null,
+    supportGrantId: support?.grantId ?? null,
+    supportOrgId: support?.orgId ?? null,
+    actingOrgId,
+  };
 }
 
 // ─── Conversation access helper ─────────────────────────────────────────────

@@ -94,6 +94,13 @@ vi.mock('@/lib/db/client', () => {
 // 019 erases legacy seed users through eraseUser(), which writes with the app
 // client. Stubbed, so the rest of that seed still runs through the strict one.
 vi.mock('@/lib/privacy/erase-user', () => ({ eraseUser: vi.fn() }));
+// 010 publishes its workflow through publishVersion(), which locks the row in
+// raw SQL and writes no capability (#1248). Stubbed for the same reason; that
+// it is handed the seed's client is pinned in capability-seeds.test.ts.
+vi.mock('@/lib/orchestration/workflows/version-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/orchestration/workflows/version-service')>()),
+  publishVersion: vi.fn(),
+}));
 
 import { discoverSeedFiles, type SeedContext, type SeedUnit } from '@/prisma/runner';
 import { isRecord } from '@/lib/utils';
