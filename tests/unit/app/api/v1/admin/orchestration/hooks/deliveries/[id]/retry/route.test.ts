@@ -43,6 +43,7 @@ import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
 import { retryHookDelivery } from '@/lib/orchestration/hooks/registry';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -77,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // A live delivery by default: its hook still exists.
   vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+    orgId: INSTALL_ORG_ID,
     hookId: 'hook-1',
   } as never);
 });
@@ -94,7 +96,7 @@ describe('POST /hooks/deliveries/:id/retry', () => {
     expect(response.status).toBe(403);
   });
 
-  it('looks the delivery up by id, selecting only hookId and stoppedByErasure', async () => {
+  it('looks the delivery up by id, selecting only orgId, hookId and stoppedByErasure', async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
     vi.mocked(retryHookDelivery).mockResolvedValue(true);
 
@@ -102,7 +104,7 @@ describe('POST /hooks/deliveries/:id/retry', () => {
 
     expect(prisma.aiEventHookDelivery.findUnique).toHaveBeenCalledWith({
       where: { id: DELIVERY_ID },
-      select: { hookId: true, stoppedByErasure: true },
+      select: { orgId: true, hookId: true, stoppedByErasure: true },
     });
   });
 
@@ -119,9 +121,32 @@ describe('POST /hooks/deliveries/:id/retry', () => {
     expect(logAdminAction).not.toHaveBeenCalled();
   });
 
+  it("returns 404, without retrying or auditing, for another org's delivery (#1404)", async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    // A live row that would retry, if it were this org's: only the org differs.
+    vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+      orgId: 'org-other',
+      hookId: 'hook-1',
+      stoppedByErasure: false,
+    } as never);
+    vi.mocked(retryHookDelivery).mockResolvedValue(true);
+
+    const response = await RetryDelivery(makeRequest(DELIVERY_ID), makeParams(DELIVERY_ID));
+
+    // The same answer as a missing row, so the route does not confirm the id.
+    expect(response.status).toBe(404);
+    const body = await parseJson<{ error: { message: string } }>(response);
+    expect(body.error.message).toBe('Hook delivery not found');
+    expect(retryHookDelivery).not.toHaveBeenCalled();
+    expect(logAdminAction).not.toHaveBeenCalled();
+  });
+
   it('returns 409, without retrying or auditing, for an orphaned delivery whose hook was deleted', async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
-    vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({ hookId: null } as never);
+    vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+      orgId: INSTALL_ORG_ID,
+      hookId: null,
+    } as never);
     // If the route skipped the check, this would turn the 409 into a 200.
     vi.mocked(retryHookDelivery).mockResolvedValue(true);
 
@@ -138,6 +163,7 @@ describe('POST /hooks/deliveries/:id/retry', () => {
   it('returns 409, without retrying or auditing, for a delivery an erasure stopped (t-793, t-809)', async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
     vi.mocked(prisma.aiEventHookDelivery.findUnique).mockResolvedValue({
+      orgId: INSTALL_ORG_ID,
       hookId: 'hook-1',
       stoppedByErasure: true,
     } as never);

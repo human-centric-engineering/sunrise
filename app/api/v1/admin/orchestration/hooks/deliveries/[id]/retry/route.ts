@@ -20,6 +20,7 @@ import { getClientIP } from '@/lib/security/ip';
 import { retryHookDelivery } from '@/lib/orchestration/hooks/registry';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { cuidSchema } from '@/lib/validations/common';
+import { requireTenantContext } from '@/lib/tenancy/context';
 
 export const POST = withAdminAuth<{ id: string }>(async (request, session, { params }) => {
   const clientIP = getClientIP(request);
@@ -31,9 +32,13 @@ export const POST = withAdminAuth<{ id: string }>(async (request, session, { par
 
   const delivery = await prisma.aiEventHookDelivery.findUnique({
     where: { id },
-    select: { hookId: true, stoppedByErasure: true },
+    select: { orgId: true, hookId: true, stoppedByErasure: true },
   });
-  if (!delivery) throw new NotFoundError('Hook delivery not found');
+  // Another org's delivery answers as missing, not as a conflict, so the
+  // route does not confirm that its id exists (#1404).
+  if (!delivery || delivery.orgId !== requireTenantContext().orgId) {
+    throw new NotFoundError('Hook delivery not found');
+  }
   if (delivery.hookId === null) {
     throw new ConflictError(
       'The hook that sent this delivery was deleted; the delivery is kept as a record and cannot be retried'
