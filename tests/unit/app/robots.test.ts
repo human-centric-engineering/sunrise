@@ -10,6 +10,7 @@ import type { MetadataRoute } from 'next';
 afterEach(() => {
   vi.resetModules();
   vi.doUnmock('@/lib/app/robots');
+  vi.unstubAllEnvs();
 });
 
 async function disallowWith(paths: string[] | null): Promise<string[]> {
@@ -39,5 +40,14 @@ describe('robots', () => {
     expect(disallow.slice(0, 7)).toContain('/api/');
     expect(disallow.slice(7)).toEqual(['/s/']);
     expect(disallow).not.toContain('/');
+  });
+
+  it('points at the sitemap on the app URL, or on localhost without one', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.example');
+    const { default: robots } = await import('@/app/robots');
+    expect(robots().sitemap).toBe('https://app.example/sitemap.xml');
+
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
+    expect(robots().sitemap).toBe('http://localhost:3000/sitemap.xml');
   });
 });
