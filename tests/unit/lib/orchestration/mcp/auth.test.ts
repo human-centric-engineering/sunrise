@@ -605,6 +605,143 @@ describe('authenticateMcpRequest — the key acts only while its creator could m
   });
 });
 
+describe('authenticateMcpRequest — an app’s own rule for who keeps a key (#1403)', () => {
+  const OTHER = 'cmorg000000000000000other';
+  const boundKey = () => makeMcpApiKey({ orgId: OTHER, org: { status: 'ACTIVE' } });
+  const memberAs = (role: string) =>
+    vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue({
+      role,
+      org: { status: 'ACTIVE' },
+    } as never);
+
+  // A finished product's stance (#1309): only platform staff administer, so
+  // core's admin mint route refuses every customer. Counts how often it is asked.
+  let adminAsked: number;
+  async function staffOnlyPolicy(
+    canUseMcpKey?: (
+      viewer: import('@/lib/auth/authorization').AuthorizationPrincipal,
+      scope: import('@/lib/auth/authorization').AuthorizationScope
+    ) => Promise<boolean>
+  ) {
+    const { registerAuthorizationPolicy, DEFAULT_AUTHORIZATION_POLICY } =
+      await import('@/lib/auth/authorization');
+    registerAuthorizationPolicy({
+      ...DEFAULT_AUTHORIZATION_POLICY,
+      canAdminister: () => {
+        adminAsked += 1;
+        return Promise.resolve(false);
+      },
+      ...(canUseMcpKey ? { canUseMcpKey } : {}),
+    });
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockEnv.TENANCY_MODE = 'multi';
+    adminAsked = 0;
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue({} as never);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(boundKey() as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      role: 'USER',
+      accountType: null,
+    } as never);
+    const { __resetAuthorizationPolicyForTests } = await import('@/lib/auth/authorization');
+    __resetAuthorizationPolicyForTests();
+  });
+
+  it('with no rule answered, a policy that narrows the mint route still stops an org OWNER’s key', async () => {
+    await staffOnlyPolicy();
+    memberAs('OWNER');
+
+    expect(await authenticateMcpRequest('smcp_owner', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(adminAsked).toBe(1);
+  });
+
+  it('a rule that says yes keeps the key working though the mint route refuses, without asking it', async () => {
+    await staffOnlyPolicy((viewer) => Promise.resolve(viewer.orgRole === 'OWNER'));
+    memberAs('OWNER');
+
+    expect(await authenticateMcpRequest('smcp_owner', CLIENT_IP, USER_AGENT)).toMatchObject({
+      orgId: OTHER,
+    });
+    expect(adminAsked).toBe(0);
+    expect(prisma.mcpApiKey.update).toHaveBeenCalled();
+  });
+
+  it('a rule that says no refuses the key as cannot-mint, without marking it used', async () => {
+    await staffOnlyPolicy((viewer) => Promise.resolve(viewer.orgRole === 'OWNER'));
+    memberAs('MEMBER');
+
+    expect(await authenticateMcpRequest('smcp_member', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      'MCP auth: the mint route does not admit the key creator',
+      { keyPrefix: 'smcp_abc', refused: 'cannot-mint' }
+    );
+  });
+
+  it('a rule that says no is final — the mint route cannot widen it back', async () => {
+    const { registerAuthorizationPolicy, DEFAULT_AUTHORIZATION_POLICY } =
+      await import('@/lib/auth/authorization');
+    registerAuthorizationPolicy({
+      ...DEFAULT_AUTHORIZATION_POLICY,
+      canUseMcpKey: () => Promise.resolve(false),
+    });
+    // The default mint route admits an org ADMIN.
+    memberAs('ADMIN');
+
+    expect(await authenticateMcpRequest('smcp_admin', CLIENT_IP, USER_AGENT)).toBeNull();
+  });
+
+  it('is asked with the creator’s session principal, inside the key’s org, as an mcp-key entry', async () => {
+    const asked: unknown[] = [];
+    await staffOnlyPolicy((viewer, scope) => {
+      const ctx = getTenantContext();
+      asked.push({ viewer, scope, orgId: ctx?.orgId, source: ctx?.source });
+      return Promise.resolve(true);
+    });
+    memberAs('ADMIN');
+
+    await authenticateMcpRequest('smcp_shape', CLIENT_IP, USER_AGENT);
+
+    expect(asked).toEqual([
+      {
+        viewer: {
+          userId: 'user-id-1',
+          role: 'USER',
+          credential: 'session',
+          orgId: OTHER,
+          orgRole: 'ADMIN',
+        },
+        scope: { org: OTHER },
+        orgId: OTHER,
+        source: 'mcp-key',
+      },
+    ]);
+  });
+
+  it('is not asked for someone who is no longer a member — membership cannot be widened by the rule', async () => {
+    const rule = vi.fn(() => Promise.resolve(true));
+    await staffOnlyPolicy(rule);
+    vi.mocked(prisma.orgMembership.findUnique).mockResolvedValue(null);
+
+    expect(await authenticateMcpRequest('smcp_left', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(rule).not.toHaveBeenCalled();
+  });
+
+  it('a rule that throws refuses the key and logs the failure', async () => {
+    await staffOnlyPolicy(() => Promise.reject(new Error('lookup failed')));
+    memberAs('OWNER');
+
+    expect(await authenticateMcpRequest('smcp_throw', CLIENT_IP, USER_AGENT)).toBeNull();
+    expect(adminAsked).toBe(0);
+    expect(logger.error).toHaveBeenCalledWith(
+      'authorization: canUseMcpKey threw — falling back to safe mode for this call',
+      expect.objectContaining({ face: 'canUseMcpKey', error: 'lookup failed' })
+    );
+  });
+});
+
 describe('MCP_KEY_MINT_ROUTE', () => {
   it('is the mint route as the admin-tier roster lists it, so the per-request check asks its real admission', async () => {
     const { ORG_TIER_ADMIN_ROUTES } = await import('@/lib/auth/admin-tier');

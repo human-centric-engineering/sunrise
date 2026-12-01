@@ -13,7 +13,7 @@ stated as plainly as the capabilities — the parts of the read axis that are
 - **The module:** [`lib/auth/authorization.ts`](../../lib/auth/authorization.ts)
 - **The fork's file:** [`lib/app/authorization.ts`](../../lib/app/authorization.ts) — ships empty
 - **Guards that consult it:** [`lib/auth/guards.ts`](../../lib/auth/guards.ts)
-- **Asking a route's question later:** [`lib/auth/route-admission.ts`](../../lib/auth/route-admission.ts). `adminRouteAdmits(principal, entry, { tier, requires, pathname })` asks `canAdminister` exactly as `withAdminAuth` would for that route, with the same `tierScope` and inside the org. It is for a credential that acts as a person after the request that minted it: the MCP transport asks it of a key's creator on every request (t-1132), so a policy that narrows the mint route narrows the key too.
+- **Asking a route's question later:** [`lib/auth/route-admission.ts`](../../lib/auth/route-admission.ts). `adminRouteAdmits(principal, entry, { tier, requires, pathname })` asks `canAdminister` exactly as `withAdminAuth` would for that route, with the same `tierScope` and inside the org. It is for a credential that acts as a person after the request that minted it: the MCP transport asks it of a key's creator on every request (t-1132), so a policy that narrows the mint route narrows the key too, unless the policy answers [`canUseMcpKey`](#mcp-keys-canusemcpkey).
 
 > **Scope of this page.** It describes what ships today. The org input ships
 > as of §106 (the guard enters an org for every request and the default
@@ -821,6 +821,57 @@ one does not: `target.resource.orgId === scope.org` is `undefined === undefined`
 on this path, which is **`true`**, granting ownerless reads the policy was
 written to refuse. Answer `'any-row-of-this-kind'` from the principal alone and
 keep resource-reading logic on the `'this-row'` branch.
+
+### MCP keys: `canUseMcpKey`
+
+An optional fourth face (#1403):
+
+```ts
+canUseMcpKey?(viewer: AuthorizationPrincipal,
+              scope: AuthorizationScope): Promise<boolean>;
+```
+
+An MCP key runs every call as its creator, so the transport asks, on every
+request, whether the creator may still use it in the key's org (and key
+rotation asks it of the creator and of the admin rotating). **Leave the face
+out** and the answer is the admin mint route's: `adminRouteAdmits()` asks
+`canAdminister` what `withAdminAuth` would ask for
+`POST /api/v1/admin/orchestration/mcp/keys`. That is the right rule while
+keys are only made there.
+
+**Answer it when your app lets people make keys somewhere else.** A product
+that keeps core's admin console to platform staff narrows `canAdminister`, and
+without this face that also stops every key its own settings route minted for
+a customer. Answer "who may keep a key" here instead, and `canAdminister` goes
+back to meaning only the console:
+
+```ts
+registerAuthorizationPolicy({
+  ...DEFAULT_AUTHORIZATION_POLICY,
+  canAdminister: async (viewer, resource, scope) =>
+    viewer.role === 'ADMIN' &&
+    (await DEFAULT_AUTHORIZATION_POLICY.canAdminister(viewer, resource, scope)),
+  // The rule your own key route mints under.
+  canUseMcpKey: (viewer) =>
+    Promise.resolve(viewer.orgRole === 'OWNER' || viewer.orgRole === 'ADMIN'),
+});
+```
+
+- `viewer` is the creator as the guard builds their own session
+  (`credential: 'session'`, with `orgId` / `orgRole` for the key's org), and
+  `scope` is `{ org }`. It is asked inside that org, with the tenant context's
+  source `'mcp-key'`.
+- **Membership comes first and is not yours to widen.** Someone who is no
+  longer a member of the key's org is refused before the face is asked, as is
+  a key whose creator was erased.
+- A face that throws refuses the key, logged as any other face is, and safe
+  mode refuses every key.
+- It runs on the MCP hot path: cache what you look up.
+
+Do not instead recognise the standing check by the shape of its
+`canAdminister` question (a `'mcp-key'` source, no resource, `tier: 'org'`).
+That works, but any other administer question asked with that shape during an
+MCP call gets the wider answer too.
 
 ### What a failure does
 

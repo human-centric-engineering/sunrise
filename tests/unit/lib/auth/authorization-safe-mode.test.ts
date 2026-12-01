@@ -34,6 +34,7 @@ import {
   getAuthorizationPolicy,
   canAdminister,
   canRead,
+  canUseMcpKey,
   readSubject,
   subjectScope,
   __resetAuthorizationPolicyForTests,
@@ -68,6 +69,12 @@ describe('a throwing app registration', () => {
     await expect(canRead(ADMIN, readSubject('admin-1'))).resolves.toBe(true);
     await expect(canRead(ADMIN, { kind: 'nothing' })).resolves.toBe(true);
     await expect(subjectScope(ADMIN)).resolves.toEqual({ userId: 'admin-1' });
+  });
+
+  it('refuses every MCP key rather than leaving it to the mint route (#1403)', async () => {
+    // `false`, not `null`: null would send the MCP standing check on to the
+    // mint route, so safe mode's answer would hang on how that is built.
+    await expect(canUseMcpKey(ADMIN, { org: 'org-1' })).resolves.toBe(false);
   });
 
   it('says what it did, beyond the gate’s own "disabled" line', () => {
