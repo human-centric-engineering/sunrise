@@ -15,12 +15,18 @@ import type { ComponentType } from 'react';
 
 import {
   AdminSidebar,
+  filterNavSections,
   lockedNavItemSwitch,
   sectionsForViewer,
   sectionsForMode,
   sectionsForCapabilities,
 } from '@/components/admin/admin-sidebar';
-import { registerNavSection, __resetNavRegistryForTests } from '@/lib/admin-nav/registry';
+import {
+  registerNavSection,
+  __resetNavRegistryForTests,
+  type NavSection,
+} from '@/lib/admin-nav/registry';
+import { AdminMobileNavButton, AdminMobileNavProvider } from '@/components/admin/admin-mobile-nav';
 import { ORG_TIER_ADMIN_PAGES, type AdminReach } from '@/lib/auth/admin-tier';
 
 /** An org OWNER/ADMIN as the layout works them out: the org tier, and no named tier registered. */
@@ -37,8 +43,11 @@ const MULTI_ONLY = [
   '/admin/subdomains',
 ];
 
+const routerPush = vi.fn();
+
 vi.mock('next/navigation', () => ({
   usePathname: () => pathnameMock(),
+  useRouter: () => ({ push: routerPush }),
 }));
 
 function countsResponse(counts: Record<string, number>) {
@@ -47,6 +56,12 @@ function countsResponse(counts: Record<string, number>) {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+// The sidebar remembers its collapse and open groups in localStorage (#1390),
+// so every test starts from nothing stored.
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 const ZERO_COUNTS = {
   paused_for_approval: 0,
@@ -1137,5 +1152,364 @@ describe('AdminSidebar — the subdomain review count (§140 t-1137)', () => {
     );
     expect(screen.queryByRole('link', { name: /^Subdomains/ })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the platform-only queue is never asked for an org viewer
+  });
+});
+
+/**
+ * #1390: the sidebar remembers its collapse and the subgroups a person opened,
+ * has a "Go to" filter, and is an off-canvas menu on a narrow screen.
+ */
+describe('AdminSidebar remembers, filters and folds away on a phone (#1390)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    routerPush.mockReset();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const sidebar = () => <AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />;
+
+  describe('the collapse', () => {
+    it('opens expanded with nothing stored, as before', () => {
+      render(sidebar());
+
+      expect(screen.getByText('AI Orchestration')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /collapse sidebar/i })).toBeInTheDocument();
+    });
+
+    it('is remembered for the next load', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(sidebar());
+
+      await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+      expect(window.localStorage.getItem('sunrise.admin-sidebar.collapsed')).toBe('true');
+      unmount();
+
+      render(sidebar());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument()
+      );
+      expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument();
+    });
+
+    it('opens expanded when what is stored is not a boolean', async () => {
+      window.localStorage.setItem('sunrise.admin-sidebar.collapsed', '"yes"');
+      render(sidebar());
+
+      // Give the post-mount storage read its turn, then check it changed nothing.
+      await waitFor(() => expect(screen.getByText('AI Orchestration')).toBeInTheDocument());
+      expect(screen.getByRole('button', { name: /collapse sidebar/i })).toBeInTheDocument();
+    });
+  });
+
+  describe('the subgroups', () => {
+    it('open on an active child with nothing stored, as before', () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      render(sidebar());
+
+      expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('remember being opened, and being closed, for the next load', async () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      const user = userEvent.setup();
+      const { unmount } = render(sidebar());
+
+      await user.click(screen.getByRole('button', { name: 'Operate' }));
+      await user.click(screen.getByRole('button', { name: 'Build' }));
+      expect(
+        JSON.parse(window.localStorage.getItem('sunrise.admin-sidebar.open-groups') ?? '{}')
+      ).toEqual({ Operate: true, Build: false });
+      unmount();
+
+      render(sidebar());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+          'aria-expanded',
+          'true'
+        )
+      );
+      // Closed by choice, even with its active child on screen.
+      expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignore stored entries that are not booleans', async () => {
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      window.localStorage.setItem(
+        'sunrise.admin-sidebar.open-groups',
+        JSON.stringify({ Build: 'no', Operate: 1 })
+      );
+      render(sidebar());
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute(
+          'aria-expanded',
+          'true'
+        )
+      );
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+  });
+
+  describe('the Go to filter', () => {
+    it('narrows the nav to the pages whose name or description matches', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'webhook');
+
+      const hrefs = screen.getAllByRole('link').map((el) => el.getAttribute('href'));
+      // "Inbound Triggers" matches on its description alone.
+      expect(hrefs).toContain('/admin/orchestration/triggers');
+      expect(hrefs).not.toContain('/admin/users');
+      expect(screen.queryByText('Management')).not.toBeInTheDocument();
+      // Its subgroup opens while filtering, though nothing on the page is in it.
+      expect(screen.getByRole('button', { name: 'Operate' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+    });
+
+    it('says so when nothing matches', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'zzqx');
+
+      expect(screen.getByRole('status')).toHaveTextContent('No pages match “zzqx”');
+      expect(screen.queryAllByRole('link', { name: /users/i })).toHaveLength(0);
+    });
+
+    it('goes to the first match on Enter', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'feature flags{Enter}');
+
+      expect(routerPush).toHaveBeenCalledWith('/admin/features');
+    });
+
+    it('does nothing on Enter with the filter empty', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), '{Enter}');
+
+      expect(routerPush).not.toHaveBeenCalled(); // test-review:accept no_arg_called — Enter on an empty filter must not navigate
+    });
+
+    it('clears on Escape, showing every section again', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+      const filter = screen.getByRole('searchbox', { name: 'Go to' });
+
+      await user.type(filter, 'agents');
+      expect(screen.queryByText('Management')).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
+
+      expect(filter).toHaveValue('');
+      expect(screen.getByText('Management')).toBeInTheDocument();
+    });
+
+    it('takes focus on /, but not while the person is typing in a field', async () => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <input aria-label="Elsewhere" />
+          {sidebar()}
+        </>
+      );
+      const filter = screen.getByRole('searchbox', { name: 'Go to' });
+
+      await user.click(screen.getByRole('textbox', { name: 'Elsewhere' }));
+      await user.keyboard('/');
+      expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveValue('/');
+      expect(filter).not.toHaveFocus();
+
+      await user.click(document.body);
+      await user.keyboard('/');
+      expect(filter).toHaveFocus();
+      expect(filter).toHaveValue('');
+    });
+
+    it('is a search icon on the collapsed rail that expands the sidebar and focuses the filter', async () => {
+      const user = userEvent.setup();
+      render(sidebar());
+      await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Go to' }));
+
+      const filter = await screen.findByRole('searchbox', { name: 'Go to' });
+      await waitFor(() => expect(filter).toHaveFocus());
+      expect(window.localStorage.getItem('sunrise.admin-sidebar.collapsed')).toBe('false');
+    });
+
+    it('is cleared by a page change', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(sidebar());
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'agents');
+
+      pathnameMock.mockReturnValue('/admin/orchestration/agents');
+      rerender(sidebar());
+
+      await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue(''));
+    });
+  });
+
+  describe('on a phone', () => {
+    const shell = () => (
+      <AdminMobileNavProvider>
+        <AdminMobileNavButton />
+        {sidebar()}
+      </AdminMobileNavProvider>
+    );
+
+    /** The off-canvas state, read from the classes that place it below `md`. */
+    const isOpen = () =>
+      !document.getElementById('admin-sidebar')?.className.includes('max-md:invisible');
+
+    it('starts closed, off screen and out of the tab order, with the menu button pointing at it', () => {
+      render(shell());
+
+      expect(isOpen()).toBe(false);
+      const button = screen.getByRole('button', { name: 'Open navigation' });
+      expect(button).toHaveAttribute('aria-controls', 'admin-sidebar');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByTestId('admin-sidebar-backdrop')).not.toBeInTheDocument();
+    });
+
+    it('opens from the header button, with labels even when the rail is collapsed', async () => {
+      window.localStorage.setItem('sunrise.admin-sidebar.collapsed', 'true');
+      const user = userEvent.setup();
+      render(shell());
+      await waitFor(() => expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      expect(isOpen()).toBe(true);
+      expect(screen.getByRole('button', { name: 'Open navigation' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByText('AI Orchestration')).toBeInTheDocument();
+      expect(screen.getByTestId('admin-sidebar-backdrop')).toBeInTheDocument();
+    });
+
+    it('closes on Escape', async () => {
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      await user.keyboard('{Escape}');
+
+      expect(isOpen()).toBe(false);
+    });
+
+    it('clears a filter on the first Escape and closes on the second', async () => {
+      const user = userEvent.setup();
+      render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'agents');
+
+      await user.keyboard('{Escape}');
+      expect(isOpen()).toBe(true);
+      expect(screen.getByRole('searchbox', { name: 'Go to' })).toHaveValue('');
+
+      await user.keyboard('{Escape}');
+      expect(isOpen()).toBe(false);
+    });
+
+    it('closes from its own close button and from the backdrop', async () => {
+      const user = userEvent.setup();
+      render(shell());
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.click(screen.getByRole('button', { name: 'Close navigation' }));
+      expect(isOpen()).toBe(false);
+
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+      await user.click(screen.getByTestId('admin-sidebar-backdrop'));
+      expect(isOpen()).toBe(false);
+    });
+
+    it('closes on navigation', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(shell());
+      await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      pathnameMock.mockReturnValue('/admin/users');
+      rerender(shell());
+
+      await waitFor(() => expect(isOpen()).toBe(false));
+    });
+  });
+});
+
+describe('filterNavSections (#1390)', () => {
+  const icon = (() => null) as ComponentType<{ className?: string }>;
+  const item = (href: string, label: string, description: string) => ({
+    href,
+    label,
+    description,
+    icon,
+  });
+  const sections: NavSection[] = [
+    {
+      title: 'People',
+      items: [
+        item('/a/users', 'Users', 'Manage user accounts'),
+        item('/a/members', 'Members', 'People in this organisation'),
+      ],
+    },
+    {
+      title: 'AI',
+      subgroups: [
+        { label: 'Build', items: [item('/a/agents', 'Agents', 'Manage AI agents')] },
+        { label: 'Run', items: [item('/a/runs', 'Executions', 'Runtime history')] },
+      ],
+    },
+  ];
+
+  it('returns the sections unchanged for a blank query', () => {
+    expect(filterNavSections(sections, '   ')).toBe(sections);
+  });
+
+  it('matches the label or the description, ignoring case', () => {
+    expect(filterNavSections(sections, 'ORGANISATION')).toEqual([
+      { title: 'People', items: [sections[0].items![1]], subgroups: undefined },
+    ]);
+  });
+
+  it('needs every word of the query, in any order', () => {
+    const shown = filterNavSections(sections, 'accounts manage');
+    expect(shown.flatMap((s) => s.items ?? []).map((i) => i.href)).toEqual(['/a/users']);
+  });
+
+  it('keeps only the subgroups with a match, and drops a section left empty', () => {
+    expect(filterNavSections(sections, 'agents')).toEqual([
+      {
+        title: 'AI',
+        items: undefined,
+        subgroups: [{ label: 'Build', items: [sections[1].subgroups![0].items[0]] }],
+      },
+    ]);
   });
 });

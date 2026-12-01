@@ -8,7 +8,7 @@
  */
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import {
@@ -47,6 +47,8 @@ import {
   SlidersHorizontal,
   UserCheck,
   Globe,
+  Search,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -61,6 +63,8 @@ import {
   type NavSubgroup,
 } from '@/lib/admin-nav/registry';
 import { initAppNav } from '@/lib/app/admin-nav';
+import { useLocalStorage } from '@/lib/hooks/use-local-storage';
+import { ADMIN_SIDEBAR_ID, useAdminMobileNav } from '@/components/admin/admin-mobile-nav';
 import {
   ACCESS_EXPLAINER_PAGE,
   adminPageRequirementOf,
@@ -73,7 +77,15 @@ import {
   type LockedAdminSwitch,
   type NamedTierAdminPage,
 } from '@/lib/auth/admin-tier';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { authLandingLabel, AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
 
 // Auto-wire the app's admin-nav registrations (fork-readiness — the `lib/app/`
@@ -472,10 +484,19 @@ function CollapsibleSubgroup({
   group,
   pathname,
   collapsed: sidebarCollapsed,
+  storedOpen,
+  onToggle,
+  forceOpen = false,
 }: {
   group: NavSubgroup;
   pathname: string;
   collapsed: boolean;
+  /** What this person last chose for the group, if anything (#1390). */
+  storedOpen?: boolean;
+  /** Records the choice, so the group opens the same way on the next load. */
+  onToggle: (label: string, open: boolean) => void;
+  /** Open regardless, while a filter is narrowing the items. */
+  forceOpen?: boolean;
 }) {
   const hasActiveChild = useMemo(
     () => group.items.some((item) => isItemActive(item, pathname)),
@@ -487,12 +508,17 @@ function CollapsibleSubgroup({
     [group.items]
   );
 
-  const [manualOpen, setManualOpen] = useState(hasActiveChild);
+  // What the person last chose, remembered across loads; with no choice
+  // stored, open on an active child, as before (#1390).
+  const manualOpen = storedOpen ?? hasActiveChild;
 
   // Open if user toggled it open, has an active child, or has a badge
-  const open = manualOpen || hasBadge;
+  const open = manualOpen || hasBadge || forceOpen;
 
-  const toggle = useCallback(() => setManualOpen((prev) => !prev), []);
+  const toggle = useCallback(
+    () => onToggle(group.label, !manualOpen),
+    [onToggle, group.label, manualOpen]
+  );
 
   const GroupIcon = group.icon;
 
@@ -511,6 +537,8 @@ function CollapsibleSubgroup({
                 : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
             )}
             title={group.label}
+            aria-label={group.label}
+            aria-expanded={open}
           >
             <GroupIcon className="h-5 w-5" />
           </button>
@@ -525,6 +553,7 @@ function CollapsibleSubgroup({
       <button
         type="button"
         onClick={toggle}
+        aria-expanded={open}
         className={cn(
           'flex w-full items-center gap-3 rounded-md px-2 py-2 text-sm font-medium transition-colors',
           hasActiveChild
@@ -554,6 +583,68 @@ function CollapsibleSubgroup({
         </div>
       </div>
     </li>
+  );
+}
+
+/**
+ * The "Go to" filter (#1390): the items whose label or description holds every
+ * word of the query, ignoring case. A subgroup keeps its matching items and a
+ * section its matching items and subgroups; anything left empty is dropped.
+ * A blank query returns the sections unchanged.
+ */
+export function filterNavSections(sections: NavSection[], query: string): NavSection[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return sections;
+  const matches = (item: NavItem) => {
+    const text = `${item.label} ${item.description}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+  return sections.flatMap((section) => {
+    const items = section.items?.filter(matches);
+    const subgroups = section.subgroups
+      ?.map((group) => ({ ...group, items: group.items.filter(matches) }))
+      .filter((group) => group.items.length > 0);
+    if (!items?.length && !subgroups?.length) return [];
+    return [
+      {
+        ...section,
+        items: items?.length ? items : undefined,
+        subgroups: subgroups?.length ? subgroups : undefined,
+      },
+    ];
+  });
+}
+
+/** Every item the sections show, in the order drawn. */
+function itemsOf(sections: NavSection[]): NavItem[] {
+  return sections.flatMap((section) => [
+    ...(section.items ?? []),
+    ...(section.subgroups ?? []).flatMap((group) => group.items),
+  ]);
+}
+
+/** Where the sidebar's preferences are kept in the browser (#1390). */
+const COLLAPSED_KEY = 'sunrise.admin-sidebar.collapsed';
+const OPEN_GROUPS_KEY = 'sunrise.admin-sidebar.open-groups';
+
+/** The stored open-group choices, keeping only well-formed entries. */
+function openGroupsFrom(stored: unknown): Record<string, boolean> {
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [label, open] of Object.entries(stored)) {
+    if (typeof open === 'boolean') out[label] = open;
+  }
+  return out;
+}
+
+/** True when a key press lands in something the person is typing into. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT'
   );
 }
 
@@ -1004,7 +1095,25 @@ export function AdminSidebar({
   const tNav = useTranslations('admin.nav');
   const tLayout = useTranslations('layout.nav');
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const router = useRouter();
+  // Remembered per person in this browser (#1390). Read as `unknown` and
+  // checked, because anything may be stored under the key.
+  const [storedCollapsed, setStoredCollapsed] = useLocalStorage<unknown>(COLLAPSED_KEY, false);
+  const [storedOpenGroups, setStoredOpenGroups] = useLocalStorage<unknown>(OPEN_GROUPS_KEY, {});
+  const openGroups = useMemo(() => openGroupsFrom(storedOpenGroups), [storedOpenGroups]);
+  const setGroupOpen = useCallback(
+    (label: string, open: boolean) => setStoredOpenGroups({ ...openGroups, [label]: open }),
+    [openGroups, setStoredOpenGroups]
+  );
+  // Below `md` the sidebar is an off-canvas menu the header opens. It always
+  // shows its labels: the icon rail is a choice for wide screens.
+  const { open: mobileOpen, setOpen: setMobileOpen } = useAdminMobileNav();
+  const collapsed = storedCollapsed === true && !mobileOpen;
+  const [query, setQuery] = useState('');
+  const filterRef = useRef<HTMLInputElement>(null);
+  // Set by the rail's search icon: focus the filter once the sidebar has
+  // expanded and drawn it.
+  const [focusFilterPending, setFocusFilterPending] = useState(false);
   const counts = useExecutionCounts(BADGE_STATUSES, reach === 'platform');
   const approvalCount = sumCounts(counts, APPROVAL_STATUSES);
   const inProgressCount = sumCounts(counts, IN_PROGRESS_STATUSES);
@@ -1074,12 +1183,86 @@ export function AdminSidebar({
     return map;
   }, [sections, reach, orgTierPages, namedTierPages, pageRequirements, lockedSwitches]);
 
+  const shownSections = useMemo(() => filterNavSections(sections, query), [sections, query]);
+  const filtering = query.trim() !== '';
+
+  // A page change closes the phone menu and clears the filter.
+  useEffect(() => {
+    setMobileOpen(false);
+    setQuery('');
+  }, [pathname, setMobileOpen]);
+
+  // Escape closes the phone menu; `/` anywhere but a text field focuses the
+  // filter, expanding the rail first.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && mobileOpen) {
+        setMobileOpen(false);
+        return;
+      }
+      if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !isTypingTarget(event.target)
+      ) {
+        event.preventDefault();
+        if (storedCollapsed === true) setStoredCollapsed(false);
+        setFocusFilterPending(true);
+      }
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, setMobileOpen, storedCollapsed, setStoredCollapsed]);
+
+  useEffect(() => {
+    if (!focusFilterPending || collapsed) return;
+    filterRef.current?.focus();
+    setFocusFilterPending(false);
+  }, [focusFilterPending, collapsed]);
+
+  function expandAndSearch() {
+    setStoredCollapsed(false);
+    setFocusFilterPending(true);
+  }
+
+  function onFilterKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape' && query !== '') {
+      // Clears the filter first; a second Escape closes the phone menu.
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
+      setQuery('');
+    } else if (event.key === 'Enter') {
+      const first = itemsOf(shownSections).find((item) => !lockedItems.has(item.href));
+      if (filtering && first) {
+        event.preventDefault();
+        router.push(first.href);
+      }
+    }
+  }
+
   return (
     <LockedItemsContext.Provider value={lockedItems}>
+      {/* Below `md`, the backdrop behind the open menu; a click on it closes the menu. */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+          data-testid="admin-sidebar-backdrop"
+        />
+      )}
       <aside
+        id={ADMIN_SIDEBAR_ID}
+        aria-label={t('admin')}
         className={cn(
-          'bg-muted/30 border-r transition-all duration-300',
-          collapsed ? 'w-16' : 'w-64',
+          'bg-background md:bg-muted/30 border-r transition-all duration-300',
+          // Below `md`: a menu over the page, off screen and out of the tab
+          // order until the header's button opens it.
+          'fixed inset-y-0 left-0 z-50 w-64 md:static md:z-auto md:translate-x-0',
+          mobileOpen ? 'translate-x-0' : 'max-md:invisible max-md:-translate-x-full',
+          collapsed ? 'md:w-16' : 'md:w-64',
           className
         )}
       >
@@ -1094,8 +1277,8 @@ export function AdminSidebar({
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setCollapsed(!collapsed)}
-              className={cn('h-8 w-8', collapsed && 'mx-auto')}
+              onClick={() => setStoredCollapsed(!collapsed)}
+              className={cn('hidden h-8 w-8 md:inline-flex', collapsed && 'mx-auto')}
               aria-label={collapsed ? t('expandSidebar') : t('collapseSidebar')}
             >
               {collapsed ? (
@@ -1104,11 +1287,62 @@ export function AdminSidebar({
                 <ChevronLeft className="h-4 w-4" />
               )}
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setMobileOpen(false)}
+              className="h-8 w-8 md:hidden"
+              aria-label={t('closeNavigation')}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {/* "Go to": filter the pages by name (#1390). */}
+          <div className="px-4 pt-4">
+            {collapsed ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={expandAndSearch}
+                className="mx-auto flex h-9 w-9"
+                aria-label={t('goTo')}
+                title={t('goTo')}
+              >
+                <Search className="h-5 w-5" />
+              </Button>
+            ) : (
+              <div className="relative">
+                <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2" />
+                <input
+                  ref={filterRef}
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={onFilterKeyDown}
+                  placeholder={t('goToPlaceholder')}
+                  aria-label={t('goTo')}
+                  title={t('goToHint')}
+                  className="border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring h-9 w-full rounded-md border pr-8 pl-8 text-sm focus-visible:ring-2 focus-visible:outline-none"
+                />
+                {/* Out of the way of the field's own clear button once typed in. */}
+                {query === '' && (
+                  <kbd className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1.5 text-[10px] leading-4">
+                    /
+                  </kbd>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Navigation */}
           <nav className="flex-1 space-y-6 overflow-y-auto p-4">
-            {sections.map((section) => (
+            {filtering && shownSections.length === 0 && (
+              <p className="text-muted-foreground px-2 text-sm" role="status">
+                {t('noPagesMatch', { query: query.trim() })}
+              </p>
+            )}
+            {shownSections.map((section) => (
               <div key={section.title}>
                 {!collapsed && (
                   <h3
@@ -1136,6 +1370,9 @@ export function AdminSidebar({
                           group={group}
                           pathname={pathname}
                           collapsed={collapsed}
+                          storedOpen={openGroups[group.label]}
+                          onToggle={setGroupOpen}
+                          forceOpen={filtering}
                         />
                       ) : (
                         group.items.map((item) => {

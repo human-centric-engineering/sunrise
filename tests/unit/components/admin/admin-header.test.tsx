@@ -52,6 +52,15 @@ describe('AdminHeader', () => {
     expect(screen.getByText(/Acting in/)).toHaveTextContent('Acting in Acme Ltd');
   });
 
+  it('carries the button that opens the sidebar as a menu on a phone (#1390)', () => {
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const button = screen.getByRole('button', { name: 'Open navigation' });
+    expect(button).toHaveAttribute('aria-controls', 'admin-sidebar');
+    // Hidden from `md` up, where the sidebar sits beside the page.
+    expect(button).toHaveClass('md:hidden');
+  });
+
   it('shows no acting-in text without orgName', () => {
     render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
 
