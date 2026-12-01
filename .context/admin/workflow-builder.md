@@ -16,6 +16,8 @@ Visual editor for `AiWorkflow` definitions. Drag pattern blocks from a left-hand
 
 **Dependency:** `@xyflow/react` (React Flow 13). First React Flow usage in the repo; the canvas / node-type / handle patterns established here will be reused by any future diagram UI.
 
+**React Flow's credit link is hidden.** The canvas passes `proOptions={{ hideAttribution: true }}` (`workflow-canvas.tsx`), so the small "React Flow" link in the canvas corner does not show. React Flow asks anyone who hides it to subscribe to [React Flow Pro](https://reactflow.dev/pro). Sunrise keeps it hidden and leaves the licence to each app that deploys it: subscribe to React Flow Pro, or delete the prop so the link shows. In development, React Flow logs `It seems like you are hiding the attribution` to the console about a second after the canvas mounts. That warning is expected and does not affect the builder.
+
 ## Pages
 
 | Route                                 | File                                              | Purpose                                              |
