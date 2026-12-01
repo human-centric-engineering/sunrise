@@ -41,6 +41,7 @@ import { logger } from '@/lib/logging';
 import { getStepOutputs } from '@/lib/orchestration/engine/step-registry';
 import { workflowDefinitionSchema } from '@/lib/validations/orchestration';
 import { validateWorkflow } from '@/lib/orchestration/workflows/validator';
+import { stepConfigErrors } from '@/lib/orchestration/workflows/step-config';
 import { useTimeout } from '@/lib/hooks/use-timeout';
 
 import { CliAuthoringHint } from '@/components/admin/orchestration/cli-authoring-hint';
@@ -381,7 +382,9 @@ function WorkflowBuilderInner({
       const definition = flowToWorkflowDefinition(nodes, edges);
       const coreErrors = validateWorkflow(definition).errors;
       const extraErrors = runExtraChecks(nodes, edges);
-      const combined: CombinedError[] = [...coreErrors, ...extraErrors];
+      // The step settings publish refuses (#1133), so the panel agrees with it.
+      const settingErrors = stepConfigErrors(definition);
+      const combined: CombinedError[] = [...coreErrors, ...settingErrors, ...extraErrors];
       setValidationErrors(combined);
 
       // Propagate per-node error flags.

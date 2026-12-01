@@ -78,7 +78,7 @@ release process.
   setting the step would refuse, such as an `agent_call` with
   `maxToolIterations` over 20, is refused with a 400 naming the step instead
   of failing when the step runs, and the Validate and dry-run reports list it
-  as `INVALID_STEP_CONFIG`. Creating a workflow still publishes v1 without it,
+  as `INVALID_STEP_CONFIG`, as does the builder's issue panel. Creating a workflow still publishes v1 without it,
   as without the DAG and semantic checks. A stored workflow with such a
   setting keeps running its published version, failing at that step as
   before; its next publish, and a rollback to such a version, are refused
