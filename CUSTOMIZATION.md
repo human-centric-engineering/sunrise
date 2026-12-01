@@ -526,6 +526,7 @@ small and conflict-free.)
 | `lib/app/capabilities.ts`                  | agent capabilities (tools)                                                                             | the capability registry (server route-handler)                                                                                |
 | `lib/app/context-contributors.ts`          | prompt-context loaders (`buildContext` types)                                                          | the chat context builder (server route-handler)                                                                               |
 | `lib/app/admin-nav.ts`                     | admin sidebar sections                                                                                 | `admin-sidebar.tsx` (client)                                                                                                  |
+| `lib/app/admin-banners.ts`                 | strips across the top of every admin page (`appAdminBanners`)                                          | `loadAdminBanners()` → the admin layout, under the header (server)                                                            |
 | `lib/app/admin-breadcrumbs.ts`             | names for your admin URL segments in the breadcrumb and page title                                     | `admin-header.tsx` (client)                                                                                                   |
 | `lib/app/config-health.ts`                 | settings your app needs that the env schema leaves optional                                            | `runConfigHealthChecks()` → the admin overview card and critical banner (server)                                              |
 | `lib/app/admin-tier.ts`                    | the fork's admin pages an org admin may open                                                           | `orgTierAdminPages()` → the admin layout (server), which hands the list to `<AdminTierGate>`                                  |
@@ -1274,6 +1275,45 @@ matter**: a section that throws while rendering fails the page, which falls to
 a password on. There is no per-section boundary, because a React error boundary
 is a client component and cannot catch a throw inside an async server section,
 so it would guard some and not others. Handle failure inside your section.
+
+**Admin banners — `lib/app/admin-banners.ts`.** A strip across the top of
+every admin page, for something everyone in the console needs to see: a trial
+ending, a payment overdue, an org that is read-only during a migration. List
+yours in `appAdminBanners`, which ships empty:
+
+```ts
+// lib/app/admin-banners.ts — yours to edit (ships empty)
+import type { AdminBanner } from '@/lib/admin-banners/types';
+import { renderTrialBanner } from '@/components/app/admin/trial-banner';
+
+export const appAdminBanners: readonly AdminBanner[] = [
+  { id: 'trial', render: renderTrialBanner }, // id: React key, and named in the log
+];
+```
+
+```tsx
+// components/app/admin/trial-banner.tsx
+export async function renderTrialBanner() {
+  const trial = await loadTrialForActingOrg(); // your read; may throw
+  if (!trial) return null; // nothing to say: no strip
+  return <TrialStrip endsAt={trial.endsAt} />; // only draws what it is given
+}
+```
+
+The banners draw under the admin header, above Sunrise's config-health and
+in-flight strips, in list order. The admin layout calls every `render()` at
+once on each full page load, after it has decided the viewer may see the page,
+so a slow banner costs the page its own time rather than the sum. `render()`
+takes no arguments: read the session or the acting org yourself, and return
+`null` when this viewer should see nothing.
+
+**A `render()` that throws or rejects is caught**, logged with its `id`, and
+left out; the page and the other banners still render. Only that call is
+caught. An async component you return from it that throws while rendering is
+outside the catch and fails the page, the same limit account sections have
+above, so do the reads in `render()` and return elements that only draw. Like
+Sunrise's own strips, a banner is as fresh as the last full load: Next.js does
+not re-render a layout on in-app navigation.
 
 **Evaluation graders — `lib/app/evaluations.ts`.** Fill in the auto-wired
 `initAppGraders()` with `registerGrader(yourGrader)` calls; the grader registry

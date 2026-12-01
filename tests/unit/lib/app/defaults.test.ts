@@ -54,6 +54,7 @@ import { appProtectedRoutes } from '@/lib/app/protected-routes';
 import { appCredentialPaths } from '@/lib/app/credential-paths';
 import { appEnvSchema } from '@/lib/app/env';
 import { footerCopyright } from '@/lib/app/footer';
+import { appAdminBanners } from '@/lib/app/admin-banners';
 import { appSegmentLabels } from '@/lib/app/admin-breadcrumbs';
 import { appConfigHealthChecks } from '@/lib/app/config-health';
 import { APP_API_KEY_SCOPES } from '@/lib/app/api-key-scopes';
@@ -353,6 +354,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/footer.ts',
     risk: 'a stray value would rewrite — or silently remove — the attribution line on every install, on both the public and authenticated footers',
     assert: () => expect(footerCopyright).toBeNull(),
+  },
+  {
+    seam: 'lib/app/admin-banners.ts',
+    risk: 'a stray banner would draw a strip across every admin page on every install, and run its reads on every full load',
+    assert: () => expect(appAdminBanners).toEqual([]),
   },
   {
     seam: 'lib/app/emails.ts',

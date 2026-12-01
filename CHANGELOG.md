@@ -16,6 +16,17 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **Admin banners without editing the admin layout (t-1159, #1360).** A new
+  fork-owned scaffold, `lib/app/admin-banners.ts`, exports `appAdminBanners`:
+  a list of `AdminBanner` (`{ id, render }`, from `lib/admin-banners/types.ts`)
+  that the admin layout draws under the header on every admin page, in order.
+  It ships empty, and then the admin pages are unchanged. The layout runs each
+  `render()` at once after admitting the viewer; one that throws or rejects is
+  logged with its `id` and left out, so one banner cannot take the console
+  down. Only `render()` is caught: return elements that only draw.
+
 ## [0.22.1] — 2026-12-01
 
 > **Alpha release.** Thirtieth tagged Sunrise release. **PATCH bump**: one
