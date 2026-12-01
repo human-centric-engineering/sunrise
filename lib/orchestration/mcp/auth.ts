@@ -18,11 +18,12 @@ import {
   type OrgRefusal,
 } from '@/lib/tenancy/entry';
 import { adminRouteAdmits } from '@/lib/auth/route-admission';
+import { canUseMcpKey, type AuthorizationPrincipal } from '@/lib/auth/authorization';
 import { presentedRole } from '@/lib/auth/support-principal';
 import { initialMembershipFor } from '@/lib/tenancy/membership';
 import { API } from '@/lib/api/endpoints';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
-import { isMultiTenant, runAsCredentialLookup } from '@/lib/tenancy/context';
+import { isMultiTenant, runAsCredentialLookup, runAsOrg } from '@/lib/tenancy/context';
 import type { McpAuthContext } from '@/types/mcp';
 
 /**
@@ -213,7 +214,9 @@ const STANDING_REFUSAL_LOG: Record<McpKeyStandingRefusal, string> = {
   'bound-admin-key': 'MCP auth: key creator cannot enter its org',
   'admin-key-owner-not-admin': 'MCP auth: key creator cannot enter its org',
   // Not "lost their standing": a policy that throws also answers no here, and
-  // the authorization module logs that failure at error on its own line.
+  // the authorization module logs that failure at error on its own line. Also
+  // the refusal when the app's own `canUseMcpKey` answers no (#1403); the
+  // message stays as it was so existing log alerts keep matching.
   'cannot-mint': 'MCP auth: the mint route does not admit the key creator',
 };
 
@@ -224,7 +227,9 @@ const STANDING_REFUSAL_LOG: Record<McpKeyStandingRefusal, string> = {
  * admitted to mint a key there (t-1132, as #746 rules for an `admin` key's
  * owner).
  *
- * The last is asked of the policy the mint route asks
+ * The last is the registered policy's `canUseMcpKey` when it answers one
+ * (#1403): an app that lets people make keys on its own route says there who
+ * may keep using them. Otherwise it is asked of the policy the mint route asks
  * ({@link MCP_KEY_MINT_ROUTE}, via `adminRouteAdmits`), as that route would ask
  * it for the person's own session. So a demotion (org ADMIN to MEMBER, a
  * platform ADMIN to USER at `single`) or a fork policy that narrows minting
@@ -252,18 +257,22 @@ export async function mcpKeyUserStanding(
     entry = { orgId, role: membership.role, source: 'mcp-key' };
   }
 
-  const couldMint = await adminRouteAdmits(
-    {
-      userId,
-      role: presentedRole(user.role, entry),
-      credential: 'session',
-      orgId: entry.orgId,
-      orgRole: entry.role,
-    },
-    entry,
-    MCP_KEY_MINT_ROUTE
+  const principal: AuthorizationPrincipal = {
+    userId,
+    role: presentedRole(user.role, entry),
+    credential: 'session',
+    orgId: entry.orgId,
+    orgRole: entry.role,
+  };
+  // The app's own rule first (#1403), asked inside the key's org as the mint
+  // route's question is; with none, the mint route's admission.
+  const appAnswer = await runAsOrg(
+    entry.orgId,
+    () => canUseMcpKey(principal, { org: entry.orgId }),
+    { source: entry.source, role: entry.role }
   );
-  return couldMint ? 'ok' : { refused: 'cannot-mint' };
+  const couldUse = appAnswer ?? (await adminRouteAdmits(principal, entry, MCP_KEY_MINT_ROUTE));
+  return couldUse ? 'ok' : { refused: 'cannot-mint' };
 }
 
 /**

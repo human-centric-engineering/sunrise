@@ -428,6 +428,11 @@ describe('an ADMIN of a customer org, at multi: an MCP key’s rate limit (§111
       scopes: [],
       createdAt: new Date(),
     } as never);
+    // The mint route asks the minter's standing in the key's org (#1403),
+    // which reads their user row: answer it as the signed-in user.
+    vi.mocked(prisma.user.findUnique).mockImplementation((async () => ({
+      role: (await auth.api.getSession({ headers: new Headers() }))?.user.role,
+    })) as never);
   });
 
   it('is refused an override above the server’s limit, and nothing is created', async () => {

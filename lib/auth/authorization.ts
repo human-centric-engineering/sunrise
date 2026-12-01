@@ -59,6 +59,11 @@
  *   shipping it later would mean shipping `canRead` without the thing that keeps
  *   it honest.
  *
+ * And one optional face outside the decision above:
+ * {@link AuthorizationPolicy.canUseMcpKey} — "may this person keep using an MCP
+ * key in this org?" (#1403). Left out, the MCP transport asks the admin mint
+ * route's `canAdminister` question instead.
+ *
  * **The last two are one rule wearing two shapes, and they must agree.** A
  * single-row read that permits and a list query that hides — or worse, the
  * reverse — is the defect Daybreak's review of this contract actually caught, so
@@ -375,8 +380,8 @@ export function readUnattributedKind(kind: string): ReadTarget {
 }
 
 /**
- * The policy. A fork registers a complete one — all three faces — from
- * `lib/app/authorization.ts`.
+ * The policy. A fork registers a complete one — all three faces, plus the
+ * optional `canUseMcpKey` when it needs it — from `lib/app/authorization.ts`.
  *
  * **Complete, not partial, and that is the point.** `canRead` and
  * `subjectScope` are two shapes of one rule; a merge-over-the-default form
@@ -434,6 +439,32 @@ export interface AuthorizationPolicy {
 
   /** Which subjects may `viewer` see? The list face of {@link canRead}. */
   subjectScope(viewer: AuthorizationPrincipal, scope: AuthorizationScope): Promise<SubjectFilter>;
+
+  /**
+   * May `viewer` keep using an MCP key that acts for them in `scope.org`?
+   * **Optional** (#1403).
+   *
+   * Every MCP call runs as the key's creator, so the transport asks this of
+   * the creator on every request, and key rotation asks it of the creator and
+   * of the admin rotating. Membership is checked first and cannot be widened
+   * here: a person who is not a member of the org is refused before this is
+   * asked.
+   *
+   * Leave it out and the question is the one core's admin mint route asks
+   * (`MCP_KEY_MINT_ROUTE`, through {@link canAdminister}): a key works while
+   * its creator could still mint it there. Answer it when your app lets people
+   * make keys somewhere else, such as its own settings route, under a rule
+   * that is not "may reach core's admin console". Narrowing `canAdminister`
+   * to keep customers out of the admin console then no longer stops the keys
+   * your own route minted for them.
+   *
+   * `viewer` is built as the guard builds it for that person's own session
+   * (`credential: 'session'`), with the org facts for `scope.org`, and the
+   * question is asked inside that org with the tenant context's source set to
+   * `'mcp-key'`. Runs on the MCP hot path: cache what you look up. Throwing
+   * refuses the key, and safe mode refuses every key.
+   */
+  canUseMcpKey?(viewer: AuthorizationPrincipal, scope: AuthorizationScope): Promise<boolean>;
 }
 
 /**
@@ -760,6 +791,10 @@ export const SAFE_MODE_POLICY: AuthorizationPolicy = {
     }
   },
   subjectScope: (viewer) => Promise.resolve({ userId: viewer.userId }),
+  // Answered here, not left to the mint route's `canAdminister` (which also
+  // refuses), so safe mode's answer does not depend on how the fallback is
+  // built.
+  canUseMcpKey: () => Promise.resolve(false),
 };
 
 /** The fork's policy, once registered. */
@@ -902,6 +937,29 @@ export async function canAdminister(
   } catch (error) {
     denyAfterThrow('canAdminister', error, viewer);
     return await SAFE_MODE_POLICY.canAdminister(viewer, resource, scope);
+  }
+}
+
+/**
+ * May `viewer` keep using an MCP key in `scope.org`? `null` when the policy in
+ * force does not answer the question ({@link AuthorizationPolicy.canUseMcpKey}
+ * is optional), so the caller asks core's admin mint route instead. A policy
+ * that throws is answered from {@link SAFE_MODE_POLICY}, which refuses.
+ *
+ * Asked by the MCP transport's standing check
+ * (`lib/orchestration/mcp/auth.ts`), inside the key's org.
+ */
+export async function canUseMcpKey(
+  viewer: AuthorizationPrincipal,
+  scope: AuthorizationScope
+): Promise<boolean | null> {
+  const policy = getAuthorizationPolicy();
+  if (!policy.canUseMcpKey) return null;
+  try {
+    return (await policy.canUseMcpKey(viewer, scope)) === true;
+  } catch (error) {
+    denyAfterThrow('canUseMcpKey', error, viewer);
+    return (await SAFE_MODE_POLICY.canUseMcpKey?.(viewer, scope)) === true;
   }
 }
 
