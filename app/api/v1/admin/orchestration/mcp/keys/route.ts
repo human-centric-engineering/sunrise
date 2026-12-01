@@ -12,6 +12,8 @@ import { validateRequestBody, validateQueryParams } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { generateApiKey } from '@/lib/orchestration/mcp';
+import { mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
+import { ConflictError } from '@/lib/api/errors';
 import { createApiKeySchema, listApiKeysQuerySchema } from '@/lib/validations/mcp';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { orgForMint } from '@/lib/tenancy/entry';
@@ -77,6 +79,23 @@ export const POST = withAdminAuth(
     const body = await validateRequestBody(request, createApiKeySchema);
     await assertKeyRateLimitAllowed(session.principal, body.rateLimitOverride);
 
+    // The org the request acts in (§106, t-673). The key is deleted with its
+    // org (Cascade) and refused once its creator leaves the org or is erased
+    // (#1358); `authenticateMcpRequest` enters this org for every request it
+    // admits.
+    const orgId = orgForMint();
+
+    // Every request with the key asks whether its creator may still use it
+    // (`mcpKeyUserStanding`). Ask it now too, so the console never hands out a
+    // key that is refused on first use: with no app rule this is the admission
+    // the guard just gave, but an app's `canUseMcpKey` can be narrower than
+    // this route's `canAdminister` (#1403).
+    if ((await mcpKeyUserStanding(session.user.id, orgId)) !== 'ok') {
+      throw new ConflictError(
+        'You could not use an MCP key in this organisation, so a key made here would not work. Ask someone who can to create it.'
+      );
+    }
+
     const { plaintext, hash, prefix } = generateApiKey();
 
     const key = await prisma.mcpApiKey.create({
@@ -89,11 +108,7 @@ export const POST = withAdminAuth(
         expiresAt: body.expiresAt ?? null,
         rateLimitOverride: body.rateLimitOverride ?? null,
         createdBy: session.user.id,
-        // The org the request acts in (§106, t-673). The key is deleted with
-        // its org (Cascade) and refused once its creator leaves the org or is
-        // erased (#1358); `authenticateMcpRequest` enters this org for every
-        // request it admits.
-        orgId: orgForMint(),
+        orgId,
       },
     });
 

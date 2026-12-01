@@ -224,7 +224,7 @@ admin can purge them from `/admin/orchestration/mcp/audit`.
 
 ## API Key Lifecycle
 
-1. Admin creates key via UI or `POST /api/v1/admin/orchestration/mcp/keys`
+1. Admin creates key via UI or `POST /api/v1/admin/orchestration/mcp/keys`. The route asks the per-request standing check (`mcpKeyUserStanding`, see Org binding below) of the minter first and refuses (`409`) a key they could not use in the org, so it never hands out a key that fails on first use (#1403)
 2. Plaintext returned **once** (format: `smcp_<base62>`), SHA-256 hash stored
 3. Client uses `Authorization: Bearer smcp_...` header
 4. Scopes control access: `tools:list`, `tools:execute`, `resources:read`, `prompts:read`

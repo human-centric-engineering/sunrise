@@ -51,6 +51,13 @@ vi.mock('@/lib/orchestration/mcp', () => ({
   generateApiKey: vi.fn(),
 }));
 
+// The minter's standing in the key's org (#1403): its own rules are tested in
+// tests/unit/lib/orchestration/mcp/auth.test.ts. Here, only that POST asks it.
+vi.mock('@/lib/orchestration/mcp/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/orchestration/mcp/auth')>()),
+  mcpKeyUserStanding: vi.fn(() => Promise.resolve('ok')),
+}));
+
 vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
   logAdminAction: vi.fn(),
   computeChanges: vi.fn(() => null),
@@ -61,6 +68,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
 import { generateApiKey } from '@/lib/orchestration/mcp';
+import { mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
 import {
   mockAdminUser,
   mockUnauthenticatedUser,
@@ -253,6 +261,18 @@ describe('POST /mcp/keys', () => {
       expect.objectContaining({ data: expect.objectContaining({ orgId: OTHER }) })
     );
     expect(body.data.orgId).toBe(OTHER);
+  });
+
+  it('refuses (409) and creates nothing when the minter could not use the key in this org (#1403)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(mcpKeyUserStanding).mockResolvedValueOnce({ refused: 'cannot-mint' });
+
+    const response = await POST(makePostRequest({ name: 'Dead', scopes: ['tools:list'] }));
+
+    expect(response.status).toBe(409);
+    expect(mcpKeyUserStanding).toHaveBeenCalledWith(mockAdminUser().user.id, INSTALL_ORG_ID);
+    expect(generateApiKey).not.toHaveBeenCalled();
+    expect(prisma.mcpApiKey.create).not.toHaveBeenCalled();
   });
 
   it('binds the install org for a session that chose none (single)', async () => {

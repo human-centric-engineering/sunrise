@@ -59,6 +59,11 @@
  *   shipping it later would mean shipping `canRead` without the thing that keeps
  *   it honest.
  *
+ * And one optional face outside the decision above:
+ * {@link AuthorizationPolicy.canUseMcpKey} — "may this person keep using an MCP
+ * key in this org?" (#1403). Left out, the MCP transport asks the admin mint
+ * route's `canAdminister` question instead.
+ *
  * **The last two are one rule wearing two shapes, and they must agree.** A
  * single-row read that permits and a list query that hides — or worse, the
  * reverse — is the defect Daybreak's review of this contract actually caught, so
@@ -375,8 +380,8 @@ export function readUnattributedKind(kind: string): ReadTarget {
 }
 
 /**
- * The policy. A fork registers a complete one — all three faces — from
- * `lib/app/authorization.ts`.
+ * The policy. A fork registers a complete one — all three faces, plus the
+ * optional `canUseMcpKey` when it needs it — from `lib/app/authorization.ts`.
  *
  * **Complete, not partial, and that is the point.** `canRead` and
  * `subjectScope` are two shapes of one rule; a merge-over-the-default form
