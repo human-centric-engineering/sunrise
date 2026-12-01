@@ -72,7 +72,7 @@ function validateDefinitionShape(definition: unknown): WorkflowDefinition {
   const settings = stepConfigErrors(parsed.data);
   if (settings.length > 0) {
     throw new ValidationError('Workflow steps have settings their step type does not accept', {
-      definition: settings,
+      definition: settings.map((e) => e.message),
     });
   }
   return parsed.data;
@@ -471,7 +471,9 @@ export interface RollbackResult {
  * Roll back to a prior version by creating a NEW version whose snapshot is a
  * copy of the target. Keeps the audit chain monotonic: history is never
  * rewritten. The target snapshot is re-validated before writing in case agent
- * or capability deletion has invalidated it since publication.
+ * or capability deletion has invalidated it since publication. A version with
+ * a step setting its step refuses (#1133) is refused too, even one published
+ * before that check existed: it would fail at that step when run.
  *
  * **No `If-Match`** (§122 t-900). A rollback writes no copy the browser
  * holds: it copies a snapshot from the database, which erasure scrubs in
@@ -666,7 +668,14 @@ export async function publishVersion(args: PublishVersionArgs): Promise<PublishV
     });
     if (!workflow) throw new NotFoundError(`Workflow ${workflowId} not found`);
     const published = workflow.publishedVersion;
-    if (published && recordVersion(published.snapshot) === recordVersion(toWrite)) {
+    // Compared as parsed, as `toWrite` is: a snapshot written raw (by the seed
+    // before #1248) lacks the defaults the schema fills in, such as
+    // `nextSteps: []`, and would otherwise never match.
+    const publishedParsed = published && workflowDefinitionSchema.safeParse(published.snapshot);
+    if (
+      publishedParsed?.success &&
+      recordVersion(publishedParsed.data) === recordVersion(toWrite)
+    ) {
       return { version: null };
     }
     const next = await nextVersionNumber(tx, workflowId);

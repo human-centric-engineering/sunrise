@@ -30,6 +30,7 @@ import {
   workflowDefinitionSchema,
   dryRunWorkflowBodySchema,
 } from '@/lib/validations/orchestration';
+import { stepConfigErrors } from '@/lib/orchestration/workflows/step-config';
 
 export const POST = withAdminAuth<{ id: string }>(
   async (request, _session, { params }) => {
@@ -86,7 +87,9 @@ export const POST = withAdminAuth<{ id: string }>(
     // Run structural + semantic validation
     const structural = validateWorkflow(definition);
     const semantic = await semanticValidateWorkflow(definition);
-    const errors = [...structural.errors, ...semantic.errors];
+    // The step settings publish checks (#1133), so this agrees with publish.
+    const settings = stepConfigErrors(definition);
+    const errors = [...structural.errors, ...settings, ...semantic.errors];
 
     // Extract template variables and check against provided input
     const extractedVariables = extractTemplateVariables(definition);

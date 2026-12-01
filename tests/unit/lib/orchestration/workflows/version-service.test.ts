@@ -728,6 +728,22 @@ describe('publishVersion (#1248)', () => {
     expect(txState.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('matches a snapshot written raw, without the defaults the schema fills in', async () => {
+    // The seed wrote its template unparsed before #1248: no `nextSteps`.
+    const { nextSteps: _omitted, ...rawStep } = VALID_DEF.steps[0];
+    storedUnderLock({ version: 3, snapshot: { ...VALID_DEF, steps: [rawStep] } });
+
+    const result = await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+
+    expect(result).toEqual({ version: null });
+    expect(txState.versionCreate).not.toHaveBeenCalled();
+  });
+
   it('publishes version 1 over no published version, audited from null', async () => {
     storedUnderLock(null);
     txState.versionFindFirst.mockResolvedValue(null);

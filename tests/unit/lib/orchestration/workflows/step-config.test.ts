@@ -27,8 +27,13 @@ describe('stepConfigErrors', () => {
   it("refuses a setting past the executor's limit, naming the step and the setting", () => {
     const errors = stepConfigErrors(agentStep({ agentSlug: 'researcher', maxToolIterations: 22 }));
 
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^Step "Research" \(agent_call\) maxToolIterations: /);
+    expect(errors).toEqual([
+      {
+        code: 'INVALID_STEP_CONFIG',
+        stepId: 'a',
+        message: expect.stringMatching(/^Step "Research" \(agent_call\) maxToolIterations: /),
+      },
+    ]);
   });
 
   it('accepts the same step within the limit', () => {
@@ -37,16 +42,18 @@ describe('stepConfigErrors', () => {
     );
   });
 
-  it('leaves a step type whose executor reads no settings alone', () => {
-    const definition: WorkflowDefinition = {
+  it('holds a step type whose executor reads no settings to the error settings alone', () => {
+    const fanOut = (config: Record<string, unknown>): WorkflowDefinition => ({
       entryStepId: 'p',
       errorStrategy: 'fail',
-      steps: [
-        { id: 'p', name: 'Fan out', type: 'parallel', config: { anything: 1 }, nextSteps: [] },
-      ],
-    };
+      steps: [{ id: 'p', name: 'Fan out', type: 'parallel', config, nextSteps: [] }],
+    });
 
-    expect(stepConfigErrors(definition)).toEqual([]);
+    expect(stepConfigErrors(fanOut({ anything: 1, retryCount: 2 }))).toEqual([]);
+    // The engine parses every step's error settings before running it.
+    expect(stepConfigErrors(fanOut({ retryCount: -1 })).map((e) => e.message)).toEqual([
+      expect.stringMatching(/^Step "Fan out" \(parallel\) retryCount: /),
+    ]);
   });
 
   /**
@@ -72,7 +79,9 @@ describe('stepConfigErrors', () => {
   it.each([...BUILTIN_WORKFLOW_TEMPLATES, PROVIDER_MODEL_AUDIT_TEMPLATE].map((t) => [t.slug, t]))(
     'checks the built-in template %s',
     (slug, template) => {
-      expect(stepConfigErrors(template.workflowDefinition)).toEqual(KNOWN_FAILURES[slug] ?? []);
+      expect(stepConfigErrors(template.workflowDefinition).map((e) => e.message)).toEqual(
+        KNOWN_FAILURES[slug] ?? []
+      );
     }
   );
 });

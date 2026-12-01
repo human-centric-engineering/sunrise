@@ -72,14 +72,17 @@ release process.
 ### Fixed
 
 - **Publishing checks each step's settings (t-1166, #1133).** Publish and
-  rollback now parse every step's `config` with the schema its executor uses
-  at run time (`stepConfigSchemas()` in
-  `lib/orchestration/workflows/step-config.ts`), so a setting the step would
-  refuse, such as an `agent_call` with `maxToolIterations` over 20, is refused
-  with a 400 naming the step instead of failing when the step runs. A stored
-  workflow that has such a setting keeps running its published version, and
-  fails at that step as before; its next publish is refused until the setting
-  is fixed. Two built-in templates are refused unchanged:
+  rollback now parse every step's `config` as the engine does when it runs:
+  the error settings every step has, and the schema its executor uses
+  (`stepConfigSchemas()` in `lib/orchestration/workflows/step-config.ts`). A
+  setting the step would refuse, such as an `agent_call` with
+  `maxToolIterations` over 20, is refused with a 400 naming the step instead
+  of failing when the step runs, and the Validate and dry-run reports list it
+  as `INVALID_STEP_CONFIG`. Creating a workflow still publishes v1 without it,
+  as without the DAG and semantic checks. A stored workflow with such a
+  setting keeps running its published version, failing at that step as
+  before; its next publish, and a rollback to such a version, are refused
+  until the setting is fixed. Two built-in templates carry one:
   `tpl-inbound-conversation-handler` until its agent is chosen, and
   `tpl-autonomous-research`, whose guard asks for `failAction: 'retry'`, which
   the guard has never accepted.

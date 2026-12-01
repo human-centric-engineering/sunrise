@@ -429,6 +429,15 @@ const unit: SeedUnit = {
       select: { id: true },
     });
     if (existing) {
+      // The version first: a template it refuses then leaves the row as it
+      // was, rather than renamed beside the old version.
+      await publishVersion({
+        client: prisma,
+        workflowId: existing.id,
+        definition: tpl.workflowDefinition,
+        changeSummary: 'Seeded by 010-model-auditor',
+        userId: createdBy,
+      });
       await prisma.aiWorkflow.update({
         where: { id: existing.id },
         data: {
@@ -439,13 +448,6 @@ const unit: SeedUnit = {
           isSystem: true,
           isTemplate: false,
         },
-      });
-      await publishVersion({
-        client: prisma,
-        workflowId: existing.id,
-        definition: tpl.workflowDefinition,
-        changeSummary: 'Seeded by 010-model-auditor',
-        userId: createdBy,
       });
     } else {
       await prisma.$transaction(async (tx) => {
