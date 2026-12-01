@@ -110,6 +110,12 @@ export function WorkflowCanvas({
         snapToGrid
         snapGrid={[16, 16]}
         fitView
+        // Hidden on purpose (Sunrise Issue #1078). React Flow asks anyone who
+        // hides its credit link to subscribe to React Flow Pro, and in
+        // development it logs a console warning when the link is hidden. That
+        // warning is expected. Each app that deploys Sunrise holds its own
+        // licence: subscribe to React Flow Pro, or remove this prop so the
+        // link shows. See .context/admin/workflow-builder.md.
         proOptions={{ hideAttribution: true }}
         aria-label="Workflow canvas"
       >
