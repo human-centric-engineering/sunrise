@@ -856,6 +856,35 @@ describe('GET /api/v1/orgs/[id]/invitations (t-1172)', () => {
     expect(prisma.verification.findMany).not.toHaveBeenCalled();
   });
 
+  it('refuses an API-key caller even if the policy admits the key, reading nothing', async () => {
+    vi.mocked(prisma.aiApiKey.findFirst).mockResolvedValue({
+      id: 'cmkey000000000000000key1',
+      userId: USER_ID,
+      scopes: ['admin'],
+      rateLimitRpm: null,
+      expiresAt: null,
+      createdAt: new Date(),
+      orgId: null,
+      user: {
+        id: USER_ID,
+        name: 'Key Owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+        image: null,
+        role: PLATFORM_ADMIN_ROLE,
+        accountType: 'HUMAN',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    } as never);
+
+    const res = await get(ORG, { authorization: 'Bearer sk_deadbeefdeadbeefdeadbeefdeadbeef' });
+
+    expect(res.status).toBe(403);
+    expect((await json(res)).error.message).toMatch(/browser session/);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
+  });
+
   it("refuses an ADMIN of org A who names org B's invitations", async () => {
     mockGetSession.mockResolvedValue(session('USER', ORG));
     memberOf(ORG_ADMIN_ROLE);

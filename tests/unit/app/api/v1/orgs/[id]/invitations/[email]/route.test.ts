@@ -165,6 +165,16 @@ describe('DELETE /api/v1/orgs/[id]/invitations/[email] — withdrawing', () => {
     );
   });
 
+  it('answers 400 for a segment with a malformed percent-escape, reading nothing', async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+
+    const res = await del(ORG, 'jane%E0%A4%A@example.com');
+
+    expect(res.status).toBe(400);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
+  });
+
   it('answers 400 for a segment that is not an email address, reading nothing', async () => {
     mockGetSession.mockResolvedValue(session('USER', ORG));
     memberOf(ORG_ADMIN_ROLE);
@@ -304,5 +314,36 @@ describe('DELETE /api/v1/orgs/[id]/invitations/[email] — admission', () => {
     const res = await del();
 
     expect(res.status).toBe(401);
+  });
+
+  it('refuses an API-key caller even if the policy admits the key, reading nothing', async () => {
+    vi.mocked(prisma.aiApiKey.findFirst).mockResolvedValue({
+      id: 'cmkey000000000000000key1',
+      userId: USER_ID,
+      scopes: ['admin'],
+      rateLimitRpm: null,
+      expiresAt: null,
+      createdAt: new Date(),
+      orgId: null,
+      user: {
+        id: USER_ID,
+        name: 'Key Owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+        image: null,
+        role: PLATFORM_ADMIN_ROLE,
+        accountType: 'HUMAN',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    } as never);
+
+    const res = await del(ORG, EMAIL, {
+      authorization: 'Bearer sk_deadbeefdeadbeefdeadbeefdeadbeef',
+    });
+
+    expect(res.status).toBe(403);
+    expect((await json(res)).error.message).toMatch(/browser session/);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
   });
 });
