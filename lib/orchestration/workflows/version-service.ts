@@ -4,9 +4,11 @@
  *
  * All mutating functions:
  *   1. Validate the snapshot they are about to write (Zod + structural DAG +
- *      semantic) — except `saveDraft`, which accepts an in-progress draft,
- *      and `repinWorkflow`, whose new version differs only in a model pin
- *      the caller checked (Zod + structural only; see its docblock).
+ *      each step's settings + semantic) — except `saveDraft`, which accepts
+ *      an in-progress draft; `repinWorkflow`, whose new version differs only
+ *      in a model pin the caller checked (Zod + structural only; see its
+ *      docblock); and `publishVersion`, which a seed calls before what the
+ *      semantic checks read may exist (no semantic; see its docblock).
  *   2. Run inside a `$transaction` when more than one row is written.
  *   3. Emit a `logAdminAction` audit entry — except `repinWorkflow`, which
  *      runs inside the model move's per-org transaction; the move writes the
@@ -25,6 +27,7 @@ import {
 import { Prisma } from '@prisma/client';
 import type { PrismaClient, AiWorkflowVersion, AiWorkflow } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import type { TenancyClient } from '@/lib/db/tenancy-extension';
 import { NotFoundError, StaleRecordError, ValidationError } from '@/lib/api/errors';
 import { assertCurrentVersion, recordVersion } from '@/lib/api/record-version';
 import {
@@ -36,9 +39,10 @@ import {
   workflowDefinitionVersion,
 } from '@/lib/orchestration/config-versions';
 import { workflowDefinitionSchema } from '@/lib/validations/orchestration';
-import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
+import { adminAuditLogData, logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { validateWorkflow } from '@/lib/orchestration/workflows/validator';
 import { semanticValidateWorkflow } from '@/lib/orchestration/workflows/semantic-validator';
+import { stepConfigErrors } from '@/lib/orchestration/workflows/step-config';
 import type { WorkflowDefinition } from '@/types/orchestration';
 
 // Prisma re-export so callers don't have to import `Prisma` separately.
@@ -47,14 +51,12 @@ type Tx = Prisma.TransactionClient | PrismaClient;
 // ─── Internal helpers ──────────────────────────────────────────────────────
 
 /**
- * Run the full publish-time validation chain. Throws `ValidationError` with
- * field-keyed messages on the first failure, mirroring how the existing
- * route handlers report DAG / semantic errors.
+ * The checks that read only the definition: the workflow schema, the DAG
+ * rules, and each step's settings against the schema its executor parses
+ * them with when the step runs (#1133). Throws `ValidationError` with
+ * field-keyed messages on the first that fails.
  */
-async function validatePublishableDefinition(
-  definition: unknown,
-  replacing: string | null
-): Promise<WorkflowDefinition> {
+function validateDefinitionShape(definition: unknown): WorkflowDefinition {
   const parsed = workflowDefinitionSchema.safeParse(definition);
   if (!parsed.success) {
     throw new ValidationError('Workflow definition is malformed', {
@@ -67,9 +69,29 @@ async function validatePublishableDefinition(
       definition: dag.errors.map((e) => e.message),
     });
   }
+  const settings = stepConfigErrors(parsed.data);
+  if (settings.length > 0) {
+    throw new ValidationError('Workflow steps have settings their step type does not accept', {
+      definition: settings.map((e) => e.message),
+    });
+  }
+  return parsed.data;
+}
+
+/**
+ * Run the full publish-time validation chain: {@link validateDefinitionShape},
+ * then the semantic checks against the database. Throws `ValidationError`
+ * with field-keyed messages on the first failure, mirroring how the existing
+ * route handlers report DAG / semantic errors.
+ */
+async function validatePublishableDefinition(
+  definition: unknown,
+  replacing: string | null
+): Promise<WorkflowDefinition> {
+  const shaped = validateDefinitionShape(definition);
   // At multi, an override's provider must be one the org is approved for —
   // unless the version being replaced already used it (§120 t-743).
-  const semantic = await semanticValidateWorkflow(parsed.data, {
+  const semantic = await semanticValidateWorkflow(shaped, {
     approval: { held: () => publishedDefinition(replacing) },
   });
   if (!semantic.ok) {
@@ -80,7 +102,7 @@ async function validatePublishableDefinition(
       }
     );
   }
-  return parsed.data;
+  return shaped;
 }
 
 /** The definition a published version holds, or `null` when there is none. */
@@ -449,7 +471,9 @@ export interface RollbackResult {
  * Roll back to a prior version by creating a NEW version whose snapshot is a
  * copy of the target. Keeps the audit chain monotonic: history is never
  * rewritten. The target snapshot is re-validated before writing in case agent
- * or capability deletion has invalidated it since publication.
+ * or capability deletion has invalidated it since publication. A version with
+ * a step setting its step refuses (#1133) is refused too, even one published
+ * before that check existed: it would fail at that step when run.
  *
  * **No `If-Match`** (§122 t-900). A rollback writes no copy the browser
  * holds: it copies a snapshot from the database, which erasure scrubs in
@@ -580,6 +604,108 @@ export async function createInitialVersion(
     data: { publishedVersionId: version.id },
   });
   return version;
+}
+
+export interface PublishVersionArgs {
+  /**
+   * The client to write through: a seed passes the one it is handed, which
+   * at multi connects as the table owner. The app's own client otherwise.
+   */
+  client?: TenancyClient;
+  workflowId: string;
+  /** The definition to publish, as code holds it (a seed's template). */
+  definition: WorkflowDefinition;
+  changeSummary: string;
+  userId: string;
+  clientIp?: string | null;
+}
+
+export interface PublishVersionResult {
+  /** The version published, or `null` when the definition was already the published one. */
+  version: AiWorkflowVersion | null;
+}
+
+/**
+ * Publish a definition code holds as a workflow's next version: how a seed
+ * that owns a workflow keeps it at its template (#1248). A seed calls this
+ * rather than writing `AiWorkflowVersion` or `publishedVersionId` itself.
+ *
+ * Like {@link publishDraft}, it takes erasure's locks and then the workflow's
+ * row lock, strips an erased approver id, numbers the version under the lock,
+ * pins it, clears any draft (one made from the version this replaces would
+ * otherwise put it back when published), and records a `workflow.publish`
+ * audit entry.
+ *
+ * Unlike it:
+ *
+ * - **A definition equal to the published one writes nothing** and returns
+ *   `version: null`, so a seed run on every deploy adds a version only when
+ *   its template changed.
+ * - **The audit row is written inside the transaction**, through `client`,
+ *   not fire-and-forget through the app's client: a seed must write only
+ *   through the client it is handed, and its process can end before a
+ *   fire-and-forget write lands. The row has the same stamps either way
+ *   (`adminAuditLogData`).
+ * - **No `If-Match`.** It publishes what code holds, not a copy a builder
+ *   loaded, so there is no load to be stale against.
+ * - **It runs the checks that read only the definition** (schema, DAG and
+ *   each step's settings), not the semantic ones. Those read the database,
+ *   and a seed runs before the agents and models a template names may exist:
+ *   platform agents are seeded later (`021-platform-agents`), per org. The
+ *   engine checks them when the workflow runs, as it does for a version
+ *   {@link createInitialVersion} writes.
+ */
+export async function publishVersion(args: PublishVersionArgs): Promise<PublishVersionResult> {
+  const { client = prisma, workflowId, changeSummary, userId, clientIp } = args;
+  const definition = validateDefinitionShape(args.definition);
+
+  return client.$transaction(async (tx) => {
+    const toWrite = await lockedWithoutErasedApprovers(tx, definition);
+    await lockWorkflowRow(tx, workflowId);
+    const workflow = await tx.aiWorkflow.findUnique({
+      where: { id: workflowId },
+      select: { name: true, publishedVersion: { select: { version: true, snapshot: true } } },
+    });
+    if (!workflow) throw new NotFoundError(`Workflow ${workflowId} not found`);
+    const published = workflow.publishedVersion;
+    // Compared as parsed, as `toWrite` is: a snapshot written raw (by the seed
+    // before #1248) lacks the defaults the schema fills in, such as
+    // `nextSteps: []`, and would otherwise never match.
+    const publishedParsed = published && workflowDefinitionSchema.safeParse(published.snapshot);
+    if (
+      publishedParsed?.success &&
+      recordVersion(publishedParsed.data) === recordVersion(toWrite)
+    ) {
+      return { version: null };
+    }
+    const next = await nextVersionNumber(tx, workflowId);
+    const version = await tx.aiWorkflowVersion.create({
+      data: {
+        workflowId,
+        version: next,
+        snapshot: toWrite as unknown as Prisma.InputJsonValue,
+        changeSummary,
+        createdBy: userId,
+      },
+    });
+    await tx.aiWorkflow.update({
+      where: { id: workflowId },
+      data: { publishedVersionId: version.id, draftDefinition: Prisma.DbNull },
+    });
+    await tx.aiAdminAuditLog.create({
+      data: adminAuditLogData({
+        userId,
+        action: 'workflow.publish',
+        entityType: 'workflow',
+        entityId: workflowId,
+        entityName: workflow.name,
+        changes: { publishedVersion: { from: published?.version ?? null, to: version.version } },
+        metadata: { changeSummary },
+        clientIp: clientIp ?? null,
+      }),
+    });
+    return { version };
+  }, WRITER_TRANSACTION_OPTIONS);
 }
 
 /**

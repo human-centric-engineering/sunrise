@@ -19,10 +19,11 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { WorkflowValidationError } from '@/lib/orchestration/workflows/validator';
+import type { StepConfigError } from '@/lib/orchestration/workflows/step-config';
 
 import type { ExtraCheckError } from '@/components/admin/orchestration/workflow-builder/extra-checks';
 
-export type CombinedError = WorkflowValidationError | ExtraCheckError;
+export type CombinedError = WorkflowValidationError | ExtraCheckError | StepConfigError;
 
 export interface ValidationSummaryPanelProps {
   errors: readonly CombinedError[];
@@ -32,6 +33,8 @@ export interface ValidationSummaryPanelProps {
 
 /** Human-readable headings per error code. */
 const CODE_LABELS: Record<string, string> = {
+  // Its message names the step and the setting, so it has no explanation.
+  INVALID_STEP_CONFIG: 'Invalid step setting',
   MISSING_ENTRY: 'Missing entry step',
   UNKNOWN_TARGET: 'Broken connection',
   UNREACHABLE_STEP: 'Unreachable step',

@@ -40,6 +40,8 @@ const txState = {
   versionFindUnique: vi.fn(),
   receiptFindMany: vi.fn(),
   userFindMany: vi.fn(),
+  workflowFindUnique: vi.fn(),
+  auditCreate: vi.fn(),
 };
 
 vi.mock('@/lib/db/client', () => ({
@@ -62,8 +64,10 @@ vi.mock('@/lib/db/client', () => ({
         user: { findMany: txState.userFindMany },
         aiWorkflow: {
           update: txState.workflowUpdate,
+          findUnique: txState.workflowFindUnique,
           findUniqueOrThrow: txState.workflowFindUniqueOrThrow,
         },
+        aiAdminAuditLog: { create: txState.auditCreate },
         aiWorkflowVersion: {
           findFirst: txState.versionFindFirst,
           create: txState.versionCreate,
@@ -77,6 +81,8 @@ vi.mock('@/lib/db/client', () => ({
 vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
   logAdminAction: vi.fn(),
   computeChanges: vi.fn(),
+  // The row as given, so a test reads what publishVersion recorded.
+  adminAuditLogData: vi.fn((entry: unknown) => entry),
 }));
 
 vi.mock('@/lib/orchestration/workflows/semantic-validator', () => ({
@@ -97,6 +103,7 @@ import {
   listVersions,
   getVersion,
   lockRepinSubjects,
+  publishVersion,
   repinWorkflow,
 } from '@/lib/orchestration/workflows/version-service';
 import { NotFoundError, StaleRecordError, ValidationError } from '@/lib/api/errors';
@@ -141,6 +148,21 @@ const ALT_DEF: WorkflowDefinition = {
   ],
   entryStepId: 'step-2',
   errorStrategy: 'retry',
+};
+
+/** An agent step over the executor's cap of 20 tool iterations (#1133). */
+const TOO_MANY_TOOL_CALLS: WorkflowDefinition = {
+  steps: [
+    {
+      id: 'research',
+      name: 'Research',
+      type: 'agent_call',
+      config: { agentSlug: 'researcher', message: 'Go', maxToolIterations: 22 },
+      nextSteps: [],
+    },
+  ],
+  entryStepId: 'research',
+  errorStrategy: 'fail',
 };
 
 function makeWorkflow(overrides: Record<string, unknown> = {}) {
@@ -351,6 +373,23 @@ describe('publishDraft', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('rejects a step setting its executor refuses, before the semantic check (#1133)', async () => {
+    given(makeWorkflow({ draftDefinition: TOO_MANY_TOOL_CALLS }));
+
+    const error = await publishDraft({
+      workflowId: WORKFLOW_ID,
+      loadedAt: current(),
+      userId: ADMIN_ID,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).details).toEqual({
+      definition: [expect.stringMatching(/^Step "Research" \(agent_call\) maxToolIterations: /)],
+    });
+    expect(semanticValidateWorkflow).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects when the draft fails semantic validation', async () => {
     given(makeWorkflow({ draftDefinition: VALID_DEF }));
     vi.mocked(semanticValidateWorkflow).mockResolvedValueOnce({
@@ -510,6 +549,18 @@ describe('rollback', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('rejects a target version whose step settings its executor refuses (#1133)', async () => {
+    given(makeWorkflow({ publishedVersionId: VERSION_ID_V2 }));
+    vi.mocked(prisma.aiWorkflowVersion.findUnique).mockResolvedValue(
+      makeVersion({ snapshot: TOO_MANY_TOOL_CALLS }) as never
+    );
+
+    await expect(
+      rollback({ workflowId: WORKFLOW_ID, targetVersionId: VERSION_ID_V1, userId: ADMIN_ID })
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('creates a NEW version (does not mutate the target row) and pins to it', async () => {
     given(makeWorkflow({ publishedVersionId: VERSION_ID_V2 }));
     (prisma.aiWorkflowVersion.findUnique as unknown as Mock).mockImplementation(async (args) => {
@@ -603,6 +654,174 @@ describe('rollback', () => {
 
 // ─── createInitialVersion ──────────────────────────────────────────────────
 
+describe('publishVersion (#1248)', () => {
+  function storedUnderLock(published: { version: number; snapshot: unknown } | null) {
+    txState.workflowFindUnique.mockResolvedValue({
+      name: 'Provider Model Audit',
+      publishedVersion: published,
+    });
+  }
+
+  it('publishes a changed definition as the next version, pinned, draft cleared, audited', async () => {
+    storedUnderLock({ version: 3, snapshot: VALID_DEF });
+    txState.versionFindFirst.mockResolvedValue({ version: 3 });
+    txState.versionCreate.mockResolvedValue(makeVersion({ id: VERSION_ID_NEW, version: 4 }));
+
+    const result = await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: ALT_DEF,
+      changeSummary: 'Seeded by 010-model-auditor',
+      userId: ADMIN_ID,
+    });
+
+    expect(result.version?.id).toBe(VERSION_ID_NEW);
+    expect(txState.versionCreate).toHaveBeenCalledWith({
+      data: {
+        workflowId: WORKFLOW_ID,
+        version: 4,
+        snapshot: ALT_DEF,
+        changeSummary: 'Seeded by 010-model-auditor',
+        createdBy: ADMIN_ID,
+      },
+    });
+    expect(txState.workflowUpdate).toHaveBeenCalledWith({
+      where: { id: WORKFLOW_ID },
+      data: { publishedVersionId: VERSION_ID_NEW, draftDefinition: Prisma.DbNull },
+    });
+    // The row lock, taken before the read it numbers and compares against.
+    expect(txState.queryRaw).toHaveBeenCalled();
+    expect(txState.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      txState.workflowFindUnique.mock.invocationCallOrder[0]
+    );
+    // Audited inside the transaction, not fire-and-forget.
+    expect(txState.auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'workflow.publish',
+        entityId: WORKFLOW_ID,
+        entityName: 'Provider Model Audit',
+        changes: { publishedVersion: { from: 3, to: 4 } },
+        metadata: { changeSummary: 'Seeded by 010-model-auditor' },
+      }),
+    });
+    expect(logAdminAction).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when the definition is the published one', async () => {
+    // Key order differs from the stored JSON: still the same definition.
+    const reordered = {
+      errorStrategy: VALID_DEF.errorStrategy,
+      entryStepId: VALID_DEF.entryStepId,
+      steps: VALID_DEF.steps,
+    };
+    storedUnderLock({ version: 3, snapshot: reordered });
+
+    const result = await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+
+    expect(result).toEqual({ version: null });
+    expect(txState.versionCreate).not.toHaveBeenCalled();
+    expect(txState.workflowUpdate).not.toHaveBeenCalled();
+    expect(txState.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('matches a snapshot written raw, without the defaults the schema fills in', async () => {
+    // The seed wrote its template unparsed before #1248: no `nextSteps`.
+    const { nextSteps: _omitted, ...rawStep } = VALID_DEF.steps[0];
+    storedUnderLock({ version: 3, snapshot: { ...VALID_DEF, steps: [rawStep] } });
+
+    const result = await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+
+    expect(result).toEqual({ version: null });
+    expect(txState.versionCreate).not.toHaveBeenCalled();
+  });
+
+  it('publishes version 1 over no published version, audited from null', async () => {
+    storedUnderLock(null);
+    txState.versionFindFirst.mockResolvedValue(null);
+    txState.versionCreate.mockResolvedValue(makeVersion({ id: VERSION_ID_NEW, version: 1 }));
+
+    await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+
+    expect(txState.versionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ version: 1 }),
+    });
+    expect(txState.auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ changes: { publishedVersion: { from: null, to: 1 } } }),
+    });
+  });
+
+  it('refuses a step setting its executor refuses, and skips the semantic check', async () => {
+    await expect(
+      publishVersion({
+        workflowId: WORKFLOW_ID,
+        definition: TOO_MANY_TOOL_CALLS,
+        changeSummary: 'Seeded',
+        userId: ADMIN_ID,
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+
+    storedUnderLock(null);
+    txState.versionFindFirst.mockResolvedValue(null);
+    txState.versionCreate.mockResolvedValue(makeVersion({ id: VERSION_ID_NEW, version: 1 }));
+    await publishVersion({
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+    expect(semanticValidateWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError, writing nothing, when the workflow is gone', async () => {
+    txState.workflowFindUnique.mockResolvedValue(null);
+
+    await expect(
+      publishVersion({
+        workflowId: WORKFLOW_ID,
+        definition: VALID_DEF,
+        changeSummary: 'Seeded',
+        userId: ADMIN_ID,
+      })
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(txState.versionCreate).not.toHaveBeenCalled();
+  });
+
+  it('writes through the client it is given', async () => {
+    storedUnderLock({ version: 1, snapshot: VALID_DEF });
+    const given$transaction = vi.fn((cb: (tx: unknown) => unknown) =>
+      (prisma.$transaction as unknown as (cb: (tx: unknown) => unknown) => unknown)(cb)
+    );
+    const client = { $transaction: given$transaction } as unknown as Parameters<
+      typeof publishVersion
+    >[0]['client'];
+
+    await publishVersion({
+      client,
+      workflowId: WORKFLOW_ID,
+      definition: VALID_DEF,
+      changeSummary: 'Seeded',
+      userId: ADMIN_ID,
+    });
+
+    expect(given$transaction).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('createInitialVersion', () => {
   it('inserts version 1 inside the caller-provided transaction', async () => {
     const tx = {
@@ -662,7 +881,9 @@ describe('a definition that names an erased person (t-805)', () => {
         id: 'notify',
         name: 'Notify',
         type: 'send_notification',
-        config: { channel: 'email', to: ' Gone@Example.com ', subject: 'Hi', bodyTemplate: 'x' },
+        // Cased unlike the receipt's address. Not padded: the notification
+        // executor refuses a padded address, so publish does too (#1133).
+        config: { channel: 'email', to: 'Gone@Example.com', subject: 'Hi', bodyTemplate: 'x' },
         nextSteps: [],
       },
     ],

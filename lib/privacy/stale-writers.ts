@@ -177,7 +177,9 @@ export const STALE_WRITERS: readonly StaleWriter[] = [
       "browser's: it reads it again under erasure's locks and is refused if erasure changed it. " +
       "`createInitialVersion` writes a create's own definition (intent), unless it was copied " +
       'from a stored workflow (template, Duplicate, save-as-template): then it names its source ' +
-      'and is refused once that moved on. Erased approver ids are stripped from all (t-900).',
+      'and is refused once that moved on. `publishVersion` publishes a definition code holds ' +
+      "(a seed's template, which until #1248 the seed wrote itself): intent, like a create. " +
+      'Erased approver ids are stripped from all (t-900).',
   },
   {
     file: 'lib/orchestration/backup/importer.ts',
@@ -435,12 +437,6 @@ export const STALE_WRITERS: readonly StaleWriter[] = [
     model: 'AiWorkflowSchedule',
     anchor: 'erasure',
     how: "Blanks the person's address in schedule input templates, under the row lock it reads with.",
-  },
-  {
-    file: 'prisma/seeds/010-model-auditor.ts',
-    model: 'AiWorkflowVersion',
-    anchor: 'seed',
-    how: "Publishes the built-in model-audit workflow's snapshot from code. It names no person.",
   },
   {
     file: 'prisma/seeds/022-delivery-destinations.ts',
