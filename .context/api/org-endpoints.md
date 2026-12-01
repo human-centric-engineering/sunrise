@@ -379,7 +379,8 @@ too: withdrawing is a cleanup). The link in it stops working and the seat it
 held is free. The segment is decoded and normalised as the invite body's
 email is. Withdrawing an `OWNER` invitation needs OWNER standing, as inviting
 and re-sending one does, so an ADMIN cannot cancel the invitation of an owner
-who will outrank them. An audit row `invitation.withdraw` (entity type
+who will outrank them. An expired `OWNER` invitation needs no standing: it
+can make no one an owner. An audit row `invitation.withdraw` (entity type
 `invitation`) names the org and the role it granted, not the address: the
 invitee is not the actor, and audit rows outlive erasure. The structured log
 line carries the address.

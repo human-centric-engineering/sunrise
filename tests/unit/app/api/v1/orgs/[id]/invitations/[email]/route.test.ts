@@ -69,9 +69,13 @@ function memberOf(role: string) {
   } as never);
 }
 
-function row(id: string, metadata: Record<string, unknown>) {
+const FUTURE = new Date(Date.now() + 86_400_000);
+const PAST = new Date(Date.now() - 86_400_000);
+
+function row(id: string, metadata: Record<string, unknown>, expiresAt = FUTURE) {
   return {
     id,
+    expiresAt,
     metadata: {
       name: 'Jane Doe',
       role: 'USER',
@@ -131,6 +135,24 @@ describe('DELETE /api/v1/orgs/[id]/invitations/[email] — withdrawing', () => {
       expect.objectContaining({ where: { identifier: `invitation:${EMAIL}` } })
     );
     expect(deletedIds()).toEqual(['ours']);
+  });
+
+  it('withdraws an expired row with the live one, and audits the newest row’s role', async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+    // The store answers newest first, as the route asks it to.
+    stored(row('live', { orgId: ORG, orgRole: ORG_ADMIN_ROLE }), row('old', { orgId: ORG }, PAST));
+
+    const res = await del();
+
+    expect(res.status).toBe(200);
+    expect(prisma.verification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { createdAt: 'desc' } })
+    );
+    expect(deletedIds()).toEqual(['live', 'old']);
+    expect(logAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { orgId: ORG, orgRole: ORG_ADMIN_ROLE } })
+    );
   });
 
   it('writes an audit row naming the org and the role, but not the invitee’s address', async () => {
@@ -260,6 +282,20 @@ describe('DELETE /api/v1/orgs/[id]/invitations/[email] — OWNER invitations', (
     expect(res.status).toBe(403);
     expect(body.error.code).toBe('OWNER_STANDING');
     expect(prisma.verification.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('lets an org ADMIN clear an expired OWNER invitation, which can make no one an owner', async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+    stored(
+      row('member', { orgId: ORG }),
+      row('dead-owner', { orgId: ORG, orgRole: ORG_OWNER_ROLE }, PAST)
+    );
+
+    const res = await del();
+
+    expect(res.status).toBe(200);
+    expect(deletedIds()).toEqual(['member', 'dead-owner']);
   });
 
   it('lets an org OWNER withdraw an OWNER invitation', async () => {

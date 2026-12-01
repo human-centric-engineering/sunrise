@@ -890,7 +890,8 @@ export async function checkInvitationInto(
  * from Users), are left and read as not found. An OWNER invitation needs the
  * actor's owner standing, as inviting as OWNER does and as re-sending one
  * does, so an ADMIN cannot cancel the invitation of the owner who will
- * outrank them. Expired rows go too: withdrawing one is a cleanup.
+ * outrank them; an expired one does not, since it can make no one an owner.
+ * Expired rows go too: withdrawing one is a cleanup.
  *
  * Answers the rows withdrawn and the org role they granted.
  */
@@ -903,7 +904,10 @@ export async function withdrawInvitation(
   if (rows.length === 0) {
     throw new OrgLifecycleError('INVITATION_NOT_FOUND', 'Invitation not found');
   }
-  const owner = rows.some((row) => row.metadata.orgRole === ORG_OWNER_ROLE);
+  // Only a live OWNER invitation needs owner standing: an expired one can no
+  // longer make anyone an owner, and clearing it is housekeeping.
+  const now = new Date();
+  const owner = rows.some((row) => row.metadata.orgRole === ORG_OWNER_ROLE && row.expiresAt > now);
   if (owner) requireOwnerStanding(actor, 'withdraw an owner’s invitation');
 
   const withdrawn = await deleteInvitationsById(rows.map((row) => row.id));
@@ -911,7 +915,8 @@ export async function withdrawInvitation(
   if (withdrawn === 0) {
     throw new OrgLifecycleError('INVITATION_NOT_FOUND', 'Invitation not found');
   }
-  return { withdrawn, orgRole: owner ? ORG_OWNER_ROLE : (rows[0].metadata.orgRole ?? null) };
+  // The role of the newest row: the invitation the admin saw in the list.
+  return { withdrawn, orgRole: rows[0].metadata.orgRole ?? null };
 }
 
 /**
