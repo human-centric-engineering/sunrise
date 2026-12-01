@@ -66,13 +66,15 @@ describe('sitemap', () => {
     expect(entries[6]).toEqual({ url: `${BASE}/possibilities/def`, changeFrequency: 'daily' });
   });
 
-  it('drops an app entry that is not a /-path, or repeats a page already listed', async () => {
+  it('drops an app entry that is not a /-path, or repeats a page listed, trailing slash or not', async () => {
     fork.entries = () =>
       Promise.resolve([
         { path: 'possibilities/abc' },
         { path: '/about' },
+        { path: '/' },
+        { path: '/about/' },
         { path: '/x' },
-        { path: '/x' },
+        { path: '/x/' },
       ]);
 
     const entries = await sitemap();

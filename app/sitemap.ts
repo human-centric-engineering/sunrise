@@ -41,12 +41,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     logger.error('sitemap: the app’s entries failed and were left out', error);
   }
 
-  const listed = new Set(core.map((entry) => entry.url));
+  // Compared without a trailing slash, so `/` repeats the homepage (listed
+  // as the bare base URL) and `/about/` repeats `/about`.
+  const key = (url: string) => url.replace(/\/$/, '');
+  const listed = new Set(core.map((entry) => key(entry.url)));
   const app: MetadataRoute.Sitemap = [];
   for (const entry of appEntries) {
     const url = `${baseUrl}${entry.path}`;
-    if (!entry.path.startsWith('/') || listed.has(url)) continue;
-    listed.add(url);
+    if (!entry.path.startsWith('/') || listed.has(key(url))) continue;
+    listed.add(key(url));
     app.push({
       url,
       ...(entry.lastModified !== undefined ? { lastModified: entry.lastModified } : {}),
