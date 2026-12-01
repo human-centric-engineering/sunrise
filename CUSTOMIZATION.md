@@ -390,6 +390,16 @@ sync-safe.
   governs _links_; the consent control is not overridable (it's a legal
   requirement in many jurisdictions). This principle recurs for any surface that
   mixes fork copy with required platform behavior.
+- **Search engines — `lib/app/robots.ts` and `lib/app/sitemap.ts`.** List
+  paths crawlers must not visit, such as a private share link, in
+  `appDisallowedPaths` (`['/s/']`): `app/robots.ts` adds them after Sunrise's
+  own. A trailing slash matters as robots.txt reads it, and `/` alone or a
+  non-path is dropped. `Disallow` keeps a polite crawler out; it does not
+  protect a page. Your own public pages go in the sitemap from
+  `appSitemapEntries()`, which `app/sitemap.ts` awaits, so it may read the
+  database. Return `{ path, lastModified?, changeFrequency?, priority? }`;
+  the site's URL is added. It fails soft: a throw is logged and the sitemap
+  still lists Sunrise's pages. Both ship empty.
 
 **Authenticated nav & where users land — the pair that makes an app reachable:**
 
@@ -541,6 +551,8 @@ small and conflict-free.)
 | `lib/app/env.ts`                           | server env vars (`appEnvSchema`)                                                                       | `lib/env.ts` startup parse (server)                                                                                           |
 | `lib/app/rate-limit.ts`                    | rate-limit tiers / rules                                                                               | rate-limit middleware (middleware runtime)                                                                                    |
 | `lib/app/protected-routes.ts`              | extra authed route prefixes (append)                                                                   | `proxy.ts` edge redirect-to-login (proxy runtime)                                                                             |
+| `lib/app/robots.ts`                        | paths search engines must not crawl (`appDisallowedPaths`)                                             | `app/robots.ts` (server)                                                                                                      |
+| `lib/app/sitemap.ts`                       | your own public pages in the sitemap (`appSitemapEntries`, async)                                      | `app/sitemap.ts` (server), fails soft                                                                                         |
 | `lib/app/credential-paths.ts`              | route patterns whose segments are credentials (`[param]` in logs)                                      | `collapseDynamicSegments()` → proxy, guards, error reports, Sentry, analytics (every runtime)                                 |
 | `lib/app/capabilities.ts`                  | agent capabilities (tools)                                                                             | the capability registry (server route-handler)                                                                                |
 | `lib/app/context-contributors.ts`          | prompt-context loaders (`buildContext` types)                                                          | the chat context builder (server route-handler)                                                                               |

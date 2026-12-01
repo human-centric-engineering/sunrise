@@ -1,11 +1,14 @@
 import type { MetadataRoute } from 'next';
+import { appDisallowedPaths } from '@/lib/app/robots';
+import { CORE_DISALLOWED_PATHS, appDisallowedPathsToUse } from '@/lib/seo/robots';
 
 /**
  * Robots.txt Configuration
  *
  * Controls how search engine crawlers access the site.
  * - Allows all crawlers to access public pages
- * - Blocks access to API routes and auth pages
+ * - Blocks access to API routes and auth pages, then any paths the app adds
+ *   in `lib/app/robots.ts` (#683)
  * - References the sitemap for discovery
  *
  * @see https://nextjs.org/docs/app/api-reference/file-conventions/metadata/robots
@@ -20,15 +23,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: [
-          '/api/',
-          '/admin/',
-          '/dashboard/',
-          '/settings/',
-          '/profile/',
-          '/login',
-          '/signup',
-        ],
+        disallow: [...CORE_DISALLOWED_PATHS, ...appDisallowedPathsToUse(appDisallowedPaths)],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

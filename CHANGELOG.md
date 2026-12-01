@@ -18,6 +18,16 @@ release process.
 
 ### Added
 
+- **Robots and sitemap seams (t-1163, #683).** Two fork-owned scaffolds, both
+  empty. `lib/app/robots.ts` exports `appDisallowedPaths`, which
+  `app/robots.ts` adds to `Disallow` after Sunrise's own (dropping `/` alone
+  and non-paths). `lib/app/sitemap.ts` exports `appSitemapEntries()`, an async
+  contributor `app/sitemap.ts` awaits and appends after Sunrise's public pages
+  (`AppSitemapEntry` in `lib/seo/sitemap-entry.ts`, path-based); a throw or
+  rejection is logged and the sitemap still serves Sunrise's pages.
+  `app/sitemap.ts` is now `async`, so a fork carrying an edit to it will
+  conflict once.
+
 - **Admin banners without editing the admin layout (t-1159, #1360).** A new
   fork-owned scaffold, `lib/app/admin-banners.ts`, exports `appAdminBanners`:
   a list of `AdminBanner` (`{ id, render }`, from `lib/admin-banners/types.ts`)
