@@ -25,16 +25,23 @@ release process.
   so an app that lets people make keys on its own route can narrow
   `canAdminister` to keep them out of the admin console without stopping
   their keys. Membership is still checked first and cannot be widened. A
-  throwing face refuses the key, and safe mode refuses every key. The admin
-  mint route (`POST /api/v1/admin/orchestration/mcp/keys`) now asks the same
-  check of the minter and refuses with `409` a key that would be refused on
-  first use, as rotation already did. With the
+  throwing face refuses the key, and safe mode refuses every key. With the
   face left out, which is what a policy spreading
   `DEFAULT_AUTHORIZATION_POLICY` gets, nothing changes: the key works while
   its creator could still mint it on the admin route. A fork carrying a
   policy that recognises the standing check by its shape (a `'mcp-key'`
   source, no resource, `tier: 'org'`) can move that rule into
   `canUseMcpKey` and drop the shape match.
+
+### Changed
+
+- **The admin MCP key mint route refuses a key its minter could not use
+  (t-1156, #1403).** `POST /api/v1/admin/orchestration/mcp/keys` now asks the
+  per-request standing check of the minter in the key's org first and answers
+  `409` instead of creating a key that would be refused on first use, as
+  rotation already did. With no `canUseMcpKey` registered this matches what the
+  route already admitted; it matters once an app's `canUseMcpKey` is narrower
+  than its `canAdminister`.
 
 ## [0.22.0] — 2026-11-30
 
