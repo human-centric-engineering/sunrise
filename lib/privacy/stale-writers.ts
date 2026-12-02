@@ -49,8 +49,11 @@
  * longer writes the model, which is the case the test reports as stale.
  *
  * A fork declares its own writers with `registerStaleWriter()` from
- * `initAppErasureHooks()` in `lib/app/erasure.ts`, or from its framework tier's
- * init (`lib/privacy/erasure-hooks.ts`).
+ * `initAppErasureHooks()` in `lib/app/erasure.ts`; a framework tier from a
+ * function that init calls (`lib/privacy/erasure-hooks.ts`). When the fork's
+ * own erasure hook rewrites columns in place, it declares those models with
+ * `registerScrubbedColumns()` from the same init, and the test holds their
+ * writers to the same rule.
  *
  * @see .context/privacy/data-erasure.md — "Writers of scrubbed data"
  */
@@ -66,10 +69,11 @@ export interface ScrubbedModel {
 }
 
 /**
- * Every column erasure rewrites in place, by model. Taken from the writes in
- * `run-recipients.ts`, `config-recipients.ts`, `delivery-payloads.ts` and
- * `erase-user.ts`. A column added to erasure is added here in the same change,
- * with its writers.
+ * Every column Sunrise's erasure rewrites in place, by model. Taken from the
+ * writes in `run-recipients.ts`, `config-recipients.ts`, `delivery-payloads.ts`
+ * and `erase-user.ts`. A column added to erasure is added here in the same
+ * change, with its writers. A fork's own scrubbed models are not here: it
+ * declares them with `registerScrubbedColumns()` (t-1175).
  */
 export const SCRUBBED_COLUMNS: readonly ScrubbedModel[] = [
   {
@@ -108,7 +112,7 @@ export type StaleWriteAnchor = 'version' | 'row-lock' | 'taken-at' | 'intent' | 
 interface StaleWriterBase {
   /** Repo-relative path of the file that writes. */
   file: string;
-  /** Prisma model name, one of {@link SCRUBBED_COLUMNS}. */
+  /** Prisma model name, one of {@link SCRUBBED_COLUMNS} or a model the app registered. */
   model: string;
   /** One or two sentences: what it writes, and how it knows. */
   how: string;

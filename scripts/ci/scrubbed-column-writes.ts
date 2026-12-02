@@ -56,6 +56,7 @@
 
 import ts from 'typescript';
 import type { ScrubbedModel } from '@/lib/privacy/stale-writers';
+import { escapeRegExp } from '@/lib/privacy/pii/text';
 
 /** A source file, by repo-relative path. */
 export interface SourceFile {
@@ -443,8 +444,12 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
       [...fields].filter(([, target]) => scrubbedNames.has(target)).map(([field]) => field)
     )
   );
-  const byTable = new Map(scrubbed.map((m) => [m.table, m]));
-  const tables = scrubbed.map((m) => m.table).join('|');
+  // Lowercased, as both lookups are, so a mixed-case `@@map` still matches.
+  // Two tables differing only in case would share a key; the stale-writer
+  // test rejects that.
+  const byTable = new Map(scrubbed.map((m) => [m.table.toLowerCase(), m]));
+  // Escaped: a fork registers these, and a stray `.` or `|` would widen the match.
+  const tables = scrubbed.map((m) => escapeRegExp(m.table)).join('|');
   const sqlWrite = new RegExp(
     String.raw`\b(?:UPDATE(?:\s+ONLY)?|INSERT\s+INTO|MERGE\s+INTO)\s+(?:["\w]+\.)?"?(${tables})\b`,
     'gi'
@@ -459,7 +464,10 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
    * field name is common English (`workflow`, `version`), so it lets a file
    * through only beside a Prisma write method.
    */
-  const named = new RegExp([...byAccessor.keys(), ...byTable.keys()].join('|'), 'i');
+  const named = new RegExp(
+    [...byAccessor.keys(), ...byTable.keys()].map(escapeRegExp).join('|'),
+    'i'
+  );
   const reaching = new RegExp(String.raw`\b(?:${[...reachingFields].join('|')})\b`);
   const writeMethod = new RegExp(String.raw`\.(?:${[...WRITE_METHODS].join('|')})\(`);
 

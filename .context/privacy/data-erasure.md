@@ -1249,7 +1249,7 @@ Costs accepted with it:
 manifest. An unlisted writer is the defect the test exists to find.
 
 **A fork** declares its own writers from `initAppErasureHooks()` in
-`lib/app/erasure.ts`, or its framework tier's init:
+`lib/app/erasure.ts`:
 
 ```typescript
 import { registerStaleWriter } from '@/lib/privacy/erasure-hooks';
@@ -1267,6 +1267,80 @@ export function initAppErasureHooks(): void {
 Only a settled anchor is accepted from a fork. The registration rolls back
 with the fork's hooks if its init throws. Nothing reads it at runtime; the test
 does.
+
+### A fork's own scrubbed columns (t-1175)
+
+`SCRUBBED_COLUMNS` lists only what Sunrise's erasure rewrites. When a fork's
+own `scrubInTransaction` rewrites columns of its retained rows in place, those
+columns can be put back by a stale copy in the same way, so declare each model
+from the same init. The test then scans the tree for writers of those columns
+too, and holds each to a `registerStaleWriter()` declaration:
+
+```typescript
+import {
+  registerErasureCleanupHook,
+  registerScrubbedColumns,
+  registerStaleWriter,
+} from '@/lib/privacy/erasure-hooks';
+
+export function initAppErasureHooks(): void {
+  registerErasureCleanupHook({ name: 'feedback', scrubInTransaction: scrubFeedbackOf });
+  // The columns scrubFeedbackOf rewrites, with the table as raw SQL names it.
+  registerScrubbedColumns({
+    model: 'FeedbackReport',
+    table: 'feedback_report',
+    columns: ['message', 'summary', 'statusNote'],
+  });
+  // The scrub itself writes those columns, so the scan finds it too.
+  registerStaleWriter({
+    file: 'lib/app/erasure.ts',
+    model: 'FeedbackReport',
+    anchor: 'erasure',
+    how: 'Is the erasure scrub: rewrites the columns inside the erasure transaction.',
+  });
+  registerStaleWriter({
+    file: 'lib/app/feedback/admin.ts',
+    model: 'FeedbackReport',
+    anchor: 'version',
+    how: 'Saves the status note with the inbox version it loaded; refused once the report moved.',
+  });
+}
+```
+
+The test checks that the model, its table and its columns exist in the schema.
+A registered model must have an `@@map`: without one its table is its model
+name, often a common word the scan would find in unrelated files. The test
+also fails a registration that is malformed (an empty or non-identifier model or table, or
+no columns) and one of a model defined in a Sunrise schema file: those models'
+writers are Sunrise's files, which only Sunrise can declare. Registering a
+model again adds its columns to those already registered, so a framework and
+its leaf can both scrub one model without either's columns being dropped; the
+first table given is kept, and a later one that differs is logged and ignored.
+The registrations roll back with the rest of a failed init.
+
+### A framework tier (t-1176)
+
+A framework tier uses the same functions — `registerErasureCleanupHook()`,
+`registerStaleWriter()`, `registerScrubbedColumns()` — from a function the
+**leaf's** `initAppErasureHooks()` calls, the bridge shape of
+`bootstrap.ts → initFramework()` and of the export registries
+([data-export.md](./data-export.md)). Not from `initFramework()` at boot. The
+stale-writer test never runs boot, so a writer declared there is reported as
+unlisted; and a reset clears these registries and re-runs only the
+`lib/app/erasure.ts` seam, so a boot-time registration does not come back.
+
+```typescript
+// lib/framework/privacy/erasure.ts
+export function initFrameworkErasureHooks(): void {
+  registerStaleWriter({ file: 'lib/framework/tasks/save.ts', model: 'FrameworkTask', … });
+}
+
+// lib/app/erasure.ts (the leaf)
+export function initAppErasureHooks(): void {
+  initFrameworkErasureHooks();
+  // …the leaf's own registrations
+}
+```
 
 ## App / Fork Tables Relating to `User`
 

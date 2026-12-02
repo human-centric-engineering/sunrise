@@ -119,3 +119,103 @@ describe('stale writers declared from the same seam (§122)', () => {
     expect(registry.getErasureCleanupHooks()).toEqual([]);
   });
 });
+
+describe('scrubbed columns declared from the same seam (t-1175)', () => {
+  const scrubbed = {
+    model: 'FeedbackReport',
+    table: 'feedback_report',
+    columns: ['message', 'summary'],
+  } as const;
+
+  it('are returned once the init has run, one per model with both tiers’ columns', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      // A framework's bridge and the leaf both scrub the model: neither's columns are lost.
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns({ ...scrubbed, columns: ['message', 'statusNote'] });
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([
+      { ...scrubbed, columns: ['message', 'summary', 'statusNote'] },
+    ]);
+  });
+
+  it('keep the first table when a model is registered again with another, and log it', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns({ ...scrubbed, table: 'feedback', columns: ['statusNote'] });
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([
+      { ...scrubbed, columns: ['message', 'summary', 'statusNote'] },
+    ]);
+    const { logger } = await import('@/lib/logging');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'registerScrubbedColumns: model registered again with another table',
+      { model: 'FeedbackReport', kept: 'feedback_report', ignored: 'feedback' }
+    );
+  });
+
+  it('ignore and log input from untyped code rather than throw and roll the hooks back', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerErasureCleanupHook({ name: 'kept' });
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns(undefined as unknown as typeof scrubbed);
+      registry.registerStaleWriter(
+        undefined as unknown as Parameters<typeof registry.registerStaleWriter>[0]
+      );
+      registry.registerScrubbedColumns({
+        ...scrubbed,
+        columns: 'title' as unknown as readonly string[],
+      });
+    };
+
+    expect(registry.getErasureCleanupHooks().map((h) => h.name)).toEqual(['kept']);
+    expect(registry.getAppScrubbedColumns()).toEqual([scrubbed]);
+    const { logger } = await import('@/lib/logging');
+    const messages = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+    expect(messages).toContain(
+      'registerScrubbedColumns: ignored a registration that is not an object'
+    );
+    expect(messages).toContain('registerScrubbedColumns: ignored columns that are not an array');
+    expect(messages).toContain('registerStaleWriter: ignored a registration that is not an object');
+  });
+
+  it('keep a copy, so the caller changing its object afterwards changes nothing', async () => {
+    const registry = await freshRegistry();
+    const columns = ['message'];
+    seam.init = () => {
+      registry.registerScrubbedColumns({ ...scrubbed, columns });
+      columns.push('summary');
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([{ ...scrubbed, columns: ['message'] }]);
+  });
+
+  it('are rolled back with the hooks and writers when the init throws part-way', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerErasureCleanupHook({ name: 'half-registered' });
+      throw new Error('fork init bug');
+    };
+
+    // Read the columns first: whichever read runs the init, all three roll back.
+    expect(registry.getAppScrubbedColumns()).toEqual([]);
+    expect(registry.getErasureCleanupHooks()).toEqual([]);
+    expect(registry.getAppStaleWriters()).toEqual([]);
+  });
+
+  it('are cleared by the test reset, which re-arms the init', async () => {
+    const registry = await freshRegistry();
+    const init = vi.fn(() => registry.registerScrubbedColumns(scrubbed));
+    seam.init = init;
+    expect(registry.getAppScrubbedColumns()).toEqual([scrubbed]);
+
+    registry.__resetErasureCleanupHooksForTests();
+    seam.init = () => {};
+    expect(registry.getAppScrubbedColumns()).toEqual([]);
+  });
+});

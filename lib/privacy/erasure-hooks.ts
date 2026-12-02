@@ -34,10 +34,19 @@
  * but `SET NULL` retained tables and external blobs need this hook.
  *
  * The same init declares the app's **stale writers** (§122):
- * `registerStaleWriter()` for each app file that writes a column Sunrise's
- * erasure scrubs in place, saying how it knows its copy is stale. Nothing at
- * runtime reads them; `tests/unit/lib/privacy/stale-writers.test.ts` does, and
- * fails on an app writer that has not declared. See `lib/privacy/stale-writers.ts`.
+ * `registerStaleWriter()` for each app file that writes a column erasure
+ * scrubs in place, saying how it knows its copy is stale. When the app's own
+ * `scrubInTransaction` rewrites columns in place, it declares those with
+ * `registerScrubbedColumns()` (t-1175), so its writers of them are checked as
+ * Sunrise's are. Nothing at runtime reads either;
+ * `tests/unit/lib/privacy/stale-writers.test.ts` does, and fails on an app
+ * writer that has not declared. See `lib/privacy/stale-writers.ts`.
+ *
+ * **A framework tier** registers through the same functions, from a function
+ * the leaf's `initAppErasureHooks()` calls — the bridge shape of
+ * `bootstrap.ts → initFramework()` (t-1176). Not from `initFramework()` at
+ * boot: the stale-writer test never runs boot, and a reset clears the
+ * registries and re-runs only this seam, so a boot-time registration is lost.
  *
  * @see lib/privacy/erase-user.ts — the consumer that invokes these hooks
  * @see .context/privacy/data-erasure.md — the app-author guide
@@ -46,8 +55,9 @@
 import type { Prisma } from '@prisma/client';
 
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
+import { logger } from '@/lib/logging';
 import { initAppErasureHooks } from '@/lib/app/erasure';
-import type { AnchoredStaleWriter } from '@/lib/privacy/stale-writers';
+import type { AnchoredStaleWriter, ScrubbedModel } from '@/lib/privacy/stale-writers';
 
 /**
  * Context passed to {@link ErasureCleanupHook.cleanupExternal}: who is being
@@ -120,6 +130,7 @@ export interface ErasureCleanupHook {
 const globalForErasureHooks = globalThis as unknown as {
   sunriseErasureCleanupHooks?: Map<string, ErasureCleanupHook>;
   sunriseStaleWriters?: Map<string, AnchoredStaleWriter>;
+  sunriseScrubbedColumns?: Map<string, ScrubbedModel>;
 };
 
 const hooks: Map<string, ErasureCleanupHook> = (globalForErasureHooks.sunriseErasureCleanupHooks ??=
@@ -128,6 +139,10 @@ const hooks: Map<string, ErasureCleanupHook> = (globalForErasureHooks.sunriseEra
 /** Keyed `file#model`, so a re-registration replaces rather than duplicates. */
 const staleWriters: Map<string, AnchoredStaleWriter> =
   (globalForErasureHooks.sunriseStaleWriters ??= new Map<string, AnchoredStaleWriter>());
+
+/** Keyed by model; a repeated model's columns are merged, see `registerScrubbedColumns`. */
+const scrubbedColumns: Map<string, ScrubbedModel> =
+  (globalForErasureHooks.sunriseScrubbedColumns ??= new Map<string, ScrubbedModel>());
 
 /**
  * Register an app erasure cleanup hook. Idempotent by `name` — re-registering
@@ -138,14 +153,70 @@ export function registerErasureCleanupHook(hook: ErasureCleanupHook): void {
 }
 
 /**
- * Declare an app file that writes a column Sunrise's erasure scrubs in place,
- * and how it knows its copy is stale (§122). Idempotent by `file` and `model`.
- *
- * Only a settled anchor: `pending` names a Sunrise task and is for Sunrise's
- * own unconverted writers. Read by the stale-writer test, not at runtime.
+ * Declare an app file that writes a column erasure scrubs in place — one in
+ * Sunrise's `SCRUBBED_COLUMNS` or one the app registered with
+ * `registerScrubbedColumns()` — and how it knows its copy is stale (§122).
+ * Idempotent by `file` and `model`. Read by the stale-writer test, not at
+ * runtime.
  */
 export function registerStaleWriter(writer: AnchoredStaleWriter): void {
+  // Untyped fork code may pass nothing; a throw here would roll back its hooks.
+  if (typeof writer !== 'object' || writer === null) {
+    logger.warn('registerStaleWriter: ignored a registration that is not an object', {
+      received: typeof writer,
+    });
+    return;
+  }
   staleWriters.set(`${writer.file}#${writer.model}`, writer);
+}
+
+/**
+ * Declare a model of the app's whose columns its own `scrubInTransaction`
+ * rewrites in place (t-1175), so the stale-writer test scans the tree for
+ * writers of them and holds each to a `registerStaleWriter()` declaration, as
+ * it does for Sunrise's `SCRUBBED_COLUMNS`.
+ *
+ * Registering a model again adds its columns to those already registered
+ * rather than replacing them: a framework tier and the leaf that calls it may
+ * both scrub the same model, and dropping either's columns would leave that
+ * tier's writers unscanned. The table is the first one given: a later
+ * registration naming another is logged and its table ignored, rather than
+ * thrown, because a throw here would roll back the app's runtime erasure hooks
+ * over a declaration only the test reads. Stored as a copy, so changing the
+ * caller's object afterwards changes nothing here.
+ *
+ * Only the app's own models — one defined in a Sunrise schema file fails the
+ * test. Read by the stale-writer test, not at runtime.
+ */
+export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
+  // Untyped fork code may pass nothing; a throw here would roll back its hooks.
+  if (typeof scrubbed !== 'object' || scrubbed === null) {
+    logger.warn('registerScrubbedColumns: ignored a registration that is not an object', {
+      received: typeof scrubbed,
+    });
+    return;
+  }
+  const before = scrubbedColumns.get(scrubbed.model);
+  const table = before?.table ?? scrubbed.table;
+  if (table !== scrubbed.table) {
+    logger.warn('registerScrubbedColumns: model registered again with another table', {
+      model: scrubbed.model,
+      kept: table,
+      ignored: scrubbed.table,
+    });
+  }
+  // Untyped fork code may pass a string; spreading one would register its letters.
+  const columns: readonly string[] = Array.isArray(scrubbed.columns) ? scrubbed.columns : [];
+  if (!Array.isArray(scrubbed.columns)) {
+    logger.warn('registerScrubbedColumns: ignored columns that are not an array', {
+      model: scrubbed.model,
+    });
+  }
+  scrubbedColumns.set(scrubbed.model, {
+    model: scrubbed.model,
+    table,
+    columns: [...new Set([...(before?.columns ?? []), ...columns])],
+  });
 }
 
 /**
@@ -163,10 +234,15 @@ const appInit = createAppInitGate({
   // plainly that none of the app's cleanup is in place.
   subject: 'app erasure hooks',
   init: initAppErasureHooks,
-  snapshot: () => ({ hooks: new Map(hooks), staleWriters: new Map(staleWriters) }),
+  snapshot: () => ({
+    hooks: new Map(hooks),
+    staleWriters: new Map(staleWriters),
+    scrubbedColumns: new Map(scrubbedColumns),
+  }),
   restore: (before) => {
     restoreMap(hooks, before.hooks);
     restoreMap(staleWriters, before.staleWriters);
+    restoreMap(scrubbedColumns, before.scrubbedColumns);
   },
 });
 
@@ -182,9 +258,16 @@ export function getAppStaleWriters(): AnchoredStaleWriter[] {
   return [...staleWriters.values()];
 }
 
-/** Test-only: clear both registries and re-arm the one-shot app init. */
+/** The app's own scrubbed models, in first-registration order. */
+export function getAppScrubbedColumns(): ScrubbedModel[] {
+  appInit.ensure();
+  return [...scrubbedColumns.values()];
+}
+
+/** Test-only: clear the registries and re-arm the one-shot app init. */
 export function __resetErasureCleanupHooksForTests(): void {
   hooks.clear();
   staleWriters.clear();
+  scrubbedColumns.clear();
   appInit.reset();
 }
