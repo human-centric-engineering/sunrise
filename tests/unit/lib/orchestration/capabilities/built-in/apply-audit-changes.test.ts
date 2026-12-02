@@ -889,6 +889,33 @@ describe('ApplyAuditChangesCapability', () => {
       expect(mockTransaction).toHaveBeenCalledTimes(1);
     });
 
+    it('merges audit metadata from the attempt that committed, not from a clashed one', async () => {
+      // Attempt 1 reads the metadata another apply is about to replace, then
+      // clashes with it; attempt 2 reads that apply's metadata. Merging the
+      // first snapshot would overwrite the other apply's lastAudit.
+      mockFindUnique
+        .mockResolvedValueOnce(
+          makeModel({ costEfficiency: 'medium', metadata: { note: 'stale', lastAudit: 'M0' } })
+        )
+        .mockResolvedValue(
+          makeModel({ costEfficiency: 'medium', metadata: { note: 'kept', lastAudit: 'M1' } })
+        );
+      vi.mocked(prisma.$transaction).mockImplementationOnce(
+        async (cb: (tx: typeof prisma) => Promise<unknown>) => {
+          await cb(prisma);
+          throw p2034();
+        }
+      );
+      const cap = new ApplyAuditChangesCapability();
+
+      await cap.execute(input, context);
+
+      const metadataWrite = mockUpdate.mock.calls
+        .map(([args]) => (args as { data: Record<string, unknown> }).data)
+        .find((data) => 'metadata' in data);
+      expect(metadataWrite?.metadata).toMatchObject({ note: 'kept' });
+    });
+
     it('reports drift from the attempt that committed, not from a clashed one', async () => {
       // The price pair is one unit. Attempt 1 reads the input price drifted,
       // then clashes at commit; attempt 2 reads only the output price drifted.

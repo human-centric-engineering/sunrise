@@ -494,6 +494,9 @@ export class ApplyAuditChangesCapability extends BaseCapability<Args, Data> {
 
     let outcome: 'applied' | 'drift' | 'missing' | 'error';
     const drift: Record<string, unknown> = {};
+    // The row the committed attempt read; handed to `onFound` only once that
+    // attempt commits, so a clashed attempt's snapshot is never kept.
+    let found: { name: string; metadata: unknown } | null = null;
     let updateError: string | null = null;
     try {
       // Two applies touching the same model can clash under SERIALIZABLE;
@@ -501,11 +504,12 @@ export class ApplyAuditChangesCapability extends BaseCapability<Args, Data> {
       outcome = await retryingSerializableConflicts(() =>
         prisma.$transaction(
           async (tx) => {
-            // A clashed attempt may have filled this; it is re-read each time.
+            // A clashed attempt may have filled these; they are re-read each time.
             for (const field of Object.keys(drift)) delete drift[field];
+            found = null;
             const fresh = await tx.aiProviderModel.findUnique({ where: { id: modelId } });
             if (!fresh) return 'missing' as const;
-            onFound(fresh);
+            found = fresh;
             for (const { change } of validated) {
               const current = (fresh as Record<string, unknown>)[change.field];
               // A model may write a numeric currentValue as a string ("3");
@@ -524,6 +528,7 @@ export class ApplyAuditChangesCapability extends BaseCapability<Args, Data> {
           { isolationLevel: 'Serializable' }
         )
       );
+      if (found) onFound(found);
     } catch (err) {
       updateError = err instanceof Error ? err.message : 'Unknown error';
       outcome = 'error';
