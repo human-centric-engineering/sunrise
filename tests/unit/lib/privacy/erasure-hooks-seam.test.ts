@@ -119,3 +119,48 @@ describe('stale writers declared from the same seam (§122)', () => {
     expect(registry.getErasureCleanupHooks()).toEqual([]);
   });
 });
+
+describe('scrubbed columns declared from the same seam (t-1175)', () => {
+  const scrubbed = {
+    model: 'FeedbackReport',
+    table: 'feedback_report',
+    columns: ['message', 'summary'],
+  } as const;
+
+  it('are returned once the init has run, one per model', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns({ ...scrubbed, columns: ['message', 'statusNote'] });
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([
+      { ...scrubbed, columns: ['message', 'statusNote'] },
+    ]);
+  });
+
+  it('are rolled back with the hooks and writers when the init throws part-way', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerErasureCleanupHook({ name: 'half-registered' });
+      throw new Error('fork init bug');
+    };
+
+    // Read the columns first: whichever read runs the init, all three roll back.
+    expect(registry.getAppScrubbedColumns()).toEqual([]);
+    expect(registry.getErasureCleanupHooks()).toEqual([]);
+    expect(registry.getAppStaleWriters()).toEqual([]);
+  });
+
+  it('are cleared by the test reset, which re-arms the init', async () => {
+    const registry = await freshRegistry();
+    const init = vi.fn(() => registry.registerScrubbedColumns(scrubbed));
+    seam.init = init;
+    expect(registry.getAppScrubbedColumns()).toEqual([scrubbed]);
+
+    registry.__resetErasureCleanupHooksForTests();
+    seam.init = () => {};
+    expect(registry.getAppScrubbedColumns()).toEqual([]);
+  });
+});

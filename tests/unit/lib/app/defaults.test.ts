@@ -94,6 +94,7 @@ import { __resetSealedStoresForTests, getSealedStoreNames } from '@/lib/security
 import { CORE_SEALED_STORES } from '@/lib/security/core-sealed-stores';
 import {
   getAppStaleWriters,
+  getAppScrubbedColumns,
   getErasureCleanupHooks,
   __resetErasureCleanupHooksForTests,
 } from '@/lib/privacy/erasure-hooks';
@@ -517,8 +518,9 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       __resetErasureCleanupHooksForTests();
       // getErasureCleanupHooks() triggers the lazy init, so this exercises the REAL seam.
       expect(getErasureCleanupHooks()).toEqual([]);
-      // The same init declares stale writers too.
+      // The same init declares stale writers and scrubbed columns too.
       expect(getAppStaleWriters()).toEqual([]);
+      expect(getAppScrubbedColumns()).toEqual([]);
     },
   },
   {

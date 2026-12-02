@@ -34,10 +34,19 @@
  * but `SET NULL` retained tables and external blobs need this hook.
  *
  * The same init declares the app's **stale writers** (§122):
- * `registerStaleWriter()` for each app file that writes a column Sunrise's
- * erasure scrubs in place, saying how it knows its copy is stale. Nothing at
- * runtime reads them; `tests/unit/lib/privacy/stale-writers.test.ts` does, and
- * fails on an app writer that has not declared. See `lib/privacy/stale-writers.ts`.
+ * `registerStaleWriter()` for each app file that writes a column erasure
+ * scrubs in place, saying how it knows its copy is stale. When the app's own
+ * `scrubInTransaction` rewrites columns in place, it declares those with
+ * `registerScrubbedColumns()` (t-1175), so its writers of them are checked as
+ * Sunrise's are. Nothing at runtime reads either;
+ * `tests/unit/lib/privacy/stale-writers.test.ts` does, and fails on an app
+ * writer that has not declared. See `lib/privacy/stale-writers.ts`.
+ *
+ * **A framework tier** registers through the same functions, from a function
+ * the leaf's `initAppErasureHooks()` calls — the bridge shape of
+ * `bootstrap.ts → initFramework()` (t-1176). Not from `initFramework()` at
+ * boot: the stale-writer test never runs boot, and a reset clears the
+ * registries and re-runs only this seam, so a boot-time registration is lost.
  *
  * @see lib/privacy/erase-user.ts — the consumer that invokes these hooks
  * @see .context/privacy/data-erasure.md — the app-author guide
@@ -47,7 +56,7 @@ import type { Prisma } from '@prisma/client';
 
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
 import { initAppErasureHooks } from '@/lib/app/erasure';
-import type { AnchoredStaleWriter } from '@/lib/privacy/stale-writers';
+import type { AnchoredStaleWriter, ScrubbedModel } from '@/lib/privacy/stale-writers';
 
 /**
  * Context passed to {@link ErasureCleanupHook.cleanupExternal}: who is being
@@ -120,6 +129,7 @@ export interface ErasureCleanupHook {
 const globalForErasureHooks = globalThis as unknown as {
   sunriseErasureCleanupHooks?: Map<string, ErasureCleanupHook>;
   sunriseStaleWriters?: Map<string, AnchoredStaleWriter>;
+  sunriseScrubbedColumns?: Map<string, ScrubbedModel>;
 };
 
 const hooks: Map<string, ErasureCleanupHook> = (globalForErasureHooks.sunriseErasureCleanupHooks ??=
@@ -128,6 +138,10 @@ const hooks: Map<string, ErasureCleanupHook> = (globalForErasureHooks.sunriseEra
 /** Keyed `file#model`, so a re-registration replaces rather than duplicates. */
 const staleWriters: Map<string, AnchoredStaleWriter> =
   (globalForErasureHooks.sunriseStaleWriters ??= new Map<string, AnchoredStaleWriter>());
+
+/** Keyed by model, so a re-registration replaces rather than duplicates. */
+const scrubbedColumns: Map<string, ScrubbedModel> =
+  (globalForErasureHooks.sunriseScrubbedColumns ??= new Map<string, ScrubbedModel>());
 
 /**
  * Register an app erasure cleanup hook. Idempotent by `name` — re-registering
@@ -149,6 +163,19 @@ export function registerStaleWriter(writer: AnchoredStaleWriter): void {
 }
 
 /**
+ * Declare a model of the app's whose columns its own `scrubInTransaction`
+ * rewrites in place (t-1175), so the stale-writer test scans the tree for
+ * writers of them and holds each to a `registerStaleWriter()` declaration, as
+ * it does for Sunrise's `SCRUBBED_COLUMNS`. Idempotent by `model`.
+ *
+ * Only the app's own models: one Sunrise already scrubs fails the test. Read
+ * by the stale-writer test, not at runtime.
+ */
+export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
+  scrubbedColumns.set(scrubbed.model, scrubbed);
+}
+
+/**
  * Run the fork's auto-wired hook init exactly once, lazily, before the first
  * read, rolling a partial init back — see `lib/fork-init.ts`.
  *
@@ -163,10 +190,15 @@ const appInit = createAppInitGate({
   // plainly that none of the app's cleanup is in place.
   subject: 'app erasure hooks',
   init: initAppErasureHooks,
-  snapshot: () => ({ hooks: new Map(hooks), staleWriters: new Map(staleWriters) }),
+  snapshot: () => ({
+    hooks: new Map(hooks),
+    staleWriters: new Map(staleWriters),
+    scrubbedColumns: new Map(scrubbedColumns),
+  }),
   restore: (before) => {
     restoreMap(hooks, before.hooks);
     restoreMap(staleWriters, before.staleWriters);
+    restoreMap(scrubbedColumns, before.scrubbedColumns);
   },
 });
 
@@ -182,9 +214,16 @@ export function getAppStaleWriters(): AnchoredStaleWriter[] {
   return [...staleWriters.values()];
 }
 
-/** Test-only: clear both registries and re-arm the one-shot app init. */
+/** The app's own scrubbed models, in first-registration order. */
+export function getAppScrubbedColumns(): ScrubbedModel[] {
+  appInit.ensure();
+  return [...scrubbedColumns.values()];
+}
+
+/** Test-only: clear the registries and re-arm the one-shot app init. */
 export function __resetErasureCleanupHooksForTests(): void {
   hooks.clear();
   staleWriters.clear();
+  scrubbedColumns.clear();
   appInit.reset();
 }

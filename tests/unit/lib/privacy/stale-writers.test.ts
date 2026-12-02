@@ -26,8 +26,12 @@
  * FORK NOTE — you satisfy this from your own code
  * ---------------------------------------------------------------------------
  * Your files are scanned too. Declare yours with `registerStaleWriter()` from
- * `initAppErasureHooks()` in `lib/app/erasure.ts`, or from your framework
- * tier's init. Nothing here needs editing.
+ * `initAppErasureHooks()` in `lib/app/erasure.ts` — a framework tier from a
+ * function that init calls, not from `initFramework()` at boot, which this
+ * test never runs. If your own erasure hook rewrites columns in place, declare
+ * each model with `registerScrubbedColumns()` from the same init: the scan
+ * then finds your writers of those columns and holds them to the same rule.
+ * Nothing here needs editing.
  *
  * Whole-tree: declared in `ALWAYS_RUN_TESTS`, because no import chain connects
  * a new writer to this file.
@@ -49,7 +53,7 @@ vi.mock('@/lib/db/client', () => ({ prisma: {} }));
 vi.mock('@/lib/app/erasure', (importOriginal) => importOriginal());
 
 const { SCRUBBED_COLUMNS, STALE_WRITERS } = await import('@/lib/privacy/stale-writers');
-const { getAppStaleWriters } = await import('@/lib/privacy/erasure-hooks');
+const { getAppStaleWriters, getAppScrubbedColumns } = await import('@/lib/privacy/erasure-hooks');
 const { createScanner, relationsOf } = await import('@/scripts/ci/scrubbed-column-writes');
 
 const SCHEMAS = readSchemaFiles().map((file) => file.contents);
@@ -84,7 +88,11 @@ function sources(): string[] {
     );
 }
 
-const scanner = createScanner(SCRUBBED_COLUMNS, relationsOf(SCHEMAS));
+/** The app's own scrubbed models (t-1175), scanned beside Sunrise's. */
+const APP_SCRUBBED = getAppScrubbedColumns();
+const ALL_SCRUBBED = [...SCRUBBED_COLUMNS, ...APP_SCRUBBED];
+
+const scanner = createScanner(ALL_SCRUBBED, relationsOf(SCHEMAS));
 const FOUND = sources().flatMap((p) => scanner.scan({ path: p, source: readFileSync(p, 'utf8') }));
 const APP = getAppStaleWriters();
 const LISTED = [...STALE_WRITERS, ...APP];
@@ -128,7 +136,7 @@ describe('the stale-writer manifest', () => {
   });
 
   it('gives every entry a scrubbed model and a reason', () => {
-    const models = new Set(SCRUBBED_COLUMNS.map((m) => m.model));
+    const models = new Set(ALL_SCRUBBED.map((m) => m.model));
     for (const w of LISTED) {
       expect(models, key(w)).toContain(w.model);
       expect(w.how.length, `${key(w)}: say how it knows its copy is stale`).toBeGreaterThanOrEqual(
@@ -145,7 +153,7 @@ describe('the stale-writer manifest', () => {
   });
 });
 
-describe('SCRUBBED_COLUMNS', () => {
+describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
   /** `model X { … }` → its field names and its `@@map` table. */
   function modelOf(name: string): { fields: Set<string>; table: string | null } | null {
     for (const source of SCHEMAS) {
@@ -163,13 +171,25 @@ describe('SCRUBBED_COLUMNS', () => {
     return null;
   }
 
-  it.each(SCRUBBED_COLUMNS.map((m) => [m.model, m] as const))(
+  it.each(ALL_SCRUBBED.map((m) => [m.model, m] as const))(
     '%s names a real model, its table and its columns',
     (_name, scrubbed) => {
       const schema = modelOf(scrubbed.model);
       expect(schema, `no model ${scrubbed.model}`).not.toBeNull();
       expect(schema?.table).toBe(scrubbed.table);
+      expect(scrubbed.columns.length, `${scrubbed.model}: name its columns`).toBeGreaterThan(0);
       for (const column of scrubbed.columns) expect(schema?.fields).toContain(column);
     }
   );
+
+  it('takes no model Sunrise already scrubs from the app', () => {
+    // Sunrise's list is the whole truth for its own models, and their writers
+    // are Sunrise's files: an app redeclaring one would quietly change what
+    // those files are held to. Scrub a column of your own model instead.
+    const core = new Set(SCRUBBED_COLUMNS.map((m) => m.model));
+    expect(
+      APP_SCRUBBED.map((m) => m.model).filter((m) => core.has(m)),
+      'registerScrubbedColumns() named a model Sunrise already scrubs'
+    ).toEqual([]);
+  });
 });

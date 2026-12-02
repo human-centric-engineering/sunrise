@@ -18,6 +18,16 @@ release process.
 
 ### Added
 
+- **A fork can declare the columns its own erasure hook scrubs (t-1175,
+  #1384).** `registerScrubbedColumns({ model, table, columns })` in
+  `lib/privacy/erasure-hooks.ts`, called from `initAppErasureHooks()`, with
+  `getAppScrubbedColumns()` to read them. The stale-writer test
+  (`tests/unit/lib/privacy/stale-writers.test.ts`) now scans for writers of
+  those columns beside Sunrise's `SCRUBBED_COLUMNS` and holds each to a
+  `registerStaleWriter()` declaration, and accepts a fork writer of a fork
+  model; a fork whose `scrubInTransaction` rewrites its own columns in place
+  should declare them, and may then see the test name writers it has not
+  declared. Registering a model Sunrise already scrubs fails the test.
 - **An org's admin can list and withdraw their org's pending invitations
   (t-1172, #1414).** `GET /api/v1/orgs/[id]/invitations` lists the org's own
   unexpired invitations (email, name, `orgRole`, `tiers`, `invitedBy`,
