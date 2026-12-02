@@ -593,9 +593,9 @@ function CollapsibleSubgroup({
  * after every rule that decides what they may see. The arranged groups come
  * first, holding the pages they name that are still shown; a staff group is
  * left out unless the viewer is a platform viewer, and a group or subgroup
- * left empty is dropped. Every shown page the arrangement does not place
- * stays in its own section after them, so nothing is lost. With no
- * arrangement the sections are returned unchanged.
+ * left empty is dropped. A page it omits is drawn nowhere. Every other shown
+ * page it does not place stays in its own section after them, so nothing is
+ * lost by accident. With no arrangement the sections are returned unchanged.
  */
 export function arrangeNavSections(
   sections: NavSection[],
@@ -614,7 +614,9 @@ export function arrangeNavSections(
     }
   }
 
-  const placed = new Set<string>();
+  // An omitted page counts as placed, so no group draws it and it is not left
+  // in the trailing sections (#1420).
+  const placed = new Set<string>(arrangement.omit ?? []);
   const take = (hrefs: readonly string[] = []): NavItem[] =>
     hrefs.flatMap((href) => {
       const item = shown.get(href);
@@ -1219,7 +1221,8 @@ export function AdminSidebar({
       // is module-import-time and synchronous, so reading it during render is
       // safe — see lib/admin-nav/registry.ts.
       // The app's arrangement (#1391) runs last, on what the viewer is shown,
-      // so it moves pages and never decides who sees them.
+      // so it moves pages and never decides who sees them. A page it omits
+      // (#1420) is gone from the sidebar and from Go to, which filters these.
       injectBadges(
         arrangeNavSections(
           itemsInLanguage(

@@ -18,6 +18,14 @@ release process.
 
 ### Added
 
+- **An app can leave a core page out of its admin sidebar (t-1179, #1420).**
+  `NavArrangement` in `lib/admin-nav/registry.ts` takes an optional `omit`
+  list of hrefs: core pages the app has replaced with its own. An omitted page
+  is drawn nowhere in the sidebar or its Go to filter, even where a group names
+  it; the page and its routes still open, for whoever could open them before.
+  A page the arrangement neither places nor omits still shows in its own
+  section, and no `omit` leaves the sidebar as it was.
+
 - **A drift probe held to its table (t-1178, #1288).**
   `tableConstraintExists(table, name, definition?)` in
   `lib/db/drift-probes.ts` looks a constraint up on its own table in

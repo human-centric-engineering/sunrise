@@ -1679,6 +1679,39 @@ describe('arrangeNavSections (#1391)', () => {
     ]);
   });
 
+  it('draws an omitted page nowhere, while a page neither placed nor omitted still shows (#1420)', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        groups: [{ title: 'Your organisation', hrefs: ['/a/support', '/a/members'] }],
+        omit: ['/a/members', '/a/agents'],
+      },
+      'platform'
+    );
+
+    const hrefs = hrefsOf(shown);
+    // Omitted: gone from a group that names it and from its own section.
+    expect(hrefs).not.toContain('/a/members');
+    expect(hrefs).not.toContain('/a/agents');
+    // Neither placed nor omitted: still in its own section after the groups.
+    expect(shown.find((s) => s.title === 'Management')?.items?.map((i) => i.href)).toEqual([
+      '/a/users',
+    ]);
+    expect([...hrefs].sort()).toEqual(
+      hrefsOf(sections)
+        .filter((h) => h !== '/a/members' && h !== '/a/agents')
+        .sort()
+    );
+    expect(shown[0].items?.map((i) => i.href)).toEqual(['/a/support']);
+  });
+
+  it('changes nothing with an empty omit list', () => {
+    const groups = [{ title: 'Your organisation', hrefs: ['/a/support'] }];
+    expect(arrangeNavSections(sections, { groups, omit: [] }, 'platform')).toEqual(
+      arrangeNavSections(sections, { groups }, 'platform')
+    );
+  });
+
   it('keeps a group’s custom heading', () => {
     const heading = <span>Brand</span>;
     const shown = arrangeNavSections(
@@ -1717,6 +1750,21 @@ describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
     expect(links.indexOf('/admin/users')).toBeLessThan(links.indexOf('/admin/overview'));
     expect(links.filter((href) => href === '/admin/users')).toHaveLength(1);
     expect(links.filter((href) => href === '/admin/orgs')).toHaveLength(1);
+  });
+
+  it('leaves an omitted core page out of the sidebar and Go to (#1420)', async () => {
+    const user = userEvent.setup();
+    registerNavArrangement({ groups: [], omit: ['/admin/users'] });
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const links = () => screen.queryAllByRole('link').map((el) => el.getAttribute('href'));
+    expect(links()).not.toContain('/admin/users');
+    // Core's other pages still show in their own sections.
+    expect(links()).toContain('/admin/orgs');
+
+    // Users' own description: Go to would offer it, were it not omitted.
+    await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'manage user accounts');
+    expect(links()).not.toContain('/admin/users');
   });
 
   it('is the sidebar as before with nothing set', () => {

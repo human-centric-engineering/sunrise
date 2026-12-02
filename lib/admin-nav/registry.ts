@@ -148,12 +148,20 @@ export interface NavArrangementGroup {
  * arrangement places only what they left. A page it names that the viewer
  * may not open is skipped, and a group left empty is not drawn.
  *
- * Nothing is dropped: every page it does not place stays in its own section,
- * after the arranged groups, so a page a later Sunrise release adds still
- * shows. A page named twice is drawn where it is first named.
+ * Nothing is dropped unless named in `omit`: every page it neither places nor
+ * omits stays in its own section, after the arranged groups, so a page a
+ * later Sunrise release adds still shows. A page named twice is drawn where it
+ * is first named.
  */
 export interface NavArrangement {
   groups: readonly NavArrangementGroup[];
+  /**
+   * Pages, by `href`, left out of the sidebar and its Go to filter (#1420):
+   * core pages the app has replaced with its own. An omitted page is drawn
+   * nowhere, even where a group names it. Only the nav item goes: the page
+   * and its routes still open, for whoever could open them before.
+   */
+  omit?: readonly string[];
 }
 
 let appArrangement: NavArrangement | null = null;

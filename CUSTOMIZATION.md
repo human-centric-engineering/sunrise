@@ -1076,10 +1076,28 @@ run first, and the arrangement places only what they left. So:
 - a page the viewer may not open is skipped, and a group left empty is not drawn;
 - `audience: 'staff'` draws a group for a platform viewer only. For anyone else
   the pages in it that they may open still show, in their own sections;
-- **nothing is dropped**: every page you do not place stays in its own section,
-  after your groups. A page a later Sunrise release adds still shows after the
-  sync that brings it, and you place it when you choose;
+- **nothing is dropped unless you name it**: every page you neither place nor
+  omit stays in its own section, after your groups. A page a later Sunrise
+  release adds still shows after the sync that brings it, and you place it
+  when you choose;
 - a page named twice is drawn where it is first named.
+
+**Leaving a core page out — `omit`.** When your app replaces a core page with
+its own (an Organisation page that does the job of Options, AI keys and
+Support access, say), name the core page's `href` in `omit` beside `groups`:
+
+```ts
+registerNavArrangement({
+  groups: [{ title: 'Your organisation', hrefs: ['/admin/organisation', '/admin/people'] }],
+  omit: ['/admin/members', '/admin/support-access'],
+});
+```
+
+An omitted page is drawn nowhere in the sidebar, even where a group names it,
+and Go to does not offer it. Only the nav item goes: the page and its routes
+still open from a bookmark or a link, for whoever could open them before. To
+close a page, use the access seams, not this. Omitting is by name only, so a
+page a later release adds still shows until you place or omit it.
 
 Setting it again replaces it. With nothing set the sidebar is as it was. A
 group titled like a section that still has pages (one of core's four, or one
