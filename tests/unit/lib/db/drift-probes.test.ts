@@ -5,6 +5,9 @@
  * - each factory queries the correct Postgres catalog and maps a row count /
  *   constraint definition to the right ProbeResult (including the
  *   `predicateContains` definition assertion);
+ * - `tableConstraintExists` is held to its table and schema, compares the whole
+ *   definition (so a weakened predicate that kept the old words fails), and
+ *   `constraintExists` refuses a name it finds on more than one table (#1288);
  * - `generatedColumnExists` separates "missing" from "present but not
  *   GENERATED" — the second is the case `columnExists` cannot see;
  * - `rlsEnabled` separates "missing table" / "RLS off" / "enabled but not
@@ -55,6 +58,7 @@ import {
   rlsEnabled,
   registerAppDriftProbe,
   resetAppDriftProbes,
+  tableConstraintExists,
   tenancyDriftProbes,
   type DriftObject,
 } from '@/lib/db/drift-probes';
@@ -278,15 +282,16 @@ describe('policyExists', () => {
 });
 
 describe('constraintExists', () => {
-  it('queries pg_constraint and reports ok when a definition is returned', async () => {
-    queryRaw.mockResolvedValue([
-      { def: 'FOREIGN KEY (userId) REFERENCES "User"(id) ON DELETE CASCADE' },
-    ]);
+  const FK = 'FOREIGN KEY (userId) REFERENCES "User"(id) ON DELETE CASCADE';
+
+  it('queries pg_constraint in the current schema and reports ok when a definition is returned', async () => {
+    queryRaw.mockResolvedValue([{ tbl: 'AppUserProfile', def: FK }]);
 
     const result = await constraintExists('AppUserProfile_userId_fkey')();
 
     expect(result).toEqual({ ok: true });
     expect(lastSql()).toContain('pg_constraint');
+    expect(lastSql()).toContain('current_schema()');
     expect(lastValues()).toEqual(['AppUserProfile_userId_fkey']);
   });
 
@@ -295,10 +300,46 @@ describe('constraintExists', () => {
     expect(await constraintExists('missing')()).toEqual({ ok: false });
   });
 
-  it('passes when the definition contains the asserted substring', async () => {
+  it('refuses a name found on more than one table instead of reading the first row', async () => {
+    // A `LIKE … INCLUDING ALL` copy keeps the original's constraint names, so
+    // the copy can answer for a constraint the live table has lost.
     queryRaw.mockResolvedValue([
-      { def: 'FOREIGN KEY (userId) REFERENCES "User"(id) ON DELETE CASCADE' },
+      { tbl: 'ai_conversation_old', def: 'CHECK (true)' },
+      { tbl: 'ai_conversation', def: 'CHECK (true)' },
     ]);
+
+    const result = await constraintExists('ai_conversation_owner_exclusive')();
+
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain('ai_conversation_old, ai_conversation');
+    expect(result.note).toContain('tableConstraintExists');
+  });
+
+  it('leaves out inherited copies on partitions and inheritance children', async () => {
+    // Postgres repeats a CHECK or FK on every partition under the same name;
+    // those copies must not make the name read as ambiguous.
+    queryRaw.mockResolvedValue([{ tbl: 'events', def: FK }]);
+
+    expect(await constraintExists('events_userId_fkey')()).toEqual({ ok: true });
+    expect(lastSql()).toContain('coninhcount = 0');
+    expect(lastSql()).toContain('conparentid = 0');
+  });
+
+  it('names a domain constraint as one when it shares the name', async () => {
+    queryRaw.mockResolvedValue([
+      { tbl: null, def: 'CHECK ((VALUE > 0))' },
+      { tbl: 'payments', def: 'CHECK ((amount > 0))' },
+    ]);
+
+    const result = await constraintExists('positive_amount')();
+
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain('(a domain), payments');
+    expect(result.note).not.toContain('null');
+  });
+
+  it('passes when the definition contains the asserted substring', async () => {
+    queryRaw.mockResolvedValue([{ tbl: 'AppUserProfile', def: FK }]);
 
     const result = await constraintExists('fk', 'ON DELETE CASCADE')();
 
@@ -307,7 +348,10 @@ describe('constraintExists', () => {
 
   it('fails with a diagnostic note when the definition lacks the asserted substring', async () => {
     queryRaw.mockResolvedValue([
-      { def: 'FOREIGN KEY (userId) REFERENCES "User"(id) ON DELETE SET NULL' },
+      {
+        tbl: 'AppUserProfile',
+        def: 'FOREIGN KEY (userId) REFERENCES "User"(id) ON DELETE SET NULL',
+      },
     ]);
 
     const result = await constraintExists('fk', 'ON DELETE CASCADE')();
@@ -320,8 +364,82 @@ describe('constraintExists', () => {
   });
 
   it('treats a null definition (no row) as not-ok even with a predicate', async () => {
-    queryRaw.mockResolvedValue([{ def: null }]);
+    queryRaw.mockResolvedValue([{ tbl: null, def: null }]);
     expect(await constraintExists('fk', 'anything')()).toEqual({ ok: false });
+  });
+});
+
+describe('tableConstraintExists', () => {
+  // As Postgres deparses A6 (read back from a migrated database).
+  const LEASE =
+    'CHECK (((("leaseToken" IS NULL) = ("leaseExpiresAt" IS NULL)) AND (("leaseToken" IS NULL) OR (length("leaseToken") > 0))))';
+
+  it('looks the constraint up on the named table in the current schema', async () => {
+    queryRaw.mockResolvedValue([{ def: LEASE }]);
+
+    const result = await tableConstraintExists(
+      'ai_workflow_execution',
+      'ai_workflow_execution_lease_pair_coherent'
+    )();
+
+    expect(result).toEqual({ ok: true });
+    // Held to the table by its oid, not just the name: a same-named constraint
+    // on a copied table or in a backup schema cannot answer for this one.
+    expect(lastSql()).toContain('con.conrelid');
+    expect(lastSql()).toContain('c.relname =');
+    expect(lastSql()).toContain('n.nspname = current_schema()');
+    expect(lastValues()).toEqual([
+      'ai_workflow_execution',
+      'ai_workflow_execution_lease_pair_coherent',
+    ]);
+  });
+
+  it('fails, naming the table, when the table has no constraint of that name', async () => {
+    queryRaw.mockResolvedValue([]);
+
+    const result = await tableConstraintExists(
+      'ai_conversation',
+      'ai_conversation_owner_exclusive'
+    )();
+
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain('ai_conversation');
+  });
+
+  it('passes when the definition matches exactly', async () => {
+    queryRaw.mockResolvedValue([{ def: LEASE }]);
+    expect(await tableConstraintExists('t', 'c', LEASE)()).toEqual({ ok: true });
+  });
+
+  it('accepts a constraint added NOT VALID, which is still enforced on new rows', async () => {
+    queryRaw.mockResolvedValue([{ def: `${LEASE} NOT VALID` }]);
+    expect(await tableConstraintExists('t', 'c', LEASE)()).toEqual({ ok: true });
+  });
+
+  it('fails a weakened predicate that still contains the old words', async () => {
+    // `> 0` loosened to `>= 0`: a substring check for "length" passes this.
+    const weakened =
+      'CHECK (((("leaseToken" IS NULL) = ("leaseExpiresAt" IS NULL)) AND (("leaseToken" IS NULL) OR (length("leaseToken") >= 0))))';
+    queryRaw.mockResolvedValue([{ def: weakened }]);
+
+    const result = await tableConstraintExists('t', 'c', LEASE)();
+
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain(`expected: ${LEASE}`);
+    expect(result.note).toContain(`saw: ${weakened}`);
+  });
+
+  it("holds a { contains } definition to a substring of this table's constraint", async () => {
+    queryRaw.mockResolvedValue([
+      { def: 'FOREIGN KEY ("userId") REFERENCES "user"(id) ON DELETE CASCADE' },
+    ]);
+
+    expect(await tableConstraintExists('t', 'fk', { contains: 'ON DELETE CASCADE' })()).toEqual({
+      ok: true,
+    });
+    const missing = await tableConstraintExists('t', 'fk', { contains: 'ON DELETE SET NULL' })();
+    expect(missing.ok).toBe(false);
+    expect(missing.note).toContain('ON DELETE SET NULL');
   });
 });
 

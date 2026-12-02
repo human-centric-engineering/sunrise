@@ -63,18 +63,43 @@ export function indexExists(indexName: string, definitionContains?: string): Pro
 }
 
 /**
- * Existence probe by constraint name in pg_constraint. An optional
- * `predicateContains` substring asserts the constraint definition text — use it
- * to confirm a tightened CHECK predicate (or, for a hand-written FK, the
- * referenced table / `ON DELETE` action) actually landed.
+ * Existence probe by constraint name in pg_constraint, in `current_schema()`.
+ * An optional `predicateContains` substring asserts the constraint definition
+ * text.
+ *
+ * Prefer `tableConstraintExists` for anything you register now. A constraint
+ * name is unique only per table, so a name alone can be answered by a
+ * different table: a `CREATE TABLE x_old (LIKE x INCLUDING ALL)` copy keeps
+ * the original's CHECK names, and would vouch for a constraint the live table
+ * has lost. This probe therefore fails, naming the tables, when the name is on
+ * more than one table in the schema, rather than reading whichever row came
+ * first. And a substring cannot tell a tightened predicate from a weakened one
+ * that kept the same words; `tableConstraintExists` compares the whole
+ * definition.
  */
 export function constraintExists(constraintName: string, predicateContains?: string): Probe {
   return async () => {
-    const rows = await prisma.$queryRaw<Array<{ def: string | null }>>`
-      SELECT pg_get_constraintdef(oid) AS def
-      FROM pg_constraint
-      WHERE conname = ${constraintName}
+    // Inherited copies are left out: Postgres repeats a CHECK or FK on every
+    // partition or inheritance child under the same name, and those copies
+    // are not a second declaration. A domain constraint has no table
+    // (`tbl` is NULL) and is named as one in the note.
+    const rows = await prisma.$queryRaw<Array<{ tbl: string | null; def: string | null }>>`
+      SELECT c.relname AS tbl, pg_get_constraintdef(con.oid) AS def
+      FROM pg_constraint con
+      JOIN pg_namespace n ON n.oid = con.connamespace
+      LEFT JOIN pg_class c ON c.oid = con.conrelid
+      WHERE con.conname = ${constraintName}
+        AND n.nspname = current_schema()
+        AND con.coninhcount = 0
+        AND con.conparentid = 0
     `;
+    if (rows.length > 1) {
+      const owners = rows.map((r) => r.tbl ?? '(a domain)').join(', ');
+      return {
+        ok: false,
+        note: `name is on ${rows.length} tables (${owners}) — use tableConstraintExists to say which one`,
+      };
+    }
     const def = rows[0]?.def;
     if (!def) return { ok: false };
     if (predicateContains && !def.includes(predicateContains)) {
@@ -82,6 +107,64 @@ export function constraintExists(constraintName: string, predicateContains?: str
         ok: false,
         note: `definition missing "${predicateContains}" — saw: ${def}`,
       };
+    }
+    return { ok: true };
+  };
+}
+
+/**
+ * What `tableConstraintExists` holds the definition to: the exact text
+ * `pg_get_constraintdef` returns, or, for a definition whose deparsed form you
+ * would rather not pin, a substring.
+ */
+export type ConstraintDefinition = string | { contains: string };
+
+/**
+ * Probe for one named constraint (CHECK, FK, …) on one table in
+ * `current_schema()`, optionally holding its definition.
+ *
+ * Scoped by the table, not just the name: a constraint name is unique only per
+ * table, so a same-named constraint on a copied table or in a backup schema
+ * could otherwise answer for one the live table has lost.
+ *
+ * Pass the definition as Postgres deparses it (`pg_get_constraintdef`, e.g.
+ * `CHECK ((status = ANY (ARRAY['ready'::text, 'failed'::text])))`): read it
+ * back from a migrated database rather than writing it by hand. An exact match
+ * is what tells a tightened predicate from a weakened one that kept the same
+ * words. A trailing ` NOT VALID` is accepted, since a constraint added
+ * `NOT VALID` and not yet validated is still enforced on new rows. Pass
+ * `{ contains }` instead for a looser match, still held to this table.
+ */
+export function tableConstraintExists(
+  tableName: string,
+  constraintName: string,
+  definition?: ConstraintDefinition
+): Probe {
+  return async () => {
+    const rows = await prisma.$queryRaw<Array<{ def: string | null }>>`
+      SELECT pg_get_constraintdef(con.oid) AS def
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relname = ${tableName}
+        AND n.nspname = current_schema()
+        AND con.conname = ${constraintName}
+    `;
+    const def = rows[0]?.def;
+    if (!def) return { ok: false, note: `no constraint of that name on ${tableName}` };
+    if (definition === undefined) return { ok: true };
+    if (typeof definition === 'string') {
+      const enforced = def.endsWith(' NOT VALID') ? def.slice(0, -' NOT VALID'.length) : def;
+      if (enforced !== definition) {
+        return {
+          ok: false,
+          note: `definition differs — expected: ${definition} — saw: ${def} (if only the deparsed form differs, e.g. a schema-qualified type on another Postgres version or search_path, the constraint may be intact: compare the two)`,
+        };
+      }
+      return { ok: true };
+    }
+    if (!def.includes(definition.contains)) {
+      return { ok: false, note: `definition missing "${definition.contains}" — saw: ${def}` };
     }
     return { ok: true };
   };

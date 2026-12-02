@@ -1577,7 +1577,7 @@ them alongside Sunrise's own. Prisma can't see these objects, so without a probe
 future `migrate dev` can silently `DROP` one and nothing notices. Fill in the
 auto-wired `registerAppDriftProbes()` with `registerAppDriftProbe({ … })` calls
 using the probe factories from `@/lib/db/drift-probes` (`indexExists`,
-`constraintExists`, `columnExists`). A model related to `User` or `Org` with a
+`tableConstraintExists`, `columnExists`). A model related to `User` or `Org` with a
 Prisma `@relation` needs none, since Prisma models its FK. The usual case is a
 model built before the zones with the plain-FK pattern in §5. Full reference:
 [`.context/database/prisma-unmodelled-objects.md`](./.context/database/prisma-unmodelled-objects.md#forks-registering-your-own-unmodelled-objects).
@@ -1755,14 +1755,16 @@ asserted on every run:
 
 ```typescript
 // lib/app/db-drift.ts — the auto-wired §4 seam
-import { registerAppDriftProbe, constraintExists } from '@/lib/db/drift-probes';
+import { registerAppDriftProbe, tableConstraintExists } from '@/lib/db/drift-probes';
 
 export function registerAppDriftProbes(): void {
   registerAppDriftProbe({
     name: 'AppUserProfile_userId_fkey (hand-written FK → User)',
     kind: 'FK constraint',
     table: 'AppUserProfile',
-    probe: constraintExists('AppUserProfile_userId_fkey', 'ON DELETE CASCADE'),
+    probe: tableConstraintExists('AppUserProfile', 'AppUserProfile_userId_fkey', {
+      contains: 'ON DELETE CASCADE',
+    }),
   });
 }
 ```
