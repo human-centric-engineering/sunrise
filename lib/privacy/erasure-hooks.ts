@@ -153,13 +153,20 @@ export function registerErasureCleanupHook(hook: ErasureCleanupHook): void {
 }
 
 /**
- * Declare an app file that writes a column Sunrise's erasure scrubs in place,
- * and how it knows its copy is stale (§122). Idempotent by `file` and `model`.
- *
- * Only a settled anchor: `pending` names a Sunrise task and is for Sunrise's
- * own unconverted writers. Read by the stale-writer test, not at runtime.
+ * Declare an app file that writes a column erasure scrubs in place — one in
+ * Sunrise's `SCRUBBED_COLUMNS` or one the app registered with
+ * `registerScrubbedColumns()` — and how it knows its copy is stale (§122).
+ * Idempotent by `file` and `model`. Read by the stale-writer test, not at
+ * runtime.
  */
 export function registerStaleWriter(writer: AnchoredStaleWriter): void {
+  // Untyped fork code may pass nothing; a throw here would roll back its hooks.
+  if (typeof writer !== 'object' || writer === null) {
+    logger.warn('registerStaleWriter: ignored a registration that is not an object', {
+      received: typeof writer,
+    });
+    return;
+  }
   staleWriters.set(`${writer.file}#${writer.model}`, writer);
 }
 
@@ -190,10 +197,11 @@ export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
     return;
   }
   const before = scrubbedColumns.get(scrubbed.model);
-  if (before && before.table !== scrubbed.table) {
+  const table = before?.table ?? scrubbed.table;
+  if (table !== scrubbed.table) {
     logger.warn('registerScrubbedColumns: model registered again with another table', {
       model: scrubbed.model,
-      kept: before.table,
+      kept: table,
       ignored: scrubbed.table,
     });
   }
@@ -206,7 +214,7 @@ export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
   }
   scrubbedColumns.set(scrubbed.model, {
     model: scrubbed.model,
-    table: before?.table ?? scrubbed.table,
+    table,
     columns: [...new Set([...(before?.columns ?? []), ...columns])],
   });
 }

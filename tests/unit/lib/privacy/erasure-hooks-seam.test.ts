@@ -163,6 +163,9 @@ describe('scrubbed columns declared from the same seam (t-1175)', () => {
       registry.registerErasureCleanupHook({ name: 'kept' });
       registry.registerScrubbedColumns(scrubbed);
       registry.registerScrubbedColumns(undefined as unknown as typeof scrubbed);
+      registry.registerStaleWriter(
+        undefined as unknown as Parameters<typeof registry.registerStaleWriter>[0]
+      );
       registry.registerScrubbedColumns({
         ...scrubbed,
         columns: 'title' as unknown as readonly string[],
@@ -177,6 +180,7 @@ describe('scrubbed columns declared from the same seam (t-1175)', () => {
       'registerScrubbedColumns: ignored a registration that is not an object'
     );
     expect(messages).toContain('registerScrubbedColumns: ignored columns that are not an array');
+    expect(messages).toContain('registerStaleWriter: ignored a registration that is not an object');
   });
 
   it('keep a copy, so the caller changing its object afterwards changes nothing', async () => {

@@ -54,7 +54,8 @@ vi.mock('@/lib/db/client', () => ({ prisma: {} }));
 vi.mock('@/lib/app/erasure', (importOriginal) => importOriginal());
 
 const { SCRUBBED_COLUMNS, STALE_WRITERS } = await import('@/lib/privacy/stale-writers');
-const { getAppStaleWriters, getAppScrubbedColumns } = await import('@/lib/privacy/erasure-hooks');
+const { getAppStaleWriters, getAppScrubbedColumns, __resetErasureCleanupHooksForTests } =
+  await import('@/lib/privacy/erasure-hooks');
 const { createScanner, relationsOf } = await import('@/scripts/ci/scrubbed-column-writes');
 
 const SCHEMA_FILES = readSchemaFiles();
@@ -94,8 +95,8 @@ function sources(): string[] {
  * The fork's init, run here once directly so a throw is seen. Through the
  * registry's gate a throw is logged and rolled back, and the registries read
  * empty: the fork's scrubbed models would drop out of the scan and its writers
- * of them pass unseen. Re-running it through the gate below is harmless — every
- * registration is idempotent.
+ * of them pass unseen. The registries are then reset, so what a direct call
+ * that threw part-way left behind is not what the gated read below sees.
  */
 const { initAppErasureHooks } = await import('@/lib/app/erasure');
 let APP_INIT_FAILURE: unknown;
@@ -105,6 +106,7 @@ try {
 } catch (err) {
   APP_INIT_FAILURE = err;
 }
+__resetErasureCleanupHooksForTests();
 
 /** The app's own scrubbed models (t-1175), scanned beside Sunrise's. */
 const APP_SCRUBBED = getAppScrubbedColumns();
@@ -115,11 +117,15 @@ const APP_SCRUBBED = getAppScrubbedColumns();
  * the named assertion below rather than crashing this file's import.
  */
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
-const wellFormed = (m: { model: string; table: string; columns: readonly string[] }): boolean =>
+const wellFormed = (m: { model: unknown; table: unknown; columns: unknown }): boolean =>
+  // typeof first: `RegExp.test` would read a missing model as the word "undefined".
+  typeof m.model === 'string' &&
+  typeof m.table === 'string' &&
   IDENTIFIER.test(m.model) &&
   IDENTIFIER.test(m.table) &&
   Array.isArray(m.columns) &&
-  m.columns.length > 0;
+  m.columns.length > 0 &&
+  m.columns.every((c) => typeof c === 'string');
 
 /**
  * `model X { … }` → its field names, its table (the `@@map`, else the model
@@ -246,9 +252,17 @@ describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
     }
   );
 
+  it('names each scrubbed table once, ignoring case', () => {
+    // The scanner looks tables up lowercased; two differing only in case would collide.
+    const tables = ALL_SCRUBBED.map((m) => m.table.toLowerCase());
+    expect(tables.filter((t, i) => tables.indexOf(t) !== i)).toEqual([]);
+  });
+
   it('takes only models with an @@map from the app', () => {
     expect(
-      APP_SCRUBBED.filter((m) => modelOf(m.model)?.mapped === false).map((m) => m.model),
+      APP_SCRUBBED.filter(wellFormed)
+        .filter((m) => modelOf(m.model)?.mapped === false)
+        .map((m) => m.model),
       'registerScrubbedColumns() named a model with no @@map — give it one'
     ).toEqual([]);
   });
@@ -265,7 +279,9 @@ describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
     // registering one would hold Sunrise's files to declarations only the app
     // could make, and would quietly change what they are held to. Scrub a
     // column of your own model instead.
-    const platform = APP_SCRUBBED.filter((m) => isPlatformModel(m.model)).map((m) => m.model);
+    const platform = APP_SCRUBBED.filter(wellFormed)
+      .filter((m) => isPlatformModel(m.model))
+      .map((m) => m.model);
     expect(
       platform,
       'registerScrubbedColumns() named a model defined in a Sunrise schema file'

@@ -444,8 +444,9 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
       [...fields].filter(([, target]) => scrubbedNames.has(target)).map(([field]) => field)
     )
   );
-  // Lowercased, as both lookups are: an unmapped fork model's table is its
-  // mixed-case model name.
+  // Lowercased, as both lookups are, so a mixed-case `@@map` still matches.
+  // Two tables differing only in case would share a key; the stale-writer
+  // test rejects that.
   const byTable = new Map(scrubbed.map((m) => [m.table.toLowerCase(), m]));
   // Escaped: a fork registers these, and a stray `.` or `|` would widen the match.
   const tables = scrubbed.map((m) => escapeRegExp(m.table)).join('|');
