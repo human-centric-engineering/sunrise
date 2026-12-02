@@ -11,13 +11,31 @@
  * @see scripts/ci/check-save-error-boxes.ts
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, posix } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listComponentSources, main } from '@/scripts/ci/check-save-error-boxes';
 import { BOX_EXEMPTIONS } from '@/scripts/ci/save-error-boxes';
+
+// Files the check is refused when it reads them. Planted through a mock, not
+// `chmod 000`: root ignores file modes, so a permission plant passes the read
+// and the case fails for anyone running the suite as root (#1323).
+const { unreadable } = vi.hoisted(() => ({ unreadable: new Set<string>() }));
+
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>();
+  const readFileSync = ((...args: Parameters<typeof actual.readFileSync>) => {
+    if (unreadable.has(String(args[0]))) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), {
+        code: 'EACCES',
+      });
+    }
+    return actual.readFileSync(...args);
+  }) as typeof actual.readFileSync;
+  return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+});
 
 const HAND_DRAWN = `
 import { useState } from 'react';
@@ -140,8 +158,11 @@ describe('scripts/ci/check-save-error-boxes', () => {
 
   it('fails, naming the file, when one it found cannot be read', () => {
     writeExemptedBoxes();
+    // A hand-drawn box the check would flag if the read got through, so a
+    // refused read that is skipped silently cannot pass this case.
     write({ 'components/forms/locked.tsx': HAND_DRAWN });
-    chmodSync(join(root, 'components/forms/locked.tsx'), 0o000);
+    // Keyed the way the script builds the path it reads (`posix.join`).
+    unreadable.add(posix.join(root, 'components/forms/locked.tsx'));
 
     try {
       // "I could not look" must not read as "there is nothing there".
@@ -149,7 +170,7 @@ describe('scripts/ci/check-save-error-boxes', () => {
       expect(errors.join('\n')).toContain('Could not read:\n  components/forms/locked.tsx');
       expect(errors.join('\n')).not.toContain('Hand-drawn save-error boxes found');
     } finally {
-      chmodSync(join(root, 'components/forms/locked.tsx'), 0o644);
+      unreadable.clear();
     }
   });
 

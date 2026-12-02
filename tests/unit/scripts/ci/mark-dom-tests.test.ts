@@ -19,20 +19,30 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { DIRECTIVE } from '@/scripts/ci/dom-tests';
 import { main, readReport, vitestEntry } from '@/scripts/ci/mark-dom-tests';
+
+// Files the tool is refused when it writes them. Planted through a mock, not
+// `chmod 444`: root ignores file modes, so a permission plant lets the write
+// through and the case fails for anyone running the suite as root (#1323).
+const { unwritable } = vi.hoisted(() => ({ unwritable: new Set<string>() }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const writeFileSync = ((...args: Parameters<typeof actual.writeFileSync>) => {
+    if (unwritable.has(String(args[0]))) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), {
+        code: 'EACCES',
+      });
+    }
+    return actual.writeFileSync(...args);
+  }) as typeof actual.writeFileSync;
+  return { ...actual, writeFileSync, default: { ...actual, writeFileSync } };
+});
 
 /** Writes whichever report `scenario.json` names for this invocation. */
 const STUB = `
@@ -185,15 +195,18 @@ describe('main', () => {
     // uncaught and every directive written earlier in the loop stays on disk
     // with no re-run, no revert and no message.
     const full = testFile('tests/readonly.test.ts');
-    chmodSync(full, 0o444);
     scenario({
       status: 1,
       report: reportOf([failing(full, ['ReferenceError: document is not defined'])]),
     });
+    unwritable.add(full);
     const error = vi.spyOn(console, 'error');
-    expect(main([], repo)).toBe(0);
-    expect(error.mock.calls.flat().join('\n')).toContain('could not rewrite');
-    chmodSync(full, 0o644);
+    try {
+      expect(main([], repo)).toBe(0);
+      expect(error.mock.calls.flat().join('\n')).toContain('could not rewrite');
+    } finally {
+      unwritable.clear();
+    }
   });
 
   it('refuses when a candidate path would become a vitest option', () => {
