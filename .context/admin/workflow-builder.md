@@ -486,7 +486,7 @@ Session 5.1a + 5.1b + 5.1c **ship:**
 
 ## Execution panel
 
-Clicking **Execute** in edit mode opens `ExecutionInputDialog` — a JSON textarea seeded with `{ "query": "" }` plus an optional budget input. The dialog also includes a **Dry run** button that calls `POST /api/v1/admin/orchestration/workflows/:id/dry-run` with the same payload. Dry-run validates the input and workflow structure without executing, returning `{ valid, errors?, warnings? }`. Results render inline: a green "Dry run passed" or red "Dry run failed" banner with error/warning lists. On confirm the dialog calls `onExecutionConfirm({ inputData, budgetLimitUsd })` and the builder renders an `ExecutionPanel` in a new 420px column on the right of the canvas.
+Clicking **Execute** in edit mode opens `ExecutionInputDialog` — a JSON textarea seeded with `{ "query": "" }` plus an optional budget input. The dialog also includes a **Dry run** button that calls `POST /api/v1/admin/orchestration/workflows/:id/dry-run` with the same payload. Dry-run validates the input and workflow structure without executing, returning `{ ok, errors, warnings, extractedVariables }`, where each error is `{ code, message, stepId? }` from the structural, step-settings and semantic checks, and each warning is a string. Results render inline: a green "Dry run passed" or red "Dry run failed" banner, then each error's `message` and each warning. On confirm the dialog calls `onExecutionConfirm({ inputData, budgetLimitUsd })` and the builder renders an `ExecutionPanel` in a new 420px column on the right of the canvas.
 
 **Files:**
 

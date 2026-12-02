@@ -105,17 +105,17 @@ The `orchestrator` is a standard workflow step type, registered alongside
 
 ## Configuration Reference
 
-| Field                    | Type                 | Default         | Description                                             |
-| ------------------------ | -------------------- | --------------- | ------------------------------------------------------- |
-| `plannerPrompt`          | string               | (required)      | System instructions for the planner LLM                 |
-| `availableAgentSlugs`    | string[]             | (required)      | Agent slugs the planner can delegate to                 |
-| `selectionMode`          | `'auto' \| 'all'`    | `'auto'`        | Auto: planner picks agents. All: fan out to every agent |
-| `maxRounds`              | number (1-10)        | `3`             | Maximum plan-delegate-replan cycles                     |
-| `maxDelegationsPerRound` | number (1-20)        | `5`             | Maximum agent calls per round                           |
-| `modelOverride`          | string               | system default  | Override the planner's model                            |
-| `temperature`            | number (0-2)         | `0.3`           | Planner LLM temperature                                 |
-| `timeoutMs`              | number (5000-600000) | `120000`        | Hard timeout for the entire step                        |
-| `budgetLimitUsd`         | number               | workflow budget | Step-level budget cap                                   |
+| Field                    | Type                 | Default         | Description                                                                                                                         |
+| ------------------------ | -------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `plannerPrompt`          | string               | (required)      | System instructions for the planner LLM; a template like any step prompt (`{{step.output}}`, `{{#if vars.__retryContext}}…{{/if}}`) |
+| `availableAgentSlugs`    | string[]             | (required)      | Agent slugs the planner can delegate to                                                                                             |
+| `selectionMode`          | `'auto' \| 'all'`    | `'auto'`        | Auto: planner picks agents. All: fan out to every agent                                                                             |
+| `maxRounds`              | number (1-10)        | `3`             | Maximum plan-delegate-replan cycles                                                                                                 |
+| `maxDelegationsPerRound` | number (1-20)        | `5`             | Maximum agent calls per round                                                                                                       |
+| `modelOverride`          | string               | system default  | Override the planner's model                                                                                                        |
+| `temperature`            | number (0-2)         | `0.3`           | Planner LLM temperature                                                                                                             |
+| `timeoutMs`              | number (5000-600000) | `120000`        | Hard timeout for the entire step                                                                                                    |
+| `budgetLimitUsd`         | number               | workflow budget | Step-level budget cap                                                                                                               |
 
 ## Examples
 

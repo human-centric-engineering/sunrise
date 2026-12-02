@@ -16,6 +16,7 @@
  * @see lib/orchestration/capabilities/built-in/apply-audit-changes.ts
  */
 
+import { Prisma } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ---------------------------------------------------------------------------
@@ -813,6 +814,153 @@ describe('ApplyAuditChangesCapability', () => {
       expect(result.data?.invalid).toBe(1);
       expect(result.data?.changes[0].status).toBe('invalid');
       expect(result.data?.changes[0].reason).toMatch(/DB connection lost/);
+    });
+  });
+
+  describe('execute() — serializable clash (t-1171)', () => {
+    /** Prisma's own form of a SERIALIZABLE clash. */
+    const p2034 = () =>
+      new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict', {
+        code: 'P2034',
+        clientVersion: '7.10.1',
+      });
+
+    /** The pg driver adapter's unmapped form, built by shape. */
+    const adapterConflict = () => {
+      const error = new Error('TransactionWriteConflict', {
+        cause: { kind: 'TransactionWriteConflict' },
+      });
+      error.name = 'DriverAdapterError';
+      return error;
+    };
+
+    const input = {
+      model_id: 'model-1',
+      changes: [
+        makeChange({ field: 'costEfficiency', currentValue: 'medium', proposedValue: 'high' }),
+      ],
+    };
+
+    it('retries a clash and applies the change once the retry commits', async () => {
+      mockFindUnique.mockResolvedValue(makeModel({ costEfficiency: 'medium' }));
+      mockTransaction.mockRejectedValueOnce(p2034());
+      const cap = new ApplyAuditChangesCapability();
+
+      const result = await cap.execute(input, context);
+
+      expect(mockTransaction).toHaveBeenCalledTimes(2);
+      expect(result.data?.changes[0]).toMatchObject({ status: 'applied', newValue: 'high' });
+      expect(result.data?.invalid).toBe(0);
+    });
+
+    it("retries the pg adapter's TransactionWriteConflict the same way", async () => {
+      mockFindUnique.mockResolvedValue(makeModel({ costEfficiency: 'medium' }));
+      mockTransaction.mockRejectedValueOnce(adapterConflict());
+      const cap = new ApplyAuditChangesCapability();
+
+      const result = await cap.execute(input, context);
+
+      expect(mockTransaction).toHaveBeenCalledTimes(2);
+      expect(result.data?.changes[0].status).toBe('applied');
+    });
+
+    it('reports the change as failed once every attempt has clashed', async () => {
+      mockFindUnique.mockResolvedValue(makeModel({ costEfficiency: 'medium' }));
+      mockTransaction
+        .mockRejectedValueOnce(p2034())
+        .mockRejectedValueOnce(p2034())
+        .mockRejectedValueOnce(p2034());
+      const cap = new ApplyAuditChangesCapability();
+
+      const result = await cap.execute(input, context);
+
+      expect(mockTransaction).toHaveBeenCalledTimes(3);
+      expect(result.data?.changes[0].status).toBe('invalid');
+      expect(result.data?.changes[0].reason).toMatch(/^Database update failed: .*write conflict/);
+    });
+
+    it('does not retry an error that is not a clash', async () => {
+      mockFindUnique.mockResolvedValue(makeModel({ costEfficiency: 'medium' }));
+      mockUpdate.mockRejectedValue(new Error('DB connection lost'));
+      const cap = new ApplyAuditChangesCapability();
+
+      await cap.execute(input, context);
+
+      expect(mockTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('merges audit metadata from the attempt that committed, not from a clashed one', async () => {
+      // Attempt 1 reads the metadata another apply is about to replace, then
+      // clashes with it; attempt 2 reads that apply's metadata. Merging the
+      // first snapshot would overwrite the other apply's lastAudit.
+      mockFindUnique
+        .mockResolvedValueOnce(
+          makeModel({ costEfficiency: 'medium', metadata: { note: 'stale', lastAudit: 'M0' } })
+        )
+        .mockResolvedValue(
+          makeModel({ costEfficiency: 'medium', metadata: { note: 'kept', lastAudit: 'M1' } })
+        );
+      vi.mocked(prisma.$transaction).mockImplementationOnce(
+        async (cb: (tx: typeof prisma) => Promise<unknown>) => {
+          await cb(prisma);
+          throw p2034();
+        }
+      );
+      const cap = new ApplyAuditChangesCapability();
+
+      await cap.execute(input, context);
+
+      const metadataWrite = mockUpdate.mock.calls
+        .map(([args]) => (args as { data: Record<string, unknown> }).data)
+        .find((data) => 'metadata' in data);
+      expect(metadataWrite?.metadata).toMatchObject({ note: 'kept' });
+    });
+
+    it('reports drift from the attempt that committed, not from a clashed one', async () => {
+      // The price pair is one unit. Attempt 1 reads the input price drifted,
+      // then clashes at commit; attempt 2 reads only the output price drifted.
+      // The input price's stale drift must not survive into the report.
+      mockFindUnique
+        .mockResolvedValueOnce(
+          makeModel({ inputCostPerMillionTokens: 9, outputCostPerMillionTokens: 10 })
+        )
+        .mockResolvedValue(
+          makeModel({ inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 11 })
+        );
+      // The first attempt runs its reads, then fails at commit.
+      vi.mocked(prisma.$transaction).mockImplementationOnce(
+        async (cb: (tx: typeof prisma) => Promise<unknown>) => {
+          await cb(prisma);
+          throw p2034();
+        }
+      );
+      const cap = new ApplyAuditChangesCapability();
+
+      const result = await cap.execute(
+        {
+          model_id: 'model-1',
+          changes: [
+            makeChange({ field: 'inputCostPerMillionTokens', currentValue: 2, proposedValue: 3 }),
+            makeChange({
+              field: 'outputCostPerMillionTokens',
+              currentValue: 10,
+              proposedValue: 12,
+            }),
+          ],
+        },
+        context
+      );
+
+      expect(mockTransaction).toHaveBeenCalledTimes(2);
+      const byField = Object.fromEntries(
+        (result.data?.changes ?? []).map((c) => [c.field, c.reason])
+      );
+      expect(byField.outputCostPerMillionTokens).toBe(
+        'Field value changed since audit (expected 10, found 11)'
+      );
+      expect(byField.inputCostPerMillionTokens).toBe(
+        'Not applied: its paired field changed since audit'
+      );
     });
   });
 

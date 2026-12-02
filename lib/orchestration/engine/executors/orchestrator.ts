@@ -304,8 +304,14 @@ export async function executeOrchestrator(
   const maxDelegationsPerRound = config.maxDelegationsPerRound ?? DEFAULT_MAX_DELEGATIONS_PER_ROUND;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  // Build planner system prompt with agent descriptions
-  const systemPrompt = buildPlannerSystemPrompt(config.plannerPrompt, agents);
+  // Build planner system prompt with agent descriptions. The planner prompt
+  // is a template like every other step's prompt: `{{step.output}}`
+  // references and a retry edge's `{{#if vars.__retryContext}}` block are
+  // resolved here, not sent to the model as literal text.
+  const systemPrompt = buildPlannerSystemPrompt(
+    interpolatePrompt(config.plannerPrompt, ctx),
+    agents
+  );
 
   // Resolve input data
   const inputStr =
