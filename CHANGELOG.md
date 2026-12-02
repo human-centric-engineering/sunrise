@@ -81,8 +81,9 @@ release process.
   `href` (core's or the app's), with optional folding subgroups and
   `audience: 'staff'` for a group drawn to platform viewers only. It runs after
   the sidebar's viewer, mode, capability and lock rules, so it moves pages and
-  never hides one: a page it does not place stays in its own section after the
-  groups. Nothing set leaves the sidebar as it was.
+  never decides who sees them: a page it neither places nor omits (t-1179)
+  stays in its own section after the groups. Nothing set leaves the sidebar as
+  it was.
 
 - **The footer's attribution line can carry a link (t-1162, #1389).**
   `footerCopyright` in `lib/app/footer.ts` may now be a list of text and
