@@ -79,18 +79,25 @@ export function indexExists(indexName: string, definitionContains?: string): Pro
  */
 export function constraintExists(constraintName: string, predicateContains?: string): Probe {
   return async () => {
-    const rows = await prisma.$queryRaw<Array<{ tbl: string; def: string | null }>>`
+    // Inherited copies are left out: Postgres repeats a CHECK or FK on every
+    // partition or inheritance child under the same name, and those copies
+    // are not a second declaration. A domain constraint has no table
+    // (`tbl` is NULL) and is named as one in the note.
+    const rows = await prisma.$queryRaw<Array<{ tbl: string | null; def: string | null }>>`
       SELECT c.relname AS tbl, pg_get_constraintdef(con.oid) AS def
       FROM pg_constraint con
       JOIN pg_namespace n ON n.oid = con.connamespace
       LEFT JOIN pg_class c ON c.oid = con.conrelid
       WHERE con.conname = ${constraintName}
         AND n.nspname = current_schema()
+        AND con.coninhcount = 0
+        AND con.conparentid = 0
     `;
     if (rows.length > 1) {
+      const owners = rows.map((r) => r.tbl ?? '(a domain)').join(', ');
       return {
         ok: false,
-        note: `name is on ${rows.length} tables (${rows.map((r) => r.tbl).join(', ')}) — use tableConstraintExists to say which one`,
+        note: `name is on ${rows.length} tables (${owners}) — use tableConstraintExists to say which one`,
       };
     }
     const def = rows[0]?.def;
@@ -149,7 +156,10 @@ export function tableConstraintExists(
     if (typeof definition === 'string') {
       const enforced = def.endsWith(' NOT VALID') ? def.slice(0, -' NOT VALID'.length) : def;
       if (enforced !== definition) {
-        return { ok: false, note: `definition differs — expected: ${definition} — saw: ${def}` };
+        return {
+          ok: false,
+          note: `definition differs — expected: ${definition} — saw: ${def} (if only the deparsed form differs, e.g. a schema-qualified type on another Postgres version or search_path, the constraint may be intact: compare the two)`,
+        };
       }
       return { ok: true };
     }

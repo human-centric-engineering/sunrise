@@ -315,6 +315,29 @@ describe('constraintExists', () => {
     expect(result.note).toContain('tableConstraintExists');
   });
 
+  it('leaves out inherited copies on partitions and inheritance children', async () => {
+    // Postgres repeats a CHECK or FK on every partition under the same name;
+    // those copies must not make the name read as ambiguous.
+    queryRaw.mockResolvedValue([{ tbl: 'events', def: FK }]);
+
+    expect(await constraintExists('events_userId_fkey')()).toEqual({ ok: true });
+    expect(lastSql()).toContain('coninhcount = 0');
+    expect(lastSql()).toContain('conparentid = 0');
+  });
+
+  it('names a domain constraint as one when it shares the name', async () => {
+    queryRaw.mockResolvedValue([
+      { tbl: null, def: 'CHECK ((VALUE > 0))' },
+      { tbl: 'payments', def: 'CHECK ((amount > 0))' },
+    ]);
+
+    const result = await constraintExists('positive_amount')();
+
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain('(a domain), payments');
+    expect(result.note).not.toContain('null');
+  });
+
   it('passes when the definition contains the asserted substring', async () => {
     queryRaw.mockResolvedValue([{ tbl: 'AppUserProfile', def: FK }]);
 

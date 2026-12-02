@@ -106,8 +106,9 @@ release process.
   name is on more than one table there it fails, naming them, instead of
   reading whichever row came first: a `LIKE … INCLUDING ALL` copy keeps the
   original's constraint names and could answer for a constraint the live
-  table had lost. Its signature is unchanged. A fork probe that now fails
-  this way should move to `tableConstraintExists`.
+  table had lost. Copies Postgres keeps on partitions and inheritance
+  children are not counted. Its signature is unchanged. A fork probe that
+  now fails this way should move to `tableConstraintExists`.
 - **Publishing checks each step's settings (t-1166, #1133).** Publish and
   rollback now parse every step's `config` as the engine does when it runs:
   the error settings every step has, and the schema its executor uses
