@@ -1313,8 +1313,9 @@ a registration that is malformed (an empty or non-identifier model or table, or
 no columns) and one of a model defined in a Sunrise schema file: those models'
 writers are Sunrise's files, which only Sunrise can declare. Registering a
 model again adds its columns to those already registered, so a framework and
-its leaf can both scrub one model without either's columns being dropped. The
-registrations roll back with the rest of a failed init.
+its leaf can both scrub one model without either's columns being dropped; the
+first table given is kept, and a later one that differs is logged and ignored.
+The registrations roll back with the rest of a failed init.
 
 ### A framework tier (t-1176)
 

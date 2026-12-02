@@ -55,6 +55,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
+import { logger } from '@/lib/logging';
 import { initAppErasureHooks } from '@/lib/app/erasure';
 import type { AnchoredStaleWriter, ScrubbedModel } from '@/lib/privacy/stale-writers';
 
@@ -171,18 +172,30 @@ export function registerStaleWriter(writer: AnchoredStaleWriter): void {
  * Registering a model again adds its columns to those already registered
  * rather than replacing them: a framework tier and the leaf that calls it may
  * both scrub the same model, and dropping either's columns would leave that
- * tier's writers unscanned. The table is the latest one given. Stored as a
- * copy, so changing the caller's object afterwards changes nothing here.
+ * tier's writers unscanned. The table is the first one given: a later
+ * registration naming another is logged and its table ignored, rather than
+ * thrown, because a throw here would roll back the app's runtime erasure hooks
+ * over a declaration only the test reads. Stored as a copy, so changing the
+ * caller's object afterwards changes nothing here.
  *
  * Only the app's own models — one defined in a Sunrise schema file fails the
  * test. Read by the stale-writer test, not at runtime.
  */
 export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
-  const before = scrubbedColumns.get(scrubbed.model)?.columns ?? [];
+  const before = scrubbedColumns.get(scrubbed.model);
+  if (before && before.table !== scrubbed.table) {
+    logger.warn('registerScrubbedColumns: model registered again with another table', {
+      model: scrubbed.model,
+      kept: before.table,
+      ignored: scrubbed.table,
+    });
+  }
+  // Untyped fork code may pass a string; spreading one would register its letters.
+  const columns: readonly string[] = Array.isArray(scrubbed.columns) ? scrubbed.columns : [];
   scrubbedColumns.set(scrubbed.model, {
     model: scrubbed.model,
-    table: scrubbed.table,
-    columns: [...new Set([...before, ...scrubbed.columns])],
+    table: before?.table ?? scrubbed.table,
+    columns: [...new Set([...(before?.columns ?? []), ...columns])],
   });
 }
 

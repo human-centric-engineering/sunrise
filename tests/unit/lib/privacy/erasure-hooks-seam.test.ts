@@ -140,6 +140,23 @@ describe('scrubbed columns declared from the same seam (t-1175)', () => {
     ]);
   });
 
+  it('keep the first table when a model is registered again with another, and log it', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns({ ...scrubbed, table: 'feedback', columns: ['statusNote'] });
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([
+      { ...scrubbed, columns: ['message', 'summary', 'statusNote'] },
+    ]);
+    const { logger } = await import('@/lib/logging');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'registerScrubbedColumns: model registered again with another table',
+      { model: 'FeedbackReport', kept: 'feedback_report', ignored: 'feedback' }
+    );
+  });
+
   it('keep a copy, so the caller changing its object afterwards changes nothing', async () => {
     const registry = await freshRegistry();
     const columns = ['message'];

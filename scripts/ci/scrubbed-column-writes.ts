@@ -56,6 +56,7 @@
 
 import ts from 'typescript';
 import type { ScrubbedModel } from '@/lib/privacy/stale-writers';
+import { escapeRegExp } from '@/lib/privacy/pii/text';
 
 /** A source file, by repo-relative path. */
 export interface SourceFile {
@@ -431,10 +432,6 @@ export interface Scanner {
   scan: (file: SourceFile) => ScrubbedWrite[];
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /** The scanner for one set of scrubbed models and their relation fields. */
 export function createScanner(scrubbed: readonly ScrubbedModel[], relations: RelationMap): Scanner {
   const byAccessor = new Map(scrubbed.map((m) => [accessorOf(m.model), m]));
@@ -447,7 +444,9 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
       [...fields].filter(([, target]) => scrubbedNames.has(target)).map(([field]) => field)
     )
   );
-  const byTable = new Map(scrubbed.map((m) => [m.table, m]));
+  // Lowercased, as both lookups are: an unmapped fork model's table is its
+  // mixed-case model name.
+  const byTable = new Map(scrubbed.map((m) => [m.table.toLowerCase(), m]));
   // Escaped: a fork registers these, and a stray `.` or `|` would widen the match.
   const tables = scrubbed.map((m) => escapeRegExp(m.table)).join('|');
   const sqlWrite = new RegExp(
