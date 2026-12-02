@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
+import { retryingSerializableConflicts } from '@/lib/db/serializable-conflict';
 import { logger } from '@/lib/logging';
 import { invalidateModelCache } from '@/lib/orchestration/llm/provider-selector';
 import { updateProviderModelSchema } from '@/lib/validations/orchestration';
@@ -495,27 +496,33 @@ export class ApplyAuditChangesCapability extends BaseCapability<Args, Data> {
     const drift: Record<string, unknown> = {};
     let updateError: string | null = null;
     try {
-      outcome = await prisma.$transaction(
-        async (tx) => {
-          const fresh = await tx.aiProviderModel.findUnique({ where: { id: modelId } });
-          if (!fresh) return 'missing' as const;
-          onFound(fresh);
-          for (const { change } of validated) {
-            const current = (fresh as Record<string, unknown>)[change.field];
-            // A model may write a numeric currentValue as a string ("3");
-            // read it the way the proposed value is read, so a match is not
-            // mistaken for drift.
-            const expected = coerceNumeric(change.field, change.currentValue);
-            if (!valuesEqual(current, expected)) drift[change.field] = current;
-          }
-          if (Object.keys(drift).length > 0) return 'drift' as const;
-          await tx.aiProviderModel.update({
-            where: { id: modelId },
-            data: Object.fromEntries(validated.map(({ change, value }) => [change.field, value])),
-          });
-          return 'applied' as const;
-        },
-        { isolationLevel: 'Serializable' }
+      // Two applies touching the same model can clash under SERIALIZABLE;
+      // the later one is retried rather than reported as a failed update.
+      outcome = await retryingSerializableConflicts(() =>
+        prisma.$transaction(
+          async (tx) => {
+            // A clashed attempt may have filled this; it is re-read each time.
+            for (const field of Object.keys(drift)) delete drift[field];
+            const fresh = await tx.aiProviderModel.findUnique({ where: { id: modelId } });
+            if (!fresh) return 'missing' as const;
+            onFound(fresh);
+            for (const { change } of validated) {
+              const current = (fresh as Record<string, unknown>)[change.field];
+              // A model may write a numeric currentValue as a string ("3");
+              // read it the way the proposed value is read, so a match is not
+              // mistaken for drift.
+              const expected = coerceNumeric(change.field, change.currentValue);
+              if (!valuesEqual(current, expected)) drift[change.field] = current;
+            }
+            if (Object.keys(drift).length > 0) return 'drift' as const;
+            await tx.aiProviderModel.update({
+              where: { id: modelId },
+              data: Object.fromEntries(validated.map(({ change, value }) => [change.field, value])),
+            });
+            return 'applied' as const;
+          },
+          { isolationLevel: 'Serializable' }
+        )
       );
     } catch (err) {
       updateError = err instanceof Error ? err.message : 'Unknown error';

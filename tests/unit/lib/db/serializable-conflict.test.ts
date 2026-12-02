@@ -6,9 +6,13 @@
  * `DriverAdapterError` unmapped (seen at commit in a fork on 0.19.0). Both
  * forms must read as a conflict, so callers answer 409 or retry.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { isSerializableConflict } from '@/lib/db/serializable-conflict';
+import {
+  isSerializableConflict,
+  retryingSerializableConflicts,
+  SERIALIZABLE_CONFLICT_ATTEMPTS,
+} from '@/lib/db/serializable-conflict';
 
 /**
  * The pg adapter's error as @prisma/driver-adapter-utils 7.10.1 builds it
@@ -67,5 +71,41 @@ describe('isSerializableConflict', () => {
     ).toBe(false);
     expect(isSerializableConflict(null)).toBe(false);
     expect(isSerializableConflict(undefined)).toBe(false);
+  });
+});
+
+describe('retryingSerializableConflicts', () => {
+  it('re-runs after a clash and returns what the run that commits returns', async () => {
+    const run = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(knownError('P2034'))
+      .mockRejectedValueOnce(driverAdapterError({ kind: 'TransactionWriteConflict' }))
+      .mockResolvedValue('committed');
+
+    await expect(retryingSerializableConflicts(run)).resolves.toBe('committed');
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('throws the clash once every attempt has clashed', async () => {
+    const clash = knownError('P2034');
+    const run = vi.fn<() => Promise<string>>().mockRejectedValue(clash);
+
+    await expect(retryingSerializableConflicts(run)).rejects.toBe(clash);
+    expect(run).toHaveBeenCalledTimes(SERIALIZABLE_CONFLICT_ATTEMPTS);
+  });
+
+  it('honours a caller-given number of attempts', async () => {
+    const run = vi.fn<() => Promise<string>>().mockRejectedValue(knownError('P2034'));
+
+    await expect(retryingSerializableConflicts(run, 5)).rejects.toThrow();
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it('throws any other error at once, without retrying', async () => {
+    const other = knownError('P2002');
+    const run = vi.fn<() => Promise<string>>().mockRejectedValue(other);
+
+    await expect(retryingSerializableConflicts(run)).rejects.toBe(other);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

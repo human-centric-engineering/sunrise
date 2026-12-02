@@ -30,3 +30,27 @@ export function isSerializableConflict(error: unknown): boolean {
   const cause: unknown = error.cause;
   return isRecord(cause) && cause.kind === 'TransactionWriteConflict';
 }
+
+/** How many times {@link retryingSerializableConflicts} tries a transaction. */
+export const SERIALIZABLE_CONFLICT_ATTEMPTS = 3;
+
+/**
+ * `run`, re-run from the top when SERIALIZABLE fails it, up to `attempts`
+ * times in all; then the clash is thrown. Any other error is thrown at once.
+ *
+ * `run` must start the whole transaction, and must reset anything it writes
+ * outside it: a failed attempt kept nothing in the database, but it may have
+ * filled a variable the caller reads.
+ */
+export async function retryingSerializableConflicts<T>(
+  run: () => Promise<T>,
+  attempts: number = SERIALIZABLE_CONFLICT_ATTEMPTS
+): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isSerializableConflict(error) || tries >= attempts) throw error;
+    }
+  }
+}
