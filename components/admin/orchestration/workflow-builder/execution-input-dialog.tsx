@@ -31,10 +31,22 @@ import { Textarea } from '@/components/ui/textarea';
 import { API } from '@/lib/api/endpoints';
 import { apiClient } from '@/lib/api/client';
 
+/**
+ * What POST /workflows/:id/dry-run returns: structural, step-settings and
+ * semantic errors (each `{ code, message, stepId? }`), plus warnings for
+ * `{{input.key}}` references the input doesn't cover.
+ */
+interface DryRunError {
+  code: string;
+  message: string;
+  stepId?: string;
+}
+
 interface DryRunResult {
-  valid: boolean;
-  errors?: string[];
-  warnings?: string[];
+  ok: boolean;
+  errors: DryRunError[];
+  warnings: string[];
+  extractedVariables: string[];
 }
 
 export interface ExecutionInputDialogProps {
@@ -282,13 +294,13 @@ export function ExecutionInputDialog({
           {dryRunResult && (
             <div
               className={`rounded-md border px-3 py-2 text-sm ${
-                dryRunResult.valid
+                dryRunResult.ok
                   ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950'
                   : 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950'
               }`}
             >
               <div className="flex items-center gap-2 font-medium">
-                {dryRunResult.valid ? (
+                {dryRunResult.ok ? (
                   <>
                     <CheckCircle2 className="h-4 w-4 text-green-600" />
                     <span className="text-green-700 dark:text-green-300">Dry run passed</span>
@@ -300,14 +312,14 @@ export function ExecutionInputDialog({
                   </>
                 )}
               </div>
-              {dryRunResult.errors && dryRunResult.errors.length > 0 && (
+              {dryRunResult.errors.length > 0 && (
                 <ul className="mt-1 list-inside list-disc text-xs text-red-600 dark:text-red-400">
                   {dryRunResult.errors.map((e, i) => (
-                    <li key={i}>{e}</li>
+                    <li key={i}>{e.message}</li>
                   ))}
                 </ul>
               )}
-              {dryRunResult.warnings && dryRunResult.warnings.length > 0 && (
+              {dryRunResult.warnings.length > 0 && (
                 <ul className="mt-1 list-inside list-disc text-xs text-yellow-700 dark:text-yellow-400">
                   {dryRunResult.warnings.map((w, i) => (
                     <li key={i}>{w}</li>

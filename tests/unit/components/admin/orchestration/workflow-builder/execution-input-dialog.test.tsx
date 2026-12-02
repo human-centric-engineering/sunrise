@@ -11,8 +11,8 @@
  *   - Array / plain-string JSON → "must be a JSON object" error
  *   - Malformed JSON → "not valid JSON" error
  *   - Cancel → onOpenChange(false)
- *   - Dry-run: valid input → shows dry-run result (valid=true)
- *   - Dry-run: valid input + API returns invalid result → shows dry-run failed
+ *   - Dry-run: route reports ok → shows "Dry run passed"
+ *   - Dry-run: route reports error objects → shows "Dry run failed" + each message
  *   - Dry-run: API error → shows error message
  *   - Dry-run: invalid JSON → returns early, no API call
  *   - Dry-run loading state: button shows "Validating…" while in-flight
@@ -180,9 +180,14 @@ describe('ExecutionInputDialog', () => {
   });
 
   describe('dry-run', () => {
-    it('shows "Dry run passed" when API returns valid=true', async () => {
-      // Arrange: API resolves with a passing dry-run result
-      vi.mocked(apiClient.post).mockResolvedValue({ valid: true });
+    it('shows "Dry run passed" when the route reports ok', async () => {
+      // Arrange: the route's real success shape (dry-run/route.ts)
+      vi.mocked(apiClient.post).mockResolvedValue({
+        ok: true,
+        errors: [],
+        warnings: [],
+        extractedVariables: ['query'],
+      });
       const user = userEvent.setup();
       renderDialog({ workflowId: 'wf-dry-1' });
 
@@ -195,11 +200,20 @@ describe('ExecutionInputDialog', () => {
       });
     });
 
-    it('shows "Dry run failed" when API returns valid=false', async () => {
-      // Arrange: API resolves with a failing dry-run result
+    it('shows "Dry run failed" and the error message when the route reports errors', async () => {
+      // Arrange: the route returns error objects, not strings — rendering one
+      // directly threw "Objects are not valid as a React child"
       vi.mocked(apiClient.post).mockResolvedValue({
-        valid: false,
-        errors: ['Step "entry" is missing required field'],
+        ok: false,
+        errors: [
+          {
+            code: 'INVALID_STEP_CONFIG',
+            stepId: 'entry',
+            message: 'Step "entry" is missing required field',
+          },
+        ],
+        warnings: [],
+        extractedVariables: [],
       });
       const user = userEvent.setup();
       renderDialog({ workflowId: 'wf-dry-2' });
@@ -217,8 +231,13 @@ describe('ExecutionInputDialog', () => {
     it('renders dryRunResult.errors as a list when present', async () => {
       // Arrange
       vi.mocked(apiClient.post).mockResolvedValue({
-        valid: false,
-        errors: ['Error alpha', 'Error beta'],
+        ok: false,
+        errors: [
+          { code: 'MISSING_ENTRY', message: 'Error alpha' },
+          { code: 'UNKNOWN_TARGET', stepId: 's2', message: 'Error beta' },
+        ],
+        warnings: [],
+        extractedVariables: [],
       });
       const user = userEvent.setup();
       renderDialog({ workflowId: 'wf-dry-errs' });
@@ -236,8 +255,10 @@ describe('ExecutionInputDialog', () => {
     it('renders dryRunResult.warnings as a list when present', async () => {
       // Arrange
       vi.mocked(apiClient.post).mockResolvedValue({
-        valid: true,
+        ok: true,
+        errors: [],
         warnings: ['Warn one', 'Warn two'],
+        extractedVariables: [],
       });
       const user = userEvent.setup();
       renderDialog({ workflowId: 'wf-dry-warns' });
