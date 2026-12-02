@@ -139,7 +139,7 @@ const hooks: Map<string, ErasureCleanupHook> = (globalForErasureHooks.sunriseEra
 const staleWriters: Map<string, AnchoredStaleWriter> =
   (globalForErasureHooks.sunriseStaleWriters ??= new Map<string, AnchoredStaleWriter>());
 
-/** Keyed by model, so a re-registration replaces rather than duplicates. */
+/** Keyed by model; a repeated model's columns are merged, see `registerScrubbedColumns`. */
 const scrubbedColumns: Map<string, ScrubbedModel> =
   (globalForErasureHooks.sunriseScrubbedColumns ??= new Map<string, ScrubbedModel>());
 
@@ -166,13 +166,24 @@ export function registerStaleWriter(writer: AnchoredStaleWriter): void {
  * Declare a model of the app's whose columns its own `scrubInTransaction`
  * rewrites in place (t-1175), so the stale-writer test scans the tree for
  * writers of them and holds each to a `registerStaleWriter()` declaration, as
- * it does for Sunrise's `SCRUBBED_COLUMNS`. Idempotent by `model`.
+ * it does for Sunrise's `SCRUBBED_COLUMNS`.
  *
- * Only the app's own models: one Sunrise already scrubs fails the test. Read
- * by the stale-writer test, not at runtime.
+ * Registering a model again adds its columns to those already registered
+ * rather than replacing them: a framework tier and the leaf that calls it may
+ * both scrub the same model, and dropping either's columns would leave that
+ * tier's writers unscanned. The table is the latest one given. Stored as a
+ * copy, so changing the caller's object afterwards changes nothing here.
+ *
+ * Only the app's own models — one defined in a Sunrise schema file fails the
+ * test. Read by the stale-writer test, not at runtime.
  */
 export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
-  scrubbedColumns.set(scrubbed.model, scrubbed);
+  const before = scrubbedColumns.get(scrubbed.model)?.columns ?? [];
+  scrubbedColumns.set(scrubbed.model, {
+    model: scrubbed.model,
+    table: scrubbed.table,
+    columns: [...new Set([...before, ...scrubbed.columns])],
+  });
 }
 
 /**

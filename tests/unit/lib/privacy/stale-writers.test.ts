@@ -43,7 +43,7 @@
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
-import { readSchemaFiles } from '@/scripts/ci/schema-files';
+import { readSchemaFiles, schemaTierOf } from '@/scripts/ci/schema-files';
 
 // A fork's erasure hooks may import the Prisma client at module scope; this
 // file never runs them.
@@ -56,7 +56,8 @@ const { SCRUBBED_COLUMNS, STALE_WRITERS } = await import('@/lib/privacy/stale-wr
 const { getAppStaleWriters, getAppScrubbedColumns } = await import('@/lib/privacy/erasure-hooks');
 const { createScanner, relationsOf } = await import('@/scripts/ci/scrubbed-column-writes');
 
-const SCHEMAS = readSchemaFiles().map((file) => file.contents);
+const SCHEMA_FILES = readSchemaFiles();
+const SCHEMAS = SCHEMA_FILES.map((file) => file.contents);
 
 /**
  * Not scanned, each with the reason:
@@ -90,7 +91,16 @@ function sources(): string[] {
 
 /** The app's own scrubbed models (t-1175), scanned beside Sunrise's. */
 const APP_SCRUBBED = getAppScrubbedColumns();
-const ALL_SCRUBBED = [...SCRUBBED_COLUMNS, ...APP_SCRUBBED];
+
+/**
+ * A registration the scanner can be built from: identifier model and table,
+ * at least one column. A malformed one is kept out of the scan, so it fails
+ * the named assertion below rather than crashing this file's import.
+ */
+const IDENTIFIER = /^[A-Za-z_]\w*$/;
+const wellFormed = (m: { model: string; table: string; columns: readonly string[] }): boolean =>
+  IDENTIFIER.test(m.model) && IDENTIFIER.test(m.table) && m.columns.length > 0;
+const ALL_SCRUBBED = [...SCRUBBED_COLUMNS, ...APP_SCRUBBED.filter(wellFormed)];
 
 const scanner = createScanner(ALL_SCRUBBED, relationsOf(SCHEMAS));
 const FOUND = sources().flatMap((p) => scanner.scan({ path: p, source: readFileSync(p, 'utf8') }));
@@ -154,9 +164,13 @@ describe('the stale-writer manifest', () => {
 });
 
 describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
-  /** `model X { … }` → its field names and its `@@map` table. */
-  function modelOf(name: string): { fields: Set<string>; table: string | null } | null {
-    for (const source of SCHEMAS) {
+  /**
+   * `model X { … }` → its field names, its table (the `@@map`, else the model
+   * name, as Postgres names an unmapped model's table) and the schema file
+   * that defines it.
+   */
+  function modelOf(name: string): { fields: Set<string>; table: string; file: string } | null {
+    for (const { name: file, contents: source } of SCHEMA_FILES) {
       const block = new RegExp(String.raw`^model\s+${name}\s*\{([\s\S]*?)^\}`, 'm').exec(source);
       if (!block) continue;
       const fields = new Set(
@@ -165,8 +179,8 @@ describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
           .map((line) => /^\s+(\w+)\s+\w/.exec(line)?.[1])
           .filter((f): f is string => f !== undefined)
       );
-      const table = /@@map\("(\w+)"\)/.exec(block[1])?.[1] ?? null;
-      return { fields, table };
+      const table = /@@map\("(\w+)"\)/.exec(block[1])?.[1] ?? name;
+      return { fields, table, file };
     }
     return null;
   }
@@ -182,14 +196,25 @@ describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
     }
   );
 
-  it('takes no model Sunrise already scrubs from the app', () => {
-    // Sunrise's list is the whole truth for its own models, and their writers
-    // are Sunrise's files: an app redeclaring one would quietly change what
-    // those files are held to. Scrub a column of your own model instead.
-    const core = new Set(SCRUBBED_COLUMNS.map((m) => m.model));
+  it('takes only well-formed registrations from the app', () => {
     expect(
-      APP_SCRUBBED.map((m) => m.model).filter((m) => core.has(m)),
-      'registerScrubbedColumns() named a model Sunrise already scrubs'
+      APP_SCRUBBED.filter((m) => !wellFormed(m)),
+      'registerScrubbedColumns() needs an identifier model and table, and at least one column'
+    ).toEqual([]);
+  });
+
+  it('takes only the app’s own models from the app', () => {
+    // Sunrise's models, and the files that write them, are Sunrise's: an app
+    // registering one would hold Sunrise's files to declarations only the app
+    // could make, and would quietly change what they are held to. Scrub a
+    // column of your own model instead.
+    const platform = APP_SCRUBBED.filter((m) => {
+      const file = modelOf(m.model)?.file;
+      return file !== undefined && schemaTierOf(file) === 'core';
+    }).map((m) => m.model);
+    expect(
+      platform,
+      'registerScrubbedColumns() named a model defined in a Sunrise schema file'
     ).toEqual([]);
   });
 });

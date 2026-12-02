@@ -431,6 +431,10 @@ export interface Scanner {
   scan: (file: SourceFile) => ScrubbedWrite[];
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** The scanner for one set of scrubbed models and their relation fields. */
 export function createScanner(scrubbed: readonly ScrubbedModel[], relations: RelationMap): Scanner {
   const byAccessor = new Map(scrubbed.map((m) => [accessorOf(m.model), m]));
@@ -444,7 +448,8 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
     )
   );
   const byTable = new Map(scrubbed.map((m) => [m.table, m]));
-  const tables = scrubbed.map((m) => m.table).join('|');
+  // Escaped: a fork registers these, and a stray `.` or `|` would widen the match.
+  const tables = scrubbed.map((m) => escapeRegExp(m.table)).join('|');
   const sqlWrite = new RegExp(
     String.raw`\b(?:UPDATE(?:\s+ONLY)?|INSERT\s+INTO|MERGE\s+INTO)\s+(?:["\w]+\.)?"?(${tables})\b`,
     'gi'
@@ -459,7 +464,10 @@ export function createScanner(scrubbed: readonly ScrubbedModel[], relations: Rel
    * field name is common English (`workflow`, `version`), so it lets a file
    * through only beside a Prisma write method.
    */
-  const named = new RegExp([...byAccessor.keys(), ...byTable.keys()].join('|'), 'i');
+  const named = new RegExp(
+    [...byAccessor.keys(), ...byTable.keys()].map(escapeRegExp).join('|'),
+    'i'
+  );
   const reaching = new RegExp(String.raw`\b(?:${[...reachingFields].join('|')})\b`);
   const writeMethod = new RegExp(String.raw`\.(?:${[...WRITE_METHODS].join('|')})\(`);
 

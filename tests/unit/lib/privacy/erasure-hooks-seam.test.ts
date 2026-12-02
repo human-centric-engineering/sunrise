@@ -127,16 +127,28 @@ describe('scrubbed columns declared from the same seam (t-1175)', () => {
     columns: ['message', 'summary'],
   } as const;
 
-  it('are returned once the init has run, one per model', async () => {
+  it('are returned once the init has run, one per model with both tiers’ columns', async () => {
     const registry = await freshRegistry();
     seam.init = () => {
+      // A framework's bridge and the leaf both scrub the model: neither's columns are lost.
       registry.registerScrubbedColumns(scrubbed);
       registry.registerScrubbedColumns({ ...scrubbed, columns: ['message', 'statusNote'] });
     };
 
     expect(registry.getAppScrubbedColumns()).toEqual([
-      { ...scrubbed, columns: ['message', 'statusNote'] },
+      { ...scrubbed, columns: ['message', 'summary', 'statusNote'] },
     ]);
+  });
+
+  it('keep a copy, so the caller changing its object afterwards changes nothing', async () => {
+    const registry = await freshRegistry();
+    const columns = ['message'];
+    seam.init = () => {
+      registry.registerScrubbedColumns({ ...scrubbed, columns });
+      columns.push('summary');
+    };
+
+    expect(registry.getAppScrubbedColumns()).toEqual([{ ...scrubbed, columns: ['message'] }]);
   });
 
   it('are rolled back with the hooks and writers when the init throws part-way', async () => {

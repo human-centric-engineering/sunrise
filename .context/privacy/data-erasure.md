@@ -1291,6 +1291,13 @@ export function initAppErasureHooks(): void {
     table: 'feedback_report',
     columns: ['message', 'summary', 'statusNote'],
   });
+  // The scrub itself writes those columns, so the scan finds it too.
+  registerStaleWriter({
+    file: 'lib/app/erasure.ts',
+    model: 'FeedbackReport',
+    anchor: 'erasure',
+    how: 'Is the erasure scrub: rewrites the columns inside the erasure transaction.',
+  });
   registerStaleWriter({
     file: 'lib/app/feedback/admin.ts',
     model: 'FeedbackReport',
@@ -1300,11 +1307,14 @@ export function initAppErasureHooks(): void {
 }
 ```
 
-The test checks that the model, its table and its columns exist in the schema,
-and fails a registration of a model Sunrise already scrubs: that list is
-Sunrise's, and its writers are Sunrise's files. It is keyed by model, so
-registering one again replaces it, and it rolls back with the rest of a failed
-init.
+The test checks that the model, its table and its columns exist in the schema.
+The table is the model's `@@map`, or the model name when it has none. It fails
+a registration that is malformed (an empty or non-identifier model or table, or
+no columns) and one of a model defined in a Sunrise schema file: those models'
+writers are Sunrise's files, which only Sunrise can declare. Registering a
+model again adds its columns to those already registered, so a framework and
+its leaf can both scrub one model without either's columns being dropped. The
+registrations roll back with the rest of a failed init.
 
 ### A framework tier (t-1176)
 
