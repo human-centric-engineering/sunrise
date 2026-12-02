@@ -157,6 +157,28 @@ describe('scrubbed columns declared from the same seam (t-1175)', () => {
     );
   });
 
+  it('ignore and log input from untyped code rather than throw and roll the hooks back', async () => {
+    const registry = await freshRegistry();
+    seam.init = () => {
+      registry.registerErasureCleanupHook({ name: 'kept' });
+      registry.registerScrubbedColumns(scrubbed);
+      registry.registerScrubbedColumns(undefined as unknown as typeof scrubbed);
+      registry.registerScrubbedColumns({
+        ...scrubbed,
+        columns: 'title' as unknown as readonly string[],
+      });
+    };
+
+    expect(registry.getErasureCleanupHooks().map((h) => h.name)).toEqual(['kept']);
+    expect(registry.getAppScrubbedColumns()).toEqual([scrubbed]);
+    const { logger } = await import('@/lib/logging');
+    const messages = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+    expect(messages).toContain(
+      'registerScrubbedColumns: ignored a registration that is not an object'
+    );
+    expect(messages).toContain('registerScrubbedColumns: ignored columns that are not an array');
+  });
+
   it('keep a copy, so the caller changing its object afterwards changes nothing', async () => {
     const registry = await freshRegistry();
     const columns = ['message'];

@@ -90,6 +90,22 @@ function sources(): string[] {
     );
 }
 
+/**
+ * The fork's init, run here once directly so a throw is seen. Through the
+ * registry's gate a throw is logged and rolled back, and the registries read
+ * empty: the fork's scrubbed models would drop out of the scan and its writers
+ * of them pass unseen. Re-running it through the gate below is harmless — every
+ * registration is idempotent.
+ */
+const { initAppErasureHooks } = await import('@/lib/app/erasure');
+let APP_INIT_FAILURE: unknown;
+try {
+  const returned: unknown = initAppErasureHooks();
+  if (returned instanceof Promise) APP_INIT_FAILURE = 'initAppErasureHooks() returned a promise';
+} catch (err) {
+  APP_INIT_FAILURE = err;
+}
+
 /** The app's own scrubbed models (t-1175), scanned beside Sunrise's. */
 const APP_SCRUBBED = getAppScrubbedColumns();
 
@@ -110,7 +126,9 @@ const wellFormed = (m: { model: string; table: string; columns: readonly string[
  * name, as Postgres names an unmapped model's table) and the schema file
  * that defines it.
  */
-function modelOf(name: string): { fields: Set<string>; table: string; file: string } | null {
+function modelOf(
+  name: string
+): { fields: Set<string>; table: string; mapped: boolean; file: string } | null {
   for (const { name: file, contents: source } of SCHEMA_FILES) {
     const block = new RegExp(
       String.raw`^model\s+${escapeRegExp(name)}\s*\{([\s\S]*?)^\}`,
@@ -123,8 +141,8 @@ function modelOf(name: string): { fields: Set<string>; table: string; file: stri
         .map((line) => /^\s+(\w+)\s+\w/.exec(line)?.[1])
         .filter((f): f is string => f !== undefined)
     );
-    const table = /@@map\("(\w+)"\)/.exec(block[1])?.[1] ?? name;
-    return { fields, table, file };
+    const map = /@@map\("(\w+)"\)/.exec(block[1])?.[1];
+    return { fields, table: map ?? name, mapped: map !== undefined, file };
   }
   return null;
 }
@@ -139,11 +157,15 @@ const isPlatformModel = (model: string): boolean => {
  * Sunrise's list, then the app's well-formed registrations of its own models.
  * A platform model registered by the app is kept out too: in the scanner it
  * would replace Sunrise's columns for that model and hide Sunrise's writers.
- * Both are reported by name below instead.
+ * So is an app model with no `@@map`: its table is its model name, often a
+ * common word (`note`, `task`) the scan would find in unrelated files. Each is
+ * reported by name below instead.
  */
 const ALL_SCRUBBED = [
   ...SCRUBBED_COLUMNS,
-  ...APP_SCRUBBED.filter((m) => wellFormed(m) && !isPlatformModel(m.model)),
+  ...APP_SCRUBBED.filter(
+    (m) => wellFormed(m) && !isPlatformModel(m.model) && modelOf(m.model)?.mapped !== false
+  ),
 ];
 
 const scanner = createScanner(ALL_SCRUBBED, relationsOf(SCHEMAS));
@@ -154,6 +176,11 @@ const LISTED = [...STALE_WRITERS, ...APP];
 const key = (w: { file: string; model: string }): string => `${w.file}#${w.model}`;
 
 describe('the stale-writer manifest', () => {
+  it('reads the app’s declarations from an init that did not throw', () => {
+    // Otherwise the registries are empty and the app's writers go unscanned.
+    expect(APP_INIT_FAILURE, 'initAppErasureHooks() threw — fix it first').toBeUndefined();
+  });
+
   it('scans a population that contains the known writers', () => {
     // An "everything is listed" pass is free on an empty scan. Erasure's own
     // writers exist by construction, so finding none means the scan is broken.
@@ -218,6 +245,13 @@ describe('SCRUBBED_COLUMNS and the app’s scrubbed models', () => {
       for (const column of scrubbed.columns) expect(schema?.fields).toContain(column);
     }
   );
+
+  it('takes only models with an @@map from the app', () => {
+    expect(
+      APP_SCRUBBED.filter((m) => modelOf(m.model)?.mapped === false).map((m) => m.model),
+      'registerScrubbedColumns() named a model with no @@map — give it one'
+    ).toEqual([]);
+  });
 
   it('takes only well-formed registrations from the app', () => {
     expect(

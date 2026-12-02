@@ -27,9 +27,9 @@ release process.
   `registerStaleWriter()` declaration, and accepts a fork writer of a fork
   model; a fork whose `scrubInTransaction` rewrites its own columns in place
   should declare them, and may then see the test name writers it has not
-  declared. Registering a model defined in a Sunrise schema file fails the
-  test; registering a model twice (a framework and its leaf) merges the
-  columns.
+  declared. Registering a model defined in a Sunrise schema file, or one
+  with no `@@map`, fails the test; registering a model twice (a framework
+  and its leaf) merges the columns.
 - **An org's admin can list and withdraw their org's pending invitations
   (t-1172, #1414).** `GET /api/v1/orgs/[id]/invitations` lists the org's own
   unexpired invitations (email, name, `orgRole`, `tiers`, `invitedBy`,

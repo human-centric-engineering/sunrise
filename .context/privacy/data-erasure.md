@@ -1308,8 +1308,9 @@ export function initAppErasureHooks(): void {
 ```
 
 The test checks that the model, its table and its columns exist in the schema.
-The table is the model's `@@map`, or the model name when it has none. It fails
-a registration that is malformed (an empty or non-identifier model or table, or
+A registered model must have an `@@map`: without one its table is its model
+name, often a common word the scan would find in unrelated files. The test
+also fails a registration that is malformed (an empty or non-identifier model or table, or
 no columns) and one of a model defined in a Sunrise schema file: those models'
 writers are Sunrise's files, which only Sunrise can declare. Registering a
 model again adds its columns to those already registered, so a framework and

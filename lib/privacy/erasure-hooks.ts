@@ -182,6 +182,13 @@ export function registerStaleWriter(writer: AnchoredStaleWriter): void {
  * test. Read by the stale-writer test, not at runtime.
  */
 export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
+  // Untyped fork code may pass nothing; a throw here would roll back its hooks.
+  if (typeof scrubbed !== 'object' || scrubbed === null) {
+    logger.warn('registerScrubbedColumns: ignored a registration that is not an object', {
+      received: typeof scrubbed,
+    });
+    return;
+  }
   const before = scrubbedColumns.get(scrubbed.model);
   if (before && before.table !== scrubbed.table) {
     logger.warn('registerScrubbedColumns: model registered again with another table', {
@@ -192,6 +199,11 @@ export function registerScrubbedColumns(scrubbed: ScrubbedModel): void {
   }
   // Untyped fork code may pass a string; spreading one would register its letters.
   const columns: readonly string[] = Array.isArray(scrubbed.columns) ? scrubbed.columns : [];
+  if (!Array.isArray(scrubbed.columns)) {
+    logger.warn('registerScrubbedColumns: ignored columns that are not an array', {
+      model: scrubbed.model,
+    });
+  }
   scrubbedColumns.set(scrubbed.model, {
     model: scrubbed.model,
     table: before?.table ?? scrubbed.table,
