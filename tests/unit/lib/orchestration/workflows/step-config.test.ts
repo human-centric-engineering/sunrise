@@ -71,9 +71,6 @@ describe('stepConfigErrors', () => {
     'tpl-inbound-conversation-handler': [
       'Step "Respond with conversation memory" (chat_turn) agentSlug: Too small: expected string to have >=1 characters',
     ],
-    'tpl-autonomous-research': [
-      'Step "Validate output quality" (guard) failAction: Invalid option: expected one of "block"|"flag"',
-    ],
   };
 
   it.each([...BUILTIN_WORKFLOW_TEMPLATES, PROVIDER_MODEL_AUDIT_TEMPLATE].map((t) => [t.slug, t]))(

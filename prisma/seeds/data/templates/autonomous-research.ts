@@ -76,7 +76,7 @@ export const AUTONOMOUS_RESEARCH_TEMPLATE: WorkflowTemplate = {
         type: 'orchestrator',
         config: {
           plannerPrompt:
-            'You are a research coordinator. Your goal is to produce a comprehensive, well-structured report on the given topic.\n\nYou have access to the following context retrieved from our knowledge base:\n{{retrieve_context.output}}\n\nCoordinate the available agents to achieve the best result. Consider what each agent is good at based on their descriptions, and delegate accordingly. Typical phases include:\n1. Gather additional information and fill knowledge gaps\n2. Identify patterns, trends, and insights from the gathered data\n3. Produce a clear, well-structured final report\n\nAdapt your strategy based on what each round reveals. If an agent finds unexpected information, ask another to investigate further. If the analysis reveals gaps, send an agent back for more data. Aim for depth over breadth.',
+            'You are a research coordinator. Your goal is to produce a comprehensive, well-structured report on the given topic.\n\nYou have access to the following context retrieved from our knowledge base:\n{{retrieve_context.output}}\n\nCoordinate the available agents to achieve the best result. Consider what each agent is good at based on their descriptions, and delegate accordingly. Typical phases include:\n1. Gather additional information and fill knowledge gaps\n2. Identify patterns, trends, and insights from the gathered data\n3. Produce a clear, well-structured final report\n\nAdapt your strategy based on what each round reveals. If an agent finds unexpected information, ask another to investigate further. If the analysis reveals gaps, send an agent back for more data. Aim for depth over breadth.{{#if vars.__retryContext}}\n\nYour previous report was rejected by the quality check (retry {{vars.__retryContext.attempt}} of {{vars.__retryContext.maxRetries}}). It said: {{vars.__retryContext.failureReason}}\nFix those problems in this attempt.{{/if}}',
           availableAgentSlugs: ['your-agent-1', 'your-agent-2', 'your-agent-3'],
           selectionMode: 'auto',
           maxRounds: 4,
@@ -90,15 +90,22 @@ export const AUTONOMOUS_RESEARCH_TEMPLATE: WorkflowTemplate = {
         id: 'guard_output',
         name: 'Validate output quality',
         description:
-          'LLM-mode guard that rejects reports with vague generalisations, missing source citations, fabricated statistics, or poor structure. On fail, retries the orchestrator step rather than blocking outright.',
+          'LLM-mode guard that rejects reports with vague generalisations, missing source citations, fabricated statistics, or poor structure. On fail, sends the run back to the orchestrator step with the reason, up to twice; if the report still fails, it goes on to be scored so the weakness shows.',
         type: 'guard',
         config: {
           rules:
             'Verify that the report:\n1. Contains specific data points or evidence (not vague generalisations)\n2. Cites sources or knowledge base references where applicable\n3. Does not contain fabricated statistics or unverifiable claims\n4. Maintains a professional, objective tone\n5. Is structured with clear sections and logical flow',
           mode: 'llm',
-          failAction: 'retry',
+          failAction: 'block',
         },
-        nextSteps: [{ targetStepId: 'evaluate_report' }],
+        nextSteps: [
+          { targetStepId: 'evaluate_report', condition: 'pass' },
+          // A guard has no 'retry' failAction: retrying is this bounded
+          // back-edge. Once it is spent, the sibling fail edge below is the
+          // exhaustion handler, so the run still ends with a score.
+          { targetStepId: 'orchestrate', condition: 'fail', maxRetries: 2 },
+          { targetStepId: 'evaluate_report', condition: 'fail' },
+        ],
       },
       {
         id: 'evaluate_report',
