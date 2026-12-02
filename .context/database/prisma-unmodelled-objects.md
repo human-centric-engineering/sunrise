@@ -143,21 +143,25 @@ Register it in the fork-owned scaffold **`lib/app/db-drift.ts`** — one of the 
 
 ```typescript
 // lib/app/db-drift.ts — yours to edit; Sunrise ships it empty
-import { registerAppDriftProbe, constraintExists } from '@/lib/db/drift-probes';
+import { registerAppDriftProbe, tableConstraintExists } from '@/lib/db/drift-probes';
 
 export function registerAppDriftProbes(): void {
   registerAppDriftProbe({
     name: 'AppUserProfile_userId_fkey (hand-written FK → User)',
     kind: 'FK constraint',
     table: 'AppUserProfile',
-    // The 2nd arg asserts the constraint definition text — pin the ON DELETE
-    // action so a fork can't quietly drop the GDPR cascade and pass the probe.
-    probe: constraintExists('AppUserProfile_userId_fkey', 'ON DELETE CASCADE'),
+    // The 3rd arg holds the constraint definition — pin the ON DELETE action
+    // so a fork can't quietly drop the GDPR cascade and pass the probe.
+    probe: tableConstraintExists('AppUserProfile', 'AppUserProfile_userId_fkey', {
+      contains: 'ON DELETE CASCADE',
+    }),
   });
 }
 ```
 
-- **Probe factories** (`@/lib/db/drift-probes`): `indexExists(name)`, `constraintExists(name, definitionSubstring?)`, `columnExists(table, column)`. Each returns a `Probe` that resolves `{ ok, note? }`. The optional `constraintExists` substring is the documented home for the manual-FK `onDelete` action — assert `'ON DELETE CASCADE'` / `'ON DELETE SET NULL'` so the policy that lives only in hand-written SQL is finally verified by something.
+- **Probe factories** (`@/lib/db/drift-probes`): `indexExists(name)`, `tableConstraintExists(table, name, definition?)`, `constraintExists(name, definitionSubstring?)`, `columnExists(table, column)`, `generatedColumnExists(table, column)`. Each returns a `Probe` that resolves `{ ok, note? }`.
+- **Constraints: use `tableConstraintExists`.** It looks the constraint up on its own table in `current_schema()`. A constraint name is unique only per table, and a `CREATE TABLE x_old (LIKE x INCLUDING ALL)` copy keeps the original's CHECK names, so a name alone can be answered by the copy after the live table has lost the constraint (#1288). Its `definition` is either the exact text `pg_get_constraintdef` returns (read it back from a migrated database; a trailing ` NOT VALID` is accepted), which is what tells a tightened CHECK from a weakened one that kept the same words, or `{ contains }` for a substring, still held to that table. A substring is the right shape for a manual FK's `onDelete` action: assert `'ON DELETE CASCADE'` / `'ON DELETE SET NULL'` so the policy that lives only in hand-written SQL is verified by something.
+- **`constraintExists` (name only)** keeps working for probes already registered with it. It is scoped to `current_schema()` and fails, naming the tables, when the name is on more than one table there, so move a probe that fails that way to `tableConstraintExists`.
 - **Guards:** registering a duplicate `name` within your set throws; an app probe whose `name` collides with an A-series name throws at merge time — a fork can't shadow (and thereby silently disable) a Sunrise probe.
 - The seam runs everywhere `db:drift-check` does (`/pre-pr`, CI smoke, post-deploy).
 

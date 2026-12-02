@@ -18,6 +18,13 @@ release process.
 
 ### Added
 
+- **A drift probe held to its table (t-1178, #1288).**
+  `tableConstraintExists(table, name, definition?)` in
+  `lib/db/drift-probes.ts` looks a constraint up on its own table in
+  `current_schema()`, and holds it to the exact `pg_get_constraintdef` text
+  (a trailing ` NOT VALID` accepted) or, with `{ contains }`, a substring.
+  Use it for new constraint probes in `lib/app/db-drift.ts`; Sunrise's own
+  CHECK probes now use it with exact definitions.
 - **A fork can declare the columns its own erasure hook scrubs (t-1175,
   #1384).** `registerScrubbedColumns({ model, table, columns })` in
   `lib/privacy/erasure-hooks.ts`, called from `initAppErasureHooks()`, with
@@ -94,6 +101,13 @@ release process.
 
 ### Fixed
 
+- **`constraintExists` no longer passes on another table's constraint
+  (t-1178, #1288).** It is now scoped to `current_schema()`, and when the
+  name is on more than one table there it fails, naming them, instead of
+  reading whichever row came first: a `LIKE … INCLUDING ALL` copy keeps the
+  original's constraint names and could answer for a constraint the live
+  table had lost. Its signature is unchanged. A fork probe that now fails
+  this way should move to `tableConstraintExists`.
 - **Publishing checks each step's settings (t-1166, #1133).** Publish and
   rollback now parse every step's `config` as the engine does when it runs:
   the error settings every step has, and the schema its executor uses
