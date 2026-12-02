@@ -13,7 +13,7 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, posix } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listComponentSources, main } from '@/scripts/ci/check-save-error-boxes';
@@ -161,7 +161,8 @@ describe('scripts/ci/check-save-error-boxes', () => {
     // A hand-drawn box the check would flag if the read got through, so a
     // refused read that is skipped silently cannot pass this case.
     write({ 'components/forms/locked.tsx': HAND_DRAWN });
-    unreadable.add(join(root, 'components/forms/locked.tsx'));
+    // Keyed the way the script builds the path it reads (`posix.join`).
+    unreadable.add(posix.join(root, 'components/forms/locked.tsx'));
 
     try {
       // "I could not look" must not read as "there is nothing there".
