@@ -6,6 +6,11 @@
  * Tests the full request lifecycle including authentication, rate limiting,
  * query parameter parsing, and filtered catalogue responses.
  *
+ * The provider-model table is mocked to refuse, so every case reads the
+ * static catalogue the route falls back to. Without that, the route reads
+ * whatever answers at the test DATABASE_URL, and a seeded database there
+ * serves its own rows in place of the catalogue these counts describe (#1323).
+ *
  * Key assertions:
  *   - Admin auth required (401 unauthenticated, 403 non-admin)
  *   - Rate limiting enforced by proxy.ts (orchestration tier)
@@ -44,11 +49,20 @@ vi.mock('next/headers', () => ({
 
 vi.mock('@/lib/security/ip', () => ({ getClientIP: vi.fn(() => '127.0.0.1') }));
 
+vi.mock('@/lib/db/client', () => ({
+  prisma: {
+    aiProviderModel: {
+      findMany: vi.fn(() => Promise.reject(new Error('no database in this test'))),
+    },
+  },
+}));
+
 // ---------------------------------------------------------------------------
 // Imports after mocks
 // ---------------------------------------------------------------------------
 
 import { auth } from '@/lib/auth/config';
+import { prisma } from '@/lib/db/client';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -170,7 +184,8 @@ describe('GET /api/v1/admin/orchestration/embedding-models', () => {
       const response = await GET(makeGetRequest());
       const body = await parseJson<ApiResponse<EmbeddingModelInfo[]>>(response);
 
-      // Assert
+      // Assert: the table was asked and refused, so these 9 are the static catalogue
+      expect(prisma.aiProviderModel.findMany).toHaveBeenCalledTimes(1);
       expect(body.data).toHaveLength(9);
     });
 
