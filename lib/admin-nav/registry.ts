@@ -157,9 +157,12 @@ export interface NavArrangement {
   groups: readonly NavArrangementGroup[];
   /**
    * Pages, by `href`, left out of the sidebar and its Go to filter (#1420):
-   * core pages the app has replaced with its own. An omitted page is drawn
-   * nowhere, even where a group names it. Only the nav item goes: the page
-   * and its routes still open, for whoever could open them before.
+   * usually core pages the app has replaced with its own, though any item's
+   * `href` works. An omitted page is drawn nowhere, even where a group names
+   * it, and loses its badge. Only the nav item goes: the page and its routes
+   * still open, for whoever could open them before. Hrefs match exactly, so
+   * an entry that names no item (a typo, a trailing slash, a page a later
+   * release renamed) hides nothing.
    */
   omit?: readonly string[];
 }

@@ -1763,8 +1763,14 @@ describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
     expect(links()).toContain('/admin/orgs');
 
     // Users' own description: Go to would offer it, were it not omitted.
-    await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'manage user accounts');
+    const goTo = screen.getByRole('searchbox', { name: 'Go to' });
+    await user.type(goTo, 'manage user accounts');
     expect(links()).not.toContain('/admin/users');
+
+    // The filter itself still works: a page not omitted is found by its name.
+    await user.clear(goTo);
+    await user.type(goTo, 'organisations');
+    expect(links()).toContain('/admin/orgs');
   });
 
   it('is the sidebar as before with nothing set', () => {

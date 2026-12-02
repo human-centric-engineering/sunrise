@@ -1099,6 +1099,13 @@ still open from a bookmark or a link, for whoever could open them before. To
 close a page, use the access seams, not this. Omitting is by name only, so a
 page a later release adds still shows until you place or omit it.
 
+`omit` takes any item's `href`, yours or a framework's as well as core's.
+Hrefs match exactly: an entry with a typo or a trailing slash, or naming a page
+a later release renamed, hides nothing, and the page reappears beside your
+replacement. Check after each sync. An omitted page with a count badge
+(Approvals, Executions, Subdomains) loses that badge too, so give your
+replacement page its own.
+
 Setting it again replaces it. With nothing set the sidebar is as it was. A
 group titled like a section that still has pages (one of core's four, or one
 you registered) takes those pages after its own, so each title is drawn once.
