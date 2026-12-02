@@ -47,7 +47,7 @@
 import { registerAppDriftProbes } from '@/lib/app/db-drift';
 import { prisma } from '@/lib/db/client';
 import {
-  constraintExists,
+  tableConstraintExists,
   generatedColumnExists,
   getAppDriftProbes,
   indexExists,
@@ -118,7 +118,11 @@ const DRIFT_OBJECTS: DriftObject[] = [
     name: 'A6 ai_workflow_execution_lease_pair_coherent (tightened)',
     kind: 'CHECK constraint',
     table: 'ai_workflow_execution',
-    probe: constraintExists('ai_workflow_execution_lease_pair_coherent', 'length'),
+    probe: tableConstraintExists(
+      'ai_workflow_execution',
+      'ai_workflow_execution_lease_pair_coherent',
+      'CHECK (((("leaseToken" IS NULL) = ("leaseExpiresAt" IS NULL)) AND (("leaseToken" IS NULL) OR (length("leaseToken") > 0))))'
+    ),
   },
   {
     name: 'A7 idx_ai_knowledge_base_single_default (per org)',
@@ -130,19 +134,31 @@ const DRIFT_OBJECTS: DriftObject[] = [
     name: 'A8 ai_knowledge_document_status_lowercase',
     kind: 'CHECK constraint',
     table: 'ai_knowledge_document',
-    probe: constraintExists('ai_knowledge_document_status_lowercase'),
+    probe: tableConstraintExists(
+      'ai_knowledge_document',
+      'ai_knowledge_document_status_lowercase',
+      "CHECK ((status = ANY (ARRAY['processing'::text, 'ready'::text, 'failed'::text, 'pending_review'::text, 'cleaning'::text])))"
+    ),
   },
   {
     name: 'A9 ai_conversation_owner_exclusive',
     kind: 'CHECK constraint',
     table: 'ai_conversation',
-    probe: constraintExists('ai_conversation_owner_exclusive'),
+    probe: tableConstraintExists(
+      'ai_conversation',
+      'ai_conversation_owner_exclusive',
+      'CHECK ((("userId" IS NULL) OR ("embedVisitorId" IS NULL)))'
+    ),
   },
   {
     name: 'A10 ai_provider_model_price_pair',
     kind: 'CHECK constraint',
     table: 'ai_provider_model',
-    probe: constraintExists('ai_provider_model_price_pair'),
+    probe: tableConstraintExists(
+      'ai_provider_model',
+      'ai_provider_model_price_pair',
+      'CHECK ((("inputCostPerMillionTokens" IS NULL) = ("outputCostPerMillionTokens" IS NULL)))'
+    ),
   },
   {
     // A storage option, not an object: Prisma models the index but not its
@@ -166,7 +182,11 @@ const DRIFT_OBJECTS: DriftObject[] = [
     name: 'A13 data_erasure_receipt_subject_kind',
     kind: 'CHECK constraint',
     table: 'data_erasure_receipt',
-    probe: constraintExists('data_erasure_receipt_subject_kind'),
+    probe: tableConstraintExists(
+      'data_erasure_receipt',
+      'data_erasure_receipt_subject_kind',
+      `CHECK (((("subjectKind" = 'account'::text) AND ("subjectUserId" IS NOT NULL)) OR (("subjectKind" = 'waitlist'::text) AND ("subjectUserId" IS NULL))))`
+    ),
   },
   {
     // An org's primary marker sits on its own live name (§140 t-1136): the
@@ -174,7 +194,11 @@ const DRIFT_OBJECTS: DriftObject[] = [
     name: 'A14 org_subdomain_primary_is_own_live_name',
     kind: 'CHECK constraint',
     table: 'org_subdomain',
-    probe: constraintExists('org_subdomain_primary_is_own_live_name', 'LIVE'),
+    probe: tableConstraintExists(
+      'org_subdomain',
+      'org_subdomain_primary_is_own_live_name',
+      `CHECK ((("primaryOrgId" IS NULL) OR (("primaryOrgId" = "orgId") AND (status = 'LIVE'::"OrgSubdomainStatus"))))`
+    ),
   },
   {
     name: "Postgres 'english' tsearch configuration",
