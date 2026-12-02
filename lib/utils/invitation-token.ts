@@ -236,21 +236,43 @@ export async function deleteInvitationToken(email: string): Promise<void> {
  * row in the pending list. Answers how many went.
  */
 export async function deleteInvitationsInOrg(email: string, orgId: string | null): Promise<number> {
-  const rows = await prisma.verification.findMany({
-    where: { identifier: `${IDENTIFIER_PREFIX}${email}` },
-    select: { id: true, metadata: true },
-  });
-  const slot = invitationOrgSlot(orgId);
-  const ids = rows
-    .filter((row) => {
-      const parsed = parseInvitationMetadata(row.metadata);
-      return parsed !== null && invitationOrgSlot(parsed.orgId) === slot;
-    })
-    .map((row) => row.id);
+  const ids = (await invitationRowsInOrg(email, orgId)).map((row) => row.id);
   if (ids.length === 0) return 0;
   const { count } = await prisma.verification.deleteMany({ where: { id: { in: ids } } });
-  logger.info('Invitations deleted for one org', { email, orgId: slot, count });
+  logger.info('Invitations deleted for one org', {
+    email,
+    orgId: invitationOrgSlot(orgId),
+    count,
+  });
   return count;
+}
+
+/** One invitation row for an address, its metadata read. */
+export interface InvitationRow {
+  id: string;
+  metadata: InvitationMetadata;
+  expiresAt: Date;
+}
+
+/**
+ * The address's readable invitation rows in one org's slot
+ * ({@link invitationOrgSlot}; `null` for the install org), expired ones
+ * too, newest first. The one statement of which rows are "that org's" for an
+ * address, for the platform's revoke and the org's own withdrawal alike.
+ */
+async function invitationRowsInOrg(email: string, orgId: string | null): Promise<InvitationRow[]> {
+  const rows = await prisma.verification.findMany({
+    where: { identifier: `${IDENTIFIER_PREFIX}${email}` },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, metadata: true, expiresAt: true },
+  });
+  const slot = invitationOrgSlot(orgId);
+  return rows.flatMap((row) => {
+    const metadata = parseInvitationMetadata(row.metadata);
+    return metadata && invitationOrgSlot(metadata.orgId) === slot
+      ? [{ id: row.id, metadata, expiresAt: row.expiresAt }]
+      : [];
+  });
 }
 
 /**
@@ -666,4 +688,98 @@ export async function getAllPendingInvitations(
     logger.error('Failed to fetch pending invitations', error);
     throw new Error('Failed to fetch pending invitations');
   }
+}
+
+/** One of an org's pending invitations, as its own admin reads it (t-1172). */
+export interface OrgInvitationItem {
+  email: string;
+  name: string;
+  /** The org role it grants; `null` for the default, MEMBER. */
+  orgRole: string | null;
+  /** The named admin tiers a MEMBER invitation carries (t-1123); empty for none. */
+  tiers: string[];
+  /** Who sent it: their user id, and their name while the account exists. */
+  invitedBy: { id: string; name: string | null };
+  invitedAt: Date;
+  expiresAt: Date;
+}
+
+/**
+ * An org's own invitation: one into `orgId` that is not a platform
+ * invitation ({@link isPlatformInvitation}). The rows an org's admin may see
+ * and withdraw, and no others.
+ */
+function isOrgsOwnInvitation(metadata: InvitationMetadata | null, orgId: string): boolean {
+  return (
+    metadata !== null &&
+    !isPlatformInvitation(metadata) &&
+    invitationOrgSlot(metadata.orgId) === invitationOrgSlot(orgId)
+  );
+}
+
+/**
+ * The org's pending (unexpired) invitations, newest first, for its own admin
+ * (t-1172). Only the org's own: a platform invitation into it is the
+ * platform's (Users), and a row whose metadata cannot be read names no org.
+ * The install org has no invitations of its own, so its list is empty.
+ * Inviter names are read in one query.
+ */
+export async function listOrgInvitations(orgId: string): Promise<OrgInvitationItem[]> {
+  if (invitationOrgSlot(orgId) === null) return [];
+  const rows = await prisma.verification.findMany({
+    where: {
+      identifier: { startsWith: IDENTIFIER_PREFIX },
+      expiresAt: { gt: new Date() },
+      metadata: { path: ['orgId'], equals: orgId },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { identifier: true, metadata: true, expiresAt: true },
+  });
+  const invitations = rows.flatMap((row) => {
+    const metadata = parseInvitationMetadata(row.metadata);
+    if (!metadata || !isOrgsOwnInvitation(metadata, orgId)) return [];
+    return [{ email: row.identifier.slice(IDENTIFIER_PREFIX.length), metadata, row }];
+  });
+
+  const inviterIds = [...new Set(invitations.map((inv) => inv.metadata.invitedBy))];
+  const inviters =
+    inviterIds.length === 0
+      ? []
+      : await prisma.user.findMany({
+          where: { id: { in: inviterIds } },
+          select: { id: true, name: true },
+        });
+  const nameOf = new Map(inviters.map((user) => [user.id, user.name]));
+
+  return invitations.map(({ email, metadata, row }) => ({
+    email,
+    name: metadata.name,
+    orgRole: metadata.orgRole ?? null,
+    tiers: metadata.tiers ?? [],
+    invitedBy: { id: metadata.invitedBy, name: nameOf.get(metadata.invitedBy) ?? null },
+    invitedAt: new Date(metadata.invitedAt),
+    expiresAt: row.expiresAt,
+  }));
+}
+
+/**
+ * The address's invitations that are the org's own (not platform
+ * invitations), expired ones too since withdrawing one is a cleanup, newest
+ * first, for a caller that checks them before deleting
+ * ({@link deleteInvitationsById}).
+ */
+export async function orgInvitationsFor(email: string, orgId: string): Promise<InvitationRow[]> {
+  if (invitationOrgSlot(orgId) === null) return [];
+  return (await invitationRowsInOrg(email, orgId)).filter(
+    (row) => !isPlatformInvitation(row.metadata)
+  );
+}
+
+/** Delete these invitation rows. Answers how many went. */
+export async function deleteInvitationsById(ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const { count } = await prisma.verification.deleteMany({
+    where: { id: { in: ids }, identifier: { startsWith: IDENTIFIER_PREFIX } },
+  });
+  return count;
 }

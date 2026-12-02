@@ -737,7 +737,8 @@ describe('updateInvitationToken()', () => {
       expect(token).toMatch(/^[a-f0-9]{64}$/);
       expect(prisma.verification.findMany).toHaveBeenCalledWith({
         where: { identifier: `invitation:${email}` },
-        select: { id: true, metadata: true },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, metadata: true, expiresAt: true },
       });
       expect(prisma.verification.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: ['row-a'] } },
@@ -1659,7 +1660,8 @@ describe('deleteInvitationsInOrg()', () => {
     expect(count).toBe(1);
     expect(prisma.verification.findMany).toHaveBeenCalledWith({
       where: { identifier: `invitation:${email}` },
-      select: { id: true, metadata: true },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, metadata: true, expiresAt: true },
     });
     expect(prisma.verification.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['row-a'] } },

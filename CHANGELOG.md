@@ -18,6 +18,17 @@ release process.
 
 ### Added
 
+- **An org's admin can list and withdraw their org's pending invitations
+  (t-1172, #1414).** `GET /api/v1/orgs/[id]/invitations` lists the org's own
+  unexpired invitations (email, name, `orgRole`, `tiers`, `invitedBy`,
+  `invitedAt`, `expiresAt`); `DELETE /api/v1/orgs/[id]/invitations/[email]`
+  withdraws one and writes an `invitation.withdraw` audit row. Same admission
+  as the members routes, browser session only. Platform invitations into the
+  org are neither listed nor withdrawable here, and an `OWNER` invitation
+  needs owner standing to withdraw. New: `withdrawInvitation()` in
+  `lib/tenancy/lifecycle.ts` with the `INVITATION_NOT_FOUND` (404) code, and
+  `listOrgInvitations()`, `orgInvitationsFor()` and `deleteInvitationsById()`
+  in `lib/utils/invitation-token.ts`.
 - **Robots and sitemap seams (t-1163, #683).** Two fork-owned scaffolds, both
   empty. `lib/app/robots.ts` exports `appDisallowedPaths`, which
   `app/robots.ts` adds to `Disallow` after Sunrise's own (dropping `/` alone

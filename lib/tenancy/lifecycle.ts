@@ -82,7 +82,11 @@ import {
 import { applyFreeSignupPlan } from '@/lib/billing/signup-plan';
 import { orgCreatedHookKeys, runOrgCreatedHooks } from '@/lib/tenancy/org-created-hooks';
 import { invitationTakesSeat, refuseOverSeatsLimit } from '@/lib/tenancy/meters';
-import { pendingInvitationsFor } from '@/lib/utils/invitation-token';
+import {
+  deleteInvitationsById,
+  orgInvitationsFor,
+  pendingInvitationsFor,
+} from '@/lib/utils/invitation-token';
 import {
   DEFAULT_ORG_ROLE,
   ORG_OWNER_ROLE,
@@ -115,7 +119,8 @@ export type OrgLifecycleErrorCode =
   | 'OWNER_STANDING'
   | 'ORG_NOT_ACTIVE'
   | 'TIER_NOT_GRANTABLE'
-  | 'GRANT_NEEDS_MEMBER';
+  | 'GRANT_NEEDS_MEMBER'
+  | 'INVITATION_NOT_FOUND';
 
 const STATUS_FOR: Record<OrgLifecycleErrorCode, number> = {
   ORG_NOT_FOUND: 404,
@@ -130,6 +135,7 @@ const STATUS_FOR: Record<OrgLifecycleErrorCode, number> = {
   ORG_NOT_ACTIVE: 400,
   TIER_NOT_GRANTABLE: 400,
   GRANT_NEEDS_MEMBER: 409,
+  INVITATION_NOT_FOUND: 404,
 };
 
 /**
@@ -875,6 +881,42 @@ export async function checkInvitationInto(
     throw new OrgLifecycleError('ORG_NOT_ACTIVE', 'A suspended organisation cannot invite members');
   }
   return org;
+}
+
+/**
+ * Withdraw the org's pending invitation for `email` (t-1172), for the org's
+ * own admin. Only the org's own invitation goes: another org's for the same
+ * address, and a platform invitation into this org (the platform's, revoked
+ * from Users), are left and read as not found. An OWNER invitation needs the
+ * actor's owner standing, as inviting as OWNER does and as re-sending one
+ * does, so an ADMIN cannot cancel the invitation of the owner who will
+ * outrank them; an expired one does not, since it can make no one an owner.
+ * Expired rows go too: withdrawing one is a cleanup.
+ *
+ * Answers the rows withdrawn and the org role they granted.
+ */
+export async function withdrawInvitation(
+  orgId: string,
+  email: string,
+  actor: MembershipActor
+): Promise<{ withdrawn: number; orgRole: string | null }> {
+  const rows = await orgInvitationsFor(email, orgId);
+  if (rows.length === 0) {
+    throw new OrgLifecycleError('INVITATION_NOT_FOUND', 'Invitation not found');
+  }
+  // Only a live OWNER invitation needs owner standing: an expired one can no
+  // longer make anyone an owner, and clearing it is housekeeping.
+  const now = new Date();
+  const owner = rows.some((row) => row.metadata.orgRole === ORG_OWNER_ROLE && row.expiresAt > now);
+  if (owner) requireOwnerStanding(actor, 'withdraw an owner’s invitation');
+
+  const withdrawn = await deleteInvitationsById(rows.map((row) => row.id));
+  // Accepted, declined or withdrawn by someone else between the read and here.
+  if (withdrawn === 0) {
+    throw new OrgLifecycleError('INVITATION_NOT_FOUND', 'Invitation not found');
+  }
+  // The role of the newest row: the invitation the admin saw in the list.
+  return { withdrawn, orgRole: rows[0].metadata.orgRole ?? null };
 }
 
 /**

@@ -34,6 +34,8 @@ the per-admin export sub-cap noted below.
 | `PUT /api/v1/orgs/[id]/locale`               | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
 | `GET /api/v1/orgs/[id]/audit-log`            | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
 | `POST /api/v1/orgs/[id]/invitations`         | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
+| `GET /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                  |
+| `DELETE …/invitations/[email]`               | `withAuth`      | As above. Withdrawing an `OWNER` invitation needs an OWNER (or platform admin). Browser session only.                                                  |
 | `POST /api/v1/invitations/accept`            | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
 | `POST /api/v1/invitations/decline`           | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
 | `GET/POST /api/v1/admin/orgs`                | `withAdminAuth` | Platform admins.                                                                                                                                       |
@@ -344,6 +346,50 @@ seat; a resend and a platform admin are not refused) ·
 platform invitation for this email is pending, carrying a platform role or
 naming no org, or one this route cannot read; it is left untouched and not
 named) · `429` (invite sub-cap).
+
+### List and withdraw the org's invitations
+
+```
+GET    /api/v1/orgs/[id]/invitations
+DELETE /api/v1/orgs/[id]/invitations/[email]
+```
+
+The org's own admin can see the invitations their org has waiting and take
+one back (t-1172, #1414), without asking platform staff. Same admission as
+the members routes; browser session only. The rules are `withdrawInvitation()`
+in `lib/tenancy/lifecycle.ts`; the reads are `listOrgInvitations()` and
+`orgInvitationsFor()` in `lib/utils/invitation-token.ts`.
+
+**What counts as the org's own:** an invitation into this org that is not a
+platform invitation (`isPlatformInvitation`: a platform role, or the install
+org). A platform invitation into the org is the platform's, revoked from
+Users; a row whose metadata cannot be read names no org. Neither is listed,
+and either reads as not found on `DELETE`. Another org's invitation for the
+same address is never touched. The install org has no invitations of its
+own, so its list is empty.
+
+**`GET` response** (200 OK): `{ orgId, invitations: [{ email, name, orgRole,
+tiers, invitedBy: { id, name }, invitedAt, expiresAt }] }`, unexpired only,
+newest first, unpaginated (a pending invitation holds a seat, so an org's are
+few). `orgRole` is `null` for the default, `MEMBER`. `invitedBy.name` is
+`null` once the inviter's account is gone.
+
+**`DELETE`** withdraws this org's invitation for the address (expired ones
+too: withdrawing is a cleanup). The link in it stops working and the seat it
+held is free. The segment is decoded and normalised as the invite body's
+email is. Withdrawing an `OWNER` invitation needs OWNER standing, as inviting
+and re-sending one does, so an ADMIN cannot cancel the invitation of an owner
+who will outrank them. An expired `OWNER` invitation needs no standing: it
+can make no one an owner. An audit row `invitation.withdraw` (entity type
+`invitation`) names the org and the role it granted, not the address: the
+invitee is not the actor, and audit rows outlive erasure. The structured log
+line carries the address.
+
+**`DELETE` response** (200 OK): `{ orgId, email, withdrawn: true }`.
+
+**Error Responses**: `400` (the segment is not an email address) ·
+`403 OWNER_STANDING` · `404 INVITATION_NOT_FOUND` (none of the org's own for
+the address, including when it went between the read and the delete).
 
 ### A member's console access (named tiers)
 

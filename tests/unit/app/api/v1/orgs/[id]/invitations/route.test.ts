@@ -1,5 +1,5 @@
 /**
- * Unit Tests: POST /api/v1/orgs/[id]/invitations (§111 t-813)
+ * Unit Tests: POST /api/v1/orgs/[id]/invitations (§111 t-813), and GET (t-1172)
  *
  * Runs the REAL `withAuth`, default policy, entry rule, `resolveOrgResource`
  * and `checkInvitationInto`, with Prisma mocked at the delegates. The token
@@ -57,7 +57,7 @@ const mockLog = vi.hoisted(() => ({
 vi.mock('@/lib/api/context', () => ({ getRouteLogger: vi.fn(async () => mockLog) }));
 vi.mock('@/lib/logging', () => ({ logger: mockLog }));
 
-import { POST } from '@/app/api/v1/orgs/[id]/invitations/route';
+import { GET, POST } from '@/app/api/v1/orgs/[id]/invitations/route';
 import { prisma } from '@/lib/db/client';
 import {
   generateInvitationToken,
@@ -755,5 +755,143 @@ describe('POST /api/v1/orgs/[id]/invitations — named tiers (t-1123)', () => {
     const metadata = vi.mocked(updateInvitationToken).mock.calls[0][1];
     expect(metadata).toMatchObject({ orgRole: ORG_ADMIN_ROLE });
     expect(metadata).not.toHaveProperty('tiers');
+  });
+});
+
+describe('GET /api/v1/orgs/[id]/invitations (t-1172)', () => {
+  const future = new Date(Date.now() + 86_400_000);
+
+  function row(email: string, metadata: Record<string, unknown>) {
+    return {
+      identifier: `invitation:${email}`,
+      expiresAt: future,
+      metadata: {
+        name: email.split('@')[0],
+        role: 'USER',
+        invitedBy: USER_ID,
+        invitedAt: '2026-11-20T00:00:00.000Z',
+        ...metadata,
+      },
+    };
+  }
+
+  function get(orgId = ORG, headers: Record<string, string> = {}) {
+    const request = new Request(`http://localhost/api/v1/orgs/${orgId}/invitations`, {
+      headers,
+    }) as unknown as NextRequest;
+    return GET(request, { params: Promise.resolve({ id: orgId }) });
+  }
+
+  beforeEach(() => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      { id: USER_ID, name: 'Ada Admin' },
+    ] as never);
+  });
+
+  it("lists the org's own pending invitations with the inviter's name, reading only this org's rows", async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+    vi.mocked(prisma.verification.findMany).mockResolvedValue([
+      row('jane@example.com', { orgId: ORG, orgRole: DEFAULT_ORG_ROLE, tiers: ['billing'] }),
+      row('olu@example.com', { orgId: ORG, orgRole: ORG_OWNER_ROLE }),
+    ] as never);
+
+    const res = await get();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    const where = vi.mocked(prisma.verification.findMany).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({ metadata: { path: ['orgId'], equals: ORG } });
+    expect(where?.expiresAt).toEqual({ gt: expect.any(Date) });
+    expect(body.data.orgId).toBe(ORG);
+    expect(body.data.invitations).toEqual([
+      expect.objectContaining({
+        email: 'jane@example.com',
+        orgRole: DEFAULT_ORG_ROLE,
+        tiers: ['billing'],
+        invitedBy: { id: USER_ID, name: 'Ada Admin' },
+        invitedAt: '2026-11-20T00:00:00.000Z',
+        expiresAt: future.toISOString(),
+      }),
+      expect.objectContaining({ email: 'olu@example.com', orgRole: ORG_OWNER_ROLE, tiers: [] }),
+    ]);
+    // One query for every inviter, not one per row.
+    expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves out a platform invitation into the org and a row it cannot read', async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+    vi.mocked(prisma.verification.findMany).mockResolvedValue([
+      row('staff@example.com', { orgId: ORG, role: PLATFORM_ADMIN_ROLE }),
+      { identifier: 'invitation:broken@example.com', expiresAt: future, metadata: { junk: 1 } },
+      row('jane@example.com', { orgId: ORG }),
+    ] as never);
+
+    const body = await json(await get());
+
+    expect(body.data.invitations.map((inv: { email: string }) => inv.email)).toEqual([
+      'jane@example.com',
+    ]);
+  });
+
+  it('answers an empty list for the install org without reading the store', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN', INSTALL_ORG_ID));
+
+    const res = await get(INSTALL_ORG_ID);
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(body.data.invitations).toEqual([]);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a MEMBER of the org, reading nothing', async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(DEFAULT_ORG_ROLE);
+
+    const res = await get();
+
+    expect(res.status).toBe(403);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses an API-key caller even if the policy admits the key, reading nothing', async () => {
+    vi.mocked(prisma.aiApiKey.findFirst).mockResolvedValue({
+      id: 'cmkey000000000000000key1',
+      userId: USER_ID,
+      scopes: ['admin'],
+      rateLimitRpm: null,
+      expiresAt: null,
+      createdAt: new Date(),
+      orgId: null,
+      user: {
+        id: USER_ID,
+        name: 'Key Owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+        image: null,
+        role: PLATFORM_ADMIN_ROLE,
+        accountType: 'HUMAN',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    } as never);
+
+    const res = await get(ORG, { authorization: 'Bearer sk_deadbeefdeadbeefdeadbeefdeadbeef' });
+
+    expect(res.status).toBe(403);
+    expect((await json(res)).error.message).toMatch(/browser session/);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses an ADMIN of org A who names org B's invitations", async () => {
+    mockGetSession.mockResolvedValue(session('USER', ORG));
+    memberOf(ORG_ADMIN_ROLE);
+
+    const res = await get(OTHER_ORG);
+
+    expect(res.status).toBe(403);
+    expect(prisma.verification.findMany).not.toHaveBeenCalled();
   });
 });
