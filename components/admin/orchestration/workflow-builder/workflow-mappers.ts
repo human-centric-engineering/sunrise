@@ -145,6 +145,63 @@ function autoLayout(definition: WorkflowDefinition): Map<string, XYPosition> {
 }
 
 /**
+ * A step's config for the canvas, without `_layout`. For a guard whose
+ * retry edge carries its own `maxRetries`, the config's `maxRetries` is
+ * set to that edge's count, which is what the engine runs: the guard
+ * editor then shows the real retry count, and the save mapper writes the
+ * editor's value back to the same edge.
+ */
+function guardConfigWithEdgeRetries(step: WorkflowStep): Record<string, unknown> {
+  const config = stripLayout(step.config);
+  if (step.type !== 'guard') return config;
+  const retryEdge = step.nextSteps.find(
+    (e) =>
+      e.condition?.toLowerCase() === 'fail' && typeof e.maxRetries === 'number' && e.maxRetries > 0
+  );
+  return retryEdge ? { ...config, maxRetries: retryEdge.maxRetries } : config;
+}
+
+/**
+ * Pick which of a guard's fail edges is its retry edge, so the guard's
+ * `maxRetries` config lands on that one alone. In order: a fail edge that
+ * already carries its own retry count; else one whose target leads back
+ * to the guard (a back-edge, which is the only kind the engine retries);
+ * else the first fail edge.
+ */
+function pickGuardRetryEdge(
+  guardId: string,
+  failEdges: readonly Edge[],
+  allEdges: readonly Edge[]
+): Edge | undefined {
+  const withRetries = failEdges.find(
+    (e) => typeof e.data?.maxRetries === 'number' && e.data.maxRetries > 0
+  );
+  if (withRetries) return withRetries;
+  if (failEdges.length > 1) {
+    const backEdge = failEdges.find((e) => reaches(e.target, guardId, allEdges));
+    if (backEdge) return backEdge;
+  }
+  return failEdges[0];
+}
+
+/** Whether `to` can be reached from `from` along `edges`. */
+function reaches(from: string, to: string, edges: readonly Edge[]): boolean {
+  const seen = new Set<string>([from]);
+  const queue = [from];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (current === to) return true;
+    for (const e of edges) {
+      if (e.source === current && !seen.has(e.target)) {
+        seen.add(e.target);
+        queue.push(e.target);
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Convert a stored `WorkflowDefinition` into React Flow nodes + edges.
  * Uses persisted per-step `_layout` if present, otherwise auto-layouts
  * via BFS levelling from the entry step.
@@ -166,7 +223,7 @@ export function workflowDefinitionToFlow(definition: WorkflowDefinition): {
         label: step.name,
         ...(step.description ? { description: step.description } : {}),
         type: step.type,
-        config: stripLayout(step.config),
+        config: guardConfigWithEdgeRetries(step),
         hasError: false,
       },
     };
@@ -235,7 +292,7 @@ export function flowToWorkflowDefinition(
   const targetIds = new Set(edges.map((e) => e.target));
 
   const steps: WorkflowStep[] = nodes.map((node) => {
-    const outgoing: ConditionalEdge[] = edges
+    const resolved = edges
       .filter((e) => e.source === node.id && nodeIds.has(e.target))
       .map((e) => {
         let condition = typeof e.label === 'string' && e.label.length > 0 ? e.label : undefined;
@@ -251,35 +308,47 @@ export function flowToWorkflowDefinition(
             condition = outputLabels[idx].toLowerCase();
           }
         }
-        const data = e.data;
-        // maxRetries can come from the edge data (round-trip) or from the
-        // guard step's config (user set it in the editor). Guard config
-        // applies only to fail-condition edges.
-        let maxRetries =
-          typeof data?.maxRetries === 'number' && data.maxRetries > 0 ? data.maxRetries : undefined;
-        if (
-          !maxRetries &&
-          node.data.type === 'guard' &&
-          condition?.toLowerCase() === 'fail' &&
-          typeof node.data.config.maxRetries === 'number' &&
-          node.data.config.maxRetries > 0
-        ) {
-          maxRetries = node.data.config.maxRetries;
-        }
-        const cp = (data as { controlPoint?: { x: unknown; y: unknown } } | undefined)
-          ?.controlPoint;
-        const controlPoint =
-          cp && typeof cp.x === 'number' && typeof cp.y === 'number'
-            ? { controlPointX: cp.x, controlPointY: cp.y }
-            : undefined;
-
-        return {
-          targetStepId: e.target,
-          ...(condition ? { condition } : {}),
-          ...(maxRetries ? { maxRetries } : {}),
-          ...(controlPoint ? { _layout: controlPoint } : {}),
-        };
+        return { e, condition };
       });
+
+    // A guard's "Retry on failure" setting belongs to exactly one fail
+    // edge: its retry back-edge. Any other fail edge is the engine's
+    // exhaustion handler (a sibling fail edge with no maxRetries), and
+    // giving it the guard's count too would turn it into a second retry
+    // edge, so the run halts silently once retries are spent.
+    const guardRetryEdge =
+      node.data.type === 'guard'
+        ? pickGuardRetryEdge(
+            node.id,
+            resolved.filter((r) => r.condition?.toLowerCase() === 'fail').map((r) => r.e),
+            edges
+          )
+        : undefined;
+    const configRetries = node.data.config.maxRetries;
+
+    const outgoing: ConditionalEdge[] = resolved.map(({ e, condition }) => {
+      const data = e.data;
+      // maxRetries round-trips through the edge data. On a guard's retry
+      // edge the guard's config wins when set: it is what the editor
+      // shows (seeded from this edge on load) and what the author edits.
+      let maxRetries =
+        typeof data?.maxRetries === 'number' && data.maxRetries > 0 ? data.maxRetries : undefined;
+      if (e === guardRetryEdge && typeof configRetries === 'number') {
+        maxRetries = configRetries > 0 ? configRetries : undefined;
+      }
+      const cp = (data as { controlPoint?: { x: unknown; y: unknown } } | undefined)?.controlPoint;
+      const controlPoint =
+        cp && typeof cp.x === 'number' && typeof cp.y === 'number'
+          ? { controlPointX: cp.x, controlPointY: cp.y }
+          : undefined;
+
+      return {
+        targetStepId: e.target,
+        ...(condition ? { condition } : {}),
+        ...(maxRetries ? { maxRetries } : {}),
+        ...(controlPoint ? { _layout: controlPoint } : {}),
+      };
+    });
 
     const baseConfig = stripLayout(node.data.config ?? {});
     const config: Record<string, unknown> = {
