@@ -132,7 +132,9 @@
  * point is the policy), and skips clean when no database is reachable.
  * Self-cleaning: everything it creates is removed on the way out, under the
  * system scope, whether or not the assertions held — and a cleanup that
- * fails, fails the run. The install's embedding pin is set, for the run, to a
+ * fails, fails the run. A run killed before that cleanup leaves its prefixed
+ * rows behind, and the next run deletes them before it seeds (#1244). The
+ * install's embedding pin is set, for the run, to a
  * model on the local provider the two orgs are confined to, and the
  * operator's pin put back on the way out (#1144): a local provider is used for
  * embeddings only through a pin (t-1011). An operator pin it replaced is
@@ -198,6 +200,7 @@ import { resolveEmbedToken } from '@/lib/embed/auth';
 import {
   authenticateMcpRequest,
   generateApiKey as generateMcpKey,
+  mcpKeyUserStanding,
 } from '@/lib/orchestration/mcp/auth';
 import { getOrCreateDefaultKnowledgeBase } from '@/lib/orchestration/knowledge/document-manager';
 import { listWorkflowTemplates } from '@/lib/orchestration/workflows/template-catalogue';
@@ -260,7 +263,13 @@ import {
 import { executionVisibilityWhere } from '@/lib/orchestration/access/execution-access';
 import { runScopedJob } from '@/lib/orchestration/maintenance/job-scope';
 import { DEFAULT_USER_ROLE, PLATFORM_ADMIN_ROLE } from '@/lib/auth/roles';
-import { subjectScope, type AuthorizationPrincipal } from '@/lib/auth/authorization';
+import {
+  DEFAULT_AUTHORIZATION_POLICY,
+  getAuthorizationPolicy,
+  subjectScope,
+  type AuthorizationPrincipal,
+} from '@/lib/auth/authorization';
+import { closedCoreOrgTierSections } from '@/lib/auth/org-tier-admin-pages';
 import { resolveUnattributedReads } from '@/lib/auth/orphan-reads';
 import { runAcrossOwners, runAsSubject } from '@/lib/auth/subject-context';
 import { ReadUserMemoryCapability } from '@/lib/orchestration/capabilities/built-in/user-memory';
@@ -808,6 +817,34 @@ async function restoreEmbeddingPinAndReport(): Promise<void> {
   }
 }
 
+/**
+ * Delete every row the smoke finds by its prefix. Run under the system scope,
+ * at the end of a run and at the start of the next (#1244): a run killed before
+ * its own cleanup (SIGKILL, a cancelled job) leaves a provider whose name is
+ * unique, and the next run's create would fail on it. An org's tenant-owned
+ * rows cascade with it; its cost logs only lose their org, so they go first.
+ * Call after {@link restoreEmbeddingPin}, which un-pins the smoke's own model
+ * before it is deleted here. Rows found only by an id the killed run held in
+ * memory (its erasure receipts) are not reached, and block nothing.
+ */
+async function deletePrefixedRows(): Promise<void> {
+  const prefixedOrg = { slug: { startsWith: `${PREFIX}-` } };
+  await prisma.aiCostLog.deleteMany({ where: { org: prefixedOrg } });
+  await prisma.aiAdminAuditLog.deleteMany({
+    where: { entityName: { startsWith: `${PREFIX} ` } },
+  });
+  await prisma.org.deleteMany({ where: prefixedOrg });
+  await prisma.user.deleteMany({ where: { email: { startsWith: `${PREFIX}-` } } });
+  await prisma.knowledgeTag.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiAgentProfile.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiProviderConfig.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiProviderModel.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  // Not the pin marker: a restore that failed leaves it for the next run.
+  await prisma.featureFlag.deleteMany({
+    where: { name: { startsWith: 'SMOKE_ISO_', not: EMBEDDING_PIN_MARKER } },
+  });
+}
+
 async function main(): Promise<void> {
   if (!(await dbReachable())) {
     console.log('smoke:tenancy-isolation skipped — no database reachable.');
@@ -857,6 +894,8 @@ async function main(): Promise<void> {
           : `dropped an interrupted run's record of the embedding pin (${stranded.pin}): the pin has been set since (${stranded.current})`
       );
     }
+    // What a killed run left, gone before this one seeds over it (#1244).
+    await runAsSystem('smoke: sweep an interrupted run', deletePrefixedRows);
     const clearedPin = await clearEmbeddingPin();
     if (clearedPin) {
       console.log(`cleared the install's embedding pin (${clearedPin}) for the run`);
@@ -1738,8 +1777,33 @@ async function main(): Promise<void> {
       embedResult?.orgId === b.orgId && embedResult.agentId === b.agentId,
       'resolveEmbedToken, as nobody, answers B and B’s agent'
     );
+    // A key works only while its creator could still mint it in the key's org
+    // (t-1132). An app whose policy closes the mint route to org owners leaves
+    // nobody who could, so there the key is refused for that reason and no
+    // other (#1415). The refusal is expected only where the app narrowed
+    // minting (closed the section, or registered a policy): with Sunrise's own
+    // policy an owner refused here is a regression, not a configuration.
+    const appNarrowsMinting =
+      closedCoreOrgTierSections().includes('orchestration') ||
+      getAuthorizationPolicy() !== DEFAULT_AUTHORIZATION_POLICY;
+    const mcpStanding = await mcpKeyUserStanding(b.ownerId, b.orgId);
     const mcpResult = await authenticateMcpRequest(mcpKey.plaintext, '10.0.0.1', 'smoke');
-    check(mcpResult?.orgId === b.orgId, 'authenticateMcpRequest, as nobody, answers B');
+    if (mcpStanding === 'ok' || !appNarrowsMinting) {
+      check(
+        mcpStanding === 'ok',
+        `B's owner may use an MCP key in B under Sunrise's own policy (got ${mcpStanding === 'ok' ? 'ok' : mcpStanding.refused})`
+      );
+      check(mcpResult?.orgId === b.orgId, 'authenticateMcpRequest, as nobody, answers B');
+    } else {
+      check(
+        mcpStanding.refused === 'cannot-mint',
+        `B's owner is refused an MCP key only because the mint route does not admit them (got ${mcpStanding.refused})`
+      );
+      check(
+        mcpResult === null,
+        "authenticateMcpRequest refuses B's key, since the app's policy admits nobody in B to mint one"
+      );
+    }
     check(getTenantContext() === null, 'the resolvers hand the org back without entering it');
 
     // ── [8b] Organisations' own AI keys (§137 t-1044) ──────────────────────
@@ -4129,19 +4193,7 @@ async function main(): Promise<void> {
         await prisma.aiCostLog.deleteMany({ where: { id: f.costLogId } });
       }
       await prisma.dataErasureReceipt.deleteMany({ where: { id: { in: erasureReceiptIds } } });
-      await prisma.aiAdminAuditLog.deleteMany({
-        where: { entityName: { startsWith: `${PREFIX} ` } },
-      });
-      await prisma.org.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.user.deleteMany({ where: { email: { startsWith: `${PREFIX}-` } } });
-      await prisma.knowledgeTag.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiAgentProfile.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiProviderConfig.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiProviderModel.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      // Not the pin marker: a restore that failed above leaves it for the next run.
-      await prisma.featureFlag.deleteMany({
-        where: { name: { startsWith: 'SMOKE_ISO_', not: EMBEDDING_PIN_MARKER } },
-      });
+      await deletePrefixedRows();
       if (mcpExposureCapabilityId) {
         if (mcpExposure) {
           await prisma.mcpExposedTool.update({
