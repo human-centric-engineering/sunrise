@@ -340,7 +340,9 @@ describe('the case each result was scored against (#1249)', () => {
     findAgent.mockResolvedValueOnce({ slug: 'agent-slug' });
     mockedRunAgent.mockResolvedValue(drainOk());
     const grader = passingGrader();
-    grader.grade.mockImplementation(async (input: { caseMetadata?: { tags: string[] } }) => {
+    vi.mocked<(input: { caseMetadata?: { tags: string[] } }) => Promise<Record<string, unknown>>>(
+      grader.grade
+    ).mockImplementation(async (input) => {
       input.caseMetadata?.tags.push('touched-by-grader');
       return { score: 1, passed: true, reasoning: 'ok' };
     });
