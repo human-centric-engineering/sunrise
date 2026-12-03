@@ -110,6 +110,17 @@ release process.
 
 ### Fixed
 
+- **A server page's call to its own API is rate-limited as the visitor, not the
+  server (t-1181, #967).** `serverFetch` now sends the visitor's IP in
+  `x-sunrise-client-ip`, signed with a key derived from `BETTER_AUTH_SECRET`
+  and valid for 60 seconds, and `getClientIP` (`lib/security/ip.ts`) takes it
+  before `X-Forwarded-For` / `X-Real-IP` only when the signature verifies.
+  Before, every signed-out visitor of a page that read through `serverFetch`
+  shared the server's one bucket, so a busy public page could 429 them all at
+  once. Nothing to change in an app: pages calling `serverFetch` and key
+  resolvers calling `getClientIP` get the visitor's IP. New exports:
+  `SELF_CALL_IP_HEADER`, `signSelfCallIP()`, `verifySelfCallIP()`.
+
 - **An evaluation result keeps the case it was scored against (t-1180, #1249).**
   `AiEvaluationCaseResult` gains a nullable `scoredCase` JSON column
   (`{ input, expectedOutput, metadata, referenceCitations }`), written by the
