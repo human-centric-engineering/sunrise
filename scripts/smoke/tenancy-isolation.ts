@@ -132,7 +132,9 @@
  * point is the policy), and skips clean when no database is reachable.
  * Self-cleaning: everything it creates is removed on the way out, under the
  * system scope, whether or not the assertions held — and a cleanup that
- * fails, fails the run. The install's embedding pin is set, for the run, to a
+ * fails, fails the run. A run killed before that cleanup leaves its prefixed
+ * rows behind, and the next run deletes them before it seeds (#1244). The
+ * install's embedding pin is set, for the run, to a
  * model on the local provider the two orgs are confined to, and the
  * operator's pin put back on the way out (#1144): a local provider is used for
  * embeddings only through a pin (t-1011). An operator pin it replaced is
@@ -809,6 +811,34 @@ async function restoreEmbeddingPinAndReport(): Promise<void> {
   }
 }
 
+/**
+ * Delete every row the smoke finds by its prefix. Run under the system scope,
+ * at the end of a run and at the start of the next (#1244): a run killed before
+ * its own cleanup (SIGKILL, a cancelled job) leaves a provider whose name is
+ * unique, and the next run's create would fail on it. An org's tenant-owned
+ * rows cascade with it; its cost logs only lose their org, so they go first.
+ * Call after {@link restoreEmbeddingPin}, which un-pins the smoke's own model
+ * before it is deleted here. Rows found only by an id the killed run held in
+ * memory (its erasure receipts) are not reached, and block nothing.
+ */
+async function deletePrefixedRows(): Promise<void> {
+  const prefixedOrg = { slug: { startsWith: `${PREFIX}-` } };
+  await prisma.aiCostLog.deleteMany({ where: { org: prefixedOrg } });
+  await prisma.aiAdminAuditLog.deleteMany({
+    where: { entityName: { startsWith: `${PREFIX} ` } },
+  });
+  await prisma.org.deleteMany({ where: prefixedOrg });
+  await prisma.user.deleteMany({ where: { email: { startsWith: `${PREFIX}-` } } });
+  await prisma.knowledgeTag.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiAgentProfile.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiProviderConfig.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  await prisma.aiProviderModel.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
+  // Not the pin marker: a restore that failed leaves it for the next run.
+  await prisma.featureFlag.deleteMany({
+    where: { name: { startsWith: 'SMOKE_ISO_', not: EMBEDDING_PIN_MARKER } },
+  });
+}
+
 async function main(): Promise<void> {
   if (!(await dbReachable())) {
     console.log('smoke:tenancy-isolation skipped — no database reachable.');
@@ -858,6 +888,8 @@ async function main(): Promise<void> {
           : `dropped an interrupted run's record of the embedding pin (${stranded.pin}): the pin has been set since (${stranded.current})`
       );
     }
+    // What a killed run left, gone before this one seeds over it (#1244).
+    await runAsSystem('smoke: sweep an interrupted run', deletePrefixedRows);
     const clearedPin = await clearEmbeddingPin();
     if (clearedPin) {
       console.log(`cleared the install's embedding pin (${clearedPin}) for the run`);
@@ -4146,19 +4178,7 @@ async function main(): Promise<void> {
         await prisma.aiCostLog.deleteMany({ where: { id: f.costLogId } });
       }
       await prisma.dataErasureReceipt.deleteMany({ where: { id: { in: erasureReceiptIds } } });
-      await prisma.aiAdminAuditLog.deleteMany({
-        where: { entityName: { startsWith: `${PREFIX} ` } },
-      });
-      await prisma.org.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.user.deleteMany({ where: { email: { startsWith: `${PREFIX}-` } } });
-      await prisma.knowledgeTag.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiAgentProfile.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiProviderConfig.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      await prisma.aiProviderModel.deleteMany({ where: { slug: { startsWith: `${PREFIX}-` } } });
-      // Not the pin marker: a restore that failed above leaves it for the next run.
-      await prisma.featureFlag.deleteMany({
-        where: { name: { startsWith: 'SMOKE_ISO_', not: EMBEDDING_PIN_MARKER } },
-      });
+      await deletePrefixedRows();
       if (mcpExposureCapabilityId) {
         if (mcpExposure) {
           await prisma.mcpExposedTool.update({
