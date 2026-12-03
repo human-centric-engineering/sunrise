@@ -263,7 +263,13 @@ import {
 import { executionVisibilityWhere } from '@/lib/orchestration/access/execution-access';
 import { runScopedJob } from '@/lib/orchestration/maintenance/job-scope';
 import { DEFAULT_USER_ROLE, PLATFORM_ADMIN_ROLE } from '@/lib/auth/roles';
-import { subjectScope, type AuthorizationPrincipal } from '@/lib/auth/authorization';
+import {
+  DEFAULT_AUTHORIZATION_POLICY,
+  getAuthorizationPolicy,
+  subjectScope,
+  type AuthorizationPrincipal,
+} from '@/lib/auth/authorization';
+import { closedCoreOrgTierSections } from '@/lib/auth/org-tier-admin-pages';
 import { resolveUnattributedReads } from '@/lib/auth/orphan-reads';
 import { runAcrossOwners, runAsSubject } from '@/lib/auth/subject-context';
 import { ReadUserMemoryCapability } from '@/lib/orchestration/capabilities/built-in/user-memory';
@@ -1774,10 +1780,19 @@ async function main(): Promise<void> {
     // A key works only while its creator could still mint it in the key's org
     // (t-1132). An app whose policy closes the mint route to org owners leaves
     // nobody who could, so there the key is refused for that reason and no
-    // other (#1415). Ask the same rule first and expect what it answers.
+    // other (#1415). The refusal is expected only where the app narrowed
+    // minting (closed the section, or registered a policy): with Sunrise's own
+    // policy an owner refused here is a regression, not a configuration.
+    const appNarrowsMinting =
+      closedCoreOrgTierSections().includes('orchestration') ||
+      getAuthorizationPolicy() !== DEFAULT_AUTHORIZATION_POLICY;
     const mcpStanding = await mcpKeyUserStanding(b.ownerId, b.orgId);
     const mcpResult = await authenticateMcpRequest(mcpKey.plaintext, '10.0.0.1', 'smoke');
-    if (mcpStanding === 'ok') {
+    if (mcpStanding === 'ok' || !appNarrowsMinting) {
+      check(
+        mcpStanding === 'ok',
+        `B's owner may use an MCP key in B under Sunrise's own policy (got ${mcpStanding === 'ok' ? 'ok' : mcpStanding.refused})`
+      );
       check(mcpResult?.orgId === b.orgId, 'authenticateMcpRequest, as nobody, answers B');
     } else {
       check(
