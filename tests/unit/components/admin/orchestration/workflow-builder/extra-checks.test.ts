@@ -443,6 +443,47 @@ describe('runExtraChecks', () => {
     });
   });
 
+  describe('CYCLE_DETECTED — guard "Retry on failure" setting (t-1173)', () => {
+    const nodes = () => [
+      makeNode('work', 'llm_call', { prompt: 'hi' }, 'Work'),
+      makeNode('guard', 'guard', { rules: 'r', maxRetries: 3 }, 'Check'),
+    ];
+
+    it('accepts a freshly drawn fail back-edge bounded by the guard config', () => {
+      const edges: Edge[] = [
+        makeEdge('work', 'guard'),
+        { id: 'g->w', source: 'guard', target: 'work', label: 'fail' },
+      ];
+
+      const cycles = runExtraChecks(nodes(), edges).filter((e) => e.code === 'CYCLE_DETECTED');
+
+      expect(cycles).toHaveLength(0);
+    });
+
+    it('names the guard setting when its count is 0 and Fail loops back', () => {
+      const zero = nodes().map((n) =>
+        n.id === 'guard' ? makeNode('guard', 'guard', { rules: 'r', maxRetries: 0 }, 'Check') : n
+      );
+      // The edge still carries the count it was loaded with; the config wins.
+      const edges: Edge[] = [
+        makeEdge('work', 'guard'),
+        {
+          id: 'g->w',
+          source: 'guard',
+          target: 'work',
+          label: 'fail (retry \u00d72)',
+          data: { maxRetries: 2 },
+        },
+      ];
+
+      const cycles = runExtraChecks(zero, edges).filter((e) => e.code === 'CYCLE_DETECTED');
+
+      expect(cycles).toHaveLength(1);
+      expect(cycles[0].message).toContain('Guard "Check"');
+      expect(cycles[0].message).toContain('Retry on failure');
+    });
+  });
+
   describe('CYCLE_DETECTED — bounded retry back-edges', () => {
     it('still flags a back-edge when maxRetries is present but NO condition (label is absent)', () => {
       // Arrange — B→A carries maxRetries in edge.data but no label at all.

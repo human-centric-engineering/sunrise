@@ -16,6 +16,7 @@
  * - flowToWorkflowDefinition: derives condition from sourceHandle when label is missing
  * - flowToWorkflowDefinition: label takes priority over sourceHandle-derived condition
  * - guard retries: config maxRetries lands on the retry edge only, never the exhaustion edge
+ * - syncGuardRetryEdges: the canvas retry edge follows the guard editor's count
  *
  * @see components/admin/orchestration/workflow-builder/workflow-mappers.ts
  */
@@ -26,6 +27,7 @@ import {
   workflowDefinitionToFlow,
   flowToWorkflowDefinition,
   stripLayout,
+  syncGuardRetryEdges,
   type PatternNode,
 } from '@/components/admin/orchestration/workflow-builder/workflow-mappers';
 import type { WorkflowDefinition } from '@/types/orchestration';
@@ -922,5 +924,94 @@ describe('guard maxRetries: retry edge vs exhaustion edge', () => {
       expect(fallback).toBeDefined();
       expect(fallback).not.toHaveProperty('maxRetries');
     }
+  });
+});
+
+// ─── Canvas retry edge follows the guard editor (t-1173) ──────────────────────
+
+describe('syncGuardRetryEdges', () => {
+  const definition: WorkflowDefinition = {
+    entryStepId: 'work',
+    errorStrategy: 'fail',
+    steps: [
+      {
+        id: 'work',
+        name: 'Work',
+        type: 'llm_call',
+        config: {},
+        nextSteps: [{ targetStepId: 'guard' }],
+      },
+      {
+        id: 'guard',
+        name: 'Guard',
+        type: 'guard',
+        config: { rules: 'r', mode: 'llm', failAction: 'block', maxRetries: 2 },
+        nextSteps: [
+          { targetStepId: 'done', condition: 'pass' },
+          { targetStepId: 'work', condition: 'fail', maxRetries: 2 },
+          { targetStepId: 'report', condition: 'fail' },
+        ],
+      },
+      { id: 'done', name: 'Done', type: 'llm_call', config: {}, nextSteps: [] },
+      { id: 'report', name: 'Report', type: 'llm_call', config: {}, nextSteps: [] },
+    ],
+  };
+
+  function withGuardRetries(nodes: PatternNode[], maxRetries: number): PatternNode {
+    const guard = nodes.find((n) => n.id === 'guard')!;
+    return { ...guard, data: { ...guard.data, config: { ...guard.data.config, maxRetries } } };
+  }
+
+  it('relabels the retry edge with the edited count and leaves the exhaustion edge alone', () => {
+    const { nodes, edges } = workflowDefinitionToFlow(definition);
+
+    const synced = syncGuardRetryEdges(withGuardRetries(nodes, 4), edges);
+
+    const retry = synced.find((e) => e.source === 'guard' && e.target === 'work')!;
+    expect(retry.label).toBe('fail (retry \u00d74)');
+    expect(retry.type).toBe('retry');
+    expect(retry.data?.maxRetries).toBe(4);
+    const exhaustion = synced.find((e) => e.source === 'guard' && e.target === 'report')!;
+    expect(exhaustion).toBe(edges.find((e) => e.source === 'guard' && e.target === 'report'));
+  });
+
+  it('turns the retry edge back into a plain fail edge when the count is set to 0', () => {
+    const { nodes, edges } = workflowDefinitionToFlow(definition);
+
+    const synced = syncGuardRetryEdges(withGuardRetries(nodes, 0), edges);
+
+    const edge = synced.find((e) => e.source === 'guard' && e.target === 'work')!;
+    expect(edge.label).toBe('fail');
+    expect(edge.type).toBe('default');
+    expect(edge.data?.maxRetries).toBeUndefined();
+  });
+
+  it('saves the same count the synced canvas shows', () => {
+    const { nodes, edges } = workflowDefinitionToFlow(definition);
+    const guard = withGuardRetries(nodes, 5);
+    const synced = syncGuardRetryEdges(guard, edges);
+
+    const saved = flowToWorkflowDefinition(
+      nodes.map((n) => (n.id === 'guard' ? guard : n)),
+      synced
+    );
+
+    const shown = synced.find((e) => e.source === 'guard' && e.target === 'work')!.data?.maxRetries;
+    const stored = saved.steps
+      .find((s) => s.id === 'guard')!
+      .nextSteps.find((e) => e.targetStepId === 'work')!.maxRetries;
+    expect(shown).toBe(5);
+    expect(stored).toBe(5);
+  });
+
+  it('returns edges unchanged for a node that is not a guard', () => {
+    const { nodes, edges } = workflowDefinitionToFlow(definition);
+
+    const synced = syncGuardRetryEdges(
+      nodes.find((n) => n.id === 'work')!,
+      edges
+    );
+
+    expect(synced).toEqual(edges);
   });
 });

@@ -13,7 +13,10 @@
  */
 import type { Edge } from '@xyflow/react';
 
-import type { PatternNode } from '@/components/admin/orchestration/workflow-builder/workflow-mappers';
+import {
+  resolveOutgoingEdges,
+  type PatternNode,
+} from '@/components/admin/orchestration/workflow-builder/workflow-mappers';
 
 /**
  * Structured error, shape-compatible with `WorkflowValidationError`.
@@ -319,21 +322,26 @@ function hasRecipients(value: unknown): boolean {
 function checkCycles(nodes: readonly PatternNode[], edges: readonly Edge[]): ExtraCheckError[] {
   // Build adjacency list with retry metadata so bounded back-edges
   // can be distinguished from unbounded cycles.
+  // Each edge's retry count and condition come from the same rule the
+  // save mapper uses, so a guard's "Retry on failure" setting counts here
+  // exactly as it will in the saved definition.
   interface AdjEntry {
     target: string;
     maxRetries?: number;
     condition?: string;
   }
   const adj = new Map<string, AdjEntry[]>();
-  for (const edge of edges) {
-    const list = adj.get(edge.source) ?? [];
-    const data = edge.data;
-    list.push({
-      target: edge.target,
-      maxRetries: typeof data?.maxRetries === 'number' ? data.maxRetries : undefined,
-      condition: typeof edge.label === 'string' ? edge.label : undefined,
-    });
-    adj.set(edge.source, list);
+  const guardNames = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.data.type === 'guard') guardNames.set(node.id, node.data.label);
+    adj.set(
+      node.id,
+      resolveOutgoingEdges(node, edges, edges).map((r) => ({
+        target: r.edge.target,
+        maxRetries: r.maxRetries,
+        condition: r.condition,
+      }))
+    );
   }
 
   const WHITE = 0;
@@ -359,9 +367,16 @@ function checkCycles(nodes: readonly PatternNode[], edges: readonly Edge[]): Ext
           reported.add(entry.target);
           const cycleStart = stack.indexOf(entry.target);
           const cyclePath = cycleStart >= 0 ? stack.slice(cycleStart) : [entry.target];
+          const guardName = guardNames.get(id);
+          // A guard whose Fail output loops back with no retry count is
+          // the usual way to get here: say which setting closes it.
+          const message =
+            guardName !== undefined && entry.condition?.toLowerCase() === 'fail'
+              ? `Guard "${guardName}" sends Fail back to an earlier step with no retry count, so it would loop forever. Set "Retry on failure" above 0, or wire Fail to a step that does not lead back to the guard.`
+              : `Cycle detected: ${cyclePath.join(' → ')} → ${entry.target}`;
           errors.push({
             code: 'CYCLE_DETECTED',
-            message: `Cycle detected: ${cyclePath.join(' → ')} → ${entry.target}`,
+            message,
             stepId: entry.target,
           });
         }
