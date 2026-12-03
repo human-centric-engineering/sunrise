@@ -58,6 +58,22 @@ function runNoFlashScript(): string | null {
   return root.contains('dark') ? 'dark' : root.contains('light') ? 'light' : null;
 }
 
+/** Storage that reads fine but refuses every write and remove (quota, say). */
+function readOnlyStorage() {
+  const real = window.localStorage;
+  const refuse = () => {
+    throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+  };
+  vi.spyOn(window, 'localStorage', 'get').mockImplementation(
+    () =>
+      ({
+        getItem: (key: string) => real.getItem(key),
+        setItem: refuse,
+        removeItem: refuse,
+      }) as unknown as Storage // a test double, not external data
+  );
+}
+
 function renderTheme() {
   return renderHook(() => useTheme(), { wrapper: ThemeProvider });
 }
@@ -146,7 +162,7 @@ describe('choice and clearTheme', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
   });
 
-  it('stays cleared across a device switch even if another tab left a pick', () => {
+  it("still lets another tab's later pick win after this tab cleared, storage working", () => {
     const device = fakeDevice(false);
     const { result } = renderTheme();
     act(() => result.current.clearTheme());
@@ -154,8 +170,47 @@ describe('choice and clearTheme', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light');
     act(() => device.switchTo(true));
 
+    expect(result.current.choice).toBe('light');
+    expect(result.current.theme).toBe('light');
+  });
+
+  it("still lets another tab's later pick win after this tab picked, storage working", () => {
+    const device = fakeDevice(false);
+    const { result } = renderTheme();
+    act(() => result.current.setTheme('light'));
+
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    act(() => device.switchTo(true));
+
+    expect(result.current.choice).toBe('dark');
+    expect(result.current.theme).toBe('dark');
+  });
+
+  it('stays cleared across a device switch when the removal failed', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    const device = fakeDevice(false);
+    const { result } = renderTheme();
+    readOnlyStorage();
+
+    act(() => result.current.clearTheme());
+    act(() => device.switchTo(true));
+
     expect(result.current.choice).toBeNull();
     expect(result.current.theme).toBe('dark');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+  });
+
+  it('keeps a pick whose write failed, even though storage is readable', () => {
+    const device = fakeDevice(true);
+    const { result } = renderTheme();
+    readOnlyStorage();
+
+    act(() => result.current.setTheme('light'));
+    act(() => device.switchTo(false));
+    act(() => device.switchTo(true));
+
+    expect(result.current.choice).toBe('light');
+    expect(result.current.theme).toBe('light');
   });
 
   it('still lets a pick from another tab win when this tab has not chosen', () => {

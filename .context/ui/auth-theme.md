@@ -177,12 +177,13 @@ layout's no-flash script so the first paint and the hook agree.
 - Writes `localStorage` only when `setTheme` is called. The device setting is
   never stored, so a visitor who never uses the toggle keeps following the
   device (#756).
-- If storage is blocked (private mode, sandboxed frame) the write fails
-  silently and the pick still applies for the page view: once this tab has
-  called `setTheme` or `clearTheme`, a device light/dark switch no longer
-  re-reads storage, so the pick survives it. It is gone on reload, as nothing
-  was saved. A tab that has done neither still re-reads storage on a device
-  switch, so a pick made in another tab wins.
+- If a storage write or remove fails (blocked in private mode or a sandboxed
+  frame, or over quota) the pick still applies for the page view: `setTheme`
+  and `clearTheme` remember the failure, and a device light/dark switch then no
+  longer re-reads storage, so the pick (or the clear) survives it. It is gone
+  on reload, as nothing was saved. While writes succeed, storage stays the
+  truth: a device switch re-reads it, so a pick made in another tab, even a
+  later one, wins.
 
 ### useTheme Hook
 

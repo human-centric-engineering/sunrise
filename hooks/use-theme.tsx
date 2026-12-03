@@ -37,16 +37,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     typeof window === 'undefined' ? false : devicePrefersDark()
   );
   const theme = resolveTheme(stored, prefersDark);
-  // What this tab has done itself. Once it has chosen or cleared, storage no
-  // longer speaks for it: a write that failed (storage blocked) would otherwise
-  // be read back as "no pick" at the next device switch and lose the choice.
+  // Set only when a storage write or remove FAILED. Storage then cannot speak
+  // for this tab: reading it back at the next device switch would return "no
+  // pick" and lose the choice. While writes work it stays `null`, so storage
+  // remains the truth and another tab's later pick is picked up as before.
   const sessionIntent = useRef<'chose' | 'cleared' | null>(null);
 
   useEffect(() => {
     const query = window.matchMedia(PREFERS_DARK_QUERY);
     const onChange = (event: MediaQueryListEvent) => {
       // Re-read storage too: a pick made in another tab outranks the device,
-      // unless this tab has chosen or cleared for itself.
+      // unless this tab's own write failed and storage cannot be trusted.
       if (sessionIntent.current === null) setStored(readStoredTheme());
       setPrefersDark(event.matches);
     };
@@ -61,21 +62,23 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((next: Theme) => {
-    sessionIntent.current = 'chose';
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      sessionIntent.current = null;
     } catch {
       // Storage blocked: the pick still applies for this page view.
+      sessionIntent.current = 'chose';
     }
     setStored(next);
   }, []);
 
   const clearTheme = useCallback(() => {
-    sessionIntent.current = 'cleared';
     try {
       window.localStorage.removeItem(THEME_STORAGE_KEY);
+      sessionIntent.current = null;
     } catch {
-      // Storage blocked: nothing stored to remove; this page view follows the device.
+      // Storage blocked: this page view follows the device whatever it still holds.
+      sessionIntent.current = 'cleared';
     }
     setStored(null);
   }, []);
