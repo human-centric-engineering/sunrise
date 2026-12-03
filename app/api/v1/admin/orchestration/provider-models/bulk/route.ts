@@ -61,19 +61,47 @@ export const POST = withAdminAuth(
     // "actively curated already". The discovery dialog uses the
     // distinction to point operators at the matrix list for
     // reactivation instead of asking them to retry the same add.
+    //
+    // A row also blocks a model whose slug it holds: `deriveMatrixSlug`
+    // folds `claude-haiku-5.5` and `claude-haiku-5-5` into one slug, and
+    // the unique slug would drop the insert without naming the model.
     const requestedModelIds = body.models.map((m) => m.modelId);
+    const slugOf = (modelId: string): string => deriveMatrixSlug(body.providerSlug, modelId);
     const existing = await prisma.aiProviderModel.findMany({
-      where: { providerSlug: body.providerSlug, modelId: { in: requestedModelIds } },
-      select: { modelId: true, isActive: true },
+      where: {
+        OR: [
+          { providerSlug: body.providerSlug, modelId: { in: requestedModelIds } },
+          { slug: { in: requestedModelIds.map(slugOf) } },
+        ],
+      },
+      select: { modelId: true, slug: true, isActive: true, providerSlug: true },
     });
-    const existingInactive = new Set(existing.filter((r) => !r.isActive).map((r) => r.modelId));
-    const existingSet = new Set(existing.map((r) => r.modelId));
+    const holderOf = (modelId: string): { isActive: boolean } | undefined =>
+      existing.find(
+        (r) =>
+          (r.providerSlug === body.providerSlug && r.modelId === modelId) ||
+          r.slug === slugOf(modelId)
+      );
+
+    // Two models in this request can fold into one slug too
+    // (`x-1.5` and `x-1-5`). The first one is inserted; each later one
+    // is reported as already in the matrix, held by that first row, so
+    // `skipDuplicates` never drops a model the response doesn't name.
+    const claimedSlugs = new Set<string>();
+    const blockerOf = new Map<string, { isActive: boolean }>();
+    for (const m of body.models) {
+      const slug = slugOf(m.modelId);
+      const blocker =
+        holderOf(m.modelId) ?? (claimedSlugs.has(slug) ? { isActive: true } : undefined);
+      if (blocker) blockerOf.set(m.modelId, blocker);
+      else claimedSlugs.add(slug);
+    }
 
     const rowsToInsert = body.models
-      .filter((m) => !existingSet.has(m.modelId))
+      .filter((m) => !blockerOf.has(m.modelId))
       .map((m) => ({
         name: m.name,
-        slug: deriveMatrixSlug(body.providerSlug, m.modelId),
+        slug: slugOf(m.modelId),
         providerSlug: body.providerSlug,
         modelId: m.modelId,
         description: m.description,
@@ -111,14 +139,18 @@ export const POST = withAdminAuth(
 
     invalidateModelCache();
 
-    const conflicts: ConflictRow[] = body.models
-      .filter((m) => existingSet.has(m.modelId))
-      .map((m) => ({
-        modelId: m.modelId,
-        reason: existingInactive.has(m.modelId)
-          ? ('already_in_matrix_inactive' as const)
-          : ('already_in_matrix' as const),
-      }));
+    const conflicts: ConflictRow[] = body.models.flatMap((m) => {
+      const holder = blockerOf.get(m.modelId);
+      if (!holder) return [];
+      return [
+        {
+          modelId: m.modelId,
+          reason: holder.isActive
+            ? ('already_in_matrix' as const)
+            : ('already_in_matrix_inactive' as const),
+        },
+      ];
+    });
 
     // Use createResult.count as the source of truth — it covers the
     // race-condition path where another operator concurrently added

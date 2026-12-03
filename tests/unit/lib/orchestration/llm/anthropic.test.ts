@@ -273,6 +273,27 @@ describe('AnthropicProvider.chat', () => {
     expect(response.content).toBe('cool');
   });
 
+  it("sends a dotted model id as the dashed id Anthropic's API accepts (#1116)", async () => {
+    createMock.mockResolvedValue({
+      content: [{ type: 'text', text: 'cool' }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+      model: 'claude-haiku-5-5',
+      stop_reason: 'end_turn',
+    });
+
+    const provider = makeProvider();
+    // Act: a matrix row or agent holding OpenRouter's dotted id
+    await provider.chat([{ role: 'user', content: 'hi' }], {
+      model: 'claude-haiku-5.5',
+      temperature: 0.7,
+    });
+
+    const callArgs = sentParams();
+    expect(callArgs.model).toBe('claude-haiku-5-5');
+    // Features are judged on the dashed id too: Haiku 5.5 refuses temperature.
+    expect(callArgs).not.toHaveProperty('temperature');
+  });
+
   it('throws truncated_no_output when a json_object response is cut off mid-JSON (#594)', async () => {
     // Anthropic has no native JSON mode — `json_object` is only an
     // instruction, so the output arrives as ordinary text. A cut-off response

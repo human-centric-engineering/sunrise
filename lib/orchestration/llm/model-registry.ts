@@ -34,6 +34,7 @@ import {
 } from '@/lib/orchestration/llm/provider';
 import type { ModelInfo, ModelTier } from '@/lib/orchestration/llm/types';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
+import { toAnthropicApiModelId } from '@/lib/orchestration/llm/anthropic-model-id';
 import { TASK_TYPES, type TaskType } from '@/types/orchestration';
 
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
@@ -616,9 +617,8 @@ function perMillion(perToken: string | undefined): number | undefined {
  * version.
  */
 function anthropicApiId(info: ModelInfo): string | undefined {
-  // A `:thinking` / `:beta` variant is OpenRouter's own; the API has no id for it.
-  if (info.provider !== 'anthropic' || info.id.includes(':')) return undefined;
-  const apiId = info.id.replace(/(\d)\.(?=\d)/g, '$1-');
+  if (info.provider !== 'anthropic') return undefined;
+  const apiId = toAnthropicApiModelId(info.id);
   return apiId === info.id ? undefined : apiId;
 }
 

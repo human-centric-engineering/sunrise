@@ -205,8 +205,8 @@ describe('POST /api/v1/admin/orchestration/provider-models/bulk', () => {
       // 2 of the 3 already in matrix (both active — so the conflict
       // reason should be `already_in_matrix`, not `..._inactive`).
       vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
-        { modelId: 'gpt-4o', isActive: true },
-        { modelId: 'gpt-5', isActive: true },
+        { providerSlug: 'openai', modelId: 'gpt-4o', slug: 'openai-gpt-4o', isActive: true },
+        { providerSlug: 'openai', modelId: 'gpt-5', slug: 'openai-gpt-5', isActive: true },
       ] as never);
       vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 1 });
 
@@ -244,8 +244,13 @@ describe('POST /api/v1/admin/orchestration/provider-models/bulk', () => {
     it('reports all-conflict batch as 0 created / N skipped', async () => {
       vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
       vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
-        { modelId: 'gpt-4o-mini', isActive: true },
-        { modelId: 'gpt-4o', isActive: true },
+        {
+          providerSlug: 'openai',
+          modelId: 'gpt-4o-mini',
+          slug: 'openai-gpt-4o-mini',
+          isActive: true,
+        },
+        { providerSlug: 'openai', modelId: 'gpt-4o', slug: 'openai-gpt-4o', isActive: true },
       ] as never);
       vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 0 });
 
@@ -301,7 +306,12 @@ describe('POST /api/v1/admin/orchestration/provider-models/bulk', () => {
       // the deactivation explicitly so the dialog can prompt for
       // reactivation instead of letting the row silently skip.
       vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
-        { modelId: 'gpt-4o-mini', isActive: false },
+        {
+          providerSlug: 'openai',
+          modelId: 'gpt-4o-mini',
+          slug: 'openai-gpt-4o-mini',
+          isActive: false,
+        },
       ] as never);
       vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 0 });
 
@@ -330,6 +340,112 @@ describe('POST /api/v1/admin/orchestration/provider-models/bulk', () => {
       // would still work but for the wrong reason.
       const createCall = vi.mocked(prisma.aiProviderModel.createMany).mock.calls[0]?.[0];
       expect((createCall?.data as Array<unknown>) ?? []).toHaveLength(0);
+    });
+  });
+
+  describe('slug clashes (#1116)', () => {
+    it('reports a model whose slug a row already holds as a conflict, and does not insert it', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      // A dotted row folds into the same slug as the dashed id.
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
+        {
+          providerSlug: 'anthropic',
+          modelId: 'claude-haiku-5.5',
+          slug: 'anthropic-claude-haiku-5-5',
+          isActive: true,
+        },
+      ] as never);
+      vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 1 });
+
+      const response = await POST(
+        makeRequest({
+          providerSlug: 'anthropic',
+          models: [
+            makeRow({ modelId: 'claude-haiku-5-5', name: 'claude-haiku-5-5' }),
+            makeRow({ modelId: 'claude-opus-5-5', name: 'claude-opus-5-5' }),
+          ],
+        })
+      );
+
+      expect(response.status).toBe(201);
+      const data = await parseJson<{
+        data: {
+          created: number;
+          skipped: number;
+          conflicts: Array<{ modelId: string; reason: string }>;
+        };
+      }>(response);
+      expect(data.data.conflicts).toEqual([
+        { modelId: 'claude-haiku-5-5', reason: 'already_in_matrix' },
+      ]);
+      expect(data.data.skipped).toBe(1);
+
+      const createCall = vi.mocked(prisma.aiProviderModel.createMany).mock.calls[0]?.[0];
+      const insertedIds = (createCall?.data as Array<{ modelId: string }>).map((r) => r.modelId);
+      expect(insertedIds).toEqual(['claude-opus-5-5']);
+
+      // The pre-flight looks the derived slugs up as well as the model ids.
+      const where = vi.mocked(prisma.aiProviderModel.findMany).mock.calls[0]?.[0]?.where;
+      expect(where).toEqual({
+        OR: [
+          { providerSlug: 'anthropic', modelId: { in: ['claude-haiku-5-5', 'claude-opus-5-5'] } },
+          { slug: { in: ['anthropic-claude-haiku-5-5', 'anthropic-claude-opus-5-5'] } },
+        ],
+      });
+    });
+
+    it('flags a slug clash with a deactivated row as already_in_matrix_inactive', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
+        {
+          providerSlug: 'anthropic',
+          modelId: 'claude-haiku-5.5',
+          slug: 'anthropic-claude-haiku-5-5',
+          isActive: false,
+        },
+      ] as never);
+      vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 0 });
+
+      const response = await POST(
+        makeRequest({
+          providerSlug: 'anthropic',
+          models: [makeRow({ modelId: 'claude-haiku-5-5', name: 'claude-haiku-5-5' })],
+        })
+      );
+
+      const data = await parseJson<{
+        data: { conflicts: Array<{ modelId: string; reason: string }> };
+      }>(response);
+      expect(data.data.conflicts).toEqual([
+        { modelId: 'claude-haiku-5-5', reason: 'already_in_matrix_inactive' },
+      ]);
+    });
+
+    it('inserts the first of two requested models that share a slug and reports the second', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 1 });
+
+      const response = await POST(
+        makeRequest({
+          providerSlug: 'openai',
+          models: [
+            makeRow({ modelId: 'x-1.5', name: 'x-1.5' }),
+            makeRow({ modelId: 'x-1-5', name: 'x-1-5' }),
+          ],
+        })
+      );
+
+      expect(response.status).toBe(201);
+      const data = await parseJson<{
+        data: { skipped: number; conflicts: Array<{ modelId: string; reason: string }> };
+      }>(response);
+      expect(data.data.conflicts).toEqual([{ modelId: 'x-1-5', reason: 'already_in_matrix' }]);
+      expect(data.data.skipped).toBe(1);
+
+      const createCall = vi.mocked(prisma.aiProviderModel.createMany).mock.calls[0]?.[0];
+      const insertedIds = (createCall?.data as Array<{ modelId: string }>).map((r) => r.modelId);
+      expect(insertedIds).toEqual(['x-1.5']);
     });
   });
 
