@@ -394,6 +394,9 @@ function metricKey(entry: MetricConfigEntry): string {
 
 async function processOneCase(args: ProcessCaseArgs): Promise<CaseResultRowInput> {
   const { run, agentSlug, caseRow, metricConfigs } = args;
+  // The case as graded, copied before the subject or a grader is handed any
+  // part of it, so nothing done to those objects in place reaches the copy.
+  const scoredCase = toScoredCase(structuredClone(caseRow));
   // Subject dispatch ----------------------------------------------------------
   let subjectOutput = '';
   let subjectCostUsd = 0;
@@ -595,7 +598,7 @@ async function processOneCase(args: ProcessCaseArgs): Promise<CaseResultRowInput
     costUsd: subjectCostUsd + graderCost,
     // From the same row the subject ran on and the graders read — not
     // re-read, so an edit landing mid-run cannot slip in between.
-    scoredCase: toScoredCase(caseRow),
+    scoredCase,
   };
   if (subjectErrorCode) out.errorCode = subjectErrorCode;
   if (subjectErrorMessage) out.errorMessage = subjectErrorMessage;

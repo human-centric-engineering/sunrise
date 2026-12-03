@@ -467,6 +467,11 @@ export function RunDetailView({ runId }: { runId: string }): React.ReactElement 
                           JSON.stringify(c.datasetCase.input)
                         )}
                       </div>
+                      {c.datasetCase !== null && !c.datasetCase.recorded ? (
+                        <div className="text-muted-foreground text-xs italic">
+                          Current version, may differ from what was scored
+                        </div>
+                      ) : null}
                     </TableCell>
                     {run.metricConfigs.map((m) => {
                       const cell = c.metricScores[m.slug];

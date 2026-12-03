@@ -38,6 +38,7 @@ vi.mock('@/lib/db/client', () => ({
     aiEvaluationRun: { findFirst: vi.fn() },
     aiEvaluationCaseResult: { findMany: vi.fn() },
     aiDatasetCase: { findMany: vi.fn() },
+    aiDataset: { findMany: vi.fn() },
   },
 }));
 
@@ -79,6 +80,7 @@ function makeCaseResult(position: number) {
 function makeDatasetCase(position: number) {
   return {
     id: `case-${position}`,
+    datasetId: 'ds-1',
     input: 'in',
     expectedOutput: 'out',
     metadata: null,
@@ -109,6 +111,7 @@ async function parseJson<T>(response: Response): Promise<T> {
 describe('GET /api/v1/admin/orchestration/evaluations/runs/:id/cases', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([] as never);
   });
 
   it('returns 401 when unauthenticated', async () => {

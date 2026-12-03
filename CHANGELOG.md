@@ -117,14 +117,18 @@ release process.
   past runs show. The migration fills it for existing rows only where the copy
   is exact (the dataset is unchanged since the run was queued); the rest stay
   `null`. `loadScoredCases` (`lib/orchestration/evaluations/datasets/scored-cases.ts`)
-  now takes the result rows (`{ id, datasetCaseId, scoredCase }`) rather than
-  case ids, keys its answer by result id, and returns `referenceCitations` and
-  `recorded` (`false`: the current case, which may have changed since it was
-  scored). A caller passing case ids must pass the results instead. The run
-  cases endpoint's `datasetCase` carries `recorded`; pairwise verdicts refuse a
-  pair scored against different copies (`case_changed_between_variants`); failure
-  mining skips results with no copy. Apps reading a result's case should go
-  through `loadScoredCases`, not join `datasetCaseId` to the live case.
+  is now `loadScoredCases(results, runs, datasetWhere)`: it takes the result
+  rows (`{ id, runId, datasetCaseId, scoredCase }`) rather than case ids, plus
+  their runs (`{ id, datasetContentHash }`), keys its answer by result id, and
+  returns `referenceCitations` and `recorded`. `recorded: false` means the
+  current case, which may have changed since it was scored. A row with no copy
+  counts as recorded while its dataset is unchanged since its run was queued.
+  A caller passing case ids must pass the results and runs instead. The run
+  cases endpoint's `datasetCase` carries `recorded`. Pairwise verdicts refuse a
+  pair whose question changed between runs (`case_changed_between_variants`) or
+  whose scored case is unknown (`scored_case_unknown`), and failure mining
+  skips the latter. Apps reading a result's case should go through
+  `loadScoredCases`, not join `datasetCaseId` to the live case.
 
 - **`constraintExists` no longer passes on another table's constraint
   (t-1178, #1288).** It is now scoped to `current_schema()`, and when the

@@ -6,10 +6,13 @@
  * …/datasets/:id/cases/:position`), so the live `AiDatasetCase` row is not a
  * record of what a past result was graded on. The worker copies the case it
  * graded onto the result (`AiEvaluationCaseResult.scoredCase`), and this
- * returns that copy, marked `recorded: true`. A row with no copy — written
- * before the column existed, against a dataset that has changed since — gets
- * the case as it stands now, marked `recorded: false`: the case may have
- * changed since it was scored, and readers must say so or leave it out.
+ * returns that copy, marked `recorded: true`. A row with no copy (written
+ * before the column existed) gets the live case. That is still exact while
+ * the dataset's `contentHash` equals the hash its run pinned at queue time —
+ * nothing in the dataset has changed since — and is `recorded: true` then,
+ * the rule the migration's backfill applied once. Otherwise it is
+ * `recorded: false`: the case as it is now, which may have changed since it
+ * was scored, and readers must say so or leave it out.
  *
  * **Who may see it.** A case result reaches its case through a to-one
  * relation, and a case's owner is its dataset's. The owner layer
@@ -40,11 +43,18 @@ export interface ScoredCase {
   recorded: boolean;
 }
 
-/** The result fields this reads: which case, and the copy the worker kept. */
+/** The result fields this reads: which case, its run, and the copy the worker kept. */
 export interface ScoredCaseResult {
   id: string;
+  runId: string;
   datasetCaseId: string;
   scoredCase: Prisma.JsonValue | null;
+}
+
+/** The run fields this reads: the dataset hash it pinned when it was queued. */
+export interface ScoredCaseRun {
+  id: string;
+  datasetContentHash: string;
 }
 
 /** The case fields the worker copies onto a result. */
@@ -84,10 +94,12 @@ export function toScoredCase(source: ScoredCaseSource): Prisma.InputJsonObject {
 /**
  * The case each result was scored against, by result id, for the results
  * whose dataset `datasetWhere` admits. A result whose dataset is not admitted
- * is absent.
+ * is absent. `runs` are the results' runs, for the hash each pinned; a result
+ * whose run is not among them is never taken to match its dataset.
  */
 export async function loadScoredCases(
   results: readonly ScoredCaseResult[],
+  runs: readonly ScoredCaseRun[],
   datasetWhere: Prisma.AiDatasetWhereInput
 ): Promise<Map<string, ScoredCase>> {
   if (results.length === 0) return new Map();
@@ -95,6 +107,7 @@ export async function loadScoredCases(
     where: { id: { in: [...new Set(results.map((r) => r.datasetCaseId))] }, dataset: datasetWhere },
     select: {
       id: true,
+      datasetId: true,
       input: true,
       expectedOutput: true,
       metadata: true,
@@ -102,6 +115,23 @@ export async function loadScoredCases(
     },
   });
   const live = new Map(rows.map((r) => [r.id, r]));
+
+  // Only a result without a copy needs its dataset's current hash.
+  const copyless = results.filter(
+    (r) => !storedScoredCaseSchema.safeParse(r.scoredCase).success && live.has(r.datasetCaseId)
+  );
+  const currentHash = new Map<string, string>();
+  if (copyless.length > 0) {
+    const datasetIds = [
+      ...new Set(copyless.flatMap((r) => live.get(r.datasetCaseId)?.datasetId ?? [])),
+    ];
+    const datasets = await prisma.aiDataset.findMany({
+      where: { AND: [datasetWhere, { id: { in: datasetIds } }] },
+      select: { id: true, contentHash: true },
+    });
+    for (const d of datasets) currentHash.set(d.id, d.contentHash);
+  }
+  const pinnedHash = new Map(runs.map((r) => [r.id, r.datasetContentHash]));
 
   const out = new Map<string, ScoredCase>();
   for (const result of results) {
@@ -118,12 +148,14 @@ export async function loadScoredCases(
         recorded: true,
       });
     } else {
+      const pinned = pinnedHash.get(result.runId);
       out.set(result.id, {
         input: current.input,
         expectedOutput: current.expectedOutput,
         metadata: current.metadata,
         referenceCitations: current.referenceCitations,
-        recorded: false,
+        // Unchanged since the run was queued: the live case is what was graded.
+        recorded: pinned !== undefined && pinned === currentHash.get(current.datasetId),
       });
     }
   }
@@ -131,19 +163,14 @@ export async function loadScoredCases(
 }
 
 /**
- * Whether two scored cases are the same case content, compared as the
- * dataset hash compares cases (key order inside JSON does not matter).
+ * Whether two scored cases put the same question: the same `input` (what the
+ * subject was given) and `expectedOutput` (what a judge compares against),
+ * compared as the dataset hash compares cases, so key order inside JSON does
+ * not matter. `metadata` and `referenceCitations` are not compared: a retag
+ * between two runs does not change what either subject answered.
  */
-export function isSameScoredCase(a: ScoredCase, b: ScoredCase): boolean {
+export function isSameQuestion(a: ScoredCase, b: ScoredCase): boolean {
   const fingerprint = (c: ScoredCase): string =>
-    hashDatasetCases([
-      {
-        position: 0,
-        input: c.input,
-        expectedOutput: c.expectedOutput,
-        metadata: c.metadata,
-        referenceCitations: c.referenceCitations,
-      },
-    ]);
+    hashDatasetCases([{ position: 0, input: c.input, expectedOutput: c.expectedOutput }]);
   return fingerprint(a) === fingerprint(b);
 }

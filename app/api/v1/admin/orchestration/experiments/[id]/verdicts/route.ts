@@ -42,7 +42,7 @@ import type { PairwiseVerdictCase, PairwiseVerdictSummary } from '@/types/orches
 import { platformSlugWhere } from '@/lib/orchestration/agents/platform-agent-guard';
 import { datasetVisibilityWhere } from '@/lib/orchestration/access/dataset-access';
 import {
-  isSameScoredCase,
+  isSameQuestion,
   loadScoredCases,
 } from '@/lib/orchestration/evaluations/datasets/scored-cases';
 
@@ -123,7 +123,7 @@ export const POST = withAdminAuth<Params>(
     const runIds = [...new Set([variantA.evaluationRunId, variantB.evaluationRunId])];
     const ownRuns = await prisma.aiEvaluationRun.findMany({
       where: { id: { in: runIds }, userId: session.user.id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, datasetContentHash: true },
     });
     if (ownRuns.length !== runIds.length) {
       throw new ValidationError(
@@ -197,6 +197,7 @@ export const POST = withAdminAuth<Params>(
         where: { runId: variantA.evaluationRunId, run: { userId: session.user.id } },
         select: {
           id: true,
+          runId: true,
           casePosition: true,
           subjectOutput: true,
           datasetCaseId: true,
@@ -207,6 +208,7 @@ export const POST = withAdminAuth<Params>(
         where: { runId: variantB.evaluationRunId, run: { userId: session.user.id } },
         select: {
           id: true,
+          runId: true,
           casePosition: true,
           subjectOutput: true,
           datasetCaseId: true,
@@ -218,6 +220,7 @@ export const POST = withAdminAuth<Params>(
     // above, so every one is here unless the dataset changed hands since.
     const scored = await loadScoredCases(
       [...resultsA, ...resultsB],
+      ownRuns,
       datasetVisibilityWhere(session)
     );
 
@@ -262,18 +265,35 @@ export const POST = withAdminAuth<Params>(
         });
         continue;
       }
-      // Two outputs are comparable only as answers to the same case. A case
-      // edited between the variants' runs, or one whose copy is not known,
-      // is not judged: a verdict on it would compare answers to two questions.
       const caseB = scored.get(b.resultId);
-      if (!datasetCase.recorded || !caseB?.recorded || !isSameScoredCase(datasetCase, caseB)) {
+      if (caseB === undefined) {
+        missing.push({
+          casePosition: r.casePosition,
+          verdict: 'tie',
+          reasoning: 'the dataset case is no longer one you may see',
+          error: 'missing_dataset_case',
+        });
+        continue;
+      }
+      // The judge is given the question both variants answered, so it must
+      // know that question exactly: a result whose scored case was not kept,
+      // on a dataset edited since, cannot be judged.
+      if (!datasetCase.recorded || !caseB.recorded) {
         missing.push({
           casePosition: r.casePosition,
           verdict: 'tie',
           reasoning:
-            datasetCase.recorded && caseB?.recorded
-              ? 'the case was edited between the two variants’ runs'
-              : 'the case may have been edited since one of the variants ran',
+            'the case this result was scored against was not kept, and the dataset has changed since',
+          error: 'scored_case_unknown',
+        });
+        continue;
+      }
+      // Two outputs are comparable only as answers to the same question.
+      if (!isSameQuestion(datasetCase, caseB)) {
+        missing.push({
+          casePosition: r.casePosition,
+          verdict: 'tie',
+          reasoning: 'the case was edited between the two variants’ runs',
           error: 'case_changed_between_variants',
         });
         continue;

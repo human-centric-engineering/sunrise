@@ -921,11 +921,13 @@ the half-shipped pairwise flow.
 - Unpaired positions (one variant missing a result for that case)
   are recorded in `perCase` with an `error` string and counted in
   `casesFailed`; the grader is not invoked for them.
-- A pair is judged only when both variants were scored against the same
-  case content (their `scoredCase` copies match). A case edited between
-  the two runs, or one whose copy was not kept, is recorded with
-  `error: 'case_changed_between_variants'` and not judged: a verdict
-  would compare answers to two different questions.
+- A pair is judged only when both variants were given the same question:
+  the same `input` and `expectedOutput` in the case each was scored
+  against. A case edited between the two runs is recorded with
+  `error: 'case_changed_between_variants'` and not judged, since a verdict
+  would compare answers to two different questions. A result whose scored
+  case is not known (see "Results with no copy" below) is recorded with
+  `error: 'scored_case_unknown'`. Neither invokes the judge.
 - Audit: `experiment.verdict_compute`, written for every caller and
   carrying `metadata.accessBasis` (`'owner'` or `'orphan'`). New in
   t-687 — this was the one mutation in the experiments family that
@@ -1084,22 +1086,27 @@ The worker's hash-pin check on claim detects an in-flight run whose
 dataset has drifted, marking it `failed` with
 `summary.note = 'dataset_changed_post_submit'`.
 
-Read a result's case through `loadScoredCases(results, datasetWhere)`
+Read a result's case through
+`loadScoredCases(results, runs, datasetWhere)`
 (`lib/orchestration/evaluations/datasets/scored-cases.ts`), never by
 joining `datasetCaseId` to the live case. It returns the stored copy
 (`recorded: true`), applies the dataset's visibility to it, and keys by
-result id, since one case scored in two runs can have two copies.
-`isSameScoredCase(a, b)` compares two copies the way the dataset hash
-compares cases.
+result id, since one case scored in two runs can have two copies. `runs`
+supplies each run's pinned `datasetContentHash`, for results with no copy
+(below). `isSameQuestion(a, b)` says whether two scored cases put the same
+`input` and `expectedOutput`, compared the way the dataset hash compares
+cases.
 
-**Results written before the copy existed.** The migration
-(`20261203090000_eval_result_scored_case`) filled the copy wherever it
-could be exact: where the run's pinned `datasetContentHash` still equals
-the dataset's `contentHash`, no case has changed since. Rows whose
-dataset had changed keep `scoredCase = null`. For those,
-`loadScoredCases` returns the case as it is now with `recorded: false`.
-The run detail view says so beside the case. Failure mining leaves them
-out, and pairwise verdicts refuse them.
+**Results with no copy.** A result written before the column existed has
+`scoredCase = null`. While its dataset's `contentHash` still equals the
+hash its run pinned, nothing in the dataset has changed since, so the live
+case is exactly what was graded and `loadScoredCases` returns it as
+`recorded: true`. The migration (`20261203090000_eval_result_scored_case`)
+stored the copy for those rows once, and the read applies the same rule to
+any it missed. Where the dataset has changed, the case as it is now comes
+back with `recorded: false`. The run detail view says so in the table and
+the drill-in. Failure mining leaves those results out, and pairwise
+verdicts refuse them (`scored_case_unknown`).
 
 ### Trajectory diagnostics on the case-detail dialog
 

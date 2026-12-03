@@ -37,7 +37,7 @@ export const GET = withAdminAuth<{ id: string }>(
 
     const run = await prisma.aiEvaluationRun.findFirst({
       where: { id, userId: session.user.id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, datasetContentHash: true },
     });
     if (!run) throw new NotFoundError(`Run ${id} not found`);
 
@@ -59,7 +59,7 @@ export const GET = withAdminAuth<{ id: string }>(
     // The case each result scored, through the dataset's visibility: `null`
     // when the dataset has since become another member's (`scored-cases.ts`).
     // The stored copy is returned as `datasetCase`, not left on the row too.
-    const cases = await loadScoredCases(page, datasetVisibilityWhere(session));
+    const cases = await loadScoredCases(page, [run], datasetVisibilityWhere(session));
     const items = page.map(({ scoredCase: _scoredCase, ...r }) => ({
       ...r,
       datasetCase: cases.get(r.id) ?? null,

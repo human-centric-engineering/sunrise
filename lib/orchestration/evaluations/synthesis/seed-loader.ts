@@ -172,7 +172,7 @@ export async function loadFailureSeed(params: {
         subjectKind: 'agent',
         status: 'completed',
       },
-      select: { id: true },
+      select: { id: true, datasetContentHash: true },
       orderBy: { completedAt: 'desc' },
       take: 10,
     });
@@ -187,6 +187,7 @@ export async function loadFailureSeed(params: {
       },
       select: {
         id: true,
+        runId: true,
         datasetCaseId: true,
         metricScores: true,
         scoredCase: true,
@@ -194,7 +195,7 @@ export async function loadFailureSeed(params: {
       take: 200, // cap fetch breadth; we'll filter to N failures below
       orderBy: { id: 'desc' },
     });
-    const cases = await loadScoredCases(candidates, params.datasetWhere);
+    const cases = await loadScoredCases(candidates, recentRuns, params.datasetWhere);
 
     const failures: FailureSeed[] = [];
     const seenCaseIds = new Set<string>();

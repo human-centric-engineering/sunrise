@@ -334,6 +334,24 @@ describe('the case each result was scored against (#1249)', () => {
     );
   });
 
+  it('keeps the copy as graded when a grader changes the case metadata it was given', async () => {
+    mockedClaim.mockResolvedValueOnce(makeRun());
+    findManyCases.mockResolvedValueOnce([makeCase(1, { metadata: { tags: ['refunds'] } })]);
+    findAgent.mockResolvedValueOnce({ slug: 'agent-slug' });
+    mockedRunAgent.mockResolvedValue(drainOk());
+    const grader = passingGrader();
+    grader.grade.mockImplementation(async (input: { caseMetadata?: { tags: string[] } }) => {
+      input.caseMetadata?.tags.push('touched-by-grader');
+      return { score: 1, passed: true, reasoning: 'ok' };
+    });
+    mockedGetGrader.mockReturnValue(grader);
+
+    await processPendingEvaluationRuns();
+
+    const data = createResult.mock.calls[0][0].data as { scoredCase: { metadata: unknown } };
+    expect(data.scoredCase.metadata).toEqual({ tags: ['refunds'] });
+  });
+
   it('keeps every field in the copy, as null when the case has none', async () => {
     mockedClaim.mockResolvedValueOnce(makeRun());
     findManyCases.mockResolvedValueOnce([makeCase(1, { expectedOutput: null })]);

@@ -24,6 +24,7 @@ vi.mock('@/lib/db/client', () => ({
     aiEvaluationRun: { findMany: vi.fn() },
     aiEvaluationCaseResult: { findMany: vi.fn() },
     aiDatasetCase: { findMany: vi.fn() },
+    aiDataset: { findMany: vi.fn() },
   },
 }));
 
@@ -36,6 +37,7 @@ vi.mock('@/lib/orchestration/knowledge/resolveAgentDocumentAccess', () => ({
 }));
 
 import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
 import { resolveAgentDocumentAccess } from '@/lib/orchestration/knowledge/resolveAgentDocumentAccess';
 import { loadFailureSeed, loadKbSeed } from '@/lib/orchestration/evaluations/synthesis/seed-loader';
 
@@ -75,7 +77,7 @@ async function casesFromResults(args: { where: { id: { in: string[] } } }) {
   const rows = ((await last?.value) ?? []) as ResultFixture[];
   return rows
     .filter((r) => r.datasetCase !== undefined && args.where.id.in.includes(r.datasetCaseId))
-    .map((r) => ({ id: r.datasetCaseId, metadata: null, ...r.datasetCase }));
+    .map((r) => ({ id: r.datasetCaseId, datasetId: 'ds-1', metadata: null, ...r.datasetCase }));
 }
 
 beforeEach(() => {
@@ -701,9 +703,17 @@ describe('loadFailureSeed — the case as it was scored (#1249)', () => {
   });
 
   it('leaves out a result whose scored copy was not kept, rather than pairing its score with the current case', async () => {
+    vi.mocked(prisma.aiEvaluationRun.findMany).mockResolvedValue([
+      { id: 'run-1', datasetContentHash: 'hash-at-queue' },
+    ] as never);
+    // The dataset has been edited since that run was queued.
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'hash-after-edit' },
+    ] as never);
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
         id: 'r-legacy',
+        runId: 'run-1',
         datasetCaseId: 'case-legacy',
         metricScores: { a: { score: 0.1 } },
         datasetCase: { input: 'maybe edited since', expectedOutput: null },
@@ -714,5 +724,31 @@ describe('loadFailureSeed — the case as it was scored (#1249)', () => {
     const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
 
     expect(result).toEqual([]);
+    // Left out by the rule, not by a failed read falling back to no seeds.
+    expect(prisma.aiDataset.findMany).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('seeds from a result with no copy while its dataset is unchanged since the run', async () => {
+    vi.mocked(prisma.aiEvaluationRun.findMany).mockResolvedValue([
+      { id: 'run-1', datasetContentHash: 'hash-at-queue' },
+    ] as never);
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'hash-at-queue' },
+    ] as never);
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
+      {
+        id: 'r-legacy',
+        runId: 'run-1',
+        datasetCaseId: 'case-legacy',
+        metricScores: { a: { score: 0.1 } },
+        datasetCase: { input: 'unchanged question', expectedOutput: null },
+        scoredCase: null,
+      },
+    ] as never);
+
+    const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
+
+    expect(result.map((f) => f.input)).toEqual(['unchanged question']);
   });
 });

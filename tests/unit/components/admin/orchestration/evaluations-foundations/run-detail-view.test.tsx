@@ -341,6 +341,29 @@ describe('RunDetailView', () => {
       );
     });
 
+    it('marks the row in the case table too', async () => {
+      makeFetchMock(
+        () => buildRun({ status: 'completed' }),
+        () => [
+          {
+            ...buildCases()[0],
+            datasetCase: {
+              input: 'When does my order ship?',
+              expectedOutput: 'Ships within 3 days.',
+              metadata: null,
+              recorded: false,
+            },
+          },
+          buildCases()[1],
+        ]
+      );
+      render(<RunDetailView runId="run-1" />);
+
+      expect(
+        await screen.findAllByText('Current version, may differ from what was scored')
+      ).toHaveLength(1);
+    });
+
     it('shows no such note for a case kept as it was scored', async () => {
       makeFetchMock(
         () => buildRun({ status: 'completed' }),

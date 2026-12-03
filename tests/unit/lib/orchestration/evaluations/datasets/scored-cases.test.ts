@@ -10,18 +10,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db/client', () => ({
-  prisma: { aiDatasetCase: { findMany: vi.fn() } },
+  prisma: { aiDatasetCase: { findMany: vi.fn() }, aiDataset: { findMany: vi.fn() } },
 }));
 
 import { prisma } from '@/lib/db/client';
 import {
-  isSameScoredCase,
+  isSameQuestion,
   loadScoredCases,
   toScoredCase,
   type ScoredCase,
 } from '@/lib/orchestration/evaluations/datasets/scored-cases';
 
 const VISIBLE = { userId: 'cmuser0000000000000000me01' };
+
+/** The run every result here belongs to, pinned to the dataset's original hash. */
+const RUNS = [{ id: 'run-1', datasetContentHash: 'HASH_AT_QUEUE' }];
 
 const LIVE = {
   input: 'edited question',
@@ -39,18 +42,22 @@ const COPY = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([] as never);
 });
 
 describe('loadScoredCases', () => {
   it('reads each case once, narrowed to the datasets the caller may see', async () => {
-    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([{ id: 'c1', ...LIVE }] as never);
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
 
     await loadScoredCases(
       [
-        { id: 'r1', datasetCaseId: 'c1', scoredCase: COPY },
-        { id: 'r2', datasetCaseId: 'c2', scoredCase: COPY },
-        { id: 'r3', datasetCaseId: 'c1', scoredCase: null },
+        { id: 'r1', runId: 'run-1', datasetCaseId: 'c1', scoredCase: COPY },
+        { id: 'r2', runId: 'run-1', datasetCaseId: 'c2', scoredCase: COPY },
+        { id: 'r3', runId: 'run-1', datasetCaseId: 'c1', scoredCase: null },
       ],
+      RUNS,
       VISIBLE
     );
 
@@ -58,6 +65,7 @@ describe('loadScoredCases', () => {
       where: { id: { in: ['c1', 'c2'] }, dataset: VISIBLE },
       select: {
         id: true,
+        datasetId: true,
         input: true,
         expectedOutput: true,
         metadata: true,
@@ -67,10 +75,13 @@ describe('loadScoredCases', () => {
   });
 
   it('returns the copy a result was scored against, not the case as edited since', async () => {
-    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([{ id: 'c1', ...LIVE }] as never);
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
 
     const cases = await loadScoredCases(
-      [{ id: 'r1', datasetCaseId: 'c1', scoredCase: COPY }],
+      [{ id: 'r1', runId: 'run-1', datasetCaseId: 'c1', scoredCase: COPY }],
+      RUNS,
       VISIBLE
     );
 
@@ -78,13 +89,16 @@ describe('loadScoredCases', () => {
   });
 
   it('keys by result, so two runs of one case keep their own copies', async () => {
-    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([{ id: 'c1', ...LIVE }] as never);
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
 
     const cases = await loadScoredCases(
       [
-        { id: 'r-before', datasetCaseId: 'c1', scoredCase: COPY },
-        { id: 'r-after', datasetCaseId: 'c1', scoredCase: LIVE },
+        { id: 'r-before', runId: 'run-1', datasetCaseId: 'c1', scoredCase: COPY },
+        { id: 'r-after', runId: 'run-1', datasetCaseId: 'c1', scoredCase: LIVE },
       ],
+      RUNS,
       VISIBLE
     );
 
@@ -92,15 +106,21 @@ describe('loadScoredCases', () => {
     expect(cases.get('r-after')?.input).toBe('edited question');
   });
 
-  it('falls back to the current case, marked not recorded, for a result with no copy', async () => {
-    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([{ id: 'c1', ...LIVE }] as never);
+  it('falls back to the current case, marked not recorded, for a result with no copy on a changed dataset', async () => {
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'HASH_AFTER_EDIT' },
+    ] as never);
 
     const cases = await loadScoredCases(
       [
-        { id: 'r-legacy', datasetCaseId: 'c1', scoredCase: null },
+        { id: 'r-legacy', runId: 'run-1', datasetCaseId: 'c1', scoredCase: null },
         // A copy not in the shape the worker writes is not trusted as one.
-        { id: 'r-garbled', datasetCaseId: 'c1', scoredCase: { input: 'x' } },
+        { id: 'r-garbled', runId: 'run-1', datasetCaseId: 'c1', scoredCase: { input: 'x' } },
       ],
+      RUNS,
       VISIBLE
     );
 
@@ -108,12 +128,66 @@ describe('loadScoredCases', () => {
     expect(cases.get('r-garbled')).toEqual({ ...LIVE, recorded: false });
   });
 
+  it('counts the current case as recorded while the dataset is unchanged since the run was queued', async () => {
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'HASH_AT_QUEUE' },
+    ] as never);
+
+    const cases = await loadScoredCases(
+      [{ id: 'r-no-copy', runId: 'run-1', datasetCaseId: 'c1', scoredCase: null }],
+      RUNS,
+      VISIBLE
+    );
+
+    expect(cases.get('r-no-copy')).toEqual({ ...LIVE, recorded: true });
+    // The dataset hash is read through the same visibility.
+    expect(prisma.aiDataset.findMany).toHaveBeenCalledWith({
+      where: { AND: [VISIBLE, { id: { in: ['ds-1'] } }] },
+      select: { id: true, contentHash: true },
+    });
+  });
+
+  it('does not count a result as recorded when its run was not given', async () => {
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'HASH_AT_QUEUE' },
+    ] as never);
+
+    const cases = await loadScoredCases(
+      [{ id: 'r1', runId: 'run-unknown', datasetCaseId: 'c1', scoredCase: null }],
+      RUNS,
+      VISIBLE
+    );
+
+    expect(cases.get('r1')?.recorded).toBe(false);
+  });
+
+  it('reads no dataset hash when every result kept its copy', async () => {
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { id: 'c1', datasetId: 'ds-1', ...LIVE },
+    ] as never);
+
+    await loadScoredCases(
+      [{ id: 'r1', runId: 'run-1', datasetCaseId: 'c1', scoredCase: COPY }],
+      RUNS,
+      VISIBLE
+    );
+
+    expect(prisma.aiDataset.findMany).not.toHaveBeenCalled();
+  });
+
   it('holds the copy to dataset visibility: a dataset the caller can no longer see returns nothing', async () => {
     // The case read is narrowed to visible datasets and returns no row.
     vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([] as never);
 
     const cases = await loadScoredCases(
-      [{ id: 'r1', datasetCaseId: 'c-claimed', scoredCase: COPY }],
+      [{ id: 'r1', runId: 'run-1', datasetCaseId: 'c-claimed', scoredCase: COPY }],
+      RUNS,
       VISIBLE
     );
 
@@ -121,7 +195,7 @@ describe('loadScoredCases', () => {
   });
 
   it('asks nothing for no results', async () => {
-    const cases = await loadScoredCases([], VISIBLE);
+    const cases = await loadScoredCases([], RUNS, VISIBLE);
 
     expect(cases.size).toBe(0);
     expect(prisma.aiDatasetCase.findMany).not.toHaveBeenCalled();
@@ -137,23 +211,22 @@ describe('toScoredCase', () => {
   });
 });
 
-describe('isSameScoredCase', () => {
+describe('isSameQuestion', () => {
   const a: ScoredCase = { ...COPY, recorded: true };
 
-  it('treats key order inside JSON as the same case', () => {
-    const reordered: ScoredCase = {
-      ...a,
-      metadata: { tag: 'old' },
-      input: { b: 2, a: 1 },
-    };
-    const original: ScoredCase = { ...a, input: { a: 1, b: 2 } };
-    expect(isSameScoredCase(original, reordered)).toBe(true);
+  it('treats key order inside JSON as the same question', () => {
+    expect(isSameQuestion({ ...a, input: { a: 1, b: 2 } }, { ...a, input: { b: 2, a: 1 } })).toBe(
+      true
+    );
   });
 
-  it('tells apart cases that differ in any graded field', () => {
-    expect(isSameScoredCase(a, { ...a, input: 'other' })).toBe(false);
-    expect(isSameScoredCase(a, { ...a, expectedOutput: 'other' })).toBe(false);
-    expect(isSameScoredCase(a, { ...a, metadata: { tag: 'other' } })).toBe(false);
-    expect(isSameScoredCase(a, { ...a, referenceCitations: null })).toBe(false);
+  it('tells apart a different input or expected output', () => {
+    expect(isSameQuestion(a, { ...a, input: 'other' })).toBe(false);
+    expect(isSameQuestion(a, { ...a, expectedOutput: 'other' })).toBe(false);
+  });
+
+  it('ignores metadata and citations, which neither the subject nor the judge reads', () => {
+    expect(isSameQuestion(a, { ...a, metadata: { tag: 'other' } })).toBe(true);
+    expect(isSameQuestion(a, { ...a, referenceCitations: null })).toBe(true);
   });
 });
