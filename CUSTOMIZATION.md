@@ -479,13 +479,18 @@ sync-safe.
 **Other project metadata:**
 
 - `package.json` → `name`, `description`
-- `app/layout.tsx` → `metadata.description` (the title brand comes from the seam above)
+- `lib/app/brand.ts` → `BRAND.description` for the meta description (see
+  above); other root metadata such as `manifest` goes in `brandRootMetadata`
+  in `app/brand-root.ts`, so you never edit `app/layout.tsx`
 - `README.md` → main heading, description
 
 **Colors & styling:**
 
-- `tailwind.config.ts` → `theme.extend.colors`, `theme.extend.fontFamily`
-- `app/globals.css` → CSS variables for light/dark themes (`:root`, `.dark`)
+- `app/globals.css` → CSS variables for light/dark themes (`:root`, `.dark`).
+  Tailwind 4 reads its theme from CSS, so there is no config file to edit
+- `app/brand-theme.css` → your palette and typography per surface, so `/admin`
+  can keep the platform's look (see
+  [`.context/ui/surface-theming.md`](./.context/ui/surface-theming.md))
 - Update primary, secondary, accent colors as needed
 
 **Logo & favicon:**
@@ -500,8 +505,10 @@ sync-safe.
 
 **Fonts:**
 
-- Import fonts in `app/layout.tsx` (currently uses Inter)
-- Update font family in `tailwind.config.ts`
+- Load them with `next/font` in `app/brand-root.ts` and export their
+  `variable` classes as `brandFontClassName` (see
+  [Web fonts and root metadata](#2-branding--theming) above)
+- Map the variables onto the font tokens per surface in `app/brand-theme.css`
 
 ---
 
