@@ -34,6 +34,7 @@ import { getProvider } from '@/lib/orchestration/llm/provider-manager';
 import { hasProviderCredential } from '@/lib/orchestration/llm/provider-credentials';
 import { inferCapability, type Capability } from '@/lib/orchestration/llm/capability-inference';
 import { getModelsByProvider, refreshFromOpenRouter } from '@/lib/orchestration/llm/model-registry';
+import { toAnthropicApiModelId } from '@/lib/orchestration/llm/anthropic-model-id';
 import {
   deriveBestRole,
   deriveContextLength,
@@ -157,16 +158,28 @@ export const GET = withAdminAuth(async (request) => {
     { name: string; vendor: boolean; openrouter: boolean; live?: ModelInfo; or?: ModelInfo }
   >();
 
+  // An Anthropic model is offered only under the id Anthropic's API
+  // accepts. OpenRouter's dotted id (`claude-haiku-5.5`) can still reach
+  // the registry — a matrix row added under it before this fix, or
+  // OpenRouter listing both forms — and the API answers it with a 404.
+  const canonicalId =
+    providerRow.providerType === 'anthropic'
+      ? toAnthropicApiModelId
+      : (modelId: string): string => modelId;
+
   for (const m of vendorModels ?? []) {
-    merged.set(m.id, { name: m.id, vendor: true, openrouter: false, live: m });
+    const id = canonicalId(m.id);
+    merged.set(id, { name: id, vendor: true, openrouter: false, live: m });
   }
   for (const m of openrouterModels ?? []) {
-    const existing = merged.get(m.id);
+    const id = canonicalId(m.id);
+    const existing = merged.get(id);
     if (existing) {
       existing.openrouter = true;
-      existing.or = m;
+      // Two entries can fold into one id; the one filed under it wins.
+      if (!existing.or || m.id === id) existing.or = m;
     } else {
-      merged.set(m.id, { name: m.id, vendor: false, openrouter: true, or: m });
+      merged.set(id, { name: id, vendor: false, openrouter: true, or: m });
     }
   }
 
@@ -181,11 +194,17 @@ export const GET = withAdminAuth(async (request) => {
   // surfaces them as `already_in_matrix_inactive` if the operator
   // tries to add one back, prompting reactivation instead of a
   // silent skip.
+  //
+  // A row is matched by model id or by slug. The bulk insert keys a new
+  // row on `deriveMatrixSlug`, which folds `claude-haiku-5.5` and
+  // `claude-haiku-5-5` into one slug, so a candidate whose slug a row
+  // already holds is in the matrix: offered as new, it would be skipped.
   const matrixRows = await prisma.aiProviderModel.findMany({
     where: { providerSlug, isActive: true },
-    select: { id: true, modelId: true },
+    select: { id: true, modelId: true, slug: true },
   });
   const matrixByModelId = new Map(matrixRows.map((r) => [r.modelId, r.id]));
+  const matrixBySlug = new Map(matrixRows.map((r) => [r.slug, r.id]));
 
   const candidates: DiscoveryCandidate[] = Array.from(merged.entries()).map(([modelId, agg]) => {
     // Prefer vendor pricing (more authoritative for the configured
@@ -211,6 +230,7 @@ export const GET = withAdminAuth(async (request) => {
     const toolUse = deriveToolUse({ supportsTools, capability: cap });
     const bestRole = deriveBestRole(tierRole, cap);
     const slug = deriveMatrixSlug(providerSlug, modelId);
+    const matrixId = matrixByModelId.get(modelId) ?? matrixBySlug.get(slug) ?? null;
 
     // Pass the inferred capability through verbatim. The matrix
     // accepts six capabilities (chat / reasoning / embedding / audio /
@@ -224,8 +244,8 @@ export const GET = withAdminAuth(async (request) => {
       modelId,
       name: agg.name,
       sources: { vendor: agg.vendor, openrouter: agg.openrouter },
-      inMatrix: matrixByModelId.has(modelId),
-      matrixId: matrixByModelId.get(modelId) ?? null,
+      inMatrix: matrixId !== null,
+      matrixId,
       inferredCapability: cap,
       suggested: {
         capabilities,

@@ -96,15 +96,17 @@ Fires `GET /api/v1/admin/orchestration/discovery/models?providerSlug=<slug>` on 
 
 Either tier can fail silently — the route only 503s when both are unavailable. Anthropic's SDK only ships 3 hardcoded models, so OpenRouter is the path to surface the rest of the family.
 
+An Anthropic provider's candidates are offered only under the ids Anthropic's API accepts. OpenRouter writes a Claude version with a dot (`claude-haiku-5.5`), which the API answers with a 404, so Discover folds each dotted id into the dashed one (`claude-haiku-5-5`) before listing it. A matrix row already saved under a dotted id still works: the Anthropic provider sends the dashed id at call time (`lib/orchestration/llm/anthropic-model-id.ts`), and nothing stored is rewritten (#1116).
+
 Each candidate is annotated:
 
-| Field                | Meaning                                                                                                                                                                                                        |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sources`            | `{ vendor: boolean, openrouter: boolean }` — drives the source dots in the table so operators can spot OpenRouter-only suggestions                                                                             |
-| `inMatrix`           | `true` when an **active** matrix row exists for `(providerSlug, modelId)`. Filters by `isActive: true` to match the View Models panel — soft-deleted rows fall through and the operator can re-attempt the add |
-| `matrixId`           | The active matrix row's id when present, else `null`                                                                                                                                                           |
-| `inferredCapability` | From `lib/orchestration/llm/capability-inference.ts` — `chat` / `reasoning` / `embedding` / `image` / `audio` / `moderation` / `unknown`                                                                       |
-| `suggested`          | Heuristic-derived defaults for every matrix field (see "Heuristics" below)                                                                                                                                     |
+| Field                | Meaning                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sources`            | `{ vendor: boolean, openrouter: boolean }` — drives the source dots in the table so operators can spot OpenRouter-only suggestions                                                                                                                                                                                                                                     |
+| `inMatrix`           | `true` when an **active** matrix row exists for `(providerSlug, modelId)`, or holds the slug the add would derive (`deriveMatrixSlug` folds `claude-haiku-5.5` and `claude-haiku-5-5` into one slug, so the add would be skipped). Filters by `isActive: true` to match the View Models panel — soft-deleted rows fall through and the operator can re-attempt the add |
+| `matrixId`           | The active matrix row's id when present, else `null`                                                                                                                                                                                                                                                                                                                   |
+| `inferredCapability` | From `lib/orchestration/llm/capability-inference.ts` — `chat` / `reasoning` / `embedding` / `image` / `audio` / `moderation` / `unknown`                                                                                                                                                                                                                               |
+| `suggested`          | Heuristic-derived defaults for every matrix field (see "Heuristics" below)                                                                                                                                                                                                                                                                                             |
 
 Filter chips and search match the View Models panel's pattern — one chip per `Capability` value (`Chat`, `Reasoning`, `Embedding`, `Image`, `Audio`, `Moderation`, `Unknown`) with substring search on id + name. Pre-Phase-5 the dialog and panel collapsed reasoning + moderation + unknown into a single `Other` chip; each now has its own.
 
@@ -128,6 +130,8 @@ Embedding-specific fields (`dimensions`, `schemaCompatible`, `costPerMillionToke
   ]
 }
 ```
+
+A model is a conflict when a row has its `(providerSlug, modelId)` or the slug its add would derive, so a slug clash is named in `conflicts` rather than dropped by `skipDuplicates` without a word.
 
 The result panel renders active conflicts and inactive conflicts under separate headings — `already_in_matrix_inactive` rows can't be re-added through discovery (the unique constraint blocks it), so the operator is pointed at the matrix list to flip `isActive` back on.
 

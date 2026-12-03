@@ -296,6 +296,87 @@ describe('GET /api/v1/admin/orchestration/discovery/models', () => {
     });
   });
 
+  describe('Anthropic model ids (#1116)', () => {
+    const anthropicProvider = () =>
+      makeProvider({
+        name: 'Anthropic',
+        slug: 'anthropic',
+        providerType: 'anthropic',
+        apiKeyEnvVar: 'ANTHROPIC_API_KEY',
+      });
+    const claude = (id: string, overrides: Record<string, unknown> = {}) =>
+      makeModelInfo({ id, name: id, provider: 'anthropic', ...overrides });
+
+    type Body = {
+      data: {
+        candidates: Array<{
+          modelId: string;
+          inMatrix: boolean;
+          matrixId: string | null;
+          sources: { vendor: boolean; openrouter: boolean };
+          suggested: { slug: string; inputCostPerMillion: number | null };
+        }>;
+      };
+    };
+
+    it('offers a dotted Anthropic id only under the dashed id the API accepts', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderConfig.findUnique).mockResolvedValue(anthropicProvider() as never);
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([] as never);
+      mockListModels.mockResolvedValue([]);
+      // A dotted entry reaches the registry from a matrix row added under it.
+      vi.mocked(getModelsByProvider).mockReturnValue([
+        claude('claude-haiku-5.5', { inputCostPerMillion: 9 }),
+        claude('claude-haiku-5-5', { inputCostPerMillion: 1 }),
+        claude('claude-opus-5.5', { inputCostPerMillion: 5 }),
+      ]);
+
+      const response = await GET(makeRequest('anthropic'));
+      expect(response.status).toBe(200);
+      const data = await parseJson<Body>(response);
+
+      expect(data.data.candidates.map((c) => c.modelId).sort()).toEqual([
+        'claude-haiku-5-5',
+        'claude-opus-5-5',
+      ]);
+      const haiku = data.data.candidates.find((c) => c.modelId === 'claude-haiku-5-5');
+      expect(haiku?.sources).toEqual({ vendor: false, openrouter: true });
+      // The entry filed under the dashed id prices it, wherever the dotted one sits.
+      expect(haiku?.suggested.inputCostPerMillion).toBe(1);
+    });
+
+    it('marks a dashed candidate in the matrix when a dotted row holds its slug', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderConfig.findUnique).mockResolvedValue(anthropicProvider() as never);
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([
+        { id: 'matrix-dotted', modelId: 'claude-haiku-5.5', slug: 'anthropic-claude-haiku-5-5' },
+      ] as never);
+      mockListModels.mockResolvedValue([claude('claude-haiku-5-5')]);
+
+      const response = await GET(makeRequest('anthropic'));
+      const data = await parseJson<Body>(response);
+
+      expect(data.data.candidates).toHaveLength(1);
+      expect(data.data.candidates[0]).toMatchObject({
+        modelId: 'claude-haiku-5-5',
+        inMatrix: true,
+        matrixId: 'matrix-dotted',
+      });
+    });
+
+    it('leaves dotted ids alone for a provider that is not Anthropic', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderConfig.findUnique).mockResolvedValue(makeProvider() as never);
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([] as never);
+      mockListModels.mockResolvedValue([makeModelInfo({ id: 'gpt-4.1' })]);
+
+      const response = await GET(makeRequest('openai'));
+      const data = await parseJson<Body>(response);
+
+      expect(data.data.candidates.map((c) => c.modelId)).toEqual(['gpt-4.1']);
+    });
+  });
+
   describe('Heuristic suggestions', () => {
     it('infers capability + derives tierRole / latency / costEfficiency', async () => {
       vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());

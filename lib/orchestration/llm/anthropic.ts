@@ -43,6 +43,7 @@ import type {
 import type { Stream } from '@anthropic-ai/sdk/core/streaming';
 
 import { logger } from '@/lib/logging';
+import { toAnthropicApiModelId } from '@/lib/orchestration/llm/anthropic-model-id';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
 import {
   acceptsCodeExecution,
@@ -851,8 +852,12 @@ export class AnthropicProvider implements LlmProvider {
 
   private buildBaseParams(
     messages: LlmMessage[],
-    options: LlmOptions
+    requested: LlmOptions
   ): Omit<MessageCreateParamsNonStreaming, 'stream'> {
+    // A matrix row or agent can hold OpenRouter's dotted id
+    // (`claude-haiku-5.5`), which the API answers with a 404. Send, and
+    // judge the model's features by, the dashed id the API accepts.
+    const options: LlmOptions = { ...requested, model: toAnthropicApiModelId(requested.model) };
     const maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
     const params: Omit<MessageCreateParamsNonStreaming, 'stream'> = {
       model: options.model,
