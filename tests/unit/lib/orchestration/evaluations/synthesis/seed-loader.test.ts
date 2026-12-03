@@ -24,6 +24,7 @@ vi.mock('@/lib/db/client', () => ({
     aiEvaluationRun: { findMany: vi.fn() },
     aiEvaluationCaseResult: { findMany: vi.fn() },
     aiDatasetCase: { findMany: vi.fn() },
+    aiDataset: { findMany: vi.fn() },
   },
 }));
 
@@ -36,6 +37,7 @@ vi.mock('@/lib/orchestration/knowledge/resolveAgentDocumentAccess', () => ({
 }));
 
 import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
 import { resolveAgentDocumentAccess } from '@/lib/orchestration/knowledge/resolveAgentDocumentAccess';
 import { loadFailureSeed, loadKbSeed } from '@/lib/orchestration/evaluations/synthesis/seed-loader';
 
@@ -50,6 +52,23 @@ interface ResultFixture {
 }
 
 /**
+ * A result row that kept the case it was scored against (`scoredCase`), with
+ * the live case (`datasetCase`) the case read answers from: the same content
+ * unless a test says otherwise.
+ */
+function scored(c: { input: unknown; expectedOutput: string | null }) {
+  return {
+    datasetCase: c,
+    scoredCase: {
+      input: c.input ?? null,
+      expectedOutput: c.expectedOutput,
+      metadata: null,
+      referenceCitations: null,
+    },
+  };
+}
+
+/**
  * The case read answers from the case results the test just returned: each
  * fixture row carries the case it scored, as the old include did.
  */
@@ -58,7 +77,7 @@ async function casesFromResults(args: { where: { id: { in: string[] } } }) {
   const rows = ((await last?.value) ?? []) as ResultFixture[];
   return rows
     .filter((r) => r.datasetCase !== undefined && args.where.id.in.includes(r.datasetCaseId))
-    .map((r) => ({ id: r.datasetCaseId, metadata: null, ...r.datasetCase }));
+    .map((r) => ({ id: r.datasetCaseId, datasetId: 'ds-1', metadata: null, ...r.datasetCase }));
 }
 
 beforeEach(() => {
@@ -236,12 +255,17 @@ describe('loadFailureSeed — score filtering', () => {
   it("reads results through the caller's runs and cases through the dataset visibility, skipping a case it cannot see", async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-1',
         datasetCaseId: 'case-visible',
         metricScores: { 'eval-judge-relevance': { score: 0.1, reasoning: 'r' } },
-        datasetCase: { input: 'mine', expectedOutput: null },
+        ...scored({ input: 'mine', expectedOutput: null }),
       },
       // Its dataset is now another admin's: the case read does not return it.
-      { datasetCaseId: 'case-gone', metricScores: { 'eval-judge-relevance': { score: 0.1 } } },
+      {
+        id: 'r-gone',
+        datasetCaseId: 'case-gone',
+        metricScores: { 'eval-judge-relevance': { score: 0.1 } },
+      },
     ] as never);
 
     const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
@@ -262,19 +286,21 @@ describe('loadFailureSeed — score filtering', () => {
   it('returns only cases whose mean metricScore is below the 0.6 threshold', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-2',
         datasetCaseId: 'case-good',
         metricScores: {
           'eval-judge-relevance': { score: 0.9, reasoning: 'nice' },
         },
-        datasetCase: { input: 'good q', expectedOutput: 'good a' },
+        ...scored({ input: 'good q', expectedOutput: 'good a' }),
       },
       {
+        id: 'r-3',
         datasetCaseId: 'case-bad',
         metricScores: {
           'eval-judge-relevance': { score: 0.2, reasoning: 'missed citation' },
           'eval-judge-faithfulness': { score: 0.4, reasoning: 'partial cite' },
         },
-        datasetCase: { input: 'bad q', expectedOutput: 'bad a' },
+        ...scored({ input: 'bad q', expectedOutput: 'bad a' }),
       },
     ] as never);
 
@@ -289,12 +315,13 @@ describe('loadFailureSeed — score filtering', () => {
   it('surfaces the worst-scoring grader reasoning', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-4',
         datasetCaseId: 'case-x',
         metricScores: {
           a: { score: 0.5, reasoning: 'okay-ish' },
           b: { score: 0.1, reasoning: 'really bad — missed all citations' },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -306,11 +333,12 @@ describe('loadFailureSeed — score filtering', () => {
     const longReason = 'x'.repeat(800);
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-5',
         datasetCaseId: 'case-x',
         metricScores: {
           a: { score: 0.2, reasoning: longReason },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -322,14 +350,16 @@ describe('loadFailureSeed — score filtering', () => {
   it('deduplicates by datasetCaseId across multiple runs', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-6',
         datasetCaseId: 'case-dup',
         metricScores: { a: { score: 0.2 } },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
       {
+        id: 'r-7',
         datasetCaseId: 'case-dup',
         metricScores: { a: { score: 0.3 } },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -347,11 +377,12 @@ describe('loadFailureSeed — score threshold boundary', () => {
     // Gap 9: boundary value exactly at threshold — should be excluded from failures
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-8',
         datasetCaseId: 'case-boundary',
         metricScores: {
           a: { score: 0.6, reasoning: 'just at threshold' },
         },
-        datasetCase: { input: 'boundary q', expectedOutput: 'boundary a' },
+        ...scored({ input: 'boundary q', expectedOutput: 'boundary a' }),
       },
     ] as never);
 
@@ -364,11 +395,12 @@ describe('loadFailureSeed — score threshold boundary', () => {
   it('score of 0.59 IS a failure (just below the 0.6 threshold)', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-9',
         datasetCaseId: 'case-just-below',
         metricScores: {
           a: { score: 0.59, reasoning: 'just below threshold' },
         },
-        datasetCase: { input: 'almost q', expectedOutput: 'almost a' },
+        ...scored({ input: 'almost q', expectedOutput: 'almost a' }),
       },
     ] as never);
 
@@ -387,11 +419,12 @@ describe('loadFailureSeed — invalid score values (NaN / Infinity)', () => {
     // Gap 10: NaN is not finite, must be skipped; if all scores are invalid → meanScore null → case skipped
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-10',
         datasetCaseId: 'case-nan',
         metricScores: {
           a: { score: NaN, reasoning: 'broken scorer' },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -403,11 +436,12 @@ describe('loadFailureSeed — invalid score values (NaN / Infinity)', () => {
     // Gap 10: Infinity is not finite, must be skipped
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-11',
         datasetCaseId: 'case-inf',
         metricScores: {
           a: { score: Infinity, reasoning: 'overflow scorer' },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -419,12 +453,13 @@ describe('loadFailureSeed — invalid score values (NaN / Infinity)', () => {
     // Mixed: one NaN entry, one valid 0.3 entry → mean should only use the valid one → 0.3 → failure
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-12',
         datasetCaseId: 'case-mixed',
         metricScores: {
           bad: { score: NaN, reasoning: 'nan scorer' },
           good: { score: 0.3, reasoning: 'poor result' },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -443,9 +478,10 @@ describe('loadFailureSeed — metricScores shape guards', () => {
     // Gap 11: Array.isArray guard → meanScore null → case skipped
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-13',
         datasetCaseId: 'case-array',
         metricScores: [{ score: 0.1, reasoning: 'should not parse' }],
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -457,9 +493,10 @@ describe('loadFailureSeed — metricScores shape guards', () => {
     // Gap 12: null → meanScore null → case skipped
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-14',
         datasetCaseId: 'case-null-scores',
         metricScores: null,
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -471,12 +508,13 @@ describe('loadFailureSeed — metricScores shape guards', () => {
     // Gap 13: reasoning is a number → worstReasoning must be null (not the number)
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-15',
         datasetCaseId: 'case-numeric-reasoning',
         metricScores: {
           a: { score: 0.1, reasoning: 42 }, // worst scorer, numeric reasoning
           b: { score: 0.5, reasoning: 'this is fine' },
         },
-        datasetCase: { input: 'q', expectedOutput: 'a' },
+        ...scored({ input: 'q', expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -498,11 +536,12 @@ describe('loadFailureSeed — expectedOutput null', () => {
     // Gap 14: null expectedOutput → truncation branch skipped → seed has null
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-16',
         datasetCaseId: 'case-no-output',
         metricScores: {
           a: { score: 0.2, reasoning: 'poor' },
         },
-        datasetCase: { input: 'q', expectedOutput: null },
+        ...scored({ input: 'q', expectedOutput: null }),
       },
     ] as never);
 
@@ -521,9 +560,10 @@ describe('loadFailureSeed — limit early-break', () => {
     // Gap 15: provide 12 failing candidates with limit: 8 → exactly 8 returned
     // All have unique caseIds and scores below 0.6 so they all qualify
     const candidates = Array.from({ length: 12 }, (_, i) => ({
+      id: `r-${i}`,
       datasetCaseId: `case-${i}`,
       metricScores: { a: { score: 0.2, reasoning: `fail ${i}` } },
-      datasetCase: { input: `q${i}`, expectedOutput: `a${i}` },
+      ...scored({ input: `q${i}`, expectedOutput: `a${i}` }),
     }));
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue(candidates as never);
 
@@ -561,9 +601,10 @@ describe('loadFailureSeed — stringifyInput variants', () => {
     // Gap 17: object input → JSON.stringify
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-18',
         datasetCaseId: 'case-obj',
         metricScores: { a: { score: 0.2, reasoning: 'bad' } },
-        datasetCase: { input: { q: 'hello' }, expectedOutput: 'a' },
+        ...scored({ input: { q: 'hello' }, expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -577,9 +618,10 @@ describe('loadFailureSeed — stringifyInput variants', () => {
     // Gap 18: null input → ''
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-19',
         datasetCaseId: 'case-null-input',
         metricScores: { a: { score: 0.2, reasoning: 'bad' } },
-        datasetCase: { input: null, expectedOutput: 'a' },
+        ...scored({ input: null, expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -592,9 +634,10 @@ describe('loadFailureSeed — stringifyInput variants', () => {
     // Gap 19: undefined input → ''
     vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
       {
+        id: 'r-20',
         datasetCaseId: 'case-undef-input',
         metricScores: { a: { score: 0.2, reasoning: 'bad' } },
-        datasetCase: { input: undefined, expectedOutput: 'a' },
+        ...scored({ input: undefined, expectedOutput: 'a' }),
       },
     ] as never);
 
@@ -626,5 +669,86 @@ describe('loadFailureSeed — cross-user isolation', () => {
       subjectKind: 'agent',
       status: 'completed',
     });
+  });
+});
+
+describe('loadFailureSeed — the case as it was scored (#1249)', () => {
+  beforeEach(() => {
+    vi.mocked(prisma.aiEvaluationRun.findMany).mockResolvedValue([{ id: 'run-1' }] as never);
+  });
+
+  it('seeds from the copy the result was scored against, not the case as edited since', async () => {
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
+      {
+        id: 'r-edited',
+        datasetCaseId: 'case-edited',
+        metricScores: { a: { score: 0.1, reasoning: 'wrong refund window' } },
+        // The live case was edited after the run…
+        datasetCase: { input: 'edited question', expectedOutput: 'edited answer' },
+        // …and the result kept what it was scored against.
+        scoredCase: {
+          input: 'original question',
+          expectedOutput: 'original answer',
+          metadata: null,
+          referenceCitations: null,
+        },
+      },
+    ] as never);
+
+    const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].input).toBe('original question');
+    expect(result[0].expectedOutput).toBe('original answer');
+  });
+
+  it('leaves out a result whose scored copy was not kept, rather than pairing its score with the current case', async () => {
+    vi.mocked(prisma.aiEvaluationRun.findMany).mockResolvedValue([
+      { id: 'run-1', datasetContentHash: 'hash-at-queue' },
+    ] as never);
+    // The dataset has been edited since that run was queued.
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'hash-after-edit' },
+    ] as never);
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
+      {
+        id: 'r-legacy',
+        runId: 'run-1',
+        datasetCaseId: 'case-legacy',
+        metricScores: { a: { score: 0.1 } },
+        datasetCase: { input: 'maybe edited since', expectedOutput: null },
+        scoredCase: null,
+      },
+    ] as never);
+
+    const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
+
+    expect(result).toEqual([]);
+    // Left out by the rule, not by a failed read falling back to no seeds.
+    expect(prisma.aiDataset.findMany).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('seeds from a result with no copy while its dataset is unchanged since the run', async () => {
+    vi.mocked(prisma.aiEvaluationRun.findMany).mockResolvedValue([
+      { id: 'run-1', datasetContentHash: 'hash-at-queue' },
+    ] as never);
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: 'ds-1', contentHash: 'hash-at-queue' },
+    ] as never);
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
+      {
+        id: 'r-legacy',
+        runId: 'run-1',
+        datasetCaseId: 'case-legacy',
+        metricScores: { a: { score: 0.1 } },
+        datasetCase: { input: 'unchanged question', expectedOutput: null },
+        scoredCase: null,
+      },
+    ] as never);
+
+    const result = await loadFailureSeed({ agentId: 'a-1', userId: 'u-1', datasetWhere: VISIBLE });
+
+    expect(result.map((f) => f.input)).toEqual(['unchanged question']);
   });
 });

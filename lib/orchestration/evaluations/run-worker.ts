@@ -32,6 +32,7 @@
  * special handling.
  */
 
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { CostOperation } from '@/types/orchestration';
@@ -43,6 +44,7 @@ import {
   releaseLease,
 } from '@/lib/orchestration/evaluations/run-claim';
 import { hashDatasetCases } from '@/lib/orchestration/evaluations/datasets/hash';
+import { toScoredCase } from '@/lib/orchestration/evaluations/datasets/scored-cases';
 import { runAgentCase } from '@/lib/orchestration/evaluations/run-cases/agent-case';
 import { describeThrown } from '@/lib/fork-init';
 import { invalidateContext } from '@/lib/orchestration/chat/context-builder';
@@ -86,6 +88,8 @@ interface CaseResultRowInput {
   costUsd: number;
   errorCode?: string;
   errorMessage?: string;
+  /** The case as it was graded (`toScoredCase`), so later edits cannot rewrite it. */
+  scoredCase: Prisma.InputJsonObject;
 }
 
 /**
@@ -258,6 +262,7 @@ async function driveRun(run: ClaimedRun): Promise<RunOutcome> {
         costUsd: result.costUsd,
         errorCode: result.errorCode ?? null,
         errorMessage: result.errorMessage ?? null,
+        scoredCase: result.scoredCase,
       },
     });
     processedThisTick++;
@@ -353,10 +358,10 @@ interface ProcessCaseArgs {
   caseRow: {
     id: string;
     position: number;
-    input: unknown;
+    input: Prisma.JsonValue;
     expectedOutput: string | null;
-    referenceCitations: unknown;
-    metadata: unknown;
+    referenceCitations: Prisma.JsonValue;
+    metadata: Prisma.JsonValue;
   };
   metricConfigs: MetricConfigEntry[];
 }
@@ -389,6 +394,9 @@ function metricKey(entry: MetricConfigEntry): string {
 
 async function processOneCase(args: ProcessCaseArgs): Promise<CaseResultRowInput> {
   const { run, agentSlug, caseRow, metricConfigs } = args;
+  // The case as graded, copied before the subject or a grader is handed any
+  // part of it, so nothing done to those objects in place reaches the copy.
+  const scoredCase = toScoredCase(structuredClone(caseRow));
   // Subject dispatch ----------------------------------------------------------
   let subjectOutput = '';
   let subjectCostUsd = 0;
@@ -497,7 +505,7 @@ async function processOneCase(args: ProcessCaseArgs): Promise<CaseResultRowInput
       userId: run.userId,
       input:
         caseRow.input && typeof caseRow.input === 'object' && !Array.isArray(caseRow.input)
-          ? (caseRow.input as Record<string, unknown>)
+          ? caseRow.input
           : { input: caseRow.input },
       subjectOutputSelector: run.subjectOutputSelector,
       evaluationRunId: run.id,
@@ -588,6 +596,9 @@ async function processOneCase(args: ProcessCaseArgs): Promise<CaseResultRowInput
     metricScores,
     latencyMs: subjectLatency,
     costUsd: subjectCostUsd + graderCost,
+    // From the same row the subject ran on and the graders read — not
+    // re-read, so an edit landing mid-run cannot slip in between.
+    scoredCase,
   };
   if (subjectErrorCode) out.errorCode = subjectErrorCode;
   if (subjectErrorMessage) out.errorMessage = subjectErrorMessage;

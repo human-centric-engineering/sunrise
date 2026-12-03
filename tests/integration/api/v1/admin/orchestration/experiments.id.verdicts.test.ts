@@ -43,7 +43,7 @@ vi.mock('@/lib/db/client', () => ({
     aiAgent: { findFirst: vi.fn() },
     aiEvaluationCaseResult: { findMany: vi.fn() },
     aiDatasetCase: { findMany: vi.fn() },
-    aiDataset: { findFirst: vi.fn() },
+    aiDataset: { findFirst: vi.fn(), findMany: vi.fn() },
     aiEvaluationRun: { findMany: vi.fn() },
   },
 }));
@@ -152,6 +152,9 @@ function bindDataset(dataset: { caseCount: number; userId: string | null } | nul
  * asking for `userId` would read another admin's run as its own. Runs not named
  * are the caller's and completed.
  */
+/** The dataset hash every run here pinned when it was queued. */
+const RUN_PINNED_HASH = 'hash-at-queue';
+
 function setRuns(runs: Record<string, { userId?: string; status?: string }>) {
   vi.mocked(prisma.aiEvaluationRun.findMany).mockImplementation(((args: {
     where: { id: { in: string[] }; userId: string };
@@ -159,7 +162,11 @@ function setRuns(runs: Record<string, { userId?: string; status?: string }>) {
     Promise.resolve(
       args.where.id.in
         .filter((id) => (runs[id]?.userId ?? ADMIN_ID) === args.where.userId)
-        .map((id) => ({ id, status: runs[id]?.status ?? 'completed' }))
+        .map((id) => ({
+          id,
+          status: runs[id]?.status ?? 'completed',
+          datasetContentHash: RUN_PINNED_HASH,
+        }))
     )) as never);
 }
 
@@ -289,7 +296,7 @@ describe('POST /experiments/:id/verdicts — ownership + validation', () => {
     expect(res.status).toBe(400);
     expect(vi.mocked(prisma.aiEvaluationRun.findMany)).toHaveBeenCalledWith({
       where: { id: { in: ['run-a', 'run-b'] }, userId: ADMIN_ID },
-      select: { id: true, status: true },
+      select: { id: true, status: true, datasetContentHash: true },
     });
     expect(vi.mocked(prisma.aiEvaluationCaseResult.findMany)).not.toHaveBeenCalled();
     expect(grade).not.toHaveBeenCalled();
@@ -466,17 +473,39 @@ describe('POST /experiments/:id/verdicts — ownership + validation', () => {
   });
 });
 
-/** The cases variant A's results point at, as the visibility-narrowed read returns them. */
+/** Case `n`'s content, as the dataset holds it and as each result kept it. */
+function caseContent(n: number) {
+  return {
+    input: `q${n}`,
+    expectedOutput: n === 0 ? 'e0' : null,
+    metadata: null,
+    referenceCitations: null,
+  };
+}
+
+/** A variant's result for case `n`, with the copy of the case it was scored against. */
+function result(variant: 'A' | 'B', n: number, scoredCase: unknown = caseContent(n)) {
+  return {
+    id: `r${variant}-${n}`,
+    runId: variant === 'A' ? 'run-a' : 'run-b',
+    casePosition: n,
+    subjectOutput: `${variant}${n}`,
+    datasetCaseId: `case-${n}`,
+    scoredCase,
+  };
+}
+
+/** The cases the results point at, as the visibility-narrowed read returns them. */
 function answerCases(): void {
   vi.mocked(prisma.aiDatasetCase.findMany).mockImplementation((async (args: {
     where: { id: { in: string[] } };
   }) =>
     args.where.id.in.map((id) => ({
       id,
-      input: `q${id.slice('case-'.length)}`,
-      expectedOutput: id === 'case-0' ? 'e0' : null,
-      metadata: null,
+      datasetId: DATASET_ID,
+      ...caseContent(Number(id.slice('case-'.length))),
     }))) as never);
+  vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([] as never);
 }
 
 describe('POST /experiments/:id/verdicts — happy path', () => {
@@ -494,28 +523,8 @@ describe('POST /experiments/:id/verdicts — happy path', () => {
 
   it('tallies A / B / tie verdicts and persists the summary', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany)
-      .mockResolvedValueOnce([
-        {
-          casePosition: 0,
-          subjectOutput: 'A0',
-          datasetCaseId: 'case-0',
-        },
-        {
-          casePosition: 1,
-          subjectOutput: 'A1',
-          datasetCaseId: 'case-1',
-        },
-        {
-          casePosition: 2,
-          subjectOutput: 'A2',
-          datasetCaseId: 'case-2',
-        },
-      ] as never)
-      .mockResolvedValueOnce([
-        { casePosition: 0, subjectOutput: 'B0' },
-        { casePosition: 1, subjectOutput: 'B1' },
-        { casePosition: 2, subjectOutput: 'B2' },
-      ] as never);
+      .mockResolvedValueOnce([result('A', 0), result('A', 1), result('A', 2)] as never)
+      .mockResolvedValueOnce([result('B', 0), result('B', 1), result('B', 2)] as never);
 
     grade
       .mockResolvedValueOnce({ verdict: 'A', reasoning: 'A is clearer' })
@@ -556,22 +565,8 @@ describe('POST /experiments/:id/verdicts — happy path', () => {
 
   it('counts grader-error reasoning toward casesFailed, not the tally', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany)
-      .mockResolvedValueOnce([
-        {
-          casePosition: 0,
-          subjectOutput: 'A0',
-          datasetCaseId: 'case-0',
-        },
-        {
-          casePosition: 1,
-          subjectOutput: 'A1',
-          datasetCaseId: 'case-1',
-        },
-      ] as never)
-      .mockResolvedValueOnce([
-        { casePosition: 0, subjectOutput: 'B0' },
-        { casePosition: 1, subjectOutput: 'B1' },
-      ] as never);
+      .mockResolvedValueOnce([result('A', 0), result('A', 1)] as never)
+      .mockResolvedValueOnce([result('B', 0), result('B', 1)] as never);
 
     grade.mockResolvedValueOnce({ verdict: 'A', reasoning: 'clear winner' }).mockResolvedValueOnce({
       verdict: 'tie',
@@ -595,17 +590,11 @@ describe('POST /experiments/:id/verdicts — happy path', () => {
 
   it("reads each variant's results through the caller's runs, and fails a case whose dataset it can no longer see", async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany)
-      .mockResolvedValueOnce([
-        { casePosition: 0, subjectOutput: 'A0', datasetCaseId: 'case-0' },
-        { casePosition: 1, subjectOutput: 'A1', datasetCaseId: 'case-1' },
-      ] as never)
-      .mockResolvedValueOnce([
-        { casePosition: 0, subjectOutput: 'B0' },
-        { casePosition: 1, subjectOutput: 'B1' },
-      ] as never);
+      .mockResolvedValueOnce([result('A', 0), result('A', 1)] as never)
+      .mockResolvedValueOnce([result('B', 0), result('B', 1)] as never);
     // Only case 0 comes back through the dataset's visibility.
     vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValueOnce([
-      { id: 'case-0', input: 'q0', expectedOutput: null, metadata: null },
+      { id: 'case-0', datasetId: DATASET_ID, ...caseContent(0) },
     ] as never);
     grade.mockResolvedValueOnce({ verdict: 'A', reasoning: 'fine' });
 
@@ -625,22 +614,11 @@ describe('POST /experiments/:id/verdicts — happy path', () => {
 
   it('marks unpaired positions as failed without invoking the grader', async () => {
     vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0), result('A', 1)] as never)
       .mockResolvedValueOnce([
-        {
-          casePosition: 0,
-          subjectOutput: 'A0',
-          datasetCaseId: 'case-0',
-        },
-        {
-          casePosition: 1,
-          subjectOutput: 'A1',
-          datasetCaseId: 'case-1',
-        },
-      ] as never)
-      .mockResolvedValueOnce([
-        { casePosition: 0, subjectOutput: 'B0' },
+        result('B', 0),
         // No position 1 — should be flagged missing
-        { casePosition: 2, subjectOutput: 'B2' }, // No position 0/1 match in A→ wait, 0 matches
+        result('B', 2), // No position 0/1 match in A→ wait, 0 matches
       ] as never);
 
     grade.mockResolvedValueOnce({ verdict: 'A', reasoning: 'fine' });
@@ -661,6 +639,125 @@ describe('POST /experiments/:id/verdicts — happy path', () => {
     expect(grade).toHaveBeenCalledTimes(1);
     const errors = body.data.perCase.filter((c) => c.error);
     expect(errors.length).toBe(2);
+  });
+});
+
+describe('POST /experiments/:id/verdicts — the case each variant was scored against (#1249)', () => {
+  beforeEach(() => {
+    answerCases();
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.aiExperiment.findFirst).mockResolvedValue(makeExperiment() as never);
+    vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue({
+      id: 'a',
+      kind: 'judge',
+      isActive: true,
+    } as never);
+    vi.mocked(prisma.aiExperiment.update).mockResolvedValue({ id: EXPERIMENT_ID } as never);
+  });
+
+  it('judges each pair on the case as scored, not as edited since', async () => {
+    const original = { ...caseContent(0), input: 'original question' };
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0, original)] as never)
+      .mockResolvedValueOnce([result('B', 0, original)] as never);
+    grade.mockResolvedValueOnce({ verdict: 'A', reasoning: 'fine' });
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    expect(res.status).toBe(200);
+    // The live case reads `q0`; the judge is given what both variants answered.
+    expect(grade).toHaveBeenCalledWith(expect.objectContaining({ userInput: 'original question' }));
+  });
+
+  it('does not judge a pair whose variants were scored against different versions of the case', async () => {
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0), result('A', 1)] as never)
+      .mockResolvedValueOnce([
+        result('B', 0),
+        // Case 1 was edited between the two runs.
+        result('B', 1, { ...caseContent(1), input: 'reworded question' }),
+      ] as never);
+    grade.mockResolvedValueOnce({ verdict: 'A', reasoning: 'fine' });
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    expect(res.status).toBe(200);
+    const body = await parseJson<{
+      data: { casesScored: number; perCase: Array<{ casePosition: number; error?: string }> };
+    }>(res);
+    expect(body.data.casesScored).toBe(1);
+    expect(body.data.perCase.find((c) => c.casePosition === 1)?.error).toBe(
+      'case_changed_between_variants'
+    );
+    expect(grade).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not judge a pair when a variant kept no copy and the dataset has changed since', async () => {
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: DATASET_ID, contentHash: 'hash-after-edit' },
+    ] as never);
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0, null)] as never)
+      .mockResolvedValueOnce([result('B', 0)] as never);
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    expect(res.status).toBe(200);
+    const body = await parseJson<{
+      data: { casesScored: number; perCase: Array<{ casePosition: number; error?: string }> };
+    }>(res);
+    expect(body.data.casesScored).toBe(0);
+    expect(body.data.perCase[0]?.error).toBe('scored_case_unknown');
+    expect(grade).not.toHaveBeenCalled();
+  });
+
+  it('judges a pair with no copy while the dataset is unchanged since the run was queued', async () => {
+    vi.mocked(prisma.aiDataset.findMany).mockResolvedValue([
+      { id: DATASET_ID, contentHash: RUN_PINNED_HASH },
+    ] as never);
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0, null)] as never)
+      .mockResolvedValueOnce([result('B', 0, null)] as never);
+    grade.mockResolvedValueOnce({ verdict: 'B', reasoning: 'fine' });
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    expect(res.status).toBe(200);
+    const body = await parseJson<{ data: { casesScored: number } }>(res);
+    expect(body.data.casesScored).toBe(1);
+    expect(grade).toHaveBeenCalledWith(expect.objectContaining({ userInput: 'q0' }));
+  });
+
+  it('judges a pair whose case was only retagged between the runs', async () => {
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0)] as never)
+      .mockResolvedValueOnce([
+        result('B', 0, { ...caseContent(0), metadata: { tag: 'new' } }),
+      ] as never);
+    grade.mockResolvedValueOnce({ verdict: 'tie', reasoning: 'same' });
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    expect(res.status).toBe(200);
+    expect(grade).toHaveBeenCalledTimes(1);
+  });
+
+  it("names visibility, not an edit, when variant B's case can no longer be seen", async () => {
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany)
+      .mockResolvedValueOnce([result('A', 0)] as never)
+      .mockResolvedValueOnce([{ ...result('B', 0), datasetCaseId: 'case-hidden' }] as never);
+    // Only variant A's case comes back through the dataset's visibility.
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValueOnce([
+      { id: 'case-0', datasetId: DATASET_ID, ...caseContent(0) },
+    ] as never);
+
+    const res = await POST(makeRequest(defaultBody()), ctx());
+
+    const body = await parseJson<{
+      data: { perCase: Array<{ casePosition: number; error?: string }> };
+    }>(res);
+    expect(body.data.perCase[0]?.error).toBe('missing_dataset_case');
+    expect(grade).not.toHaveBeenCalled();
   });
 });
 

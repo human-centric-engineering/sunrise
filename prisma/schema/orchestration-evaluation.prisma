@@ -247,6 +247,14 @@ model AiEvaluationCaseResult {
   // Set when subject execution itself failed (not when a grader skipped).
   errorCode       String?
   errorMessage    String?  @db.Text
+  // The case as this result was scored against it: { input, expectedOutput,
+  // metadata, referenceCitations }, copied by the worker from the row it
+  // graded. A case can be edited after the run, so the live
+  // `datasetCase` is not a record of what was graded; this is (#1249).
+  // Null on a row written before it existed whose dataset changed since its
+  // run was queued — no exact copy could be recovered for those.
+  // Read it through `loadScoredCases`, which also applies dataset visibility.
+  scoredCase      Json?
   createdAt       DateTime @default(now())
 
   run         AiEvaluationRun @relation(fields: [runId], references: [id], onDelete: Cascade)

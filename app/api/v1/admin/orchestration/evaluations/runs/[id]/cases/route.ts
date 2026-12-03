@@ -5,8 +5,11 @@
  *   Cursor-paginated by casePosition. Each item carries the case's
  *   subjectOutput, metricScores, latency, cost, and any errorCode —
  *   enough for the per-case drill-in UI to render without a second
- *   fetch. `datasetCase` is `null` when the run's dataset is no longer
- *   one the caller may see (another member claimed it).
+ *   fetch. `datasetCase` is the case as this result was scored against it
+ *   (`recorded: true`), or — for an older result whose dataset has changed
+ *   since — the case as it stands now (`recorded: false`). It is `null`
+ *   when the run's dataset is no longer one the caller may see (another
+ *   member claimed it). See `scored-cases.ts`.
  */
 
 import { withAdminAuth } from '@/lib/auth/guards';
@@ -34,7 +37,7 @@ export const GET = withAdminAuth<{ id: string }>(
 
     const run = await prisma.aiEvaluationRun.findFirst({
       where: { id, userId: session.user.id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, datasetContentHash: true },
     });
     if (!run) throw new NotFoundError(`Run ${id} not found`);
 
@@ -53,13 +56,14 @@ export const GET = withAdminAuth<{ id: string }>(
     const page = hasMore ? results.slice(0, limit) : results;
     const nextCursor = hasMore ? page[page.length - 1].casePosition : null;
 
-    // The cases these results scored, through the dataset's visibility: `null`
+    // The case each result scored, through the dataset's visibility: `null`
     // when the dataset has since become another member's (`scored-cases.ts`).
-    const cases = await loadScoredCases(
-      page.map((r) => r.datasetCaseId),
-      datasetVisibilityWhere(session)
-    );
-    const items = page.map((r) => ({ ...r, datasetCase: cases.get(r.datasetCaseId) ?? null }));
+    // The stored copy is returned as `datasetCase`, not left on the row too.
+    const cases = await loadScoredCases(page, [run], datasetVisibilityWhere(session));
+    const items = page.map(({ scoredCase: _scoredCase, ...r }) => ({
+      ...r,
+      datasetCase: cases.get(r.id) ?? null,
+    }));
     log.info('Listed run case results', { runId: id, returned: items.length });
     return successResponse({ items, nextCursor });
   },

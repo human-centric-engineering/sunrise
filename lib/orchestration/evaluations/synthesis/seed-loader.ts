@@ -172,7 +172,7 @@ export async function loadFailureSeed(params: {
         subjectKind: 'agent',
         status: 'completed',
       },
-      select: { id: true },
+      select: { id: true, datasetContentHash: true },
       orderBy: { completedAt: 'desc' },
       take: 10,
     });
@@ -186,23 +186,25 @@ export async function loadFailureSeed(params: {
         run: { userId: params.userId },
       },
       select: {
+        id: true,
+        runId: true,
         datasetCaseId: true,
         metricScores: true,
+        scoredCase: true,
       },
       take: 200, // cap fetch breadth; we'll filter to N failures below
       orderBy: { id: 'desc' },
     });
-    const cases = await loadScoredCases(
-      candidates.map((r) => r.datasetCaseId),
-      params.datasetWhere
-    );
+    const cases = await loadScoredCases(candidates, recentRuns, params.datasetWhere);
 
     const failures: FailureSeed[] = [];
     const seenCaseIds = new Set<string>();
     for (const row of candidates) {
       if (seenCaseIds.has(row.datasetCaseId)) continue;
-      const datasetCase = cases.get(row.datasetCaseId);
-      if (datasetCase === undefined) continue;
+      const datasetCase = cases.get(row.id);
+      // A seed pairs a failing score with the case that earned it. A result
+      // whose scored copy is not known could pair it with a case edited since.
+      if (datasetCase === undefined || !datasetCase.recorded) continue;
       const { meanScore, worstReasoning } = readScoreSummary(row.metricScores);
       if (meanScore === null || meanScore >= FAILURE_SCORE_THRESHOLD) continue;
 

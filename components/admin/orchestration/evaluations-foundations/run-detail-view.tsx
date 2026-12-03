@@ -103,16 +103,25 @@ interface CaseResult {
   costUsd: number;
   errorCode: string | null;
   errorMessage: string | null;
-  /** `null` when the run's dataset is no longer one this admin may see. */
+  /**
+   * The case as this result was scored against it, or — `recorded: false` —
+   * the case as it is now, for an older result whose dataset has changed.
+   * `null` when the run's dataset is no longer one this admin may see.
+   */
   datasetCase: {
     input: unknown;
     expectedOutput: string | null;
     metadata: Record<string, unknown> | null;
+    recorded: boolean;
   } | null;
 }
 
 /** Shown in place of a case's input when its dataset is no longer visible to this admin. */
 const CASE_UNAVAILABLE = 'Not available: you can no longer see the dataset this case came from.';
+
+/** Shown with a case whose scored copy was not kept, so the current case is shown instead. */
+const CASE_NOT_RECORDED =
+  'This is the case as it is now. It may have been edited since this run scored it.';
 
 const STATUS_STYLES: Record<RunDetail['status'], string> = {
   queued: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
@@ -458,6 +467,11 @@ export function RunDetailView({ runId }: { runId: string }): React.ReactElement 
                           JSON.stringify(c.datasetCase.input)
                         )}
                       </div>
+                      {c.datasetCase !== null && !c.datasetCase.recorded ? (
+                        <div className="text-muted-foreground text-xs italic">
+                          Current version, may differ from what was scored
+                        </div>
+                      ) : null}
                     </TableCell>
                     {run.metricConfigs.map((m) => {
                       const cell = c.metricScores[m.slug];
@@ -491,6 +505,11 @@ export function RunDetailView({ runId }: { runId: string }): React.ReactElement 
                 <DialogTitle>Case #{selected.casePosition}</DialogTitle>
               </DialogHeader>
               <div className="max-h-[70vh] space-y-4 overflow-y-auto">
+                {selected.datasetCase !== null && !selected.datasetCase.recorded ? (
+                  <p className="text-muted-foreground text-xs" data-testid="case-not-recorded">
+                    {CASE_NOT_RECORDED}
+                  </p>
+                ) : null}
                 <Section title="Input">
                   <pre className="bg-muted rounded p-3 text-xs whitespace-pre-wrap">
                     {selected.datasetCase === null
