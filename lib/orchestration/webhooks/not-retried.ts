@@ -129,10 +129,10 @@ export const DISPATCH_TIMEOUT_MS = {
  * data-erasure.md step 6. The attempt's own outcome write replaces the lease
  * with the real next retry time, or clears it.
  *
- * `status` is the one the sender read. An event hook's row is born `pending`
- * holding a lease (#834), so its first attempt, and the tick recovering a row
- * whose first attempt never ran, claim a `pending` row; a retry claims a
- * `failed` one.
+ * `status` is the one the sender read. An event hook's row (#834) and a
+ * webhook subscription's (#1224) are born `pending` holding a lease, so their
+ * first attempt, and the tick recovering a row whose first attempt never ran,
+ * claim a `pending` row; a retry claims a `failed` one.
  */
 export function claimArmedRetry(
   id: string,

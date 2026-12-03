@@ -52,11 +52,13 @@ export const POST = withAdminAuth<{ id: string }>(
     }
 
     const ok = await retryDelivery(id);
-    // The row exists (read above) but changed before the retry could reset it:
-    // a retry timer or the maintenance tick claimed it, or an erasure settled it.
+    // The row exists (read above) but cannot be retried now: it is being sent
+    // now (pending, holding its lease, #1224), or it changed before the retry
+    // could reset it (a retry timer or the maintenance tick claimed it, or an
+    // erasure settled it).
     if (!ok) {
       throw new ConflictError(
-        'The delivery changed while it was being retried; reload and try again'
+        'The delivery cannot be retried now: it is being sent now, or it changed while being retried; reload and try again'
       );
     }
 
