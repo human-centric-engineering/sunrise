@@ -122,7 +122,9 @@ export function AgentCallEditor({
           Max tool iterations{' '}
           <FieldHelp title="Max tool iterations">
             Cap on how many tool use loops the agent can run per turn. Prevents runaway tool calls.
-            Default: <code>5</code>.
+            Default: <code>5</code>. If the agent is still calling tools when it reaches the cap,
+            the step fails; set an error strategy on the step to choose what happens next. At{' '}
+            <code>0</code> the agent is never called, so the step always fails.
           </FieldHelp>
         </Label>
         <Input

@@ -545,18 +545,23 @@ async function runSingleTurn(
   // prompt hits the same cap. A resumed step whose prior attempt already
   // used every iteration lands here without running the loop at all.
   if (!answered) {
+    // A resume can start past the cap when the step's limit was lowered
+    // after the prior attempt, so count what actually ran.
+    const iterationsRun = Math.max(maxIterations, startIteration);
     logger.warn('agent_call: tool-iteration cap reached without a final answer', {
       executionId: ctx.executionId,
       stepId: step.id,
-      agentSlug: usedSlug,
+      agentSlug: agent!.slug,
+      provider: usedSlug,
       maxIterations,
+      iterationsRun,
     });
     throw new ExecutorError(
       step.id,
       'agent_call_tool_loop_cap',
-      maxIterations === 0
+      iterationsRun === 0
         ? `Agent "${agent!.slug}" was not called: the step's maxToolIterations is 0. Set it to 1 or more.`
-        : `Agent "${agent!.slug}" was still calling tools after ${maxIterations} tool iteration(s) and gave no final answer. Raise maxToolIterations on the step, or narrow what the agent is asked to do.`,
+        : `Agent "${agent!.slug}" was still calling tools after ${iterationsRun} tool iteration(s) and gave no final answer. Raise maxToolIterations on the step, or narrow what the agent is asked to do.`,
       undefined,
       false,
       totalTokensUsed,

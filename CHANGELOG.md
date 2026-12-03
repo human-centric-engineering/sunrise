@@ -124,7 +124,8 @@ release process.
   `agent_call_tool_loop_cap` (not retriable), as chat does with
   `tool_loop_cap`, so the step's error strategy decides what happens. This
   applies in single-turn and multi-turn mode and on resume; an orchestrator
-  sees it as a failed delegation. A workflow that relied on the old output
+  sees it as a failed delegation, and now counts what any failed delegation
+  billed in its totals and budget checks. A workflow that relied on the old output
   should raise `maxToolIterations` or set an error strategy on the step.
 
 - **A webhook subscription delivery whose process ended before its first
