@@ -45,6 +45,12 @@ vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
 }));
 
 vi.mock('@/lib/app/welcome', () => ({ appWelcomeRoute: '/welcome' }));
+// Pinned to the shipped default so the `/dashboard` cases below hold when an
+// app fills its own landing route (#1319).
+vi.mock('@/lib/app/auth-landing', () => ({
+  appAuthLandingRoute: null,
+  appAuthLandingLabel: null,
+}));
 
 import { isOrgOnboarded, markOrgOnboarded, welcomeRedirectFor } from '@/lib/tenancy/onboarding';
 import { ORG_AWAITING_ONBOARDING_KEY, readOrgOnboarded } from '@/lib/tenancy/org-settings';
