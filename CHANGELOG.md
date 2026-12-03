@@ -127,8 +127,10 @@ release process.
   and the tick sends a `pending` row whose lease has run out. A manual retry's
   reset takes a lease too, and a manual retry of a `pending` row still holding
   its lease answers 409. An email recovered this way keeps its Resend
-  idempotency key. A fork that reads `nextRetryAt` as "has failed and will be
-  retried" should check `status` as well. Rows written before this release are
+  idempotency key. Delivery is at least once: a POST that succeeded but whose
+  outcome was never written is sent again, so a receiver should tolerate a
+  repeat. A fork that reads `nextRetryAt` as "has failed and will be retried"
+  should check `status` as well. Rows written before this release are
   not swept up.
 
 - **A server page's call to its own API is rate-limited as the visitor, not the

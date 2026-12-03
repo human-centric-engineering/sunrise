@@ -208,6 +208,17 @@ retry of a `pending` row still holding its lease is refused (409): it is being
 sent now. Event hooks follow the same lifecycle
 ([hooks](../orchestration/hooks.md#a-row-is-never-left-unsent)).
 
+- **A recovered row goes out within the lease plus however long the tick's
+  idle gate is skipping**, at most `MAINTENANCE_IDLE_MAX_SKIP_MS` (30 minutes
+  by default). An instance that wrote the row and died cannot disarm another
+  instance's gate; this is the same bound a retry whose process died has
+  always had.
+- **Delivery is at least once.** An attempt whose POST succeeded but whose
+  outcome was never written (the process died, or the write failed) leaves
+  the row holding its lease, and the tick sends it again. A receiver should
+  tolerate a repeat, for example by de-duplicating on an id in the event's
+  `data`. Email is covered by the Resend idempotency key above.
+
 Before #1224 a new row had no `nextRetryAt`, and one whose first attempt never
 ran was never sent: the tick only read rows that had failed once. Rows written
 before then are not swept up, since an event sent weeks late is worse than one

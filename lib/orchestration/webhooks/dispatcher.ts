@@ -272,7 +272,8 @@ async function attemptFirstDelivery(
       claimArmedRetry(row.id, row.nextRetryAt, new Date(), 'pending')
     );
     if (!claimed) {
-      logger.info('Webhook first attempt skipped: the row was taken by another sender', {
+      // Another sender took it, or an erasure stopped it since it was written.
+      logger.info('Webhook first attempt skipped: the row was no longer awaiting it', {
         deliveryId: row.id,
         subscriptionId: sub.id,
       });
@@ -304,7 +305,8 @@ async function attemptFirstDelivery(
  *
  * Returns `false`, sending nothing, when the delivery does not exist, its
  * subscription was deleted, an erasure stopped it (`stoppedByErasure`,
- * t-793, t-809), or it changed between the read and the reset.
+ * t-793, t-809), it is `pending` and still holding its claim lease (being
+ * sent now, #1224), or it changed between the read and the reset.
  */
 export async function retryDelivery(
   deliveryId: string,
@@ -373,6 +375,9 @@ export async function retryDelivery(
     },
   });
   if (!current) return false;
+  // The row now holds a lease only the tick recovers if this attempt dies, so
+  // an idle gate armed on this instance must not hold the tick off past it.
+  noteMaintenanceWork('webhook-delivery-retry');
 
   const storedPayload = toJsonRecord(current.payload);
   const body = JSON.stringify({

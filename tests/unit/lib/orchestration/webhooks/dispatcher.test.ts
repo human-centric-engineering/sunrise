@@ -832,7 +832,7 @@ describe('a delivery whose process ended before its first attempt (#1224)', () =
     // Nor writes an outcome over the tick's.
     expect(prisma.aiWebhookDelivery.updateMany).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
-      'Webhook first attempt skipped: the row was taken by another sender',
+      'Webhook first attempt skipped: the row was no longer awaiting it',
       { deliveryId: 'del-1', subscriptionId: 'sub-1' }
     );
   });
@@ -950,9 +950,13 @@ describe('a delivery whose process ended before its first attempt (#1224)', () =
         ...makeDelivery({ status: 'exhausted', attempts: 3 }),
         subscription: makeSub(),
       } as never);
+      armIdleGate({ now: Date.now(), nextWorkAtMs: null });
       const before = Date.now();
 
       await retryDelivery('del-1', { awaitDelivery: true });
+
+      // The tick is not held off past the lease on this instance.
+      expect(shouldSkipIdleTick()).toBe(false);
 
       const reset = vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mock.calls[0][0] as {
         data: { status: string; nextRetryAt: unknown };
