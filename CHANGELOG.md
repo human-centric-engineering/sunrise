@@ -117,6 +117,16 @@ release process.
 
 ### Fixed
 
+- **Anthropic models are called and discovered under the ids Anthropic's API
+  accepts (t-1185, #1116).** OpenRouter writes a Claude version with a dot
+  (`claude-haiku-5.5`), which the API answers with a 404. The Anthropic
+  provider now sends the dashed id (`claude-haiku-5-5`), so a matrix row or
+  agent saved under a dotted id works without being edited; nothing stored is
+  rewritten. Discover offers Anthropic models only under the dashed id, and
+  marks a model `inMatrix` when a row holds the slug its add would derive. The
+  bulk add (`POST /provider-models/bulk`) now names such a slug clash in
+  `conflicts` instead of counting it as skipped with no reason.
+
 - **A workflow agent step that runs out of tool calls now fails (t-1184,
   #957).** An `agent_call` step still calling tools when it reached
   `maxToolIterations` completed with the last tool turn's content, often
