@@ -420,6 +420,33 @@ describe('POST /api/v1/admin/orchestration/provider-models/bulk', () => {
         { modelId: 'claude-haiku-5-5', reason: 'already_in_matrix_inactive' },
       ]);
     });
+
+    it('inserts the first of two requested models that share a slug and reports the second', async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiProviderModel.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.aiProviderModel.createMany).mockResolvedValue({ count: 1 });
+
+      const response = await POST(
+        makeRequest({
+          providerSlug: 'openai',
+          models: [
+            makeRow({ modelId: 'x-1.5', name: 'x-1.5' }),
+            makeRow({ modelId: 'x-1-5', name: 'x-1-5' }),
+          ],
+        })
+      );
+
+      expect(response.status).toBe(201);
+      const data = await parseJson<{
+        data: { skipped: number; conflicts: Array<{ modelId: string; reason: string }> };
+      }>(response);
+      expect(data.data.conflicts).toEqual([{ modelId: 'x-1-5', reason: 'already_in_matrix' }]);
+      expect(data.data.skipped).toBe(1);
+
+      const createCall = vi.mocked(prisma.aiProviderModel.createMany).mock.calls[0]?.[0];
+      const insertedIds = (createCall?.data as Array<{ modelId: string }>).map((r) => r.modelId);
+      expect(insertedIds).toEqual(['x-1.5']);
+    });
   });
 
   describe('split input/output prices (t-774)', () => {

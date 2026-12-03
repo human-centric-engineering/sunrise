@@ -83,8 +83,22 @@ export const POST = withAdminAuth(
           r.slug === slugOf(modelId)
       );
 
+    // Two models in this request can fold into one slug too
+    // (`x-1.5` and `x-1-5`). The first one is inserted; each later one
+    // is reported as already in the matrix, held by that first row, so
+    // `skipDuplicates` never drops a model the response doesn't name.
+    const claimedSlugs = new Set<string>();
+    const blockerOf = new Map<string, { isActive: boolean }>();
+    for (const m of body.models) {
+      const slug = slugOf(m.modelId);
+      const blocker =
+        holderOf(m.modelId) ?? (claimedSlugs.has(slug) ? { isActive: true } : undefined);
+      if (blocker) blockerOf.set(m.modelId, blocker);
+      else claimedSlugs.add(slug);
+    }
+
     const rowsToInsert = body.models
-      .filter((m) => !holderOf(m.modelId))
+      .filter((m) => !blockerOf.has(m.modelId))
       .map((m) => ({
         name: m.name,
         slug: slugOf(m.modelId),
@@ -126,7 +140,7 @@ export const POST = withAdminAuth(
     invalidateModelCache();
 
     const conflicts: ConflictRow[] = body.models.flatMap((m) => {
-      const holder = holderOf(m.modelId);
+      const holder = blockerOf.get(m.modelId);
       if (!holder) return [];
       return [
         {

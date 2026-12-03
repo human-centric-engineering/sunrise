@@ -23,6 +23,11 @@ describe('toAnthropicApiModelId', () => {
     expect(toAnthropicApiModelId('claude-3.7-sonnet:thinking')).toBe('claude-3.7-sonnet:thinking');
   });
 
+  it('leaves a gateway alias that is not a Claude id alone', () => {
+    expect(toAnthropicApiModelId('gpt-4.1')).toBe('gpt-4.1');
+    expect(toAnthropicApiModelId('my-claude-v2.1')).toBe('my-claude-v2.1');
+  });
+
   it('only rewrites a dot between two digits', () => {
     expect(toAnthropicApiModelId('claude.haiku-5')).toBe('claude.haiku-5');
   });
