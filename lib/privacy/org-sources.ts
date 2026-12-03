@@ -492,7 +492,8 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     model: 'AiEvaluationCaseResult',
     section: 'evaluationCaseResults',
     disposition: 'export',
-    description: 'The per-case outcome of each evaluation run.',
+    description:
+      'The per-case outcome of each evaluation run, with a copy of the case it was scored against.',
     fetch: ({ orgId }) =>
       prisma.aiEvaluationCaseResult.findMany({
         where: ownedBy(orgId),

@@ -1789,7 +1789,8 @@ dataset case through a to-one the layer refuses, so run results, pairwise
 verdicts and failure seeds read the cases in a second query through
 `datasetVisibilityWhere` (`lib/orchestration/evaluations/datasets/scored-cases.ts`).
 When another member has since claimed the run's (orphaned) dataset, the run keeps
-its scores and outputs and its cases come back absent.
+its scores and outputs and its cases come back absent — including the copy of
+each case the result kept (`scoredCase`, #1249), which is held to the same rule.
 
 **Cost:** 0.3–3 µs per read, measured (design doc, Spike register item 8).
 

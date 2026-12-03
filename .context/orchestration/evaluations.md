@@ -113,8 +113,8 @@ Per-tick lifecycle:
    result row, drain the subject (`streamChat` for agent subjects;
    `OrchestrationEngine.execute()` for workflow subjects, resolved
    via `subjectOutputSelector`), run every configured grader, write
-   the `AiEvaluationCaseResult` row, throttle progress writes (every
-   5 cases).
+   the `AiEvaluationCaseResult` row with a copy of the case it graded
+   (`scoredCase`, below), throttle progress writes (every 5 cases).
 6. If the budget expires mid-run, **release the lease** so the next
    tick resumes from the case cursor. Crashed workers recover the same
    way — `lockedAt` ages past the 5-minute threshold and the next claim
@@ -545,8 +545,9 @@ Two modes:
   grounded `{ input, expectedOutput, citations }` cases.
 - **`failure_mining`** — `seed-loader.loadFailureSeed()` pulls
   low-scoring (`mean < 0.6`) prior `AiEvaluationCaseResult` rows for
-  the subject agent, joined to their source case + worst-grader
-  reasoning. The generator writes "similar but harder" variants
+  the subject agent, each with the case it was scored against + worst-grader
+  reasoning. A result with no stored copy of its case is left out, so a
+  score is never paired with a case edited since. The generator writes "similar but harder" variants
   targeting the same failure mode.
 
 Two-step route flow:
@@ -920,6 +921,11 @@ the half-shipped pairwise flow.
 - Unpaired positions (one variant missing a result for that case)
   are recorded in `perCase` with an `error` string and counted in
   `casesFailed`; the grader is not invoked for them.
+- A pair is judged only when both variants were scored against the same
+  case content (their `scoredCase` copies match). A case edited between
+  the two runs, or one whose copy was not kept, is recorded with
+  `error: 'case_changed_between_variants'` and not judged: a verdict
+  would compare answers to two different questions.
 - Audit: `experiment.verdict_compute`, written for every caller and
   carrying `metadata.accessBasis` (`'owner'` or `'orphan'`). New in
   t-687 — this was the one mutation in the experiments family that
@@ -1068,14 +1074,32 @@ per-case endpoint:
   in one Prisma transaction. `expectedOutput`/`metadata`/`referenceCitations`
   accept `null` to clear the field; `input` must stay populated.
 
-**Why edits are safe for past runs.** `AiEvaluationRun.datasetContentHash`
-is pinned at queue time, so completed runs are immune to later edits.
-The worker's hash-pin check on claim still detects mismatches if an
-in-flight run's dataset has drifted, marking it `failed` with
-`summary.note = 'dataset_changed_post_submit'`. Position remains
-stable across edits (it's the join key against
-`AiEvaluationCaseResult.casePosition`), so drilling into a historical
-result still resolves the correct row.
+**Why edits are safe for past runs.** Each `AiEvaluationCaseResult`
+keeps a copy of the case it was scored against in `scoredCase`
+(`{ input, expectedOutput, metadata, referenceCitations }`), written by
+the worker from the same row the subject ran on and the graders read. An
+edit changes the live `AiDatasetCase` only; every past result still
+shows, and every reader still uses, what was actually graded (#1249).
+The worker's hash-pin check on claim detects an in-flight run whose
+dataset has drifted, marking it `failed` with
+`summary.note = 'dataset_changed_post_submit'`.
+
+Read a result's case through `loadScoredCases(results, datasetWhere)`
+(`lib/orchestration/evaluations/datasets/scored-cases.ts`), never by
+joining `datasetCaseId` to the live case. It returns the stored copy
+(`recorded: true`), applies the dataset's visibility to it, and keys by
+result id, since one case scored in two runs can have two copies.
+`isSameScoredCase(a, b)` compares two copies the way the dataset hash
+compares cases.
+
+**Results written before the copy existed.** The migration
+(`20261203090000_eval_result_scored_case`) filled the copy wherever it
+could be exact: where the run's pinned `datasetContentHash` still equals
+the dataset's `contentHash`, no case has changed since. Rows whose
+dataset had changed keep `scoredCase = null`. For those,
+`loadScoredCases` returns the case as it is now with `recorded: false`.
+The run detail view says so beside the case. Failure mining leaves them
+out, and pairwise verdicts refuse them.
 
 ### Trajectory diagnostics on the case-detail dialog
 

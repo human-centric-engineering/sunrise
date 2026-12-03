@@ -41,7 +41,10 @@ import { pairwiseJudgeAgentGrader } from '@/lib/orchestration/evaluations/grader
 import type { PairwiseVerdictCase, PairwiseVerdictSummary } from '@/types/orchestration';
 import { platformSlugWhere } from '@/lib/orchestration/agents/platform-agent-guard';
 import { datasetVisibilityWhere } from '@/lib/orchestration/access/dataset-access';
-import { loadScoredCases } from '@/lib/orchestration/evaluations/datasets/scored-cases';
+import {
+  isSameScoredCase,
+  loadScoredCases,
+} from '@/lib/orchestration/evaluations/datasets/scored-cases';
 
 type Params = { id: string };
 
@@ -193,28 +196,35 @@ export const POST = withAdminAuth<Params>(
       prisma.aiEvaluationCaseResult.findMany({
         where: { runId: variantA.evaluationRunId, run: { userId: session.user.id } },
         select: {
+          id: true,
           casePosition: true,
           subjectOutput: true,
           datasetCaseId: true,
+          scoredCase: true,
         },
       }),
       prisma.aiEvaluationCaseResult.findMany({
         where: { runId: variantB.evaluationRunId, run: { userId: session.user.id } },
         select: {
+          id: true,
           casePosition: true,
           subjectOutput: true,
+          datasetCaseId: true,
+          scoredCase: true,
         },
       }),
     ]);
-    // The cases variant A scored, through the dataset's visibility — checked
+    // The case each variant scored, through the dataset's visibility — checked
     // above, so every one is here unless the dataset changed hands since.
-    const casesA = await loadScoredCases(
-      resultsA.map((r) => r.datasetCaseId),
+    const scored = await loadScoredCases(
+      [...resultsA, ...resultsB],
       datasetVisibilityWhere(session)
     );
 
-    const bByPosition = new Map<number, string>();
-    for (const r of resultsB) bByPosition.set(r.casePosition, r.subjectOutput);
+    const bByPosition = new Map<number, { output: string; resultId: string }>();
+    for (const r of resultsB) {
+      bByPosition.set(r.casePosition, { output: r.subjectOutput, resultId: r.id });
+    }
 
     // Pair up by position. Skip positions one side is missing — that case is
     // recorded as a failure with a clarifying error string.
@@ -228,8 +238,8 @@ export const POST = withAdminAuth<Params>(
     const missing: PairwiseVerdictCase[] = [];
 
     for (const r of resultsA) {
-      const outputB = bByPosition.get(r.casePosition);
-      const datasetCase = casesA.get(r.datasetCaseId);
+      const b = bByPosition.get(r.casePosition);
+      const datasetCase = scored.get(r.id);
       if (datasetCase === undefined) {
         missing.push({
           casePosition: r.casePosition,
@@ -243,7 +253,7 @@ export const POST = withAdminAuth<Params>(
         typeof datasetCase.input === 'string'
           ? datasetCase.input
           : JSON.stringify(datasetCase.input);
-      if (outputB === undefined) {
+      if (b === undefined) {
         missing.push({
           casePosition: r.casePosition,
           verdict: 'tie',
@@ -252,12 +262,28 @@ export const POST = withAdminAuth<Params>(
         });
         continue;
       }
+      // Two outputs are comparable only as answers to the same case. A case
+      // edited between the variants' runs, or one whose copy is not known,
+      // is not judged: a verdict on it would compare answers to two questions.
+      const caseB = scored.get(b.resultId);
+      if (!datasetCase.recorded || !caseB?.recorded || !isSameScoredCase(datasetCase, caseB)) {
+        missing.push({
+          casePosition: r.casePosition,
+          verdict: 'tie',
+          reasoning:
+            datasetCase.recorded && caseB?.recorded
+              ? 'the case was edited between the two variants’ runs'
+              : 'the case may have been edited since one of the variants ran',
+          error: 'case_changed_between_variants',
+        });
+        continue;
+      }
       pairs.push({
         position: r.casePosition,
         userInput,
         ...(datasetCase.expectedOutput ? { expectedOutput: datasetCase.expectedOutput } : {}),
         outputA: r.subjectOutput,
-        outputB,
+        outputB: b.output,
       });
     }
 

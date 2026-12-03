@@ -72,11 +72,18 @@ function makeCaseResult(position: number) {
     latencyMs: 100,
     costUsd: 0.001,
     datasetCaseId: `case-${position}`,
+    scoredCase: null as unknown,
   };
 }
 
 function makeDatasetCase(position: number) {
-  return { id: `case-${position}`, input: 'in', expectedOutput: 'out', metadata: null };
+  return {
+    id: `case-${position}`,
+    input: 'in',
+    expectedOutput: 'out',
+    metadata: null,
+    referenceCitations: null,
+  };
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -164,12 +171,46 @@ describe('GET /api/v1/admin/orchestration/evaluations/runs/:id/cases', () => {
       data: { items: Array<{ datasetCase: unknown }>; nextCursor: number | null };
     }>(response);
     expect(data.data.items).toHaveLength(2);
+    // These results kept no copy, so the current case is shown, marked as such.
     expect(data.data.items[0].datasetCase).toEqual({
       input: 'in',
       expectedOutput: 'out',
       metadata: null,
+      referenceCitations: null,
+      recorded: false,
     });
     expect(data.data.nextCursor).toBe(null);
+  });
+
+  it('shows each result the case as it was scored, after the case has been edited (#1249)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.aiEvaluationRun.findFirst).mockResolvedValue({
+      id: RUN_ID,
+      status: 'completed',
+    } as never);
+    const scoredCase = {
+      input: 'original question',
+      expectedOutput: 'original answer',
+      metadata: null,
+      referenceCitations: null,
+    };
+    vi.mocked(prisma.aiEvaluationCaseResult.findMany).mockResolvedValue([
+      { ...makeCaseResult(0), scoredCase },
+    ] as never);
+    // The live case has since been edited.
+    vi.mocked(prisma.aiDatasetCase.findMany).mockResolvedValue([
+      { ...makeDatasetCase(0), input: 'edited question', expectedOutput: 'edited answer' },
+    ] as never);
+
+    const response = await GET(makeGetRequest(RUN_ID), makeParams(RUN_ID));
+
+    expect(response.status).toBe(200);
+    const data = await parseJson<{
+      data: { items: Array<Record<string, unknown>> };
+    }>(response);
+    expect(data.data.items[0].datasetCase).toEqual({ ...scoredCase, recorded: true });
+    // The copy is returned once, as `datasetCase`, not also as a raw column.
+    expect(data.data.items[0]).not.toHaveProperty('scoredCase');
   });
 
   it("reads the results through the caller's run, and the cases through the dataset's visibility", async () => {

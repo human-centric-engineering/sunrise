@@ -110,6 +110,22 @@ release process.
 
 ### Fixed
 
+- **An evaluation result keeps the case it was scored against (t-1180, #1249).**
+  `AiEvaluationCaseResult` gains a nullable `scoredCase` JSON column
+  (`{ input, expectedOutput, metadata, referenceCitations }`), written by the
+  run worker from the case it graded, so editing a case no longer rewrites what
+  past runs show. The migration fills it for existing rows only where the copy
+  is exact (the dataset is unchanged since the run was queued); the rest stay
+  `null`. `loadScoredCases` (`lib/orchestration/evaluations/datasets/scored-cases.ts`)
+  now takes the result rows (`{ id, datasetCaseId, scoredCase }`) rather than
+  case ids, keys its answer by result id, and returns `referenceCitations` and
+  `recorded` (`false`: the current case, which may have changed since it was
+  scored). A caller passing case ids must pass the results instead. The run
+  cases endpoint's `datasetCase` carries `recorded`; pairwise verdicts refuse a
+  pair scored against different copies (`case_changed_between_variants`); failure
+  mining skips results with no copy. Apps reading a result's case should go
+  through `loadScoredCases`, not join `datasetCaseId` to the live case.
+
 - **`constraintExists` no longer passes on another table's constraint
   (t-1178, #1288).** It is now scoped to `current_schema()`, and when the
   name is on more than one table there it fails, naming them, instead of

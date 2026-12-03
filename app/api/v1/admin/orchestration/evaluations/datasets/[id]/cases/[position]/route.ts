@@ -5,13 +5,11 @@
  *   Edits one case in place. Re-hashes the dataset and updates
  *   `contentHash` + `updatedAt` so the dataset reflects its new state.
  *
- * Safe for past runs: `AiEvaluationRun.datasetContentHash` is pinned
- * at queue time. Edits only affect future runs queued after the patch.
- *
- * Position is the stable join key against `AiEvaluationCaseResult` —
- * it does NOT move when a case is edited. Drill-ins into past runs
- * continue to show the case's state as of that run via the persisted
- * result row, not via the (now-different) case content.
+ * Safe for past runs: each `AiEvaluationCaseResult` keeps a copy of the
+ * case it was scored against (`scoredCase`), so drill-ins into past runs
+ * show the case as it was graded, not this edit (`scored-cases.ts`,
+ * #1249). Edits only affect runs queued after the patch; a run in flight
+ * when it lands fails its next hash-pin check.
  */
 
 import { Prisma } from '@prisma/client';

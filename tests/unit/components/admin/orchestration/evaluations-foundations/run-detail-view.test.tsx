@@ -92,6 +92,7 @@ function buildCases(): Array<Record<string, unknown>> {
         input: 'When does my order ship?',
         expectedOutput: 'Ships within 3 days.',
         metadata: null,
+        recorded: true,
       },
     },
     {
@@ -107,7 +108,12 @@ function buildCases(): Array<Record<string, unknown>> {
       costUsd: 0.0008,
       errorCode: null,
       errorMessage: null,
-      datasetCase: { input: 'Refund policy?', expectedOutput: null, metadata: null },
+      datasetCase: {
+        input: 'Refund policy?',
+        expectedOutput: null,
+        metadata: null,
+        recorded: true,
+      },
     },
   ];
 }
@@ -305,6 +311,48 @@ describe('RunDetailView', () => {
       expect(screen.getAllByText(/no longer see the dataset/)).toHaveLength(2);
       expect(screen.queryByText(/Expected output/i)).not.toBeInTheDocument();
       expect(screen.getByText('The order ships in 3 days.')).toBeInTheDocument();
+    });
+  });
+
+  describe('a case shown as it is now, not as it was scored (#1249)', () => {
+    it('says in the drill-in that the case may have been edited since', async () => {
+      // The API marks `recorded: false` when a result kept no copy of its case.
+      makeFetchMock(
+        () => buildRun({ status: 'completed' }),
+        () => [
+          {
+            ...buildCases()[0],
+            datasetCase: {
+              input: 'When does my order ship?',
+              expectedOutput: 'Ships within 3 days.',
+              metadata: null,
+              recorded: false,
+            },
+          },
+        ]
+      );
+      const user = userEvent.setup();
+      render(<RunDetailView runId="run-1" />);
+
+      await user.click(await screen.findByText('When does my order ship?'));
+
+      expect(await screen.findByTestId('case-not-recorded')).toHaveTextContent(
+        /may have been edited since this run scored it/
+      );
+    });
+
+    it('shows no such note for a case kept as it was scored', async () => {
+      makeFetchMock(
+        () => buildRun({ status: 'completed' }),
+        () => [buildCases()[0]]
+      );
+      const user = userEvent.setup();
+      render(<RunDetailView runId="run-1" />);
+
+      await user.click(await screen.findByText('When does my order ship?'));
+
+      expect(await screen.findByText(/Case #1/)).toBeInTheDocument();
+      expect(screen.queryByTestId('case-not-recorded')).not.toBeInTheDocument();
     });
   });
 
