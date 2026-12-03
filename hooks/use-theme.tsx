@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import {
   PREFERS_DARK_QUERY,
@@ -11,8 +11,13 @@ import {
 } from '@/lib/theme';
 
 interface ThemeContextValue {
+  /** The theme in effect: the visitor's pick, else the device's setting. */
   theme: Theme;
+  /** The visitor's explicit pick, or `null` while following the device. */
+  choice: Theme | null;
   setTheme: (theme: Theme) => void;
+  /** Drop the pick and return to following the device. */
+  clearTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
@@ -32,12 +37,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     typeof window === 'undefined' ? false : devicePrefersDark()
   );
   const theme = resolveTheme(stored, prefersDark);
+  // What this tab has done itself. Once it has chosen or cleared, storage no
+  // longer speaks for it: a write that failed (storage blocked) would otherwise
+  // be read back as "no pick" at the next device switch and lose the choice.
+  const sessionIntent = useRef<'chose' | 'cleared' | null>(null);
 
   useEffect(() => {
     const query = window.matchMedia(PREFERS_DARK_QUERY);
     const onChange = (event: MediaQueryListEvent) => {
-      // Re-read storage too: a pick made in another tab outranks the device.
-      setStored(readStoredTheme());
+      // Re-read storage too: a pick made in another tab outranks the device,
+      // unless this tab has chosen or cleared for itself.
+      if (sessionIntent.current === null) setStored(readStoredTheme());
       setPrefersDark(event.matches);
     };
     query.addEventListener('change', onChange);
@@ -51,6 +61,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((next: Theme) => {
+    sessionIntent.current = 'chose';
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
@@ -59,7 +70,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setStored(next);
   }, []);
 
-  return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
+  const clearTheme = useCallback(() => {
+    sessionIntent.current = 'cleared';
+    try {
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch {
+      // Storage blocked: nothing stored to remove; this page view follows the device.
+    }
+    setStored(null);
+  }, []);
+
+  return (
+    <ThemeContext.Provider value={{ theme, choice: stored, setTheme, clearTheme }}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {
