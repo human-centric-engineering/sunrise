@@ -198,6 +198,7 @@ import { resolveEmbedToken } from '@/lib/embed/auth';
 import {
   authenticateMcpRequest,
   generateApiKey as generateMcpKey,
+  mcpKeyUserStanding,
 } from '@/lib/orchestration/mcp/auth';
 import { getOrCreateDefaultKnowledgeBase } from '@/lib/orchestration/knowledge/document-manager';
 import { listWorkflowTemplates } from '@/lib/orchestration/workflows/template-catalogue';
@@ -1738,8 +1739,24 @@ async function main(): Promise<void> {
       embedResult?.orgId === b.orgId && embedResult.agentId === b.agentId,
       'resolveEmbedToken, as nobody, answers B and B’s agent'
     );
+    // A key works only while its creator could still mint it in the key's org
+    // (t-1132). An app whose policy closes the mint route to org owners leaves
+    // nobody who could, so there the key is refused for that reason and no
+    // other (#1415). Ask the same rule first and expect what it answers.
+    const mcpStanding = await mcpKeyUserStanding(b.ownerId, b.orgId);
     const mcpResult = await authenticateMcpRequest(mcpKey.plaintext, '10.0.0.1', 'smoke');
-    check(mcpResult?.orgId === b.orgId, 'authenticateMcpRequest, as nobody, answers B');
+    if (mcpStanding === 'ok') {
+      check(mcpResult?.orgId === b.orgId, 'authenticateMcpRequest, as nobody, answers B');
+    } else {
+      check(
+        mcpStanding.refused === 'cannot-mint',
+        `B's owner is refused an MCP key only because the mint route does not admit them (got ${mcpStanding.refused})`
+      );
+      check(
+        mcpResult === null,
+        "authenticateMcpRequest refuses B's key, since the app's policy admits nobody in B to mint one"
+      );
+    }
     check(getTenantContext() === null, 'the resolvers hand the org back without entering it');
 
     // ── [8b] Organisations' own AI keys (§137 t-1044) ──────────────────────
