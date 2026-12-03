@@ -549,6 +549,39 @@ describe('executeOrchestrator', () => {
     });
   });
 
+  it('counts what a failed delegation billed in its totals (#957)', async () => {
+    // A delegation that runs out of tool calls has already paid for every
+    // turn; its ExecutorError carries that, and the step's totals must too.
+    vi.mocked(runLlmCall).mockResolvedValueOnce(
+      makePlannerResponse({
+        delegations: [{ agentSlug: 'researcher', message: 'Do work' }],
+      })
+    );
+    vi.mocked(executeAgentCall).mockRejectedValueOnce(
+      new ExecutorError(
+        'step1_delegate_researcher',
+        'agent_call_tool_loop_cap',
+        'Agent "researcher" was still calling tools after 5 tool iteration(s)',
+        undefined,
+        false,
+        75,
+        0.04
+      )
+    );
+    vi.mocked(runLlmCall).mockResolvedValueOnce(makePlannerResponse({ finalAnswer: 'Done.' }));
+
+    const result = await executeOrchestrator(makeStep(), makeCtx());
+
+    const rounds = (result.output as Record<string, unknown>).rounds as Array<
+      Record<string, unknown>
+    >;
+    const delegations = rounds[0].delegations as Array<Record<string, unknown>>;
+    expect(delegations[0]).toMatchObject({ tokensUsed: 75, costUsd: 0.04 });
+    // Two planner calls (200 tokens, $0.005 each) plus the failed delegation.
+    expect(result.tokensUsed).toBe(475);
+    expect(result.costUsd).toBeCloseTo(0.05, 6);
+  });
+
   it('returns partial results with stopReason "max_rounds" when exhausted', async () => {
     // Every round delegates but never returns finalAnswer
     vi.mocked(runLlmCall).mockResolvedValue(

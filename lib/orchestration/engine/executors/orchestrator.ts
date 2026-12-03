@@ -232,12 +232,15 @@ async function runDelegation(
       agentSlug,
       error: errorMessage,
     });
+    // An ExecutorError carries what its turns billed before failing (a tool
+    // loop that hit its cap may have run several paid calls). Count it, so
+    // the orchestrator's totals and both budget checks see real spend.
     return {
       agentSlug,
       message,
       output: null,
-      tokensUsed: 0,
-      costUsd: 0,
+      tokensUsed: err instanceof ExecutorError ? err.tokensUsed : 0,
+      costUsd: err instanceof ExecutorError ? err.costUsd : 0,
       error: errorMessage,
     };
   }

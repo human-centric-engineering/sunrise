@@ -13,7 +13,8 @@
  * Config:
  *   - `agentSlug: string`          (required) — slug of the agent to call
  *   - `message: string`            (required) — user message (supports {{}} interpolation)
- *   - `maxToolIterations?: number`  (optional, default 5) — cap on tool use loops
+ *   - `maxToolIterations?: number`  (optional, default 5) — cap on tool use loops. Still calling tools at
+ *     the cap fails the step with `agent_call_tool_loop_cap` (#957)
  */
 
 import { prisma } from '@/lib/db/client';
@@ -105,12 +106,6 @@ interface RunSingleTurnOptions {
   /** Provider web searches the prior attempt's turns ran, against the agent's search limit. */
   startWebSearches?: number;
   /**
-   * Pre-set finalContent. Used when resuming a step where maxIterations was
-   * already hit on the prior attempt — the loop returns immediately and
-   * finalContent should reflect the last assistant response, not empty.
-   */
-  startContent?: string;
-  /**
    * Per-iteration checkpoint hook. The executor calls this from inside the
    * span callback after each iteration's outcome is decided so a crash AFTER
    * a tool dispatch (but BEFORE the next iteration's LLM call) resumes at the
@@ -160,7 +155,6 @@ async function runSingleTurn(
     startTokens = 0,
     startCost = 0,
     startWebSearches = 0,
-    startContent = '',
     recordTurn,
     effectiveReasoningEffort,
     turnCap,
@@ -169,7 +163,11 @@ async function runSingleTurn(
   let totalCostUsd = startCost;
   // The agent's search limit caps the step's reply, not each call of its loop.
   let searchesUsed = startWebSearches;
-  let finalContent = startContent;
+  let finalContent = '';
+  // Set when a turn ends the step: an answer with no tool call, or a
+  // capability that finishes it. Unset after the loop means every turn up to
+  // the cap asked for another tool, so there is no answer to return (#957).
+  let answered = false;
   let currentMessages = startMessages ? [...startMessages] : [...initialMessages];
   // Names already refused this turn, so the hook fires once per distinct name
   // rather than once per iteration — see the emission site for why.
@@ -533,7 +531,42 @@ async function runSingleTurn(
         return 'continue' as const;
       }
     );
-    if (turnOutcome === 'break') break;
+    if (turnOutcome === 'break') {
+      answered = true;
+      break;
+    }
+  }
+
+  // Out of tool calls with the model still asking for another. The last
+  // turn's content is a tool request, not an answer, and passing it on lets
+  // the next step run on an empty or partial output with nothing in the
+  // trace to say why (#957). Fail instead, as chat does (`tool_loop_cap`),
+  // and let the workflow's error strategy decide. Not retriable: the same
+  // prompt hits the same cap. A resumed step whose prior attempt already
+  // used every iteration lands here without running the loop at all.
+  if (!answered) {
+    // A resume can start past the cap when the step's limit was lowered
+    // after the prior attempt, so count what actually ran.
+    const iterationsRun = Math.max(maxIterations, startIteration);
+    logger.warn('agent_call: tool-iteration cap reached without a final answer', {
+      executionId: ctx.executionId,
+      stepId: step.id,
+      agentSlug: agent!.slug,
+      provider: usedSlug,
+      maxIterations,
+      iterationsRun,
+    });
+    throw new ExecutorError(
+      step.id,
+      'agent_call_tool_loop_cap',
+      iterationsRun === 0
+        ? `Agent "${agent!.slug}" was not called: the step's maxToolIterations is 0. Set it to 1 or more.`
+        : `Agent "${agent!.slug}" was still calling tools after ${iterationsRun} tool iteration(s) and gave no final answer. Raise maxToolIterations on the step, or narrow what the agent is asked to do.`,
+      undefined,
+      false,
+      totalTokensUsed,
+      totalCostUsd
+    );
   }
 
   return { output: finalContent, tokensUsed: totalTokensUsed, costUsd: totalCostUsd };
@@ -857,10 +890,8 @@ async function runAgentCall(
           startTokens: resumeTokens,
           startCost: resumeCost,
           startWebSearches: resumeSearches,
-          // `lastPrior.assistantContent` is the most recent assistant response;
-          // if maxIterations was already hit on the prior attempt, the resumed
-          // loop will exit immediately and return this as the output.
-          startContent: lastPrior.assistantContent,
+          // If the prior attempt already used every iteration, the loop
+          // runs no turn and the step fails with `agent_call_tool_loop_cap`.
           recordTurn: ctx.recordTurn,
           effectiveReasoningEffort,
           turnCap,
