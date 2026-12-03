@@ -496,6 +496,18 @@ describe('signed self-call IP', () => {
       expect(verifySelfCallIP(value, NOW + 60_001)).toBeNull();
     });
 
+    it('lasts more than 30 seconds and at most 60, from anywhere in its 30-second step', () => {
+      // NOW is on a step boundary: signed there, it lasts the full 60 seconds.
+      expect(verifySelfCallIP(signSelfCallIP('203.0.113.7', NOW), NOW + 60_000)).toBe(
+        '203.0.113.7'
+      );
+      expect(verifySelfCallIP(signSelfCallIP('203.0.113.7', NOW), NOW + 60_001)).toBeNull();
+      // Signed at the very end of the step, it still lasts past 30 seconds.
+      const late = signSelfCallIP('203.0.113.7', NOW + 29_999);
+      expect(verifySelfCallIP(late, NOW + 29_999 + 30_000)).toBe('203.0.113.7');
+      expect(late).toBe(signSelfCallIP('203.0.113.7', NOW));
+    });
+
     it('refuses a payload changed after signing', () => {
       const value = signSelfCallIP('203.0.113.7', NOW);
       const [, sig] = value.split('.');

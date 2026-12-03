@@ -136,7 +136,6 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   // The self-call comes from this server, so its forwarding headers name the
   // server, and every signed-out visitor would share the server's rate-limit
   // bucket. Carry the visitor's IP, signed, so the API keys on theirs (#967).
-  // Set after the caller's headers: this module is its only writer.
   const visitorIp = signSelfCallIP(getClientIP({ headers: await headers() }));
 
   // On an org subdomain the self-call must be for that org (§140 t-1139).
@@ -146,10 +145,15 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   // Sending another host's Host over the install host's TLS is refused by
   // many front ends (421 Misdirected Request).
   const base = orgHost ? orgHostBase(baseUrl, orgHost) : baseUrl;
+
+  // A Headers object, whatever shape the caller passed (a plain object, a
+  // Headers, a tuple list), so names match whatever their case: the caller's
+  // cookie wins, and a copy of the signed header in any spelling is replaced.
+  const requestHeaders = new Headers(init?.headers);
+  if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
+  requestHeaders.set(SELF_CALL_IP_HEADER, visitorIp);
+
   if (orgHost && base === baseUrl) {
-    const requestHeaders = new Headers(init?.headers);
-    if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
-    requestHeaders.set(SELF_CALL_IP_HEADER, visitorIp);
     return requestWithHost(
       `${baseUrl}${path}`,
       orgHost,
@@ -162,11 +166,7 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
 
   return fetch(`${base}${path}`, {
     ...init,
-    headers: {
-      Cookie: cookieHeader,
-      ...init?.headers,
-      [SELF_CALL_IP_HEADER]: visitorIp,
-    },
+    headers: requestHeaders,
     cache: init?.cache ?? 'no-store',
   });
 }

@@ -44,6 +44,22 @@ import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
 
 /**
+ * Matches the `Headers` serverFetch sends, by name in any case: it builds a
+ * Headers object so a caller's header can never sit beside its own under
+ * another spelling.
+ */
+function headersContaining(expected: Record<string, string>) {
+  return {
+    asymmetricMatch(actual: unknown): boolean {
+      if (!(actual instanceof Headers)) return false;
+      return Object.entries(expected).every(([name, value]) => actual.get(name) === value);
+    },
+    toString: () => 'headersContaining',
+    toAsymmetricMatcher: () => `headersContaining(${JSON.stringify(expected)})`,
+  };
+}
+
+/**
  * Mock cookie store helper
  */
 interface MockCookie {
@@ -311,7 +327,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       'http://localhost:3000/api/v1/admin/stats',
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: 'session_token=abc123; user_id=xyz789',
         }),
       })
@@ -370,7 +386,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: 'session=token123',
           'Content-Type': 'application/json',
           'X-Custom-Header': 'custom-value',
@@ -398,7 +414,7 @@ describe('serverFetch', () => {
       expect.objectContaining({
         method: 'POST',
         body: requestBody,
-        headers: expect.objectContaining({
+        headers: headersContaining({
           'Content-Type': 'application/json',
         }),
       })
@@ -445,7 +461,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: '',
         }),
       })
@@ -465,7 +481,7 @@ describe('serverFetch', () => {
       'http://localhost:3000/api/v1/users',
       expect.objectContaining({
         cache: 'no-store',
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: '',
         }),
       })
@@ -487,7 +503,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: 'auth=token',
           'X-Custom': 'value',
         }),
@@ -513,9 +529,10 @@ describe('serverFetch visitor IP', () => {
     vi.mocked(headers).mockImplementation(async () => new Headers({ host: 'localhost:3000' }));
   });
 
-  function sentHeaders(): Record<string, string> {
-    const init = vi.mocked(global.fetch).mock.calls[0][1] as RequestInit;
-    return init.headers as Record<string, string>;
+  function sentHeaders(): Headers {
+    const init = vi.mocked(global.fetch).mock.calls[0][1];
+    if (!(init?.headers instanceof Headers)) throw new Error('serverFetch sent no Headers');
+    return init.headers;
   }
 
   it('signs the IP of the request being rendered', async () => {
@@ -526,18 +543,51 @@ describe('serverFetch visitor IP', () => {
 
     await serverFetch('/api/v1/things');
 
-    const value = sentHeaders()[SELF_CALL_IP_HEADER];
+    const value = sentHeaders().get(SELF_CALL_IP_HEADER) ?? '';
     expect(verifySelfCallIP(value)).toBe('203.0.113.7');
   });
 
-  it('cannot be overridden by the caller’s headers', async () => {
+  it('cannot be overridden by the caller’s headers, in any spelling', async () => {
     vi.mocked(headers).mockImplementation(
       async () => new Headers({ host: 'localhost:3000', 'x-real-ip': '198.51.100.4' })
     );
 
-    await serverFetch('/api/v1/things', { headers: { [SELF_CALL_IP_HEADER]: 'forged' } });
+    // A second spelling in a plain object would otherwise be sent beside the
+    // signed value, joined to it with ", ", and fail verification.
+    await serverFetch('/api/v1/things', { headers: { 'X-Sunrise-Client-IP': 'forged' } });
 
-    expect(verifySelfCallIP(sentHeaders()[SELF_CALL_IP_HEADER])).toBe('198.51.100.4');
+    expect(verifySelfCallIP(sentHeaders().get(SELF_CALL_IP_HEADER) ?? '')).toBe('198.51.100.4');
+  });
+
+  it('keeps headers passed as a Headers object or a tuple list', async () => {
+    await serverFetch('/api/v1/things', {
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+    });
+    expect(sentHeaders().get('content-type')).toBe('application/json');
+
+    vi.mocked(global.fetch).mockClear();
+    await serverFetch('/api/v1/things', { headers: [['X-Custom', 'value']] });
+    expect(sentHeaders().get('x-custom')).toBe('value');
+  });
+
+  it('sends the same value for every self-call within one 30-second step', async () => {
+    // Next dedupes fetches on their headers: two identical calls in one render
+    // must send identical headers, or both reach the API.
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_800_000_000_000);
+      await serverFetch('/api/v1/things');
+      vi.setSystemTime(1_800_000_029_999);
+      await serverFetch('/api/v1/things');
+    } finally {
+      vi.useRealTimers();
+    }
+    const calls = vi.mocked(global.fetch).mock.calls;
+    const values = calls.map(([, init]) =>
+      init?.headers instanceof Headers ? init.headers.get(SELF_CALL_IP_HEADER) : null
+    );
+    expect(values[0]).not.toBeNull();
+    expect(values[1]).toBe(values[0]);
   });
 });
 
@@ -708,7 +758,7 @@ describe('serverFetch on an org subdomain', () => {
     expect(global.fetch).toHaveBeenCalledWith(
       'https://acme.example.com/api/v1/things',
       expect.objectContaining({
-        headers: expect.objectContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
+        headers: headersContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
         cache: 'no-store',
       })
     );

@@ -81,12 +81,23 @@ export function isValidIP(value: string): boolean {
 export const SELF_CALL_IP_HEADER = 'x-sunrise-client-ip';
 
 /**
- * How long a signed visitor IP is accepted. A self-call is sent the moment it
- * is signed, so this only has to cover clock skew between instances; it also
- * bounds how long a captured header could be replayed, and then only as the
- * same visitor's IP.
+ * A signed visitor IP is accepted for more than 30 seconds and at most 60,
+ * since its expiry is rounded to a 30-second step. A self-call
+ * is sent the moment it is signed, so this only has to cover clock skew
+ * between instances.
+ *
+ * It also bounds replay. The value is tied to no request, so whoever captured
+ * one (a front proxy's header log, say) could send it from anywhere until it
+ * expires, and each request would be charged to that visitor's bucket: they
+ * could spend the visitor's allowance, but not choose another IP or escape
+ * their own cap.
+ *
+ * The expiry is rounded to this step so that every self-call a render makes
+ * within one step sends the same header value. Next keys its fetch dedupe and
+ * data cache on the request headers; a millisecond expiry would make two
+ * identical `serverFetch` calls miss each other, and charge the visitor twice.
  */
-const SELF_CALL_IP_TTL_MS = 60_000;
+const SELF_CALL_IP_STEP_MS = 30_000;
 
 const SELF_CALL_IP_TYPE = 'self-call-ip';
 
@@ -102,8 +113,15 @@ const selfCallPayloadSchema = z.object({
  * secret signs (waitlist links, storage URLs, approval tokens), nor the
  * reverse.
  */
+let cachedSelfCallIpKey: { secret: string; key: Buffer } | null = null;
+
 function selfCallIpKey(): Buffer {
-  return createHmac('sha256', env.BETTER_AUTH_SECRET).update('sunrise:self-call-ip:v1').digest();
+  const secret = env.BETTER_AUTH_SECRET;
+  if (cachedSelfCallIpKey?.secret !== secret) {
+    const key = createHmac('sha256', secret).update('sunrise:self-call-ip:v1').digest();
+    cachedSelfCallIpKey = { secret, key };
+  }
+  return cachedSelfCallIpKey.key;
 }
 
 function signSelfCallPayload(payloadJson: string): string {
@@ -122,7 +140,9 @@ export function signSelfCallIP(ip: string, now: number = Date.now()): string {
   const payloadJson = JSON.stringify({
     typ: SELF_CALL_IP_TYPE,
     ip,
-    exp: now + SELF_CALL_IP_TTL_MS,
+    // The end of the step after next: every value signed within one step
+    // carries the same expiry, between one and two steps away.
+    exp: (Math.floor(now / SELF_CALL_IP_STEP_MS) + 2) * SELF_CALL_IP_STEP_MS,
   });
   return `${Buffer.from(payloadJson, 'utf8').toString('base64url')}.${signSelfCallPayload(payloadJson)}`;
 }
