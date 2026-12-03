@@ -117,6 +117,22 @@ release process.
 
 ### Fixed
 
+- **A webhook subscription delivery whose process ended before its first
+  attempt is now sent (t-1182, #1224).** A new `AiWebhookDelivery` row was
+  written `pending` with no `nextRetryAt`, and `processPendingRetries()` read
+  only rows that had failed once, so a serverless instance frozen or recycled
+  between the write and the attempt lost the event for good. Event hooks were
+  fixed the same way in t-1012. A row is now written holding a claim lease
+  (`nextRetryAt` five minutes on), its first attempt claims it before sending,
+  and the tick sends a `pending` row whose lease has run out. A manual retry's
+  reset takes a lease too, and a manual retry of a `pending` row still holding
+  its lease answers 409. An email recovered this way keeps its Resend
+  idempotency key. Delivery is at least once: a POST that succeeded but whose
+  outcome was never written is sent again, so a receiver should tolerate a
+  repeat. A fork that reads `nextRetryAt` as "has failed and will be retried"
+  should check `status` as well. Rows written before this release are
+  not swept up.
+
 - **A server page's call to its own API is rate-limited as the visitor, not the
   server (t-1181, #967).** `serverFetch` now sends the visitor's IP in
   `x-sunrise-client-ip`, signed with a key derived from `BETTER_AUTH_SECRET`

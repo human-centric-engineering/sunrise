@@ -191,6 +191,39 @@ carries a Resend idempotency key,
   (409 `invalid_idempotent_request`). For the same reason, a retry of a
   payload an erasure redacted between attempts fails rather than sending
   the redacted copy.
+- **A first attempt the tick recovers** (below) keeps the key too: the row
+  still has the `sendGeneration` it was written with. If the lost attempt
+  had reached Resend, the recovery does not send a second email.
+
+## A delivery is never left unsent
+
+Every row awaiting a send carries a `nextRetryAt`, a new one included (#1224).
+A row is written `pending` holding a claim lease (`RETRY_CLAIM_LEASE_MS`, 5
+minutes), which its first attempt claims before it sends. If the process ends
+first (a serverless instance frozen or recycled, a restart), the lease runs out
+and `processPendingRetries` on the maintenance tick claims and sends it. If the
+first attempt wakes after the tick has claimed the row, its claim misses and it
+does not send. A manual retry's reset takes a lease the same way, and a manual
+retry of a `pending` row still holding its lease is refused (409): it is being
+sent now. Event hooks follow the same lifecycle
+([hooks](../orchestration/hooks.md#a-row-is-never-left-unsent)).
+
+- **A recovered row goes out within the lease plus however long the tick's
+  idle gate is skipping**, at most `MAINTENANCE_IDLE_MAX_SKIP_MS` (30 minutes
+  by default). An instance that wrote the row and died cannot disarm another
+  instance's gate; this is the same bound a retry whose process died has
+  always had.
+- **Delivery is at least once.** An attempt whose POST succeeded but whose
+  outcome was never written (the process died, or the write failed) leaves
+  the row holding its lease, and the tick sends it again. A receiver should
+  tolerate a repeat, for example by de-duplicating on an id in the event's
+  `data`. Email is covered by the Resend idempotency key above.
+
+Before #1224 a new row had no `nextRetryAt`, and one whose first attempt never
+ran was never sent: the tick only read rows that had failed once. Rows written
+before then are not swept up, since an event sent weeks late is worse than one
+not sent. They show as `pending` in the deliveries list, and can be retried by
+hand.
 
 ## API Endpoints
 
@@ -204,7 +237,7 @@ Uses admin orchestration webhook endpoints:
 - `POST /webhooks/:id/test` — send test ping event
 - `GET /webhooks/:id/deliveries` — delivery history (scoped to the caller's own subscriptions, plus ones whose creator was erased where the policy permits)
 - `GET /webhooks/deliveries?status=&subscriptionId=&orphaned=` — deliveries in any status across the subscriptions the caller may see, including those whose subscription was deleted (where the policy permits); the route that reaches a delivered orphan, which neither the per-subscription list nor the DLQ can
-- `POST /webhooks/deliveries/:id/retry` — retry failed delivery (verifies parent subscription ownership; 409 when the subscription was deleted, or when an erasure stopped the delivery — including one an attempt stopped itself, finding its address or a person its payload names erased since the subscriptions were read, t-886)
+- `POST /webhooks/deliveries/:id/retry` — retry failed delivery (verifies parent subscription ownership; 409 when the subscription was deleted, when the delivery is `pending` and still holds its lease (it is being sent now, #1224), or when an erasure stopped the delivery — including one an attempt stopped itself, finding its address or a person its payload names erased since the subscriptions were read, t-886)
 - `DELETE /webhooks/deliveries/:id` — permanently delete a delivery row (verifies parent subscription ownership, or that it was deleted; audit-logged as `webhook_delivery.delete`, naming the delivery's origin, never an email address)
 - `GET /webhooks/dlq?page=&pageSize=&subscriptionId=&eventType=&since=&until=` — list exhausted deliveries across all subscriptions the calling admin may see (their own, plus ones whose creator was erased where the policy permits), plus orphaned deliveries. Always scoped to `status=exhausted` and that scope; filters narrow further.
 - `GET /webhooks/dlq/stats` — depth signal for the health dashboard. Returns `{ exhausted24h, exhaustedTotal, oldestExhaustedAt }` over the same scope. Consumed by improvement #41 (health dashboard).

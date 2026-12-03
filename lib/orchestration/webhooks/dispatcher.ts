@@ -16,6 +16,12 @@
  * delayed retry — suitable for single-server deployments. Future
  * multi-server deployments can swap to a Redis-backed queue without
  * changing the public API.
+ *
+ * Every row awaiting a send carries a `nextRetryAt`, a new one included
+ * (#1224): a row is written `pending` holding a claim lease, so the
+ * maintenance tick (`processPendingRetries`) sends one whose process ended
+ * before its first attempt, and the in-process timer is never the only way a
+ * row goes out.
  */
 
 import { createHash, createHmac } from 'crypto';
@@ -41,9 +47,11 @@ import { noteMaintenanceWork } from '@/lib/orchestration/maintenance/idle-gate';
 import {
   AWAITING_RETRY_STATUSES,
   DISPATCH_TIMEOUT_MS,
+  RETRY_CLAIM_LEASE_MS,
   checkFailureUncounted,
   claimArmedRetry,
   isArmedRetry,
+  isAwaitingStatus,
   logSettledInFlight,
   notRetried,
 } from '@/lib/orchestration/webhooks/not-retried';
@@ -217,24 +225,73 @@ export async function deliverToSubscribers(
 
   await Promise.allSettled(
     matched.map(async (sub) => {
-      // Create delivery record
+      // Born `pending` holding a claim lease (#1224), as an event hook's row is
+      // (#834). The first attempt claims it before it sends, and a tick that
+      // finds the lease run out (the process ended before the attempt) claims
+      // and sends it instead. Without the lease a row whose first attempt
+      // never ran was never sent: the tick only reads rows with a
+      // `nextRetryAt`.
       const delivery = await prisma.aiWebhookDelivery.create({
         data: {
           subscriptionId: sub.id,
           eventType,
           payload: stored as unknown as Prisma.InputJsonValue,
           status: 'pending',
+          nextRetryAt: new Date(Date.now() + RETRY_CLAIM_LEASE_MS),
           ...(sub.channel === 'email' ? { emailLocale: await emailLocaleOf(sub.orgId) } : {}),
           ...subscriptionDestination(sub),
         },
       });
 
-      await attemptDelivery(delivery, sub, body, resolveRetryPolicy(sub), takenAt, await subjects);
+      await attemptFirstDelivery(delivery, sub, body, takenAt, subjects);
     })
   );
   // Settled within the dispatch even when every create failed and nothing
   // awaited it.
   await subjects;
+}
+
+/**
+ * Claim a new row's lease and make its first attempt (#1224). The claim misses
+ * when the tick has already taken the row: the process was held up past the
+ * lease, say a serverless instance frozen and thawed, and the tick sent it
+ * meanwhile. The row is then the tick's, and this attempt does not send it a
+ * second time.
+ */
+async function attemptFirstDelivery(
+  row: AttemptRecord & { nextRetryAt: Date | null },
+  sub: AiWebhookSubscription,
+  body: string,
+  takenAt: Date,
+  subjects: Promise<PayloadSubjects | undefined>
+): Promise<void> {
+  try {
+    // The lease as the database holds it, which the claim matches on.
+    if (!row.nextRetryAt) throw new Error('Webhook delivery row was written without its lease');
+    const [claimed] = await prisma.aiWebhookDelivery.updateManyAndReturn(
+      claimArmedRetry(row.id, row.nextRetryAt, new Date(), 'pending')
+    );
+    if (!claimed) {
+      // Another sender took it, or an erasure stopped it since it was written.
+      logger.info('Webhook first attempt skipped: the row was no longer awaiting it', {
+        deliveryId: row.id,
+        subscriptionId: sub.id,
+      });
+      return;
+    }
+    // The claim only decides who sends. The attempt is made as before, from
+    // the row as written and the event's own body.
+    await attemptDelivery(row, sub, body, resolveRetryPolicy(sub), takenAt, await subjects);
+  } catch (err: unknown) {
+    logger.warn('Webhook first attempt failed before an outcome was written', {
+      deliveryId: row.id,
+      subscriptionId: sub.id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    // The row is left holding its lease for the tick to send. Without this an
+    // idle gate armed on this instance could hold that off past the lease.
+    noteMaintenanceWork('webhook-delivery-retry');
+  }
 }
 
 /**
@@ -248,7 +305,8 @@ export async function deliverToSubscribers(
  *
  * Returns `false`, sending nothing, when the delivery does not exist, its
  * subscription was deleted, an erasure stopped it (`stoppedByErasure`,
- * t-793, t-809), or it changed between the read and the reset.
+ * t-793, t-809), it is `pending` and still holding its claim lease (being
+ * sent now, #1224), or it changed between the read and the reset.
  */
 export async function retryDelivery(
   deliveryId: string,
@@ -270,6 +328,16 @@ export async function retryDelivery(
   // Stopped by an erasure: what it would send is about the erased person, or
   // goes to their address (t-793). Refused, and left as the record.
   if (delivery.stoppedByErasure) return false;
+  // Pending and still holding its lease: its first attempt (or another
+  // manual retry) is sending it now, and the tick sends it if that process
+  // ends (#1224). A second send alongside would reach the receiver twice.
+  if (
+    delivery.status === 'pending' &&
+    delivery.nextRetryAt !== null &&
+    delivery.nextRetryAt.getTime() > Date.now()
+  ) {
+    return false;
+  }
   // A new send, so in the org's language now (§138 t-1075). Read before the
   // reset, so no attempt waits on it.
   const emailLocale =
@@ -297,12 +365,19 @@ export async function retryDelivery(
       sendGeneration: { increment: 1 },
       emailLocale,
       lastError: null,
-      nextRetryAt: null,
+      // Held by this attempt, so the tick sends the row if the process ends
+      // before the attempt does (#1224). The reset is this attempt's claim: it
+      // matches the row as read, as `claimArmedRetry` does, so a second claim
+      // before sending would close no window this one leaves open.
+      nextRetryAt: new Date(Date.now() + RETRY_CLAIM_LEASE_MS),
       lastAttemptAt: null,
       lastResponseCode: null,
     },
   });
   if (!current) return false;
+  // The row now holds a lease only the tick recovers if this attempt dies, so
+  // an idle gate armed on this instance must not hold the tick off past it.
+  noteMaintenanceWork('webhook-delivery-retry');
 
   const storedPayload = toJsonRecord(current.payload);
   const body = JSON.stringify({
@@ -331,18 +406,21 @@ export async function retryDelivery(
 
 /**
  * Process pending retries. Called on a timer or cron tick.
- * Picks up deliveries whose `nextRetryAt` has passed.
+ * Picks up deliveries whose `nextRetryAt` has passed: a failed attempt's due
+ * retry, and a `pending` row whose lease ran out because the process that held
+ * it ended before its attempt did (#1224).
  */
 export async function processPendingRetries(): Promise<number> {
-  // `status='failed'` already implies attempts < maxAttempts — the dispatcher
-  // transitions to `exhausted` the moment the cap is hit, so no extra
+  // An awaiting status already implies attempts < maxAttempts — the dispatcher
+  // transitions to `exhausted` the moment the cap is hit, and a `pending` row
+  // has not been attempted since it was written or reset — so no extra
   // `attempts < N` filter is needed (which would have been per-subscription
   // and not expressible as a single SQL predicate anyway).
   // Before the read: each row's subscription is its attempt's copy (t-886).
   const takenAt = new Date();
   const pending = await prisma.aiWebhookDelivery.findMany({
     where: {
-      status: 'failed',
+      status: { in: [...AWAITING_RETRY_STATUSES] },
       nextRetryAt: { lte: new Date() },
     },
     include: { subscription: true },
@@ -371,11 +449,13 @@ export async function processPendingRetries(): Promise<number> {
 
       // Claimed, so an in-process timer firing for the same row now does not
       // send it as well (t-793).
-      if (!delivery.nextRetryAt) return;
+      if (!delivery.nextRetryAt || !isAwaitingStatus(delivery.status)) return;
       // The claim returns the row as it wrote it; its payload is the one sent,
-      // as an erasure may have redacted the copy read above.
+      // as an erasure may have redacted the copy read above. It matches the
+      // status read, so a late first attempt (claiming `pending`) and this tick
+      // cannot both send.
       const [claimed] = await prisma.aiWebhookDelivery.updateManyAndReturn(
-        claimArmedRetry(delivery.id, delivery.nextRetryAt)
+        claimArmedRetry(delivery.id, delivery.nextRetryAt, new Date(), delivery.status)
       );
       if (!claimed) return;
 

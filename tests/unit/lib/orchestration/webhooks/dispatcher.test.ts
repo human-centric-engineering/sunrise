@@ -108,7 +108,15 @@ import {
   retryDelivery,
   processPendingRetries,
 } from '@/lib/orchestration/webhooks/dispatcher';
-import { DISPATCH_TIMEOUT_MS } from '@/lib/orchestration/webhooks/not-retried';
+import {
+  DISPATCH_TIMEOUT_MS,
+  RETRY_CLAIM_LEASE_MS,
+} from '@/lib/orchestration/webhooks/not-retried';
+import {
+  __resetIdleGateForTests,
+  armIdleGate,
+  shouldSkipIdleTick,
+} from '@/lib/orchestration/maintenance/idle-gate';
 import { findErasedSubjects } from '@/lib/privacy/erased-subjects';
 import { describeDestination } from '@/lib/orchestration/webhooks/destination';
 
@@ -193,6 +201,16 @@ function returnTheWrittenRow(): void {
   ]) as never);
 }
 
+/**
+ * Default for a dispatch's create: the fixture row, holding the lease the
+ * dispatch wrote on it (#1224), which the first attempt's claim matches on.
+ */
+function returnTheCreatedRow(overrides: Record<string, unknown> = {}): void {
+  vi.mocked(prisma.aiWebhookDelivery.create).mockImplementation((async (args: {
+    data: { nextRetryAt?: Date | null };
+  }) => makeDelivery({ ...overrides, nextRetryAt: args.data.nextRetryAt ?? null })) as never);
+}
+
 /** Where an outcome write must match: only a row still waiting to send (t-793). */
 const AWAITING = { id: 'del-1', status: { in: ['pending', 'failed'] } };
 
@@ -230,7 +248,7 @@ describe('dispatchWebhookEvent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetch.mockResolvedValue({ ok: true, status: 200 });
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -734,17 +752,221 @@ describe('processPendingRetries', () => {
     expect(body).not.toContain('pre-claim-copy');
   });
 
-  it('queries for failed deliveries past their nextRetryAt without an attempts cap', async () => {
+  it('queries for pending and failed deliveries past their nextRetryAt without an attempts cap', async () => {
     // With per-subscription maxAttempts the cap is enforced in code, not SQL —
-    // `status='failed'` already implies attempts < maxAttempts since the
-    // dispatcher transitions to `exhausted` at the cap.
+    // an awaiting status already implies attempts < maxAttempts since the
+    // dispatcher transitions to `exhausted` at the cap. `pending` too: a row
+    // whose lease ran out before its first attempt (#1224).
     vi.mocked(prisma.aiWebhookDelivery.findMany).mockResolvedValue([]);
+    const before = Date.now();
 
     await processPendingRetries();
 
     const callArg = vi.mocked(prisma.aiWebhookDelivery.findMany).mock.calls[0][0];
-    expect(callArg?.where).toMatchObject({ status: 'failed' });
-    expect((callArg?.where as Record<string, unknown>).attempts).toBeUndefined();
+    const where = callArg?.where as {
+      status: unknown;
+      nextRetryAt: { lte: Date };
+      attempts?: unknown;
+    };
+    expect(where.status).toEqual({ in: ['pending', 'failed'] });
+    // Only a lease that has run out: one still held is its first attempt's.
+    expect(where.nextRetryAt.lte.getTime()).toBeGreaterThanOrEqual(before);
+    expect(where.nextRetryAt.lte.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(where.attempts).toBeUndefined();
+  });
+});
+
+// ─── The first attempt's lease (#1224) ──────────────────────────────────────
+
+describe('a delivery whose process ended before its first attempt (#1224)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetIdleGateForTests();
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+    vi.mocked(prisma.aiWebhookSubscription.findMany).mockResolvedValue([makeSub()] as never);
+    returnTheCreatedRow();
+    vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
+    returnTheWrittenRow();
+    vi.mocked(prisma.aiWebhookDelivery.findUnique).mockResolvedValue(makeDelivery());
+  });
+
+  afterEach(() => {
+    __resetIdleGateForTests();
+  });
+
+  /** The `nextRetryAt` the dispatch wrote on the row it created. */
+  function writtenLease(): Date {
+    const data = vi.mocked(prisma.aiWebhookDelivery.create).mock.calls[0][0].data as {
+      nextRetryAt?: unknown;
+    };
+    if (!(data.nextRetryAt instanceof Date)) throw new Error('no lease written');
+    return data.nextRetryAt;
+  }
+
+  it('writes a new row pending, holding a claim lease, and claims it before sending', async () => {
+    const before = Date.now();
+
+    await dispatchWebhookEvent('budget_exceeded', { agentId: 'agent-1' });
+
+    const lease = writtenLease();
+    expect(lease.getTime()).toBeGreaterThanOrEqual(before + RETRY_CLAIM_LEASE_MS);
+    expect(lease.getTime()).toBeLessThanOrEqual(Date.now() + RETRY_CLAIM_LEASE_MS);
+    // The claim matches the lease as written, on a `pending` row.
+    expect(prisma.aiWebhookDelivery.updateManyAndReturn).toHaveBeenCalledWith({
+      where: { id: 'del-1', status: 'pending', nextRetryAt: lease },
+      data: { nextRetryAt: expect.any(Date) },
+    });
+    const claimOrder = vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mock
+      .invocationCallOrder[0];
+    expect(claimOrder).toBeLessThan(mockFetch.mock.invocationCallOrder[0]);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing on a late first attempt whose row the tick already claimed', async () => {
+    // The process froze past the lease and the tick sent the row meanwhile.
+    vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mockResolvedValueOnce([]);
+
+    await dispatchWebhookEvent('budget_exceeded', { agentId: 'agent-1' });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    // Nor writes an outcome over the tick's.
+    expect(prisma.aiWebhookDelivery.updateMany).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      'Webhook first attempt skipped: the row was no longer awaiting it',
+      { deliveryId: 'del-1', subscriptionId: 'sub-1' }
+    );
+  });
+
+  it('leaves the row to the tick and wakes its idle gate when the first attempt throws', async () => {
+    armIdleGate({ now: Date.now(), nextWorkAtMs: null });
+    expect(shouldSkipIdleTick()).toBe(true);
+    vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mockRejectedValueOnce(
+      new Error('connection reset')
+    );
+
+    await dispatchWebhookEvent('budget_exceeded', { agentId: 'agent-1' });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(shouldSkipIdleTick()).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Webhook first attempt failed before an outcome was written',
+      expect.objectContaining({ deliveryId: 'del-1', error: 'connection reset' })
+    );
+  });
+
+  it('is sent by the tick once its lease has run out, claimed as pending', async () => {
+    const expired = new Date(Date.now() - 1_000);
+    const row = makeDelivery({ status: 'pending', attempts: 0, nextRetryAt: expired });
+    vi.mocked(prisma.aiWebhookDelivery.findMany).mockResolvedValue([
+      { ...row, subscription: makeSub() },
+    ] as never);
+
+    expect(await processPendingRetries()).toBe(1);
+
+    expect(prisma.aiWebhookDelivery.updateManyAndReturn).toHaveBeenCalledWith({
+      where: { id: 'del-1', status: 'pending', nextRetryAt: expired },
+      data: { nextRetryAt: expect.any(Date) },
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // Its outcome is written as a first attempt's would be.
+    expect(prisma.aiWebhookDelivery.updateMany).toHaveBeenCalledWith({
+      where: AWAITING,
+      data: expect.objectContaining({ status: 'delivered', attempts: { increment: 1 } }),
+    });
+  });
+
+  it('is sent once when the first attempt and the tick race for it', async () => {
+    // One row in the database: whichever claim lands first moves its lease
+    // on, and the other's match on the old lease then finds nothing.
+    let held: Date | null = null;
+    vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mockImplementation((async (args: {
+      where: { id: string; status: string; nextRetryAt: Date };
+      data: { nextRetryAt: Date };
+    }) => {
+      if (held === null || held.getTime() !== args.where.nextRetryAt.getTime()) return [];
+      held = args.data.nextRetryAt;
+      return [makeDelivery({ status: args.where.status, nextRetryAt: held })];
+    }) as never);
+    // The first attempt's process is held up past the lease (a frozen
+    // instance), so the tick finds the lease expired and claims it first.
+    vi.mocked(prisma.aiWebhookDelivery.create).mockImplementationOnce((async (args: {
+      data: { nextRetryAt: Date };
+    }) => {
+      held = args.data.nextRetryAt;
+      vi.setSystemTime(held.getTime() + 1_000);
+      vi.mocked(prisma.aiWebhookDelivery.findMany).mockResolvedValueOnce([
+        {
+          ...makeDelivery({ status: 'pending', nextRetryAt: held }),
+          subscription: makeSub(),
+        },
+      ] as never);
+      await processPendingRetries();
+      return makeDelivery({ nextRetryAt: args.data.nextRetryAt });
+    }) as never);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await dispatchWebhookEvent('budget_exceeded', { agentId: 'agent-1' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(prisma.aiWebhookDelivery.updateManyAndReturn).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a manual retry', () => {
+    it('is refused while a pending row still holds its lease: it is being sent now', async () => {
+      vi.mocked(prisma.aiWebhookDelivery.findUnique).mockResolvedValueOnce({
+        ...makeDelivery({ status: 'pending', nextRetryAt: new Date(Date.now() + 60_000) }),
+        subscription: makeSub(),
+      } as never);
+
+      expect(await retryDelivery('del-1', { awaitDelivery: true })).toBe(false);
+
+      expect(prisma.aiWebhookDelivery.updateManyAndReturn).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('sends a pending row whose lease has run out, as the tick would', async () => {
+      const expired = new Date(Date.now() - 1_000);
+      vi.mocked(prisma.aiWebhookDelivery.findUnique).mockResolvedValueOnce({
+        ...makeDelivery({ status: 'pending', nextRetryAt: expired }),
+        subscription: makeSub(),
+      } as never);
+
+      expect(await retryDelivery('del-1', { awaitDelivery: true })).toBe(true);
+
+      expect(prisma.aiWebhookDelivery.updateManyAndReturn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ status: 'pending', nextRetryAt: expired }),
+        })
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets the row holding a lease, so the tick sends it if this process ends', async () => {
+      vi.mocked(prisma.aiWebhookDelivery.findUnique).mockResolvedValueOnce({
+        ...makeDelivery({ status: 'exhausted', attempts: 3 }),
+        subscription: makeSub(),
+      } as never);
+      armIdleGate({ now: Date.now(), nextWorkAtMs: null });
+      const before = Date.now();
+
+      await retryDelivery('del-1', { awaitDelivery: true });
+
+      // The tick is not held off past the lease on this instance.
+      expect(shouldSkipIdleTick()).toBe(false);
+
+      const reset = vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mock.calls[0][0] as {
+        data: { status: string; nextRetryAt: unknown };
+      };
+      expect(reset.data.status).toBe('pending');
+      expect(reset.data.nextRetryAt).toBeInstanceOf(Date);
+      const lease = (reset.data.nextRetryAt as Date).getTime();
+      expect(lease).toBeGreaterThanOrEqual(before + RETRY_CLAIM_LEASE_MS);
+      expect(lease).toBeLessThanOrEqual(Date.now() + RETRY_CLAIM_LEASE_MS);
+    });
   });
 });
 
@@ -753,7 +975,7 @@ describe('processPendingRetries', () => {
 describe('delivery failure behaviour', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -857,7 +1079,7 @@ describe('per-subscription retry policy', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -939,7 +1161,7 @@ describe('scheduleRetry (in-process timer-based retry)', () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     mockFetch.mockResolvedValue({ ok: true, status: 200 });
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -1097,7 +1319,7 @@ describe('an erasure’s stop on a delivery (t-793)', () => {
     vi.useFakeTimers();
     vi.mocked(prisma.aiWebhookSubscription.findMany).mockResolvedValue([makeSub()] as never);
     vi.mocked(prisma.aiWebhookSubscription.findUnique).mockResolvedValue(makeSub());
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -1415,7 +1637,7 @@ describe('an erasure’s stop on a delivery (t-793)', () => {
 describe('email-channel delivery', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -1468,7 +1690,7 @@ describe('email-channel delivery', () => {
 
     it('is the same on an automatic retry, so a timed-out send Resend accepted is not sent twice', async () => {
       vi.mocked(prisma.aiWebhookSubscription.findMany).mockResolvedValue([makeEmailSub()] as never);
-      vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery({ createdAt }));
+      returnTheCreatedRow({ createdAt });
       // First send: the answer never comes back, and the attempt times out.
       vi.useFakeTimers();
       try {
@@ -1496,6 +1718,24 @@ describe('email-channel delivery', () => {
       const { default: EventNotification } = await import('@/emails/event-notification');
       const rendered = vi.mocked(EventNotification).mock.calls.map((c) => c[0].timestamp);
       expect(rendered).toEqual([createdAt.toISOString(), createdAt.toISOString()]);
+      expect(mockResendSend.mock.calls[1][0]).toEqual(mockResendSend.mock.calls[0][0]);
+    });
+
+    it('is the same when the tick recovers a first attempt whose process ended (#1224)', async () => {
+      // The first attempt reached Resend; its process ended before the outcome
+      // was written, so the row is still pending and its lease runs out.
+      vi.mocked(prisma.aiWebhookSubscription.findMany).mockResolvedValue([makeEmailSub()] as never);
+      returnTheCreatedRow({ createdAt });
+      await dispatchWebhookEvent('workflow_failed', { error: 'step exploded' });
+
+      const row = dueEmailRow({ status: 'pending', attempts: 0 });
+      vi.mocked(prisma.aiWebhookDelivery.findMany).mockResolvedValue([row] as never);
+      vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mockResolvedValueOnce([row] as never);
+      await processPendingRetries();
+
+      expect(mockResendSend).toHaveBeenCalledTimes(2);
+      // Resend drops the second send as a repeat of the first.
+      expect(keyOf(1)).toBe(keyOf(0));
       expect(mockResendSend.mock.calls[1][0]).toEqual(mockResendSend.mock.calls[0][0]);
     });
 
@@ -1931,7 +2171,7 @@ describe('email-channel delivery', () => {
 describe('webhook-channel delivery edge cases', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -1973,7 +2213,7 @@ describe('dispatchWebhookEvent: entity-scoped matching', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetch.mockResolvedValue({ ok: true, status: 200 });
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();
@@ -2096,7 +2336,7 @@ describe('delivery destination recording', () => {
     vi.useFakeTimers();
     mockFetch.mockResolvedValue({ ok: true, status: 200 });
     mockResendSend.mockResolvedValue({ data: { id: 'resend_msg_id' }, error: null });
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue(makeDelivery());
+    returnTheCreatedRow();
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue(makeDelivery());
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     returnTheWrittenRow();

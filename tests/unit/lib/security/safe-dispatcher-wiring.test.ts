@@ -96,10 +96,13 @@ describe('webhook delivery', () => {
 
   beforeEach(() => {
     vi.mocked(prisma.aiWebhookSubscription.findMany).mockResolvedValue([sub] as never);
-    vi.mocked(prisma.aiWebhookDelivery.create).mockResolvedValue({
-      id: 'del-1',
-      createdAt: new Date(),
-    } as never);
+    // The row as written, holding the lease its first attempt claims (#1224).
+    vi.mocked(prisma.aiWebhookDelivery.create).mockImplementation((async (args: {
+      data: { nextRetryAt: Date };
+    }) => ({ id: 'del-1', createdAt: new Date(), nextRetryAt: args.data.nextRetryAt })) as never);
+    vi.mocked(prisma.aiWebhookDelivery.updateManyAndReturn).mockResolvedValue([
+      { id: 'del-1' },
+    ] as never);
     vi.mocked(prisma.aiWebhookDelivery.update).mockResolvedValue({} as never);
     vi.mocked(prisma.aiWebhookDelivery.updateMany).mockResolvedValue({ count: 1 });
     mockFetch.mockResolvedValue(new Response('ok', { status: 200 }));
