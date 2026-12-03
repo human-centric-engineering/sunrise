@@ -15,6 +15,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, afterEach, beforeEach, afterAll, beforeAll, vi } from 'vitest';
 import { getCookieHeader, getBaseUrl, getPublicUrl, serverFetch } from '@/lib/api/server-fetch';
+import { SELF_CALL_IP_HEADER, verifySelfCallIP } from '@/lib/security/ip';
 
 /**
  * Mock dependencies
@@ -31,6 +32,7 @@ vi.mock('next/headers', () => ({
 vi.mock('@/lib/env', () => ({
   env: {
     BETTER_AUTH_URL: 'http://localhost:3000',
+    BETTER_AUTH_SECRET: 'test-secret-at-least-32-characters-long',
   },
 }));
 
@@ -368,11 +370,11 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: {
+        headers: expect.objectContaining({
           Cookie: 'session=token123',
           'Content-Type': 'application/json',
           'X-Custom-Header': 'custom-value',
-        },
+        }),
       })
     );
   });
@@ -485,12 +487,57 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: {
+        headers: expect.objectContaining({
           Cookie: 'auth=token',
           'X-Custom': 'value',
-        },
+        }),
       })
     );
+  });
+});
+
+/**
+ * Test Suite: serverFetch carries the visitor's IP, signed (#967)
+ *
+ * The self-call comes from the server, so without this every signed-out
+ * visitor is rate-limited in the server's one bucket.
+ */
+describe('serverFetch visitor IP', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(cookies).mockResolvedValue(createMockCookieStore([]) as any);
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+  });
+
+  afterEach(() => {
+    vi.mocked(headers).mockImplementation(async () => new Headers({ host: 'localhost:3000' }));
+  });
+
+  function sentHeaders(): Record<string, string> {
+    const init = vi.mocked(global.fetch).mock.calls[0][1] as RequestInit;
+    return init.headers as Record<string, string>;
+  }
+
+  it('signs the IP of the request being rendered', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () =>
+        new Headers({ host: 'localhost:3000', 'x-forwarded-for': '203.0.113.7, 10.0.0.1' })
+    );
+
+    await serverFetch('/api/v1/things');
+
+    const value = sentHeaders()[SELF_CALL_IP_HEADER];
+    expect(verifySelfCallIP(value)).toBe('203.0.113.7');
+  });
+
+  it('cannot be overridden by the caller’s headers', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () => new Headers({ host: 'localhost:3000', 'x-real-ip': '198.51.100.4' })
+    );
+
+    await serverFetch('/api/v1/things', { headers: { [SELF_CALL_IP_HEADER]: 'forged' } });
+
+    expect(verifySelfCallIP(sentHeaders()[SELF_CALL_IP_HEADER])).toBe('198.51.100.4');
   });
 });
 
@@ -509,6 +556,7 @@ describe('serverFetch on an org subdomain', () => {
     method?: string;
     body: string;
     contentType?: string;
+    clientIp?: string;
   }
   let seen: Seen;
   let server: http.Server;
@@ -527,6 +575,7 @@ describe('serverFetch on an org subdomain', () => {
           method: req.method,
           body,
           contentType: req.headers['content-type'],
+          clientIp: req.headers[SELF_CALL_IP_HEADER] as string | undefined,
         };
         if (req.url === '/empty') {
           res.writeHead(204).end();
@@ -584,6 +633,17 @@ describe('serverFetch on an org subdomain', () => {
       data: { path: '/api/v1/things?x=1' },
     });
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('carries the visitor’s signed IP on the org host’s self-call too (#967)', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () => new Headers({ host: 'acme.example.com', 'x-forwarded-for': '203.0.113.9' })
+    );
+
+    await serverFetch('/api/v1/things');
+
+    expect(seen.host).toBe('acme.example.com');
+    expect(verifySelfCallIP(seen.clientIp ?? '')).toBe('203.0.113.9');
   });
 
   it('keeps the port, and drops anything else a Host carried', async () => {

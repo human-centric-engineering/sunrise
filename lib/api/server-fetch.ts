@@ -21,6 +21,7 @@ import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
+import { getClientIP, SELF_CALL_IP_HEADER, signSelfCallIP } from '@/lib/security/ip';
 
 export { parseApiResponse } from '@/lib/api/parse-response';
 
@@ -132,6 +133,12 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   const cookieHeader = await getCookieHeader();
   const baseUrl = getBaseUrl();
 
+  // The self-call comes from this server, so its forwarding headers name the
+  // server, and every signed-out visitor would share the server's rate-limit
+  // bucket. Carry the visitor's IP, signed, so the API keys on theirs (#967).
+  // Set after the caller's headers: this module is its only writer.
+  const visitorIp = signSelfCallIP(getClientIP({ headers: await headers() }));
+
   // On an org subdomain the self-call must be for that org (§140 t-1139).
   const orgHost = await currentOrgHost();
   // Through the public URL, call the org host's own address: DNS and the
@@ -142,6 +149,7 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   if (orgHost && base === baseUrl) {
     const requestHeaders = new Headers(init?.headers);
     if (!requestHeaders.has('cookie')) requestHeaders.set('cookie', cookieHeader);
+    requestHeaders.set(SELF_CALL_IP_HEADER, visitorIp);
     return requestWithHost(
       `${baseUrl}${path}`,
       orgHost,
@@ -157,6 +165,7 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
     headers: {
       Cookie: cookieHeader,
       ...init?.headers,
+      [SELF_CALL_IP_HEADER]: visitorIp,
     },
     cache: init?.cache ?? 'no-store',
   });
