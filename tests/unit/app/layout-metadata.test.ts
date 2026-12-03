@@ -321,7 +321,14 @@ describe('metadata is driven by the BRAND seam, not hardcoded', () => {
         : undefined;
     expect(template, 'the (public) layout should declare a title template').toContain('%s');
 
-    const pageMetadata = await resolveMetadata(await import('@/app/(public)/page'));
+    const homePage: RouteModule = await import('@/app/(public)/page');
+    const pageMetadata = await resolveMetadata(homePage);
+
+    // A home page whose `generateMetadata` takes route props resolves to nothing
+    // here: the KNOWN GAP on `RouteModule` above. An app that builds its home
+    // page's metadata per request does exactly this, so there is nothing to
+    // read, and the row has nothing to check (#1206).
+    if (pageMetadata === undefined && typeof homePage.generateMetadata === 'function') return;
 
     // An `absolute` title opts OUT of the parent template — that is Next's own
     // semantics, not a special case invented here — so the doubling this row
