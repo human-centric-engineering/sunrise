@@ -117,6 +117,16 @@ release process.
 
 ### Fixed
 
+- **A workflow agent step that runs out of tool calls now fails (t-1184,
+  #957).** An `agent_call` step still calling tools when it reached
+  `maxToolIterations` completed with the last tool turn's content, often
+  empty, as its output, and the next step ran on it. It now fails with
+  `agent_call_tool_loop_cap` (not retriable), as chat does with
+  `tool_loop_cap`, so the step's error strategy decides what happens. This
+  applies in single-turn and multi-turn mode and on resume; an orchestrator
+  sees it as a failed delegation. A workflow that relied on the old output
+  should raise `maxToolIterations` or set an error strategy on the step.
+
 - **A webhook subscription delivery whose process ended before its first
   attempt is now sent (t-1182, #1224).** A new `AiWebhookDelivery` row was
   written `pending` with no `nextRetryAt`, and `processPendingRetries()` read

@@ -1067,11 +1067,58 @@ describe('executeAgentCall', () => {
     });
 
     const step = makeStep({ maxToolIterations: 2 });
-    const result = await executeAgentCall(step, makeCtx());
 
+    // Out of tool calls with the model still asking for one: the step fails
+    // rather than passing the last tool request on as its output (#957).
+    const error = await executeAgentCall(step, makeCtx()).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({
+      name: 'ExecutorError',
+      code: 'agent_call_tool_loop_cap',
+      retriable: false,
+      // Both turns were billed, so the trace and cost rollup carry them.
+      tokensUsed: 30,
+      costUsd: 0.02,
+    });
+    expect((error as Error).message).toContain('after 2 tool iteration(s)');
     // Should have called chat exactly 2 times (the loop cap)
     expect(mockChat).toHaveBeenCalledTimes(2);
-    expect(result.output).toBe('looping...');
+  });
+
+  it('returns the answer the model gives on its last allowed iteration', async () => {
+    // Boundary: the cap counts model calls, so an answer on the final call
+    // is a normal finish, not a cap failure.
+    mockChat
+      .mockResolvedValueOnce({
+        content: '',
+        toolCalls: [{ id: 'tc_1', name: 'search', arguments: {} }],
+        usage: { inputTokens: 10, outputTokens: 5 },
+        finishReason: 'tool_use',
+        model: 'claude-sonnet-4-20250514',
+      })
+      .mockResolvedValueOnce({
+        content: 'final answer',
+        toolCalls: [],
+        usage: { inputTokens: 10, outputTokens: 5 },
+        finishReason: 'stop',
+        model: 'claude-sonnet-4-20250514',
+      });
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: {} });
+
+    const result = await executeAgentCall(makeStep({ maxToolIterations: 2 }), makeCtx());
+
+    expect(mockChat).toHaveBeenCalledTimes(2);
+    expect(result.output).toBe('final answer');
+  });
+
+  it('fails without calling the model when maxToolIterations is 0', async () => {
+    await expect(
+      executeAgentCall(makeStep({ maxToolIterations: 0 }), makeCtx())
+    ).rejects.toMatchObject({
+      code: 'agent_call_tool_loop_cap',
+      message: expect.stringContaining('maxToolIterations is 0'),
+    });
+    expect(mockChat).not.toHaveBeenCalled();
   });
 
   // ── per-turn cost cap (agent.maxCostPerTurnUsd / settings) ───────────────
@@ -1185,10 +1232,13 @@ describe('executeAgentCall', () => {
       // Loop terminates by hitting maxToolIterations, not by cap.
       loopingChatResponse();
 
-      const result = await executeAgentCall(makeStep({ maxToolIterations: 2 }), makeCtx());
+      // Uncapped, so only the iteration limit stops the loop — and it does,
+      // with its own error rather than the cost cap's.
+      await expect(
+        executeAgentCall(makeStep({ maxToolIterations: 2 }), makeCtx())
+      ).rejects.toMatchObject({ code: 'agent_call_tool_loop_cap' });
 
       expect(mockChat).toHaveBeenCalledTimes(2);
-      expect(result.output).toBe('still looping...');
     });
 
     it('does not abort when accumulated cost stays under the cap', async () => {
@@ -1546,6 +1596,43 @@ describe('executeAgentCall', () => {
       tokensUsed: 70,
       costUsd: 0.01,
     });
+  });
+
+  it('multi-turn: an inner turn that runs out of tool calls fails the step', async () => {
+    // Outer turn 1 answers with a follow-up question; outer turn 2 asks for a
+    // tool on every call until the cap. The step fails with the cap rather
+    // than returning turn 2's tool request as the conversation's last word
+    // (#957), and carries turn 1's cost on top of turn 2's.
+    mockChat
+      .mockResolvedValueOnce({
+        content: 'Could you provide more context?',
+        usage: { inputTokens: 50, outputTokens: 20 },
+        finishReason: 'stop',
+        model: 'claude-sonnet-4-20250514',
+      })
+      .mockResolvedValue({
+        content: '',
+        toolCalls: [{ id: 'tc_1', name: 'search', arguments: {} }],
+        usage: { inputTokens: 10, outputTokens: 5 },
+        finishReason: 'tool_use',
+        model: 'claude-sonnet-4-20250514',
+      });
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: {} });
+
+    const step = makeStep({ mode: 'multi-turn', maxTurns: 2, maxToolIterations: 2 });
+    const ctx = makeCtx({ stepOutputs: { prior: 'value' } });
+
+    const error = await executeAgentCall(step, ctx).catch((err: unknown) => err);
+
+    expect(error).toMatchObject({
+      name: 'ExecutorError',
+      code: 'agent_call_tool_loop_cap',
+      retriable: false,
+      // turn 1: 70 tokens; turn 2: two calls × 15 tokens.
+      tokensUsed: 100,
+    });
+    expect((error as { costUsd: number }).costUsd).toBeCloseTo(0.03, 6);
+    expect(mockChat).toHaveBeenCalledTimes(3);
   });
 
   // ── Multi-turn checkpoint resume ─────────────────────────────────────────
@@ -2203,7 +2290,7 @@ describe('executeAgentCall', () => {
 
     // ── Test 12: Resume + maxIterations exhausted ───────────────────────────
 
-    it('resume + maxIterations exhausted: loop exits immediately, no LLM call', async () => {
+    it('resume + maxIterations exhausted: fails with the cap, no LLM call', async () => {
       // Arrange: priorTurns.length === maxToolIterations AND lastPrior has toolCall
       const maxToolIterations = 3;
       const priorTurns = [
@@ -2244,12 +2331,20 @@ describe('executeAgentCall', () => {
       const step = makeStep({ mode: 'single-turn', maxToolIterations });
 
       // Act
-      const result = await executeAgentCall(step, ctx);
+      const error = await executeAgentCall(step, ctx).catch((err: unknown) => err);
 
       // Assert: no new LLM call (loop body never executes)
       expect(mockChat).not.toHaveBeenCalled();
-      // Output = startContent = lastPrior.assistantContent
-      expect(result.output).toBe('a2');
+      // The prior attempt ended on a tool request, so there is no answer to
+      // return: the resumed step fails the way a fresh one would (#957),
+      // carrying the prior attempt's billed totals.
+      expect(error).toMatchObject({
+        name: 'ExecutorError',
+        code: 'agent_call_tool_loop_cap',
+        retriable: false,
+        tokensUsed: 90,
+      });
+      expect((error as { costUsd: number }).costUsd).toBeCloseTo(0.009, 6);
     });
 
     // ── Test 13: Tokens accumulate across resume ────────────────────────────
