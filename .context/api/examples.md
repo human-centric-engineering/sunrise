@@ -146,7 +146,7 @@ export function ProfileForm({ user }) {
 
 ## Server Components
 
-To **read** data in a server component, use the loaders in `lib/api/server-load.ts`. They call `serverFetch` (which forwards cookies), parse the envelope, and log every failure. Never wrap a read in a try/catch that returns `[]` or `null`: a 500 then renders as "No users found", and a detail page's 500 as a 404 (#518).
+To **read** data in a server component, use the loaders in `lib/api/server-load.ts`. They call `serverFetch` (which forwards cookies, and the visitor's IP signed so the API rate-limits the visitor rather than the server: see [rate limiting](../security/rate-limiting.md#key-strategies)), parse the envelope, and log every failure. Never wrap a read in a try/catch that returns `[]` or `null`: a 500 then renders as "No users found", and a detail page's 500 as a 404 (#518).
 
 ### Loading a page's data
 

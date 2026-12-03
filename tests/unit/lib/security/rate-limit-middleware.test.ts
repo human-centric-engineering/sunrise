@@ -75,6 +75,7 @@ vi.mock('@/lib/db/client', () => ({
 }));
 
 import { auth } from '@/lib/auth/config';
+import { SELF_CALL_IP_HEADER, signSelfCallIP } from '@/lib/security/ip';
 import { logger } from '@/lib/logging';
 import { prisma } from '@/lib/db/client';
 import { findRateLimitRule, type RateLimitRule } from '@/lib/security/rate-limit-policy';
@@ -446,6 +447,34 @@ describe('applyRateLimit', () => {
 
       // Cleanup
       RATE_LIMIT_TIERS.orchestration.reset(token);
+    });
+
+    it("'session-user' keys an anonymous server self-call on the visitor's signed IP (#967)", async () => {
+      // Arrange: a server page's call to its own API, made for a signed-out
+      // visitor. Its forwarding header names the server; the signed header
+      // names the visitor the page was rendered for.
+      const serverIp = '192.0.2.10';
+      const visitorIp = '198.51.100.23';
+      const visitorToken = `mw:orchestration:session-user:ip:${visitorIp}`;
+      const serverToken = `mw:orchestration:session-user:ip:${serverIp}`;
+      RATE_LIMIT_TIERS.orchestration.reset(visitorToken);
+      RATE_LIMIT_TIERS.orchestration.reset(serverToken);
+      vi.mocked(auth.api.getSession).mockResolvedValue(null);
+      const request = makeRequest('/api/v1/admin/orchestration/agents', {
+        'x-forwarded-for': serverIp,
+        [SELF_CALL_IP_HEADER]: signSelfCallIP(visitorIp),
+      });
+
+      // Act
+      const result = await applyRateLimit(request);
+
+      // Assert: the visitor's bucket paid for it, and the server's shared one did not
+      expect(result).toBeNull();
+      expect(RATE_LIMIT_TIERS.orchestration.peek(visitorToken).remaining).toBe(119);
+      expect(RATE_LIMIT_TIERS.orchestration.peek(serverToken).remaining).toBe(120);
+
+      RATE_LIMIT_TIERS.orchestration.reset(visitorToken);
+      RATE_LIMIT_TIERS.orchestration.reset(serverToken);
     });
 
     it("'session-user' falls back to IP when session resolution throws", async () => {

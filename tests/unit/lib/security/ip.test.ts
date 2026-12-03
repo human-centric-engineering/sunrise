@@ -6,9 +6,17 @@
  * @see lib/security/ip.ts
  */
 
-import { describe, it, expect } from 'vitest';
+import { createHmac } from 'crypto';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { getClientIP, isValidIP } from '@/lib/security/ip';
+import { env } from '@/lib/env';
+import {
+  getClientIP,
+  isValidIP,
+  SELF_CALL_IP_HEADER,
+  signSelfCallIP,
+  verifySelfCallIP,
+} from '@/lib/security/ip';
 
 describe('IP Security Utilities', () => {
   describe('isValidIP', () => {
@@ -452,6 +460,147 @@ describe('IP Security Utilities', () => {
     it('should accept full 8-group IPv6 address', () => {
       // Arrange / Act / Assert: expanded IPv6 with all 32 hex digits
       expect(isValidIP('2001:0db8:85a3:0000:0000:8a2e:0370:7334')).toBe(true);
+    });
+  });
+});
+
+/**
+ * A server page's call to its own API carries the visitor's IP in a signed
+ * header (#967). Anything this server did not sign, or signed too long ago,
+ * must be ignored, or the header would be a way to pick a rate-limit bucket.
+ */
+describe('signed self-call IP', () => {
+  const NOW = 1_800_000_000_000;
+
+  /** A value in the header's shape, signed with whatever key the test chooses. */
+  function forge(payload: unknown, key: string | Buffer): string {
+    const json = JSON.stringify(payload);
+    const sig = createHmac('sha256', key).update(json, 'utf8').digest('base64url');
+    return `${Buffer.from(json, 'utf8').toString('base64url')}.${sig}`;
+  }
+
+  /** The key the module derives, rebuilt independently. */
+  function derivedKey(secret: string): Buffer {
+    return createHmac('sha256', secret).update('sunrise:self-call-ip:v1').digest();
+  }
+
+  describe('verifySelfCallIP', () => {
+    it('returns the IP a value it signed carries', () => {
+      expect(verifySelfCallIP(signSelfCallIP('203.0.113.7', NOW), NOW)).toBe('203.0.113.7');
+      expect(verifySelfCallIP(signSelfCallIP('2001:db8::1', NOW), NOW)).toBe('2001:db8::1');
+    });
+
+    it('accepts it until it expires, and not after', () => {
+      const value = signSelfCallIP('203.0.113.7', NOW);
+      expect(verifySelfCallIP(value, NOW + 60_000)).toBe('203.0.113.7');
+      expect(verifySelfCallIP(value, NOW + 60_001)).toBeNull();
+    });
+
+    it('lasts more than 30 seconds and at most 60, from anywhere in its 30-second step', () => {
+      // NOW is on a step boundary: signed there, it lasts the full 60 seconds.
+      expect(verifySelfCallIP(signSelfCallIP('203.0.113.7', NOW), NOW + 60_000)).toBe(
+        '203.0.113.7'
+      );
+      expect(verifySelfCallIP(signSelfCallIP('203.0.113.7', NOW), NOW + 60_001)).toBeNull();
+      // Signed at the very end of the step, it still lasts past 30 seconds.
+      const late = signSelfCallIP('203.0.113.7', NOW + 29_999);
+      expect(verifySelfCallIP(late, NOW + 29_999 + 30_000)).toBe('203.0.113.7');
+      expect(late).toBe(signSelfCallIP('203.0.113.7', NOW));
+    });
+
+    it('refuses a payload changed after signing', () => {
+      const value = signSelfCallIP('203.0.113.7', NOW);
+      const [, sig] = value.split('.');
+      const swapped = Buffer.from(
+        JSON.stringify({ typ: 'self-call-ip', ip: '198.51.100.1', exp: NOW + 60_000 }),
+        'utf8'
+      ).toString('base64url');
+      expect(verifySelfCallIP(`${swapped}.${sig}`, NOW)).toBeNull();
+    });
+
+    it('refuses a signature made with another secret', () => {
+      const payload = { typ: 'self-call-ip', ip: '203.0.113.7', exp: NOW + 60_000 };
+      expect(verifySelfCallIP(forge(payload, derivedKey('some-other-secret')), NOW)).toBeNull();
+    });
+
+    it('refuses a signature made with the raw secret rather than its derived key', () => {
+      // Every other token the secret signs uses it raw: none of them may pass here.
+      const payload = { typ: 'self-call-ip', ip: '203.0.113.7', exp: NOW + 60_000 };
+      expect(verifySelfCallIP(forge(payload, env.BETTER_AUTH_SECRET), NOW)).toBeNull();
+      // The same payload under the derived key does pass, so the refusal above is the key's doing.
+      expect(verifySelfCallIP(forge(payload, derivedKey(env.BETTER_AUTH_SECRET)), NOW)).toBe(
+        '203.0.113.7'
+      );
+    });
+
+    it('refuses a correctly signed payload that is not an IP, of another type, or malformed', () => {
+      const key = derivedKey(env.BETTER_AUTH_SECRET);
+      const exp = NOW + 60_000;
+      expect(
+        verifySelfCallIP(forge({ typ: 'self-call-ip', ip: 'not-an-ip', exp }, key), NOW)
+      ).toBeNull();
+      expect(
+        verifySelfCallIP(forge({ typ: 'waitlist-leave', ip: '203.0.113.7', exp }, key), NOW)
+      ).toBeNull();
+      expect(
+        verifySelfCallIP(forge({ typ: 'self-call-ip', ip: '203.0.113.7' }, key), NOW)
+      ).toBeNull();
+      expect(verifySelfCallIP(forge('203.0.113.7', key), NOW)).toBeNull();
+    });
+
+    it('refuses values that are not in the header’s shape', () => {
+      expect(verifySelfCallIP('', NOW)).toBeNull();
+      expect(verifySelfCallIP('203.0.113.7', NOW)).toBeNull();
+      expect(verifySelfCallIP('.abc', NOW)).toBeNull();
+      expect(verifySelfCallIP('abc.', NOW)).toBeNull();
+    });
+  });
+
+  describe('getClientIP with the header', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('prefers a verified signed IP over the forwarding headers', () => {
+      const request = new NextRequest('http://localhost/api/v1/things', {
+        headers: {
+          [SELF_CALL_IP_HEADER]: signSelfCallIP('203.0.113.7'),
+          'x-forwarded-for': '10.0.0.5',
+          'x-real-ip': '10.0.0.6',
+        },
+      });
+      expect(getClientIP(request)).toBe('203.0.113.7');
+    });
+
+    it('ignores a forged header and falls back to X-Forwarded-For', () => {
+      const request = new NextRequest('http://localhost/api/v1/things', {
+        headers: {
+          [SELF_CALL_IP_HEADER]: forge(
+            { typ: 'self-call-ip', ip: '203.0.113.7', exp: Date.now() + 60_000 },
+            'attacker-guess'
+          ),
+          'x-forwarded-for': '10.0.0.5',
+        },
+      });
+      expect(getClientIP(request)).toBe('10.0.0.5');
+    });
+
+    it('ignores an expired header and falls back to X-Real-IP', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      const value = signSelfCallIP('203.0.113.7');
+      vi.setSystemTime(NOW + 120_000);
+      const request = new NextRequest('http://localhost/api/v1/things', {
+        headers: { [SELF_CALL_IP_HEADER]: value, 'x-real-ip': '10.0.0.6' },
+      });
+      expect(getClientIP(request)).toBe('10.0.0.6');
+    });
+
+    it('ignores a garbage header and falls back to the default', () => {
+      const request = new NextRequest('http://localhost/api/v1/things', {
+        headers: { [SELF_CALL_IP_HEADER]: 'garbage' },
+      });
+      expect(getClientIP(request)).toBe('127.0.0.1');
     });
   });
 });

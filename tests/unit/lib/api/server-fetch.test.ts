@@ -15,6 +15,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, afterEach, beforeEach, afterAll, beforeAll, vi } from 'vitest';
 import { getCookieHeader, getBaseUrl, getPublicUrl, serverFetch } from '@/lib/api/server-fetch';
+import { SELF_CALL_IP_HEADER, verifySelfCallIP } from '@/lib/security/ip';
 
 /**
  * Mock dependencies
@@ -31,6 +32,7 @@ vi.mock('next/headers', () => ({
 vi.mock('@/lib/env', () => ({
   env: {
     BETTER_AUTH_URL: 'http://localhost:3000',
+    BETTER_AUTH_SECRET: 'test-secret-at-least-32-characters-long',
   },
 }));
 
@@ -40,6 +42,22 @@ vi.mock('@/lib/db/client', () => ({ prisma: {} }));
 // Import mocked modules
 import { cookies, headers } from 'next/headers';
 import { env } from '@/lib/env';
+
+/**
+ * Matches the `Headers` serverFetch sends, by name in any case: it builds a
+ * Headers object so a caller's header can never sit beside its own under
+ * another spelling.
+ */
+function headersContaining(expected: Record<string, string>) {
+  return {
+    asymmetricMatch(actual: unknown): boolean {
+      if (!(actual instanceof Headers)) return false;
+      return Object.entries(expected).every(([name, value]) => actual.get(name) === value);
+    },
+    toString: () => 'headersContaining',
+    toAsymmetricMatcher: () => `headersContaining(${JSON.stringify(expected)})`,
+  };
+}
 
 /**
  * Mock cookie store helper
@@ -309,7 +327,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       'http://localhost:3000/api/v1/admin/stats',
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: 'session_token=abc123; user_id=xyz789',
         }),
       })
@@ -368,11 +386,11 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: {
+        headers: headersContaining({
           Cookie: 'session=token123',
           'Content-Type': 'application/json',
           'X-Custom-Header': 'custom-value',
-        },
+        }),
       })
     );
   });
@@ -396,7 +414,7 @@ describe('serverFetch', () => {
       expect.objectContaining({
         method: 'POST',
         body: requestBody,
-        headers: expect.objectContaining({
+        headers: headersContaining({
           'Content-Type': 'application/json',
         }),
       })
@@ -443,7 +461,7 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: '',
         }),
       })
@@ -463,7 +481,7 @@ describe('serverFetch', () => {
       'http://localhost:3000/api/v1/users',
       expect.objectContaining({
         cache: 'no-store',
-        headers: expect.objectContaining({
+        headers: headersContaining({
           Cookie: '',
         }),
       })
@@ -485,12 +503,91 @@ describe('serverFetch', () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: {
+        headers: headersContaining({
           Cookie: 'auth=token',
           'X-Custom': 'value',
-        },
+        }),
       })
     );
+  });
+});
+
+/**
+ * Test Suite: serverFetch carries the visitor's IP, signed (#967)
+ *
+ * The self-call comes from the server, so without this every signed-out
+ * visitor is rate-limited in the server's one bucket.
+ */
+describe('serverFetch visitor IP', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(cookies).mockResolvedValue(createMockCookieStore([]) as any);
+    global.fetch = vi.fn(() => Promise.resolve(new Response('{}')));
+  });
+
+  afterEach(() => {
+    vi.mocked(headers).mockImplementation(async () => new Headers({ host: 'localhost:3000' }));
+  });
+
+  function sentHeaders(): Headers {
+    const init = vi.mocked(global.fetch).mock.calls[0][1];
+    if (!(init?.headers instanceof Headers)) throw new Error('serverFetch sent no Headers');
+    return init.headers;
+  }
+
+  it('signs the IP of the request being rendered', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () =>
+        new Headers({ host: 'localhost:3000', 'x-forwarded-for': '203.0.113.7, 10.0.0.1' })
+    );
+
+    await serverFetch('/api/v1/things');
+
+    const value = sentHeaders().get(SELF_CALL_IP_HEADER) ?? '';
+    expect(verifySelfCallIP(value)).toBe('203.0.113.7');
+  });
+
+  it('cannot be overridden by the caller’s headers, in any spelling', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () => new Headers({ host: 'localhost:3000', 'x-real-ip': '198.51.100.4' })
+    );
+
+    // A second spelling in a plain object would otherwise be sent beside the
+    // signed value, joined to it with ", ", and fail verification.
+    await serverFetch('/api/v1/things', { headers: { 'X-Sunrise-Client-IP': 'forged' } });
+
+    expect(verifySelfCallIP(sentHeaders().get(SELF_CALL_IP_HEADER) ?? '')).toBe('198.51.100.4');
+  });
+
+  it('keeps headers passed as a Headers object or a tuple list', async () => {
+    await serverFetch('/api/v1/things', {
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+    });
+    expect(sentHeaders().get('content-type')).toBe('application/json');
+
+    vi.mocked(global.fetch).mockClear();
+    await serverFetch('/api/v1/things', { headers: [['X-Custom', 'value']] });
+    expect(sentHeaders().get('x-custom')).toBe('value');
+  });
+
+  it('sends the same value for every self-call within one 30-second step', async () => {
+    // Next dedupes fetches on their headers: two identical calls in one render
+    // must send identical headers, or both reach the API.
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_800_000_000_000);
+      await serverFetch('/api/v1/things');
+      vi.setSystemTime(1_800_000_029_999);
+      await serverFetch('/api/v1/things');
+    } finally {
+      vi.useRealTimers();
+    }
+    const calls = vi.mocked(global.fetch).mock.calls;
+    const values = calls.map(([, init]) =>
+      init?.headers instanceof Headers ? init.headers.get(SELF_CALL_IP_HEADER) : null
+    );
+    expect(values[0]).not.toBeNull();
+    expect(values[1]).toBe(values[0]);
   });
 });
 
@@ -509,6 +606,7 @@ describe('serverFetch on an org subdomain', () => {
     method?: string;
     body: string;
     contentType?: string;
+    clientIp?: string;
   }
   let seen: Seen;
   let server: http.Server;
@@ -527,6 +625,7 @@ describe('serverFetch on an org subdomain', () => {
           method: req.method,
           body,
           contentType: req.headers['content-type'],
+          clientIp: req.headers[SELF_CALL_IP_HEADER] as string | undefined,
         };
         if (req.url === '/empty') {
           res.writeHead(204).end();
@@ -584,6 +683,17 @@ describe('serverFetch on an org subdomain', () => {
       data: { path: '/api/v1/things?x=1' },
     });
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('carries the visitor’s signed IP on the org host’s self-call too (#967)', async () => {
+    vi.mocked(headers).mockImplementation(
+      async () => new Headers({ host: 'acme.example.com', 'x-forwarded-for': '203.0.113.9' })
+    );
+
+    await serverFetch('/api/v1/things');
+
+    expect(seen.host).toBe('acme.example.com');
+    expect(verifySelfCallIP(seen.clientIp ?? '')).toBe('203.0.113.9');
   });
 
   it('keeps the port, and drops anything else a Host carried', async () => {
@@ -648,7 +758,7 @@ describe('serverFetch on an org subdomain', () => {
     expect(global.fetch).toHaveBeenCalledWith(
       'https://acme.example.com/api/v1/things',
       expect.objectContaining({
-        headers: expect.objectContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
+        headers: headersContaining({ Cookie: '__Secure-better-auth.session_token=tok' }),
         cache: 'no-store',
       })
     );

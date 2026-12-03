@@ -96,14 +96,16 @@ Caps are per-window (1 minute) using the sliding-window algorithm from `lib/secu
 
 How the dispatcher identifies the caller when building the bucket token. Token format: `mw:${tier}:${key}:${identifier}`.
 
-| Strategy       | Identifier source                                                                          | Fallback                 |
-| -------------- | ------------------------------------------------------------------------------------------ | ------------------------ |
-| `ip`           | `getClientIP(request)` — `X-Forwarded-For` (leftmost) then `X-Real-IP`                     | `127.0.0.1`              |
-| `session-user` | better-auth `session.user.id`                                                              | IP (`ip:${getClientIP}`) |
-| `api-key`      | Stored id of the API key in `Authorization: Bearer <key>` (`key:sk:<id>` / `key:mcp:<id>`) | IP (`ip:${getClientIP}`) |
-| `embed-token`  | Stored id of the `X-Embed-Token` token + IP composite                                      | IP (`ip:${getClientIP}`) |
+| Strategy       | Identifier source                                                                                     | Fallback                 |
+| -------------- | ----------------------------------------------------------------------------------------------------- | ------------------------ |
+| `ip`           | `getClientIP(request)` — a verified self-call IP, then `X-Forwarded-For` (leftmost), then `X-Real-IP` | `127.0.0.1`              |
+| `session-user` | better-auth `session.user.id`                                                                         | IP (`ip:${getClientIP}`) |
+| `api-key`      | Stored id of the API key in `Authorization: Bearer <key>` (`key:sk:<id>` / `key:mcp:<id>`)            | IP (`ip:${getClientIP}`) |
+| `embed-token`  | Stored id of the `X-Embed-Token` token + IP composite                                                 | IP (`ip:${getClientIP}`) |
 
 **Why fallbacks exist.** Rate-limiting is best-effort defense in depth — if we can't identify the caller more precisely (auth provider down, session not yet established, missing header), we still want _some_ bucket rather than letting the request through unlimited. The fallback to IP gives unauthenticated/can't-resolve traffic a per-IP cap without changing the rule's intent for authenticated callers.
+
+**A server page's call to its own API keys on the visitor, not the server.** `serverFetch` runs on the server, so the forwarding headers on its request name the server (`127.0.0.1` in development, the server's egress IP in production), and every signed-out visitor would share that one bucket (#967). So `serverFetch` sends the IP of the request it is rendering in `x-sunrise-client-ip`, HMAC-signed with a key derived from `BETTER_AUTH_SECRET` and valid for up to 60 seconds, and `getClientIP` takes it first when, and only when, the signature verifies. A forged, altered, expired or malformed value is ignored and the forwarding headers apply as before, so the header gives a client no way to pick its bucket. The expiry is rounded to a 30-second step so that identical self-calls in one render send identical headers and Next still dedupes them. A captured value is not tied to the request that carried it: replayed before it expires, it is charged to that visitor's bucket, so it can spend the visitor's allowance but cannot choose another IP. Because it lives in `getClientIP`, it reaches every IP-keyed bucket: the section limits here, per-flow sub-caps in handlers, and app key resolvers.
 
 **The key space is open to forks.** These four are the built-in strategies; an app/fork registers its own (a workspace, a device id) via `registerRateLimitKeyResolver()` — see [App / Fork Extension](#app--fork-extension). A custom resolver returns the identifier segment (`org:123`) or `null` for the same IP fallback as the built-ins; a resolver that throws is logged as an error and falls back to IP (a fork bug must be loud, but must not fail open or take the API down). Identifiers must come from something the caller cannot freely choose. Compositing with `getClientIP()` is **not** a substitute for that: a caller who can vary the label mints a fresh bucket per request whatever else is in the token, so the cap never engages — see the example's comment.
 
