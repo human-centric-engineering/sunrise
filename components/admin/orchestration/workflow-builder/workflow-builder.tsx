@@ -71,6 +71,7 @@ import {
 import {
   flowToWorkflowDefinition,
   stripLayout,
+  syncGuardRetryEdges,
   workflowDefinitionToFlow,
   type PatternNode,
 } from '@/components/admin/orchestration/workflow-builder/workflow-mappers';
@@ -475,7 +476,13 @@ function WorkflowBuilderInner({
           }
         }
       }
-      setEdges((eds) => addEdge({ ...connection, type: 'default', label }, eds));
+      const sourceNode = nodes.find((n) => n.id === connection.source);
+      setEdges((eds) => {
+        const next = addEdge({ ...connection, type: 'default', label }, eds);
+        // A fail edge drawn from a guard that already has a retry count
+        // may be its retry edge: show it as one, as saving would.
+        return sourceNode ? syncGuardRetryEdges(sourceNode, next) : next;
+      });
     },
     [setEdges, nodes]
   );
@@ -514,8 +521,18 @@ function WorkflowBuilderInner({
             : n
         )
       );
+      // A guard's "Retry on failure" count lives on its retry edge too:
+      // keep that edge's count, label and type in step with the editor.
+      const node = nodes.find((n) => n.id === nodeId);
+      if (node?.data.type === 'guard' && 'maxRetries' in partial) {
+        const updated: PatternNode = {
+          ...node,
+          data: { ...node.data, config: { ...node.data.config, ...partial } },
+        };
+        setEdges((eds) => syncGuardRetryEdges(updated, eds));
+      }
     },
-    [setNodes]
+    [setNodes, setEdges, nodes]
   );
 
   const handleNodeDelete = useCallback(
