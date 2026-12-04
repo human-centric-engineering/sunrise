@@ -16,6 +16,16 @@ release process.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The access explainer leaves out the waitlist page when the app has no
+  waitlist (t-1197, #1445).** `buildAccessExplainer()`, and so
+  `GET /api/v1/admin/access` and `/admin/access`, listed `/admin/waitlist` and
+  a Waitlist area to org owners and admins whatever the waitlist config said,
+  though the page answers 404 with no config. The page, and the area when no
+  other page is in it, are now left out while `isWaitlistEnabled()` is false,
+  as `/admin/billing` already is with billing off.
+
 ## [0.23.0] — 2026-12-04
 
 > **Alpha release.** Thirty-first tagged Sunrise release. **MINOR bump**: new

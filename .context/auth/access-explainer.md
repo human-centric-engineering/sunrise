@@ -36,9 +36,10 @@ Then any sections the app registered (`appSections`).
 
 `/admin` itself is left out of the areas: it sends each viewer on and shows
 nothing. So is `/admin/billing` while billing is off, since the page does not
-exist then (§139 t-1095), and `/admin/waitlist`, with its area, while the
-app has no waitlist config, since that page answers 404 (#1445). At `single` there is no `areas` section (it is left out of
-`sections`, not sent empty) and `roles` is the platform admin alone, since
+exist then (§139 t-1095), and `/admin/waitlist` while the app has no
+waitlist config, since that page answers 404 (#1445); the waitlist area goes
+with it unless an app put another page in it. At `single` there is no `areas`
+section (it is left out of `sections`, not sent empty) and `roles` is the platform admin alone, since
 no org role opens the console there (`model` still describes every role, with
 `tenancy` saying they are not in force). Leaving out the areas is deliberate: the
 platform admin is the only reader, every page opens to them, and their sidebar
