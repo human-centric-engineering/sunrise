@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { env } from '@/lib/env';
+import { serializeCheckedOutQueries } from '@/lib/db/serial-connection';
 import { withTenancy, type TenancyClient } from '@/lib/db/tenancy-extension';
 import { readOwnerSchema, withOwnerChecks } from '@/lib/db/owner-extension';
 import { enforcedModels } from '@/lib/db/owner-classification';
@@ -77,15 +78,21 @@ const globalForPrisma = globalThis as unknown as {
  * `connectionTimeoutMillis` matters independently of `max`: without it a request
  * that cannot get a connection hangs until the platform kills it, instead of
  * failing fast with a usable error.
+ *
+ * A connection the adapter checks out for a transaction runs one query at a
+ * time (`serializeCheckedOutQueries`, #1438): Prisma sends sibling include
+ * queries together, and at `multi` every operation is a transaction.
  */
 const pool =
   globalForPrisma.pool ??
-  new Pool({
-    connectionString: env.DATABASE_URL,
-    max: env.DATABASE_POOL_MAX ?? 10,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 10_000,
-  });
+  serializeCheckedOutQueries(
+    new Pool({
+      connectionString: env.DATABASE_URL,
+      max: env.DATABASE_POOL_MAX ?? 10,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    })
+  );
 
 if (env.NODE_ENV !== 'production') globalForPrisma.pool = pool;
 
