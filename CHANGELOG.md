@@ -61,9 +61,11 @@ release process.
 > version unless the template did. A seed of your own that writes
 > `AiWorkflowVersion` rows itself should call `publishVersion()` instead.
 >
-> **Run `npm install`.** The lockfile moves `dompurify` to 3.5.1 and `ws` to
-> 8.23.1 (see Security below). No env var changes. Keep your own `version` in
-> `package.json` and the lockfile if you set one.
+> **Run `npm install`.** `package.json` now asks for `dompurify` `^3.5.1`,
+> and the lockfile moves `ws` to 8.23.1 (see Security below). If you resolve a
+> lockfile conflict by keeping your own, run `npm install` after it so the
+> new `dompurify` floor takes effect. No env var changes. Keep your own
+> `version` in `package.json` and the lockfile if you set one.
 >
 > **Three new fork-owned scaffolds** ship empty: `lib/app/admin-banners.ts`,
 > `lib/app/robots.ts` and `lib/app/sitemap.ts`. Take them as they are.
@@ -109,8 +111,8 @@ release process.
 
 ### Security
 
-- **Two dependency advisories cleared by a lockfile update (t-1194).**
-  `dompurify` 3.4.18 → 3.5.1 fixes a `SAFE_FOR_TEMPLATES` bypass where a nested
+- **Two dependency advisories cleared (t-1194).**
+  `dompurify` 3.4.18 → 3.5.1, now the floor in `package.json`, fixes a `SAFE_FOR_TEMPLATES` bypass where a nested
   `<form>` lets a template expression reassemble when sanitized output is
   reparsed ([GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j),
   high). Sunrise does not set `SAFE_FOR_TEMPLATES`; `dompurify` is used by
