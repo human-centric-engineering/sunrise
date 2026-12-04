@@ -23,6 +23,12 @@ vi.mock('@/lib/logging', () => ({
 // Billing on, so every core org-tier page is listed; off is tested on its own (t-1095).
 const billing = vi.hoisted(() => ({ on: true }));
 vi.mock('@/lib/billing/config', () => ({ billingEnabled: () => billing.on }));
+// A waitlist on, for the same reason; off is tested on its own (#1445).
+const waitlist = vi.hoisted(() => ({ on: true }));
+vi.mock('@/lib/waitlist/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/waitlist/config')>()),
+  isWaitlistEnabled: () => waitlist.on,
+}));
 
 import { logger } from '@/lib/logging';
 import {
@@ -134,6 +140,7 @@ function registerAgencyApp(): void {
 beforeEach(() => {
   app.init = () => {};
   billing.on = true;
+  waitlist.on = true;
   __resetAccessExplainerForTests();
   __resetAppOrgTierAdminPagesForTests();
   __resetEntitlementRegistryForTests();
@@ -186,6 +193,19 @@ describe('derived from the registrations', () => {
 
     expect(on).toContain('/admin/billing');
     expect(off).toEqual(on.filter((page) => page !== '/admin/billing'));
+  });
+
+  it('leaves out the waitlist page and its area while the app has no waitlist (#1445)', () => {
+    const on = buildAccessExplainer(viewer(), translator());
+    waitlist.on = false;
+    const off = buildAccessExplainer(viewer(), translator());
+
+    expect(pagesOf(on)).toContain('/admin/waitlist');
+    expect(on?.areas?.map((area) => area.key)).toContain('waitlist');
+    expect(pagesOf(off)).toEqual(pagesOf(on).filter((page) => page !== '/admin/waitlist'));
+    expect(off?.areas?.map((area) => area.key)).toEqual(
+      on?.areas?.map((area) => area.key).filter((key) => key !== 'waitlist')
+    );
   });
 
   it('puts a page in the narrowest area that claims it', () => {
