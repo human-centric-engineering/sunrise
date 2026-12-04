@@ -16,6 +16,111 @@ release process.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-04
+
+> **Alpha release.** Thirty-first tagged Sunrise release. **MINOR bump**: new
+> fork seams, new public API, one migration and one changed signature. Most of
+> it lets an app change a core page without editing a core file:
+>
+> - **The admin console:** regroup the sidebar, core's pages included, and
+>   leave out core pages the app has replaced; add a banner to every admin
+>   page. The sidebar also remembers being collapsed, gains a phone layout,
+>   and has a Go to filter.
+> - **Search engines:** keep the app's pages out of `robots.txt` and add its
+>   own to the sitemap.
+> - **The footer's attribution line** can carry a link.
+> - **Erasure:** a fork declares the columns its own erasure hook scrubs, and
+>   the stale-writer test holds their writers to account as it does
+>   Sunrise's.
+> - **An org's admin can list and withdraw** their org's pending invitations.
+> - **Seeds publish workflows through the version service**, and a reseed no
+>   longer adds a version when nothing changed.
+>
+> Fixes worth knowing about: a server page's call to its own API is
+> rate-limited per visitor, not as the server; an evaluation result keeps
+> the case it was scored against; a webhook subscription delivery whose
+> process died before its first attempt is now sent; one org's event hooks
+> and retries no longer reach another org's; publishing checks each step's
+> settings; an agent step that runs out of tool calls fails instead of
+> passing on empty output; Anthropic models are called under the ids the
+> API accepts; and shared links unfurl against the configured app URL.
+>
+> Measured against `v0.22.1`: 25 PRs merged, no direct commits, 27 issues
+> closed as fixed; the suite is 1,764 files and 37,531 tests.
+>
+> ## What a fork has to do
+>
+> **Run the migration** (`npm run db:migrate:deploy`):
+> `20261203090000_eval_result_scored_case`, which adds a nullable
+> `scoredCase` column to `AiEvaluationCaseResult` and fills it for existing
+> rows where an exact copy exists. Timestamp any migration of your own after
+> `20261203090000`.
+>
+> **Run `npm run db:seed`.** The model-auditor seed and the
+> `tpl-autonomous-research` template changed; the reseed adds no workflow
+> version unless the template did. A seed of your own that writes
+> `AiWorkflowVersion` rows itself should call `publishVersion()` instead.
+>
+> **Run `npm install`.** The lockfile moves `dompurify` to 3.5.1 and `ws` to
+> 8.23.1 (see Security below). No env var changes. Keep your own `version` in
+> `package.json` and the lockfile if you set one.
+>
+> **Three new fork-owned scaffolds** ship empty: `lib/app/admin-banners.ts`,
+> `lib/app/robots.ts` and `lib/app/sitemap.ts`. Take them as they are.
+>
+> **Code a build will catch:** `loadScoredCases()` now takes
+> `(results, runs, datasetWhere)` and keys its answer by result id; a caller
+> passing case ids must pass the result rows and their runs.
+>
+> **Conflicts to expect,** if you edited them:
+>
+> - `app/sitemap.ts` is now `async`. Move your entries into
+>   `appSitemapEntries()` in `lib/app/sitemap.ts`, and your `Disallow` paths
+>   in `app/robots.ts` into `appDisallowedPaths`, then take Sunrise's files.
+> - `app/admin/layout.tsx` and `components/admin/admin-sidebar.tsx` were
+>   changed substantially. A banner you added to the layout belongs in
+>   `appAdminBanners`; a regrouping of the sidebar belongs in
+>   `registerNavArrangement()`. Take Sunrise's versions.
+> - `app/layout.tsx` now sets `metadataBase` from `NEXT_PUBLIC_APP_URL`. Drop
+>   your own `metadataBase` edit, or set it in `brandRootMetadata`.
+> - The footers draw the attribution line through one component. If
+>   `footerCopyright` becomes a list of parts, annotate it `FooterCopyright`.
+>
+> **Changes a build will not catch:**
+>
+> - An `agent_call` step still calling tools at `maxToolIterations` now fails
+>   with `agent_call_tool_loop_cap`. A workflow that relied on the old output
+>   should raise the cap or set an error strategy on the step.
+> - Publish and rollback refuse a step whose settings its executor would
+>   refuse. A stored workflow keeps running its published version, but its
+>   next publish fails until the setting is fixed.
+> - `constraintExists` is now held to `current_schema()` and fails when the
+>   name is on more than one table there. Move such a probe to
+>   `tableConstraintExists`.
+> - If you declare columns with `registerScrubbedColumns()`, the stale-writer
+>   test may name writers of them you have not declared.
+> - A webhook subscription row is written `pending` with a `nextRetryAt`
+>   lease. Code that reads `nextRetryAt` as "failed and will retry" should
+>   check `status` as well. Delivery is at least once, so receivers should
+>   tolerate a repeat.
+> - The admin sidebar adds six strings under `admin.shell` in
+>   `lib/i18n/messages/en.json`. An app shipping another language should
+>   translate them.
+
+### Security
+
+- **Two dependency advisories cleared by a lockfile update (t-1194).**
+  `dompurify` 3.4.18 → 3.5.1 fixes a `SAFE_FOR_TEMPLATES` bypass where a nested
+  `<form>` lets a template expression reassemble when sanitized output is
+  reparsed ([GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j),
+  high). Sunrise does not set `SAFE_FOR_TEMPLATES`; `dompurify` is used by
+  `lib/security/sanitize.ts` and under `mermaid`. `ws` 8.21.2 → 8.23.1 fixes
+  memory exhaustion through unbounded automatic pong responses
+  ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr),
+  high); it sits under `openai`, `react-email`'s preview server
+  (`socket.io-adapter`) and the test DOMs (`jsdom`, `happy-dom`). `npm audit`
+  reports no vulnerabilities after the update.
+
 ### Added
 
 - **The signed self-call IP, for code that checks or makes one (t-1181, #967).**
@@ -13865,7 +13970,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.20.0...v0.21.0
