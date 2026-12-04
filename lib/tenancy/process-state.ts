@@ -578,6 +578,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: 'The Prisma client, its pg pool and adapter, held on globalThis so every module graph and every hot reload share one — the per-org part is the GUC the extension sets inside each transaction, which is call-stack state, not this.',
   },
   {
+    file: 'lib/db/serial-connection.ts',
+    holders: ['serialized'],
+    posture: 'no-tenant-data',
+    why: 'A WeakSet of the pg clients whose `query` has already been wrapped to run one query at a time (#1438), so a client the pool hands out again is not wrapped twice. It holds the connection objects only, never a query or a row, and an entry goes when the pool drops the client.',
+  },
+  {
     file: 'lib/email/client.ts',
     holders: ['resendClient', 'startupWarningLogged'],
     posture: 'no-tenant-data',
