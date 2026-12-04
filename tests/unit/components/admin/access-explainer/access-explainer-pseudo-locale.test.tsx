@@ -29,6 +29,11 @@ vi.mock('next-intl', async (importOriginal) => {
   };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// A waitlist on, so its area is rendered and its words checked too (#1445).
+vi.mock('@/lib/waitlist/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/waitlist/config')>()),
+  isWaitlistEnabled: () => true,
+}));
 
 import { createTranslator } from 'next-intl';
 import { AccessExplainerView } from '@/components/admin/access-explainer/access-explainer-view';
