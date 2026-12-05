@@ -18,6 +18,16 @@ release process.
 
 ### Added
 
+- **An app's nav arrangement can pin pages above every group, with no
+  heading (t-1203, #1454).** `NavArrangement` gains `pinned`: hrefs drawn
+  first in the admin sidebar, in the collapsed rail, the phone menu and Go to,
+  so an app's Home can sit alone at the top. A pinned page the viewer may not
+  open is skipped, one also in `omit` is drawn nowhere, and a pinned page is
+  not drawn again by a group or in its own section. With no `pinned` the
+  sidebar is unchanged. `ShownNavSection` and `PINNED_NAV_SECTION_KEY` are
+  exported from `components/admin/admin-sidebar.tsx`, since
+  `arrangeNavSections()` now returns the pinned pages' section marked
+  `untitled`.
 - **A fork can draw the access explainer with a view of its own (t-1200,
   #1437).** New scaffold `lib/app/access-explainer-view.ts`, which ships
   `appAccessExplainerView = null`. Set it to a component and `/admin/access`
