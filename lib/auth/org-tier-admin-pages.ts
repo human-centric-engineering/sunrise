@@ -172,8 +172,6 @@ let everyViewer: { from: readonly string[]; pages: readonly string[] } | null = 
  * #1456). Core's alone unless the fork registered one. The layout
  * hands it to the gate and the sidebar beside the org-tier list, because the
  * browser runs no fork init and would otherwise judge by core's alone.
- *
- *
  */
 export function everyViewerAdminPages(): readonly string[] {
   const app = getAppEveryViewerAdminPages();
