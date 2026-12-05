@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 
-import { AccessExplainerView } from '@/components/admin/access-explainer/access-explainer-view';
+import {
+  AccessExplainerView,
+  type AccessExplainerViewComponent,
+} from '@/components/admin/access-explainer/access-explainer-view';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
+import { appAccessExplainerView } from '@/lib/app/access-explainer-view';
 import { requestActingOrg } from '@/lib/auth/admin-page-viewer';
 import { logger } from '@/lib/logging';
 import { isMultiTenant } from '@/lib/tenancy/context';
@@ -26,6 +30,10 @@ export async function generateMetadata(): Promise<Metadata> {
  * the caller, so each viewer sees their own slice and this page decides
  * nothing. A response that cannot be loaded, or does not match the schema,
  * says so in the page's place; `loadServerData` logs a failed load.
+ *
+ * The page keeps the load, the check, the heading and the failure message.
+ * What draws a loaded response is Sunrise's `AccessExplainerView`, or the
+ * app's own when `lib/app/access-explainer-view.ts` names one (t-1200).
  */
 async function getExplainer(): Promise<AccessExplainerResponse | null> {
   const result = await loadServerData<unknown>(API.ADMIN.ACCESS);
@@ -40,8 +48,12 @@ async function getExplainer(): Promise<AccessExplainerResponse | null> {
   return parsed.data;
 }
 
-export default async function AccessExplainerPage() {
-  const [explainer, org] = await Promise.all([
+interface AccessExplainerPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function AccessExplainerPage({ searchParams }: AccessExplainerPageProps) {
+  const [explainer, org, query] = await Promise.all([
     getExplainer(),
     // The org is named in the viewer's panel at `multi` only; a failed
     // lookup leaves the name out rather than the page.
@@ -51,8 +63,12 @@ export default async function AccessExplainerPage() {
           return null;
         })
       : Promise.resolve(null),
+    searchParams,
   ]);
   const t = await getTranslations('admin.access.page');
+  // Typed as the seam's component, so Sunrise's view is checked against the
+  // same contract as an app's.
+  const View: AccessExplainerViewComponent = appAccessExplainerView ?? AccessExplainerView;
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -61,9 +77,10 @@ export default async function AccessExplainerPage() {
         <p className="text-muted-foreground text-sm">{t('intro')}</p>
       </header>
       {explainer ? (
-        <AccessExplainerView
+        <View
           explainer={explainer}
           orgName={explainer.audience === 'platform' ? null : (org?.name ?? null)}
+          searchParams={query}
         />
       ) : (
         <p role="alert" className="text-destructive text-sm">

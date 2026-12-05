@@ -16,6 +16,30 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **A fork can draw the access explainer with a view of its own (t-1200,
+  #1437).** New scaffold `lib/app/access-explainer-view.ts`, which ships
+  `appAccessExplainerView = null`. Set it to a component and `/admin/access`
+  draws the loaded response with it in place of `AccessExplainerView`, so a
+  client org's admins can read their access by area or package rather than by
+  route. The page still loads and checks `GET /api/v1/admin/access`, and
+  keeps its heading and its failure message. The view receives
+  `AccessExplainerViewProps`, now with `searchParams` beside `explainer` and
+  `orgName`; that type and `AccessExplainerViewComponent` are exported from
+  `components/admin/access-explainer/access-explainer-view.tsx`. A fork that
+  edited `app/admin/access/page.tsx` to render its own view can move that view
+  here and drop the edit.
+
+### Changed
+
+- **`AccessExplainerViewProps` now requires `searchParams` (t-1200, #1437).**
+  It is the contract of the new access-explainer view seam, so the page passes
+  it to every view. `AccessExplainerView` itself still takes only `explainer`
+  and `orgName`, so rendering it directly is unchanged; code that builds a
+  whole `AccessExplainerViewProps` object adds
+  `searchParams: {}` (or the page's own).
+
 ### Fixed
 
 - **The access explainer leaves out the waitlist page when the app has no
