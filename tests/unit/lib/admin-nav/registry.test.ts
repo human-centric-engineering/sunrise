@@ -15,6 +15,8 @@ import {
   getRegisteredNavSections,
   registerNavArrangement,
   getNavArrangement,
+  registerNavBackLabel,
+  getNavBackLabel,
   __resetNavRegistryForTests,
   type NavItem,
   type NavSection,
@@ -143,5 +145,24 @@ describe('registerNavArrangement (#1391)', () => {
 
     expect(getNavArrangement()).toBeNull();
     expect(getRegisteredNavSections()).toHaveLength(0);
+  });
+});
+
+describe('registerNavBackLabel (#1455)', () => {
+  it('is null until an app sets one', () => {
+    expect(getNavBackLabel()).toBeNull();
+  });
+
+  it('holds the one label set, a second replaces it, and the test reset clears it', () => {
+    const first = () => 'workspace';
+    const second = () => false as const;
+
+    registerNavBackLabel(first);
+    expect(getNavBackLabel()).toBe(first);
+    registerNavBackLabel(second);
+    expect(getNavBackLabel()).toBe(second);
+
+    __resetNavRegistryForTests();
+    expect(getNavBackLabel()).toBeNull();
   });
 });
