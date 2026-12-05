@@ -43,9 +43,11 @@ import {
   adminPageRequirements,
   appOrgTierAdminPagesInitState,
   closedCoreOrgTierSections,
+  getAppEveryViewerAdminPages,
   getAppOrgTierAdminPages,
   namedAdminTier,
   namedAdminTiers,
+  everyViewerAdminPages,
   namedTierAdminPages,
   orgTierAdminPages,
 } from '@/lib/auth/org-tier-admin-pages';
@@ -103,6 +105,9 @@ const TREE: RosterInput = {
   pageFiles: PAGE_FILES,
   navItems: NAV_ITEMS,
   everyViewerPages: EVERY_VIEWER_ADMIN_PAGES,
+  // The fork's pages open to every admin viewer (#1456), from lib/app/admin-tier.ts:
+  // each must have a page and be on no org-tier list.
+  appEveryViewerPages: getAppEveryViewerAdminPages(),
   coreSections: CORE_ADMIN_SECTIONS,
   coreNavHrefs: itemsOf(coreNavSections).map((item) => item.href),
   // The core sections the fork closed, from lib/app/admin-tier.ts: its nav
@@ -110,7 +115,8 @@ const TREE: RosterInput = {
   closedSections: closedCoreOrgTierSections(),
   // The fork's named tiers and the pages declared for them (t-999), from
   // lib/app/admin-tier.ts: a route, page or nav item may only name one of
-  // these, and each landing must be one of its own tier's pages.
+  // these, and each landing must be one of its own tier's pages or a page
+  // open to every admin viewer (#1456).
   namedTiers: namedAdminTiers().map((name) => ({ name, landing: namedAdminTier(name)?.landing })),
   appNamedTierPages: namedTierAdminPages(),
   // The app's switches, from lib/app/entitlements.ts, and the fork's pages
@@ -122,9 +128,10 @@ const TREE: RosterInput = {
 describe('the pins', () => {
   it('opens exactly the access explainer to every admin viewer, whatever their tier (t-1091)', () => {
     // A page here opens to every org admin AND every holder of every named
-    // tier a fork registers. Core only: there is no registrar, and a fork
-    // that edits this list fails here. List a page only when its route
-    // answers each viewer for themselves.
+    // tier a fork registers. Core's only: a fork lists its own with
+    // registerEveryViewerAdminPage() (#1456), and a fork that edits
+    // this list fails here. List a page only when its route answers each
+    // viewer for themselves.
     expect(EVERY_VIEWER_ADMIN_PAGES).toEqual(['/admin/access']);
   });
 
@@ -398,7 +405,9 @@ describe('the tree', () => {
     // A landing outside the org tier turns an org admin away the moment they
     // arrive; /admin falls back to the default at runtime, and this says so in CI.
     const landing = appOrgAdminLandingRoute ?? defaultOrgAdminLanding(orgTierAdminPages());
-    expect(orgAdminLandingProblem(landing, orgTierAdminPages())).toBeNull();
+    expect(
+      orgAdminLandingProblem(landing, orgTierAdminPages(), everyViewerAdminPages())
+    ).toBeNull();
   });
 
   it('sees the tree it judges', () => {
@@ -823,6 +832,78 @@ describe('what it catches', () => {
           input({ everyViewerPages: [EVERY], pageFiles: [FILE], appListedPages: [EVERY] })
         )
       ).toEqual([onBoth, expect.stringContaining(`${EVERY}: listed in lib/app/admin-tier.ts`)]);
+    });
+
+    it('a fork’s own with no page behind it, or also on an org-tier list (#1456)', () => {
+      const HOME = '/admin/home';
+      const HOME_FILE = 'app/admin/home/page.tsx';
+      const fork = 'lib/app/admin-tier.ts as open to every admin viewer';
+      expect(
+        findAdminTierRosterProblems(input({ appEveryViewerPages: [HOME], pageFiles: [HOME_FILE] }))
+      ).toEqual([]);
+      expect(findAdminTierRosterProblems(input({ appEveryViewerPages: [HOME] }))).toEqual([
+        expect.stringContaining(`${HOME}: listed in ${fork} but ${HOME_FILE} does not exist`),
+      ]);
+      expect(
+        findAdminTierRosterProblems(
+          input({ appEveryViewerPages: [HOME], pageFiles: [HOME_FILE], appListedPages: [HOME] })
+        )
+      ).toEqual([expect.stringContaining(`${HOME}: listed in ${fork} and on an org-tier list`)]);
+    });
+
+    it('a nav item over a fork’s every-viewer page, whatever tier it names, and a tier landing on one (#1456)', () => {
+      const HOME = '/admin/home';
+      const base = { appEveryViewerPages: [HOME], pageFiles: ['app/admin/home/page.tsx'] };
+      for (const tier of [undefined, 'org', 'page_designs'] as const) {
+        expect(
+          findAdminTierRosterProblems(
+            input({ ...base, navItems: [{ href: HOME, ...(tier ? { tier } : {}) }] })
+          ),
+          `nav item tier ${String(tier)}`
+        ).toEqual([]);
+      }
+      // A named tier may land on it; without the page listed, the landing is refused.
+      const landing = { namedTiers: [{ name: 'page_designs', landing: HOME }] };
+      expect(findAdminTierRosterProblems(input({ ...base, ...landing }))).toEqual([]);
+      expect(
+        findAdminTierRosterProblems(input({ ...landing, pageFiles: base.pageFiles }))
+      ).toContainEqual(expect.stringContaining(`named tier 'page_designs': its landing ${HOME}`));
+    });
+
+    it('a page a fork’s dynamic every-viewer pattern names without listing it, listed for a tier or not', () => {
+      const PATTERN = '/admin/reports/[id]';
+      const files = ['app/admin/reports/[id]/page.tsx', 'app/admin/reports/settings/page.tsx'];
+      const names = expect.stringContaining(
+        `/admin/reports/settings: not listed as open to every admin viewer, but the pattern ${PATTERN}`
+      );
+      expect(
+        findAdminTierRosterProblems(input({ appEveryViewerPages: [PATTERN], pageFiles: files }))
+      ).toEqual([names]);
+      expect(
+        findAdminTierRosterProblems(
+          input({
+            appEveryViewerPages: [PATTERN],
+            pageFiles: files,
+            appListedPages: ['/admin/reports/settings'],
+          })
+        )
+      ).toEqual([names]);
+      // Listing the sibling as open to every viewer too answers it.
+      expect(
+        findAdminTierRosterProblems(
+          input({ appEveryViewerPages: [PATTERN, '/admin/reports/settings'], pageFiles: files })
+        )
+      ).toEqual([]);
+    });
+
+    it('a fork’s with a catch-all or route-group segment', () => {
+      expect(
+        findAdminTierRosterProblems(input({ appEveryViewerPages: ['/admin/(grp)/home'] }))
+      ).toEqual([
+        expect.stringContaining(
+          '/admin/(grp)/home: listed in lib/app/admin-tier.ts as open to every admin viewer with a catch-all'
+        ),
+      ]);
     });
 
     it('one in a section CORE_ADMIN_SECTIONS does not name, where a fork could list pages', () => {

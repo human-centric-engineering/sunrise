@@ -35,6 +35,7 @@ import { logger } from '@/lib/logging';
 import { appOrgAdminLandingRoute } from '@/lib/app/admin-landing';
 import {
   adminPageRequirements,
+  everyViewerAdminPages,
   namedAdminTier,
   namedAdminTiers,
   namedTierAdminPages,
@@ -100,15 +101,21 @@ function plainPathProblem(route: unknown): string | null {
 
 /**
  * Why an org admin could not land on this page, or `null` when they can.
- * Judges against the org-tier page patterns it is handed.
+ * Judges against the org-tier page patterns it is handed, and the pages open
+ * to every admin viewer (#1456): an org admin opens those too, so one is a
+ * landing as good as an org-tier page. Left out, none.
  */
-export function orgAdminLandingProblem(route: unknown, pages: readonly string[]): string | null {
+export function orgAdminLandingProblem(
+  route: unknown,
+  pages: readonly string[],
+  everyViewerPages: readonly string[] = []
+): string | null {
   const pathProblem = plainPathProblem(route);
   if (pathProblem !== null || typeof route !== 'string') return pathProblem;
   // Exactly a listed page, not a URL an `[x]` pattern also names: a concrete
   // `/admin/workflows/abc123` is one org's row, a not-found for every other.
-  if (!pages.includes(route)) {
-    return 'is not a page an org admin may open. Name a page listed as org-tier, word for word, or list it in lib/app/admin-tier.ts.';
+  if (!pages.includes(route) && !everyViewerPages.includes(route)) {
+    return 'is not a page an org admin may open. Name a page listed as org-tier or open to every admin viewer, word for word, or list it in lib/app/admin-tier.ts.';
   }
   return null;
 }
@@ -133,7 +140,7 @@ export function orgAdminLanding(met: SwitchMet = NO_SWITCH_MET): string {
   const pages = orgTierAdminPages();
   const route = appOrgAdminLandingRoute;
   if (route === null) return defaultOrgAdminLanding(pages);
-  const problem = orgAdminLandingProblem(route, pages);
+  const problem = orgAdminLandingProblem(route, pages, everyViewerAdminPages());
   if (problem) {
     logger.error('admin-landing: ignoring the app org-admin landing', { route, problem });
     return defaultOrgAdminLanding(pages);
@@ -147,18 +154,23 @@ export function orgAdminLanding(met: SwitchMet = NO_SWITCH_MET): string {
 /**
  * Why `route` cannot be where `/admin` sends a holder of `tier` (t-999), or
  * `null` when it can: a plain `/admin/…` path, registered for that tier word
- * for word. A page of another tier would turn the holder away on arrival, and
- * a concrete URL of an `[x]` page is one row of one org.
+ * for word, or one of `everyViewerPages` (#1456), which every tier holder
+ * opens. A page of another tier would turn the holder away on arrival, and a
+ * concrete URL of an `[x]` page is one row of one org. Left out, none.
  */
 export function namedTierLandingProblem(
   tier: string,
   route: unknown,
-  named: readonly NamedTierAdminPage[]
+  named: readonly NamedTierAdminPage[],
+  everyViewerPages: readonly string[] = []
 ): string | null {
   const pathProblem = plainPathProblem(route);
   if (pathProblem !== null || typeof route !== 'string') return pathProblem;
-  if (!named.some((page) => page.pattern === route && page.tier === tier)) {
-    return `is not a page registered for tier ${JSON.stringify(tier)}. Name one registered with registerOrgTierAdminPage(pattern, { tier: ${JSON.stringify(tier)} }), word for word.`;
+  if (
+    !named.some((page) => page.pattern === route && page.tier === tier) &&
+    !everyViewerPages.includes(route)
+  ) {
+    return `is not a page registered for tier ${JSON.stringify(tier)} or open to every admin viewer. Name one registered with registerOrgTierAdminPage(pattern, { tier: ${JSON.stringify(tier)} }) or registerEveryViewerAdminPage(), word for word.`;
   }
   return null;
 }
@@ -173,10 +185,11 @@ export function __resetLandingLogForTests(): void {
 
 /**
  * Where `/admin` sends someone who holds these tiers and not `'org'` (t-999):
- * for the first named tier they hold, in registration order, its `landing`,
- * or, when it names none, the first page registered for it that has no `[x]`
- * segment. A `landing` that is not one of the tier's own literal pages is
- * logged once and passed over for that default. A page that requires a switch
+ * for the first named tier they hold, in registration order, its `landing`
+ * (one of its own literal pages, or a page open to every admin viewer), or,
+ * when it names none, the first page registered for it that has no `[x]`
+ * segment. A `landing` that is neither one of the tier's own literal pages
+ * nor a page open to every admin viewer is logged once and passed over for that default. A page that requires a switch
  * (t-1034), the `landing` or a default, is passed over without a log line
  * when `met` says their org lacks it. `null` only when no tier they hold has a
  * literal page they can open — then `/admin` is not theirs to open, as it is
@@ -188,12 +201,13 @@ export function heldTierLanding(
 ): string | null {
   if (held.length === 0) return null;
   const named = namedTierAdminPages();
+  const everyViewer = everyViewerAdminPages();
   const allows = switchAllows(met);
   for (const tier of namedAdminTiers()) {
     if (!held.includes(tier)) continue;
     const route = namedAdminTier(tier)?.landing;
     if (route !== undefined) {
-      const problem = namedTierLandingProblem(tier, route, named);
+      const problem = namedTierLandingProblem(tier, route, named, everyViewer);
       if (problem === null && allows(route, tier)) return route;
       const key = JSON.stringify([tier, route]);
       if (problem !== null && !loggedLandingProblems.has(key)) {

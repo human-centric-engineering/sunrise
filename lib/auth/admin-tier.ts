@@ -34,7 +34,9 @@
  *
  * A few core pages are open to every viewer the console admits, whatever
  * their tier ({@link EVERY_VIEWER_ADMIN_PAGES}, t-1091): the access explainer,
- * whose route answers each viewer for themselves. A fork cannot add to them.
+ * whose route answers each viewer for themselves. A fork adds its own with
+ * {@link registerEveryViewerAdminPage} (#1456), and the layout hands
+ * the combined list to the client gate and the sidebar as it hands the others.
  *
  * A fork can also take core's orchestration off all three for its install
  * ({@link closeCoreOrgTierSection}, t-929): the pages leave the list the
@@ -211,10 +213,11 @@ export interface NamedAdminTierDefinition {
   grantable?: boolean;
   /**
    * Where `/admin` sends someone who holds this tier and is not an org admin:
-   * a page registered for this tier, written word for word with literal
-   * segments (`/admin/designs`). Optional; with none, it is the first page
-   * registered for the tier that has no `[x]` segment. One that is not such a
-   * page is ignored and logged (that default is used instead), and the roster
+   * a page registered for this tier, or one open to every admin viewer
+   * (`registerEveryViewerAdminPage()`, #1456), written word for word with
+   * literal segments (`/admin/designs`). Optional; with none, it is the first
+   * page registered for the tier that has no `[x]` segment. One that is
+   * neither is ignored and logged (that default is used instead), and the roster
    * test fails on it.
    */
   landing?: string;
@@ -385,18 +388,28 @@ export const ACCESS_EXPLAINER_PAGE = '/admin/access';
  * patterns, matched as {@link ORG_TIER_ADMIN_PAGES} is, so a page added below
  * one is not in the class until it is listed.
  *
- * **Core only.** Frozen, with no registrar, and its section is in
- * {@link CORE_ADMIN_SECTIONS}, so a fork cannot list a page here or under it.
- * The roster test pins it. Widening it opens a page to every tier holder of
- * every fork, so it holds pages whose route answers each viewer for
- * themselves, and nothing else.
+ * **Core's list.** Frozen, and its section is in {@link CORE_ADMIN_SECTIONS},
+ * so a fork cannot list a page here or under it. The roster test pins it.
+ * Widening it opens a page to every tier holder of every fork, so it holds
+ * pages whose route answers each viewer for themselves, and nothing else. A
+ * fork lists its own pages of this class with
+ * {@link registerEveryViewerAdminPage}, under the same rule.
  */
 export const EVERY_VIEWER_ADMIN_PAGES: readonly string[] = Object.freeze([ACCESS_EXPLAINER_PAGE]);
 
-/** Is the page at this pathname one {@link EVERY_VIEWER_ADMIN_PAGES} lists? */
-export function isEveryViewerAdminPage(pathname: string | null | undefined): boolean {
+/**
+ * Is the page at this pathname one open to every admin viewer? Judged against
+ * `pages`: by default {@link EVERY_VIEWER_ADMIN_PAGES} and whatever the fork
+ * registered with {@link registerEveryViewerAdminPage} in this realm. The
+ * browser runs no fork init, so a client component passes the list the
+ * layout read (`everyViewerAdminPages()` in `lib/auth/org-tier-admin-pages.ts`).
+ */
+export function isEveryViewerAdminPage(
+  pathname: string | null | undefined,
+  pages: readonly string[] = everyViewerAdminPagesHere()
+): boolean {
   if (!pathname) return false;
-  return EVERY_VIEWER_ADMIN_PAGES.some((pattern) => matchesAdminPagePattern(pattern, pathname));
+  return pages.some((pattern) => matchesAdminPagePattern(pattern, pathname));
 }
 
 /**
@@ -447,6 +460,12 @@ let appPageRequiresView: readonly AdminPageRequirement[] | null = null;
 const namedTiers = new Map<NamedAdminTier, RegisteredNamedAdminTier>();
 /** {@link namedTiers} as a frozen array, rebuilt only after it changes. */
 let namedTiersView: readonly (readonly [NamedAdminTier, RegisteredNamedAdminTier])[] | null = null;
+/** The fork's pages open to every admin viewer (#1456), in registration order. */
+const appEveryViewerPages = new Set<string>();
+/** {@link appEveryViewerPages} as a frozen array, rebuilt only after it changes. */
+let appEveryViewerPagesView: readonly string[] | null = null;
+/** Core's every-viewer pages, then {@link appEveryViewerPages}: frozen, rebuilt only after it changes. */
+let everyViewerPagesView: readonly string[] | null = null;
 
 /** What a named tier may be called: lower case, a letter first, at most 48 characters. */
 const NAMED_TIER = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -666,21 +685,13 @@ export function registerOrgTierAdminPage(
   const refuse = (why: string): never => {
     throw new TypeError(`registerOrgTierAdminPage: ${JSON.stringify(pattern)} ${why}`);
   };
-  if (typeof pattern !== 'string' || !pattern.startsWith('/admin/')) {
-    refuse('is not an admin page pattern — write the path under app/, starting /admin/.');
-  }
-  const segments = pattern.split('/').slice(2);
-  if (!segments.every((s) => STATIC_SEGMENT.test(s) || DYNAMIC_SEGMENT.test(s))) {
+  const problem = forkAdminPagePatternProblem(pattern);
+  if (problem !== null) refuse(problem);
+  // A page is in one class (#1456): no URL may be named by both.
+  const everyViewer = [...appEveryViewerPages].find((p) => adminPagePatternsOverlap(p, pattern));
+  if (everyViewer !== undefined) {
     refuse(
-      'is not an admin page pattern — write the path under app/ with literal and [x] segments only: no trailing slash, query, route group or catch-all.'
-    );
-  }
-  if (!STATIC_SEGMENT.test(segments[0])) {
-    refuse('starts with a dynamic segment, which would name every top-level admin page.');
-  }
-  if (CORE_ADMIN_SECTIONS.includes(segments[0])) {
-    refuse(
-      `is inside /admin/${segments[0]}, which is core's — put the fork's pages in a section of its own.`
+      `${everyViewer === pattern ? 'is already listed' : `names a URL ${JSON.stringify(everyViewer)} also names, which is listed`} as a page every admin viewer may open (registerEveryViewerAdminPage). A page is in one class: declare it once.`
     );
   }
   const tier = options.tier ?? 'org';
@@ -721,6 +732,123 @@ export function registerOrgTierAdminPage(
     appPageRequires.set(pattern, requires);
     appPageRequiresView = null;
   }
+}
+
+/**
+ * Why `pattern` cannot be one of the fork's admin pages, or `null` when it can:
+ * the pattern rules {@link registerOrgTierAdminPage} and
+ * {@link registerEveryViewerAdminPage} both hold a fork's page to.
+ */
+function forkAdminPagePatternProblem(pattern: unknown): string | null {
+  if (typeof pattern !== 'string' || !pattern.startsWith('/admin/')) {
+    return 'is not an admin page pattern — write the path under app/, starting /admin/.';
+  }
+  const segments = pattern.split('/').slice(2);
+  if (!segments.every((s) => STATIC_SEGMENT.test(s) || DYNAMIC_SEGMENT.test(s))) {
+    return 'is not an admin page pattern — write the path under app/ with literal and [x] segments only: no trailing slash, query, route group or catch-all.';
+  }
+  if (!STATIC_SEGMENT.test(segments[0])) {
+    return 'starts with a dynamic segment, which would name every top-level admin page.';
+  }
+  if (CORE_ADMIN_SECTIONS.includes(segments[0])) {
+    return `is inside /admin/${segments[0]}, which is core's — put the fork's pages in a section of its own.`;
+  }
+  return null;
+}
+
+/**
+ * List one of the fork's admin pages as open to every viewer the console
+ * admits (#1456): a platform admin, the org's OWNER/ADMIN, and a holder
+ * of any named tier, as {@link EVERY_VIEWER_ADMIN_PAGES} is. Someone the
+ * policy admits to no tier, an org MEMBER with no grant among them, is still
+ * turned away.
+ *
+ * **Only a page whose read answers each viewer for themselves.** Every tier
+ * holder opens it, so it may hold nothing one tier may see and another may
+ * not, unless the route behind it narrows that to the caller. The page opens
+ * the page only: each API route it calls still declares its own tier.
+ *
+ * Call it from `initAppOrgTierAdminPages()` in `lib/app/admin-tier.ts`, so a
+ * throw part-way rolls it back with the rest. Takes one pattern and refuses
+ * what {@link registerOrgTierAdminPage} refuses: anything but `/admin/` then
+ * literal and `[x]` segments, a dynamic first segment, and a first segment in
+ * {@link CORE_ADMIN_SECTIONS}. It also refuses a pattern naming a URL a page
+ * listed as org-tier or for a named tier names, `[x]` included, and
+ * {@link registerOrgTierAdminPage} refuses the reverse: a page is in one
+ * class. Idempotent.
+ *
+ * The access explainer does not list such a page, as it does not list core's:
+ * it lists the pages a tier opens, and this one needs none.
+ *
+ * Asked for in #1456. With nothing registered the console is unchanged.
+ */
+export function registerEveryViewerAdminPage(pattern: string): void {
+  const refuse = (why: string): never => {
+    throw new TypeError(`registerEveryViewerAdminPage: ${JSON.stringify(pattern)} ${why}`);
+  };
+  const problem = forkAdminPagePatternProblem(pattern);
+  if (problem !== null) refuse(problem);
+  // No URL may be named by both classes: an `[x]` here would otherwise open
+  // a stricter page beside it to every tier holder, and the reverse.
+  const listed = [...appPages].find((p) => adminPagePatternsOverlap(p, pattern));
+  if (listed !== undefined) {
+    const tier = appPageTiers.get(listed) ?? 'org';
+    refuse(
+      `${listed === pattern ? 'is already listed' : `names a URL ${JSON.stringify(listed)} also names, which is listed`} for tier ${JSON.stringify(tier)} (registerOrgTierAdminPage). A page is in one class: declare it once.`
+    );
+  }
+  if (appEveryViewerPages.has(pattern)) return;
+  appEveryViewerPages.add(pattern);
+  appEveryViewerPagesView = null;
+  everyViewerPagesView = null;
+}
+
+/**
+ * The fork's every-viewer pages, without running its init. Read them through
+ * `everyViewerAdminPages()` in `lib/auth/org-tier-admin-pages.ts`.
+ *
+ * @internal
+ */
+export function registeredAppEveryViewerAdminPages(): readonly string[] {
+  appEveryViewerPagesView ??= Object.freeze([...appEveryViewerPages]);
+  return appEveryViewerPagesView;
+}
+
+/**
+ * Put the fork's every-viewer pages back to a list
+ * {@link registeredAppEveryViewerAdminPages} returned: the init gate's
+ * rollback, and the tests' reset.
+ *
+ * @internal
+ */
+export function restoreAppEveryViewerAdminPages(pages: readonly string[]): void {
+  appEveryViewerPages.clear();
+  for (const pattern of pages) appEveryViewerPages.add(pattern);
+  appEveryViewerPagesView = null;
+  everyViewerPagesView = null;
+}
+
+/**
+ * Do two page patterns name a URL in common? The same number of segments, and
+ * at each one the same literal or an `[x]` on either side.
+ */
+function adminPagePatternsOverlap(a: string, b: string): boolean {
+  const left = segmentsOf(a);
+  const right = segmentsOf(b);
+  if (left.length !== right.length) return false;
+  return left.every(
+    (segment, i) =>
+      segment === right[i] || isMatchedDynamicSegment(segment) || isMatchedDynamicSegment(right[i])
+  );
+}
+
+/** Core's every-viewer pages, then the fork's registered in this realm. */
+function everyViewerAdminPagesHere(): readonly string[] {
+  everyViewerPagesView ??= Object.freeze([
+    ...EVERY_VIEWER_ADMIN_PAGES,
+    ...registeredAppEveryViewerAdminPages(),
+  ]);
+  return everyViewerPagesView;
 }
 
 /**
@@ -1369,15 +1497,24 @@ export const ADMIN_INDEX_PATH = '/admin';
  * holder of named tiers with a landing: it is an `'org'` page so that it can
  * send an org admin on, and it renders nothing — it redirects — so letting a
  * holder in sends them to their landing rather than turning them away.
+ *
+ * `everyViewerPages` is the every-viewer list to judge by: core's and the
+ * fork's as the layout read them (#1456). Left out, it is what this
+ * realm registered, which in the browser is core's alone.
  */
 export function reachesAdminPage(
   reach: AdminReach,
   pathname: string | null | undefined,
   pageTier: DeclaredAdminTier | null,
-  pageRequires: string | null = null
+  pageRequires: string | null = null,
+  everyViewerPages?: readonly string[]
 ): boolean {
   if (reachesTier(reach, pageTier, pageRequires)) return true;
-  if (reach !== 'platform' && reach.tiers.length > 0 && isEveryViewerAdminPage(pathname)) {
+  if (
+    reach !== 'platform' &&
+    reach.tiers.length > 0 &&
+    isEveryViewerAdminPage(pathname, everyViewerPages)
+  ) {
     return true;
   }
   return (

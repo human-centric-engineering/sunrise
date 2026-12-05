@@ -1289,6 +1289,34 @@ page whose tier is not registered, and on a page already listed for another
 tier. A tier nobody registered admits nobody. See
 [Authorization → Admin tiers](./.context/auth/authorization.md#admin-tiers).
 
+**A page every admin viewer opens.** Some pages belong to everyone who can
+open the admin at all: a Home inside the admin, say, that a platform admin, an
+org's OWNER/ADMIN and every named-tier holder all start from. An `'org'` page
+is closed to a named-tier holder and a named-tier page belongs to one tier, so
+list such a page in the same init instead:
+
+```ts
+// lib/app/admin-tier.ts
+import { registerEveryViewerAdminPage } from '@/lib/auth/admin-tier';
+
+export function initAppOrgTierAdminPages(): void {
+  registerEveryViewerAdminPage('/admin/home');
+}
+```
+
+It joins core's `/admin/access` in that class. **Only a page whose read answers
+each viewer for themselves belongs here**: every tier holder opens it, so it
+may show nothing one tier may see and another may not, unless the routes behind
+it narrow that to the caller. It opens the page only; each route it calls still
+declares its own tier. The registrar refuses what `registerOrgTierAdminPage()`
+refuses, and a pattern already listed for a tier (a page is in one class). An
+org MEMBER with no tier is still turned away. The roster test fails on a listed
+page with no file behind it. An org admin may land on it
+(`appOrgAdminLandingRoute`, below), and so may a named tier's holders (its
+`landing`). Its nav item needs no `tier`: the sidebar shows it to everyone
+admitted to some tier, as it does Roles and access. With nothing listed the
+console is unchanged.
+
 **Org-tier admin routes — `lib/app/admin-tier-routes.ts`.** A route opens to
 an org admin at its call site, `withAdminAuth(handler, { tier: 'org',
 ownership })`, and the roster test fails until it is listed. List yours here,
@@ -1313,7 +1341,8 @@ nowhere, or if it has no `ownership`.
 org OWNER/ADMIN to the orchestration dashboard. Point it elsewhere with
 `appOrgAdminLandingRoute = '/admin/reports'`. The page must be one they may
 open: a literal path under `/admin/` that core or `lib/app/admin-tier.ts`
-lists as org-tier, word for word (not one row of an `[x]` page). Otherwise `/admin` logs an error and uses the default, and
+lists as org-tier or open to every admin viewer, word for word (not one row of
+an `[x]` page). Otherwise `/admin` logs an error and uses the default, and
 the roster test fails. A platform admin still lands on the overview.
 
 **API-key scopes — `lib/app/api-key-scopes.ts`.** `AiApiKey.scopes` is a
