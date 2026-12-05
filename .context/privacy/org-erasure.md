@@ -135,7 +135,8 @@ than an omission:
 neither removes them nor nulls the column, and `eraseOrg` changes none of
 them. The log is the vendor's (a system model), not the org's data. The people
 on those rows are erased through `eraseUser()`, which nulls `userId`.
-`erase-org.test.ts` asserts both halves: no write, and no relation on the
+`erase-org.test.ts` asserts both halves: no change to the rows already there (it adds its own
+`org.erase` row, below), and no relation on the
 column.
 
 **The install org is refused** (ruling b). It is the one row that always
@@ -159,7 +160,11 @@ the `actor` every caller passes:
 
 `userId` has an FK to `User`, so a made-up id such as `'system:my-job'` would
 fail the insert and roll the erasure back; a system job names itself instead.
-A system actor with an empty name is refused before anything is touched.
+A system actor with an empty name, or a user actor whose user does not exist,
+is refused before anything is touched, the payment provider included. The row
+is written before the org row is deleted, so inside a support session in that
+org its grant stamp is set to null by the cascade, like every other support
+row's.
 Callers write no row of their own: the admin route does not, and an app job
 that wrote its own `org.erase` row before t-1202 should stop, or each erasure
 is recorded twice. The acting user or job and the counts are also logged.

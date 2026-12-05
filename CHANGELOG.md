@@ -29,8 +29,10 @@ release process.
   erasure writes none. **Forks:** change each call from
   `{ orgId, actorUserId }` to `{ orgId, actor: { kind: 'user', userId } }`, or
   to a `system` actor for a job. A fork that passed a string that is not a
-  user id must use a `system` actor, since the row's `userId` is a foreign key
-  and a bad one now fails the erasure. Drop any `org.erase` row you write
+  user id must use a `system` actor: a `user` actor whose user does not exist
+  is now refused before anything is touched, the payment provider included,
+  since the row's `userId` is a foreign key. The log lines keep
+  `actorUserId` for a user and add `systemActor` for a job. Drop any `org.erase` row you write
   yourself after `eraseOrg`, or each erasure is recorded twice.
 
 ### Fixed

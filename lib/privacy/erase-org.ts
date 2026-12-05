@@ -141,7 +141,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   if (actor.kind === 'system' && actor.name.trim() === '') {
     throw new Error('eraseOrg: a system actor needs a name, so the audit row can say which job');
   }
-  const actorForLog = describeActor(actor);
+  const actorForLog = actorLogFields(actor);
 
   if (orgId === INSTALL_ORG_ID) {
     throw new OrgLifecycleError(
@@ -154,6 +154,22 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   // so an org that does not exist never reaches the payment provider.
   const exists = await prisma.org.findUnique({ where: { id: orgId }, select: { id: true } });
   if (!exists) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
+
+  // The audit row's `userId` is a foreign key. A user actor that is not a
+  // user would fail that insert at the end of the transaction, after the
+  // provider had cancelled the subscriptions, and fail again on every retry.
+  // So it is refused here, before anything is touched.
+  if (actor.kind === 'user') {
+    const user = await prisma.user.findUnique({
+      where: { id: actor.userId },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new Error(
+        'eraseOrg: the acting user does not exist. A job with no user passes { kind: "system", name }.'
+      );
+    }
+  }
 
   // Before anything is deleted: the billing rows are the only link to the
   // org's customer at the provider, and with them gone it would go on
@@ -194,9 +210,6 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     // and every hold drops the org's id, so none links back to it.
     await holdNamesOfErasedOrg(tx, orgId, liveSubdomains);
 
-    // Memberships, credentials and subdomains cascade.
-    await tx.org.delete({ where: { id: orgId } });
-
     const counts = {
       members: org._count.memberships,
       pendingInvitations: invitations.count,
@@ -204,8 +217,12 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     };
 
     // In the transaction, so the row lands only with the erasure it records.
-    // The log is a system model with no FK on `actingOrgId`, so the row
-    // outlives the org and still names it.
+    // Before the delete: inside a support session in this org the row is
+    // stamped with its grant, which the delete cascades away, and the grant
+    // FK then sets the stamp to null as it does on every support row, rather
+    // than failing an insert that names a grant already gone. The log is a
+    // system model with no FK on `actingOrgId`, so the row outlives the org
+    // and still names it.
     await tx.aiAdminAuditLog.create({
       data: adminAuditLogData({
         userId: actor.kind === 'user' ? actor.userId : null,
@@ -223,6 +240,9 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
       }),
     });
 
+    // Memberships, credentials and subdomains cascade.
+    await tx.org.delete({ where: { id: orgId } });
+
     return counts;
   });
 
@@ -237,7 +257,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
       logger.error(
         'Org erasure failed after its subscriptions were cancelled at the payment provider; the org still exists without them. Erase it again.',
         error,
-        { orgId, actor: actorForLog, provider: billing.provider, cancelled: billing.cancelled }
+        { orgId, ...actorForLog, provider: billing.provider, cancelled: billing.cancelled }
       );
     }
     throw error;
@@ -251,7 +271,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   const storageSwept = await sweepOrgStorage(orgId);
   logger.info('Org erased', {
     orgId,
-    actor: actorForLog,
+    ...actorForLog,
     ...result,
     storageSwept,
     subscriptionsCancelledRefs: billing?.cancelled ?? [],
@@ -265,9 +285,12 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   };
 }
 
-/** The actor as one string for a log line: the user id, or `system:<name>`. */
-function describeActor(actor: OrgErasureActor): string {
-  return actor.kind === 'user' ? actor.userId : `system:${actor.name}`;
+/**
+ * The actor's fields on a log line: `actorUserId` for a user, as before
+ * t-1202 so log searches by admin still match, or `systemActor` for a job.
+ */
+function actorLogFields(actor: OrgErasureActor): { actorUserId: string } | { systemActor: string } {
+  return actor.kind === 'user' ? { actorUserId: actor.userId } : { systemActor: actor.name };
 }
 
 /**

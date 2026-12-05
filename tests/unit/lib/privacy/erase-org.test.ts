@@ -31,6 +31,7 @@ const tx = vi.hoisted(() => ({
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
   org: { findUnique: vi.fn() },
+  user: { findUnique: vi.fn() },
   orgSubdomain: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: db }));
@@ -74,6 +75,7 @@ beforeEach(() => {
   storage.getStorageClient.mockReturnValue({ deletePrefix: storage.deletePrefix });
   storage.deletePrefix.mockResolvedValue({ success: true, key: `orgs/${ORG}/` });
   db.org.findUnique.mockResolvedValue({ id: ORG });
+  db.user.findUnique.mockResolvedValue({ id: ADMIN });
   billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue(null);
   db.orgSubdomain.findMany.mockResolvedValue([]);
   tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 0 });
@@ -108,9 +110,11 @@ describe('eraseOrg', () => {
           },
         }),
       });
-      // Written through the transaction's client, after the org row went.
-      expect(tx.org.delete.mock.invocationCallOrder[0]).toBeLessThan(
-        tx.aiAdminAuditLog.create.mock.invocationCallOrder[0]
+      // Written through the transaction's client, before the org row goes, so
+      // a support grant the delete cascades away nulls the stamp instead of
+      // failing the insert.
+      expect(tx.aiAdminAuditLog.create.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.org.delete.mock.invocationCallOrder[0]
       );
     });
 
@@ -125,7 +129,7 @@ describe('eraseOrg', () => {
       expect(data.metadata.systemActor).toBe('app.org-stage-job');
       expect(mockLogger.info).toHaveBeenCalledWith(
         'Org erased',
-        expect.objectContaining({ orgId: ORG, actor: 'system:app.org-stage-job' })
+        expect.objectContaining({ orgId: ORG, systemActor: 'app.org-stage-job' })
       );
     });
 
@@ -137,14 +141,44 @@ describe('eraseOrg', () => {
       expect(db.$transaction).not.toHaveBeenCalled();
     });
 
-    it('writes no row when the erasure is refused or rolled back', async () => {
+    it('refuses a user actor that is not a user before the provider is asked to cancel anything', async () => {
+      db.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        eraseOrg({ orgId: ORG, actor: { kind: 'user', userId: 'system:cron' } })
+      ).rejects.toThrow('the acting user does not exist');
+      expect(db.user.findUnique).toHaveBeenCalledWith({
+        where: { id: 'system:cron' },
+        select: { id: true },
+      });
+      expect(billing.cancelOrgSubscriptionsAtProvider).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not look a system actor up as a user', async () => {
+      await eraseOrg({ orgId: ORG, actor: { kind: 'system', name: 'app.org-stage-job' } });
+      expect(db.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('writes no row when the erasure is refused', async () => {
       await expect(eraseOrg({ orgId: INSTALL_ORG_ID, actor: USER_ACTOR })).rejects.toThrow();
       db.org.findUnique.mockResolvedValueOnce(null);
       await expect(eraseOrg({ orgId: ORG, actor: USER_ACTOR })).rejects.toThrow();
-      tx.org.delete.mockRejectedValueOnce(new Error('FK'));
-      await expect(eraseOrg({ orgId: ORG, actor: USER_ACTOR })).rejects.toThrow('FK');
 
       expect(tx.aiAdminAuditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('writes the row through the transaction, so a delete that fails takes the row with it', async () => {
+      tx.org.delete.mockRejectedValueOnce(new Error('FK'));
+
+      await expect(eraseOrg({ orgId: ORG, actor: USER_ACTOR })).rejects.toThrow('FK');
+
+      // Only the transaction's client has the audit table here: a row written
+      // outside it would have thrown on `prisma.aiAdminAuditLog`. The write in
+      // the transaction is rolled back with it (smoke:tenancy proves the row
+      // lands on a real database when the erasure commits).
+      expect(tx.aiAdminAuditLog.create).toHaveBeenCalledTimes(1);
+      expect(db).not.toHaveProperty('aiAdminAuditLog');
     });
   });
 
@@ -414,7 +448,7 @@ describe('eraseOrg', () => {
     await eraseOrg({ orgId: ORG, actor: USER_ACTOR });
     expect(mockLogger.info).toHaveBeenCalledWith('Org erased', {
       orgId: ORG,
-      actor: ADMIN,
+      actorUserId: ADMIN,
       members: 3,
       pendingInvitations: 2,
       sessionsCleared: 4,
