@@ -512,7 +512,8 @@ const SECTION_VIEWS = {
 
 /**
  * Sunrise's view. It reads only `explainer` and `orgName`, so it renders
- * without `searchParams` and still fits `AccessExplainerViewComponent`.
+ * without `searchParams`; the page types it as `AccessExplainerViewComponent`,
+ * so it is held to the same contract as an app's view.
  */
 export function AccessExplainerView({ explainer, orgName }: SectionProps) {
   return (

@@ -31,6 +31,15 @@ release process.
   edited `app/admin/access/page.tsx` to render its own view can move that view
   here and drop the edit.
 
+### Changed
+
+- **`AccessExplainerViewProps` now requires `searchParams` (t-1200, #1437).**
+  It is the contract of the new access-explainer view seam, so the page passes
+  it to every view. `AccessExplainerView` itself still takes only `explainer`
+  and `orgName`, so rendering it directly is unchanged; code that builds a
+  whole `AccessExplainerViewProps` object adds
+  `searchParams: {}` (or the page's own).
+
 ### Fixed
 
 - **The access explainer leaves out the waitlist page when the app has no

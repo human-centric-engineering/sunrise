@@ -26,7 +26,10 @@
  * - `searchParams` — the page's query string, for a view with tabs or filters.
  *
  * It may be a server or a client component. Keep it in
- * `components/app/`, and import only its type here.
+ * `components/app/`, and import only its type here. A view that throws is not
+ * caught: the page shows the admin error page instead, as any page would, so
+ * check for the optional parts of the response (`areas`, `switches`, `you`…)
+ * rather than assume them; which ones a viewer gets depends on who they are.
  *
  * To change the words or the grouping and keep Sunrise's view, use
  * `lib/app/access-explainer.ts` instead. Neither opens or closes anything.

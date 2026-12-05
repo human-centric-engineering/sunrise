@@ -252,6 +252,11 @@ your view is never called without a response. It receives
 | `searchParams` | the page's query string, for tabs or filters of your own                                       |
 
 It may be a server or a client component, typed `AccessExplainerViewComponent`.
+A view that throws is not caught: the page goes to the admin error page, and
+since `/admin/access` is the only admin page a named-tier holder may always
+open, that leaves them nothing. Check the response's optional parts (`you`,
+`roles`, `areas`, `switches`, `platformOnly`) before reading them, because
+which ones arrive depends on the viewer.
 The registrations above still shape the response it receives, so areas,
 sections and permission rows are registered once whichever view draws them.
 

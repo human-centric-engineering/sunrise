@@ -179,6 +179,22 @@ describe('AccessExplainerPage', () => {
       });
     });
 
+    it('hands the app’s view no org name for a platform admin, even when an org can be read', async () => {
+      vi.mocked(serverFetch).mockResolvedValue(
+        apiSuccess({
+          ...ORG_VIEW,
+          audience: 'platform',
+          you: { ...ORG_VIEW.you, audience: 'platform', tiers: 'platform' },
+        })
+      );
+
+      render(await AccessExplainerPage(pageProps()));
+
+      expect(requestActingOrg).toHaveBeenCalled();
+      expect(received?.orgName).toBeNull();
+      expect(screen.getByText('App view for nobody')).toBeInTheDocument();
+    });
+
     it('passes the parsed response, not the raw one: fields the schema does not know are dropped', async () => {
       vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ ...ORG_VIEW, notInSchema: true }));
 

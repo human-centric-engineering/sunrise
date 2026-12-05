@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 
-import { AccessExplainerView } from '@/components/admin/access-explainer/access-explainer-view';
+import {
+  AccessExplainerView,
+  type AccessExplainerViewComponent,
+} from '@/components/admin/access-explainer/access-explainer-view';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
 import { appAccessExplainerView } from '@/lib/app/access-explainer-view';
@@ -63,7 +66,9 @@ export default async function AccessExplainerPage({ searchParams }: AccessExplai
     searchParams,
   ]);
   const t = await getTranslations('admin.access.page');
-  const View = appAccessExplainerView ?? AccessExplainerView;
+  // Typed as the seam's component, so Sunrise's view is checked against the
+  // same contract as an app's.
+  const View: AccessExplainerViewComponent = appAccessExplainerView ?? AccessExplainerView;
 
   return (
     <div className="max-w-5xl space-y-6">
