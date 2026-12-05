@@ -58,6 +58,7 @@ import { executionCountsResponseSchema } from '@/lib/validations/orchestration';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import {
   getNavArrangement,
+  getNavBackLabel,
   getRegisteredNavSections,
   type NavArrangement,
   type NavItem,
@@ -1335,6 +1336,11 @@ export function AdminSidebar({
   }, [sections, reach, orgTierPages, namedTierPages, pageRequirements, lockedSwitches]);
 
   const shownSections = useMemo(() => filterNavSections(sections, query), [sections, query]);
+  // The app's way back for this viewer (#1455): its name, the platform's
+  // (`null`), or none (`false`).
+  const appBack = getNavBackLabel()?.({ platform: reach === 'platform', multiTenant }) ?? null;
+  const backDestination: string | false =
+    appBack === null ? authLandingLabel(tLayout('dashboard')) : appBack;
   const filtering = query.trim() !== '';
 
   // A page change closes the phone menu and clears the filter.
@@ -1565,21 +1571,21 @@ export function AdminSidebar({
             ))}
           </nav>
 
-          {/* Footer */}
-          <div className="border-t p-4">
-            <Link
-              href={AUTH_LANDING_ROUTE}
-              className={cn(
-                'text-muted-foreground hover:text-foreground flex items-center gap-2 text-sm transition-colors',
-                collapsed && 'justify-center'
-              )}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              {!collapsed && (
-                <span>{t('backTo', { destination: authLandingLabel(tLayout('dashboard')) })}</span>
-              )}
-            </Link>
-          </div>
+          {/* Footer: the way back, unless the app leaves it out for this viewer (#1455). */}
+          {backDestination !== false && (
+            <div className="border-t p-4">
+              <Link
+                href={AUTH_LANDING_ROUTE}
+                className={cn(
+                  'text-muted-foreground hover:text-foreground flex items-center gap-2 text-sm transition-colors',
+                  collapsed && 'justify-center'
+                )}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                {!collapsed && <span>{t('backTo', { destination: backDestination })}</span>}
+              </Link>
+            </div>
+          )}
         </div>
       </aside>
     </LockedItemsContext.Provider>

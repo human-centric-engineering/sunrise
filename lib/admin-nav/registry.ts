@@ -193,8 +193,42 @@ export function getNavArrangement(): NavArrangement | null {
   return appArrangement;
 }
 
+/** Who is looking at the admin sidebar, as far as its way back depends on it. */
+export interface NavViewer {
+  /** A platform admin (the `'platform'` reach). */
+  platform: boolean;
+  /** The install runs `TENANCY_MODE=multi`. */
+  multiTenant: boolean;
+}
+
+/**
+ * The way back at the foot of the admin sidebar, for this viewer (#1455):
+ * - a string names where it leads, the `{destination}` in "Back to {destination}";
+ * - `null` keeps the platform's own name (the auth landing's label);
+ * - `false` draws no way back at all, for a viewer whose home is inside the
+ *   admin, in the expanded sidebar, the collapsed rail and the phone menu.
+ * It never changes where the link goes.
+ */
+export type NavBackLabel = (viewer: NavViewer) => string | null | false;
+
+let appBackLabel: NavBackLabel | null = null;
+
+/**
+ * Set the app's way back. Call at module-import time from `initAppNav()` in
+ * `lib/app/admin-nav.ts`. One label: setting it again replaces it.
+ */
+export function registerNavBackLabel(label: NavBackLabel): void {
+  appBackLabel = label;
+}
+
+/** The app's way back, or `null` when it set none: the link as it was. */
+export function getNavBackLabel(): NavBackLabel | null {
+  return appBackLabel;
+}
+
 /** Test-only: clear the registry so each test starts from a known state. */
 export function __resetNavRegistryForTests(): void {
   appSections.clear();
   appArrangement = null;
+  appBackLabel = null;
 }

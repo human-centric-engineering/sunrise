@@ -13,6 +13,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
+import { AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
+
 import {
   AdminSidebar,
   arrangeNavSections,
@@ -26,6 +28,7 @@ import {
 } from '@/components/admin/admin-sidebar';
 import {
   registerNavArrangement,
+  registerNavBackLabel,
   registerNavSection,
   __resetNavRegistryForTests,
   type NavSection,
@@ -1856,5 +1859,58 @@ describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
       'AI Orchestration',
       'System',
     ]);
+  });
+});
+
+describe('AdminSidebar — the way back at its foot (#1455)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __resetNavRegistryForTests();
+  });
+
+  const backLink = () => screen.queryByRole('link', { name: /^Back to/ });
+
+  it('reads as the platform’s own with no label set', () => {
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(backLink()).toHaveTextContent('Back to Dashboard');
+  });
+
+  it('names the app’s destination, and keeps the platform’s for null, from the viewer it is given', () => {
+    const label = vi.fn(({ platform, multiTenant }: { platform: boolean; multiTenant: boolean }) =>
+      multiTenant && !platform ? 'workspace' : null
+    );
+    registerNavBackLabel(label);
+
+    const org = render(
+      <AdminSidebar reach={ORG_REACH} orgTierPages={ORG_TIER_ADMIN_PAGES} multiTenant />
+    );
+    expect(label).toHaveBeenLastCalledWith({ platform: false, multiTenant: true });
+    expect(backLink()).toHaveTextContent('Back to workspace');
+    expect(backLink()).toHaveAttribute('href', AUTH_LANDING_ROUTE);
+    org.unmount();
+
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} multiTenant />);
+    expect(label).toHaveBeenLastCalledWith({ platform: true, multiTenant: true });
+    expect(backLink()).toHaveTextContent('Back to Dashboard');
+  });
+
+  it('draws no way back when the label says false, expanded or collapsed', async () => {
+    const user = userEvent.setup();
+    registerNavBackLabel(() => false);
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const toLanding = () =>
+      screen.queryAllByRole('link').filter((el) => el.getAttribute('href') === AUTH_LANDING_ROUTE);
+    expect(backLink()).toBeNull();
+    expect(toLanding()).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    expect(toLanding()).toHaveLength(0);
   });
 });
