@@ -16,6 +16,80 @@ release process.
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-05
+
+> **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new
+> fork seams and two changed signatures, no migration. Most of it lets an app
+> change how the admin console reads to its own users without editing a core
+> file:
+>
+> - **Call the tenant what the app calls it.** Every admin string that names
+>   the organisation, staff pages and API refusals included, is now in the
+>   catalogue, so `overridePlatformMessages()` rewords it.
+> - **The access explainer:** draw `/admin/access` with a view of the app's
+>   own, and open pages of the app's own to every admin viewer, as core's
+>   `/admin/access` is.
+> - **The admin sidebar:** pin pages, such as the app's Home, above every
+>   group with no heading, and rename or leave out the "Back to" link per
+>   viewer.
+> - **Org erasure:** a system job erases an org as itself rather than under a
+>   made-up user id, and every org erasure is audited inside `eraseOrg()`.
+> - **The theme hook** says whether the visitor picked a theme, and can return
+>   them to following the device.
+>
+> Fixes worth knowing about: a theme pick survives a light/dark switch when
+> the browser blocks storage; queries on one database connection run one at
+> a time, which stops the `pg` warning at `TENANCY_MODE=multi` and gets ready
+> for `pg@9`; and the access explainer leaves out the waitlist page when the
+> app has no waitlist.
+>
+> Measured against `v0.23.0`: 8 PRs merged, no direct commits, 9 issues
+> closed as fixed; the suite is 1,768 files and 37,648 tests.
+>
+> ## What a fork has to do
+>
+> **No migration, no reseed, no dependency change, no env var change.** Keep
+> your own `version` in `package.json` and the lockfile if you set one.
+>
+> **One new fork-owned scaffold** ships empty: `lib/app/access-explainer-view.ts`.
+> Take it as it is, or move a view you drew by editing
+> `app/admin/access/page.tsx` into it.
+>
+> **Code a build will catch:**
+>
+> - `eraseOrg({ orgId, actorUserId })` is now
+>   `eraseOrg({ orgId, actor: { kind: 'user', userId } })`, or
+>   `actor: { kind: 'system', name }` for a job with no user.
+> - `AccessExplainerViewProps` now requires `searchParams`.
+> - `CONFIDENTIAL_MOVED_NOTES` is gone; call `confidentialMovedNote(movedTo)`.
+>
+> **Conflicts to expect,** if you edited them:
+>
+> - `app/admin/access/page.tsx`: move your view into
+>   `lib/app/access-explainer-view.ts` and take Sunrise's page.
+> - `app/admin/layout.tsx`, `components/admin/admin-sidebar.tsx` and
+>   `components/admin/admin-tier-gate.tsx`, which now pass the every-viewer
+>   page list. A page you opened to every viewer by editing them belongs in
+>   `registerEveryViewerAdminPage()`; a link hidden with CSS, in
+>   `registerNavBackLabel()`; a Home forced to the top, in the arrangement's
+>   `pinned`. Take Sunrise's versions.
+> - Staff pages, `components/admin/orgs/*`, Subdomains and the API refusals
+>   that named the organisation: reword through the catalogue instead.
+> - `lib/i18n/messages/en.json` gains 183 keys, all under the new
+>   `englishOnly` namespace.
+> - `hooks/use-theme.tsx`, if you added `choice` or `clearTheme` yourself.
+> - `lib/db/client.ts`, whose pool is now built through
+>   `serializeCheckedOutQueries()`. Keep that wrap if you build your own pool.
+>
+> **Changes a build will not catch:**
+>
+> - `eraseOrg()` writes the `org.erase` audit row itself. Drop any row you
+>   write after it, or each erasure is recorded twice. A `user` actor whose
+>   user does not exist is refused before anything is touched.
+> - The `englishOnly` keys stay English under every locale, as §138 keeps
+>   staff pages and API text; a registered locale is not warned it lacks
+>   them, and there is nothing new to translate.
+
 ### Added
 
 - **A fork can open an admin page of its own to every admin viewer (t-1205,
@@ -83,6 +157,13 @@ release process.
   `ENGLISH_ONLY_NAMESPACE` is exported from `lib/i18n/tags.ts`. Sunrise's
   English is unchanged; `tests/unit/lib/i18n/tenant-words.test.ts` fails on a
   new hard-coded one. See `.context/ui/i18n.md`.
+- **`useTheme()` says whether the visitor picked a theme, and can return
+  them to following the device (t-1183, #1207).** The context from
+  `hooks/use-theme.tsx` gains `choice` (the visitor's pick, or `null` while
+  the device decides) and `clearTheme()`, so a settings control can offer
+  "follow my device" without touching `localStorage`. `theme` and
+  `setTheme()` are unchanged. A fork that added these to its copy of the hook
+  can take Sunrise's.
 
 ### Changed
 
@@ -127,6 +208,19 @@ release process.
   though the page answers 404 with no config. The page, and the area when no
   other page is in it, are now left out while `isWaitlistEnabled()` is false,
   as `/admin/billing` already is with billing off.
+- **A theme pick survives a light/dark switch when the browser blocks
+  storage (t-1183, #1207).** The pick was dropped at the device's next switch,
+  because the hook read storage back and found nothing. A tab whose write
+  failed now keeps its pick for the page view; while writes work, storage
+  still decides, so another tab's later pick is still picked up.
+- **Queries on one checked-out database connection run one at a time
+  (t-1206, #1438).** At `TENANCY_MODE=multi` a read with sibling relation
+  includes sent its queries to one `pg` client together, which `pg@8` warns
+  about and `pg@9` will refuse. The pool in `lib/db/client.ts` is now built
+  through `serializeCheckedOutQueries()` (`lib/db/serial-connection.ts`), so a
+  client checked out for a transaction starts each query after the last one
+  settles, in the order asked. The database sees the same queries in the same
+  order.
 
 ## [0.23.0] — 2026-12-04
 
@@ -14084,7 +14178,8 @@ Sunrise safe to fork and to merge upstream releases into.
 
 ---
 
-[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/human-centric-engineering/sunrise/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/human-centric-engineering/sunrise/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/human-centric-engineering/sunrise/compare/v0.21.0...v0.22.0
