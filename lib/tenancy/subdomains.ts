@@ -122,7 +122,6 @@ export class SubdomainError extends APIError {
   }
 }
 
-/** A claim refused by a name rule: the class, and nothing about which list matched. */
 /**
  * A refusal that names the tenant, in English-only catalogue words (#1450):
  * API text stays English, and an app can reword it.
@@ -133,6 +132,7 @@ function refusalText(
   return englishOnlyTranslator('englishOnly.api.subdomains')(key);
 }
 
+/** A claim refused by a name rule: the class, and nothing about which list matched. */
 function refused(reason: SubdomainRefusal): SubdomainError {
   return new SubdomainError('SUBDOMAIN_UNAVAILABLE', SUBDOMAIN_REFUSAL_MESSAGES[reason], {
     reason,

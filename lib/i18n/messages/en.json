@@ -2147,7 +2147,7 @@
         "ownKeysHelpApproval": "Saving a key does not approve a provider: an organisation still uses only the providers you have approved for it. Keys are stored encrypted under the install's master key, so this can be turned on only once that key is configured.",
         "ownKeysHelpOff": "Turning it off does not move those organisations onto this install's keys. Their calls on those providers are refused until it is back on, or until they remove their keys.",
         "ownKeysCountUnknown": "How many organisations have saved their own keys could not be read. Any that have will have their AI calls on those providers refused once this is saved, until it is turned back on.",
-        "ownKeysTurningOff": "{count, plural, one {# organisation has} other {# organisations have}} saved their own keys. Once this is saved, their AI calls on those providers are refused until it is turned back on. They are not moved onto this install's keys.",
+        "ownKeysTurningOff": "{count, plural, one {{count} organisation has} other {{count} organisations have}} saved their own keys. Once this is saved, their AI calls on those providers are refused until it is turned back on. They are not moved onto this install's keys.",
         "voiceDescription": "Org-wide kill switch for the speech-to-text feature.",
         "voiceHelpTitle": "Org-wide voice-input kill switch",
         "attachmentsDescription": "Org-wide kill switches for chat attachments (images and PDFs).",
@@ -2175,12 +2175,12 @@
         "whereToFix": "A platform admin grants providers on the organisation's page (Management → Organisations), or choose an approved provider on the Model tab below."
       },
       "otherOrgs": {
-        "usage": "{afterList, select, yes {…and {count, plural, one {# agent} other {# agents}} in other organisations} other {{count, plural, one {# agent in other organisations uses it} other {# agents in other organisations use it}}}}. They are counted, not named.",
-        "otherOrgAgents": "{also, select, yes {Also, } other {}}{count, plural, one {# agent in other organisations inherits} other {# agents in other organisations inherit}} from this profile. Changes here reach them too; they are not listed here."
+        "usage": "{afterList, select, yes {…and {count, plural, one {{count} agent} other {{count} agents}} in other organisations} other {{count, plural, one {{count} agent in other organisations uses it} other {{count} agents in other organisations use it}}}}. They are counted, not named.",
+        "otherOrgAgents": "{also, select, yes {Also, } other {}}{count, plural, one {{count} agent in other organisations inherits} other {{count} agents in other organisations inherit}} from this profile. Changes here reach them too; they are not listed here."
       },
       "models": {
         "cannotDelete": "Cannot delete — {agents} still {count, plural, one {uses} other {use}} this model{everyOrg, select, yes {, counting every organisation} other {}}.",
-        "blockedElsewhere": "{count, plural, one {# agent or workflow in other organisations also uses} other {# agents or workflows in other organisations also use}} this model. They are not listed here: re-point them from inside each organisation."
+        "blockedElsewhere": "{count, plural, one {{count} agent or workflow in other organisations also uses} other {{count} agents or workflows in other organisations also use}} this model. They are not listed here: re-point them from inside each organisation."
       },
       "auditLog": {
         "orgsType": "Organisations",
@@ -2189,9 +2189,9 @@
       "knowledgeTags": {
         "readOnlyEmpty": "No tags yet. Tags are shared by every organisation and are created from the install organisation.",
         "moreInThisOrg": "…and {count} more in this organisation.",
-        "otherOrgGrants": "{count, plural, one {# agent in other organisations also holds} other {# agents in other organisations also hold}} this grant. They are not listed here: remove those grants from inside each organisation.",
-        "otherOrgDocuments": "{count, plural, one {# of these documents is in another organisation} other {# of these documents are in other organisations}}. Deleting the tag strips it from theirs too.",
-        "alsoUsedElsewhere": "Also used in other organisations: {docs, plural, one {# document} other {# documents}} and {grants, plural, one {# agent grant} other {# agent grants}}, not listed here."
+        "otherOrgGrants": "{count, plural, one {{count} agent in other organisations also holds} other {{count} agents in other organisations also hold}} this grant. They are not listed here: remove those grants from inside each organisation.",
+        "otherOrgDocuments": "{count, plural, one {{count} of these documents is in another organisation} other {{count} of these documents are in other organisations}}. Deleting the tag strips it from theirs too.",
+        "alsoUsedElsewhere": "Also used in other organisations: {docs, plural, one {{docs} document} other {{docs} documents}} and {grants, plural, one {{grants} agent grant} other {{grants} agent grants}}, not listed here."
       },
       "knowledge": {
         "patternsReadOnly": "The built-in patterns are the install organisation's knowledge, loaded and used there."
@@ -2204,8 +2204,8 @@
       "modelUses": {
         "appPinsElsewhere": "{elsewhere} in other organisations. They are counted, not named.",
         "appPinsMovedExcept": "The app moves these when the model’s uses are moved, except in an organisation the move skips: a suspended one, or one whose own key cannot use the replacement.",
-        "agentsElsewhere": "{agents} in other organisations{following, plural, =0 {} other {, # following the platform}}. They are counted, not named.",
-        "workflowsElsewhere": "{workflows} in other organisations{byIdOnly, plural, =0 {} other { (# by model id alone)}}. They are counted, not named."
+        "agentsElsewhere": "{agents} in other organisations{following, plural, =0 {} other {, {following} following the platform}}. They are counted, not named.",
+        "workflowsElsewhere": "{workflows} in other organisations{byIdOnly, plural, =0 {} other { ({byIdOnly} by model id alone)}}. They are counted, not named."
       },
       "agentForm": {
         "platformAgent": "This is a platform agent. The platform sets what it is — its instructions, settings, knowledge{capabilities, select, yes { and capabilities} other {}} — and updates it with each release, so those are read-only here and it cannot be deleted. Here, this org sets its {fields}.",
@@ -2227,9 +2227,9 @@
         "orgsHeading": "Organisations",
         "ownKey": "Uses its own key for this provider. The key is sent one short test message to {replacement} first, billed to it. If that fails the organisation is skipped, and the settings are left too.",
         "appUncounted": "The app’s own uses were not all counted. The move asks the app to move its uses in every organisation it enters.",
-        "suspended": "{count, plural, one {# suspended organisation} other {# suspended organisations}} not looked at: nothing is changed in an organisation while it is suspended.",
-        "skipped": "{count, plural, one {# organisation} other {# organisations}} skipped.",
-        "failed": "{count, plural, one {# organisation} other {# organisations}} failed; run the move again for them."
+        "suspended": "{count, plural, one {{count} suspended organisation} other {{count} suspended organisations}} not looked at: nothing is changed in an organisation while it is suspended.",
+        "skipped": "{count, plural, one {{count} organisation} other {{count} organisations}} skipped.",
+        "failed": "{count, plural, one {{count} organisation} other {{count} organisations}} failed; run the move again for them."
       },
       "versionHistory": {
         "bindingLeftAlone": "Its {fields}. The platform picks these for this org, on the strongest tool-using model it can reach.",

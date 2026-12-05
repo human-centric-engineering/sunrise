@@ -452,7 +452,7 @@ export async function checkMeterQuota(
  */
 export function meterLimitMessage(check: Pick<MeterQuotaCheck, 'label' | 'limit'>): string {
   // English-only (#1450): API text stays English, catalogued so an app can
-  // reword the tenant. The limit goes in as written: ICU would group it (5,000).
+  // reword the tenant. The limit is a plain argument, which ICU prints as written.
   return englishOnlyTranslator('englishOnly.api.meters')('limitReached', {
     limit: String(check.limit ?? 0),
     label: check.label,

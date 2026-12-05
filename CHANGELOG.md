@@ -57,10 +57,13 @@ release process.
   whole `AccessExplainerViewProps` object adds
   `searchParams: {}` (or the page's own).
 
-- **`CONFIDENTIAL_MOVED_NOTES` in `lib/orchestration/chat/streaming-handler.ts`
-  is now `confidentialMovedNote(movedTo)`** (#1450), so the note is read from
-  the catalogue when it is sent and an app's override reaches it. The words
-  are unchanged.
+### Removed
+
+- **The `CONFIDENTIAL_MOVED_NOTES` export of
+  `lib/orchestration/chat/streaming-handler.ts`** (#1450). Use
+  `confidentialMovedNote(movedTo)` instead, which reads the note from the
+  catalogue when it is sent, so an app's override reaches it. The words are
+  unchanged. A fork that imported the constant needs the function.
 
 ### Fixed
 

@@ -70,7 +70,7 @@ const NOT_THE_TENANT: ReadonlyArray<{ file: string; text: string; reason: string
   },
   {
     file: 'components/admin/orchestration/code-execution-field.tsx',
-    text: 'Anthropic file storage',
+    text: 'your organisation&rsquo;s Anthropic file storage',
     reason: "the vendor's account (an Anthropic organisation), not the tenant",
   },
   {
@@ -171,8 +171,20 @@ function findTenantWords(path: string, source: string, shortForm: boolean): Find
   return found;
 }
 
-function allowed(path: string, text: string): boolean {
-  return NOT_THE_TENANT.some((e) => e.file === path && text.includes(e.text));
+/**
+ * Whether every tenant word in `text` is one an exception explains. An exception of one word
+ * ("Organisation") matches only the whole string, so a new sentence containing that word is still
+ * caught. A longer exception is a phrase inside a paragraph: it is cut out, and what is left must
+ * name the tenant nowhere else.
+ */
+function allowed(path: string, text: string, shortForm: boolean): boolean {
+  const own = NOT_THE_TENANT.filter((e) => e.file === path);
+  if (own.some((e) => e.text === text)) return true;
+  let rest = text;
+  for (const e of own) {
+    if (/\s/.test(e.text)) rest = rest.split(e.text).join(' ');
+  }
+  return !(LONG_FORM.test(rest) || (shortForm && SHORT_FORM.test(rest)));
 }
 
 describe('tenant words on the admin screens and in API refusals', () => {
@@ -195,12 +207,33 @@ describe('tenant words on the admin screens and in API refusals', () => {
     expect(found.map((f) => f.line)).toEqual([1, 2]);
   });
 
+  it('lets an exception through only where it applies, not a new sentence holding its words', () => {
+    const privacy = 'components/admin/orgs/org-privacy-form.tsx';
+    expect(allowed(privacy, 'Organisation', true)).toBe(true);
+    expect(allowed(privacy, 'Organisation settings could not be saved', true)).toBe(false);
+    const code = 'components/admin/orchestration/code-execution-field.tsx';
+    expect(
+      allowed(
+        code,
+        'Sunrise deletes them from your organisation&rsquo;s Anthropic file storage.',
+        true
+      )
+    ).toBe(true);
+    expect(
+      allowed(
+        code,
+        'Your organisation&rsquo;s Anthropic file storage is billed to the organisation.',
+        true
+      )
+    ).toBe(false);
+  });
+
   it('has no hard-coded English that names the tenant', () => {
     const problems: string[] = [];
     for (const path of files) {
       const shortForm = !SCANNED_FILES.includes(path);
       for (const f of findTenantWords(path, readFileSync(path, 'utf8'), shortForm)) {
-        if (!allowed(path, f.text)) problems.push(`${path}:${f.line}  ${f.text}`);
+        if (!allowed(path, f.text, shortForm)) problems.push(`${path}:${f.line}  ${f.text}`);
       }
     }
     expect(problems, `move these into the catalogue:\n${problems.join('\n')}`).toEqual([]);
