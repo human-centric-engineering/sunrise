@@ -32,13 +32,16 @@
 import { createAppInitGate, type AppInitState } from '@/lib/fork-init';
 import { initAppOrgTierAdminPages } from '@/lib/app/admin-tier';
 import {
+  EVERY_VIEWER_ADMIN_PAGES,
   ORG_TIER_ADMIN_PAGES,
   registeredAppAdminPageRequirements,
+  registeredAppEveryViewerAdminPages,
   registeredAppNamedTierAdminPages,
   registeredAppOrgTierAdminPages,
   registeredClosedCoreOrgTierSections,
   registeredNamedAdminTier,
   registeredNamedAdminTiers,
+  restoreAppEveryViewerAdminPages,
   restoreAppOrgTierAdminPages,
   restoreClosedCoreOrgTierSections,
   restoreNamedAdminTiers,
@@ -65,11 +68,13 @@ const appInit = createAppInitGate({
     requirements: registeredAppAdminPageRequirements(),
     tiers: registeredNamedAdminTiers(),
     closed: registeredClosedCoreOrgTierSections(),
+    everyViewer: registeredAppEveryViewerAdminPages(),
   }),
-  restore: ({ pages, pageTiers, requirements, tiers, closed }) => {
+  restore: ({ pages, pageTiers, requirements, tiers, closed, everyViewer }) => {
     restoreNamedAdminTiers(tiers);
     restoreAppOrgTierAdminPages(pages, pageTiers, requirements);
     restoreClosedCoreOrgTierSections(closed);
+    restoreAppEveryViewerAdminPages(everyViewer);
   },
 });
 
@@ -152,6 +157,30 @@ export function adminPageRequirements(): readonly AdminPageRequirement[] {
   return registeredAppAdminPageRequirements();
 }
 
+/** The fork's pages open to every admin viewer, as `lib/app/admin-tier.ts` registered them (#1456). */
+export function getAppEveryViewerAdminPages(): readonly string[] {
+  appInit.ensure();
+  return registeredAppEveryViewerAdminPages();
+}
+
+/** {@link everyViewerAdminPages}, and the fork's list it was built from. */
+let everyViewer: { from: readonly string[]; pages: readonly string[] } | null = null;
+
+/**
+ * Every admin page open to every viewer the console admits: core's
+ * `EVERY_VIEWER_ADMIN_PAGES`, then the fork's (`registerEveryViewerAdminPage()`,
+ * #1456). Core's alone unless the fork registered one. The layout
+ * hands it to the gate and the sidebar beside the org-tier list, because the
+ * browser runs no fork init and would otherwise judge by core's alone.
+ */
+export function everyViewerAdminPages(): readonly string[] {
+  const app = getAppEveryViewerAdminPages();
+  if (everyViewer?.from !== app) {
+    everyViewer = { from: app, pages: Object.freeze([...EVERY_VIEWER_ADMIN_PAGES, ...app]) };
+  }
+  return everyViewer.pages;
+}
+
 /** The names of the fork's named tiers (t-999), in registration order: empty unless it registered one. */
 export function namedAdminTiers(): readonly NamedAdminTier[] {
   appInit.ensure();
@@ -177,11 +206,13 @@ export function appOrgTierAdminPagesInitState(): AppInitState {
   return appInit.ensure();
 }
 
-/** Test-only: clear the fork's pages, named tiers and closed sections, and re-arm the one-shot init. */
+/** Test-only: clear the fork's pages, named tiers, closed sections and every-viewer pages, and re-arm the one-shot init. */
 export function __resetAppOrgTierAdminPagesForTests(): void {
   restoreAppOrgTierAdminPages([]);
   restoreNamedAdminTiers([]);
   restoreClosedCoreOrgTierSections([]);
+  restoreAppEveryViewerAdminPages([]);
   appInit.reset();
   combined = null;
+  everyViewer = null;
 }

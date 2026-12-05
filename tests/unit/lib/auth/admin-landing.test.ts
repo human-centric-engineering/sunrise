@@ -23,6 +23,7 @@ import {
   ORG_TIER_ADMIN_PAGES,
   closeCoreOrgTierSection,
   registerAdminTier,
+  registerEveryViewerAdminPage,
   registerOrgTierAdminPage,
 } from '@/lib/auth/admin-tier';
 import { __resetAppOrgTierAdminPagesForTests } from '@/lib/auth/org-tier-admin-pages';
@@ -106,6 +107,30 @@ describe('orgAdminLanding', () => {
   });
 });
 
+describe('a landing on a page open to every admin viewer (#1456)', () => {
+  it('is accepted when the list is handed in, and refused when it is not', () => {
+    const pages = [...ORG_TIER_ADMIN_PAGES];
+    expect(orgAdminLandingProblem('/admin/home', pages, ['/admin/home'])).toBeNull();
+    expect(orgAdminLandingProblem('/admin/home', pages)).toContain(
+      'not a page an org admin may open'
+    );
+  });
+
+  it('is used by orgAdminLanding when the fork registered the page for every viewer', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    app.route = '/admin/home';
+    expect(orgAdminLanding()).toBe('/admin/home');
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a page that is neither org-tier nor open to every viewer', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    app.route = '/admin/users';
+    expect(orgAdminLanding()).toBe('/admin/orchestration');
+    expect(logger.error).toHaveBeenCalled();
+  });
+});
+
 describe('orgAdminLanding, with orchestration closed to org admins (t-929)', () => {
   beforeEach(() => {
     closeCoreOrgTierSection('orchestration');
@@ -178,6 +203,19 @@ describe('heldTierLanding (t-999)', () => {
     registerOrgTierAdminPage('/admin/designs/archive', { tier: 'page_designs' });
 
     expect(heldTierLanding(['page_designs'])).toBe('/admin/designs');
+  });
+
+  it('lands a holder on a page open to every admin viewer when the tier names it (#1456)', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    registerAdminTier('page_designs', { holds, landing: '/admin/home' });
+    registerOrgTierAdminPage('/admin/designs', { tier: 'page_designs' });
+
+    expect(heldTierLanding(['page_designs'])).toBe('/admin/home');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(namedTierLandingProblem('page_designs', '/admin/home', [], ['/admin/home'])).toBeNull();
+    expect(namedTierLandingProblem('page_designs', '/admin/home', [])).toContain(
+      'or open to every admin viewer'
+    );
   });
 
   it('falls back to that default when the landing named is not the tier’s page', () => {

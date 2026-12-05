@@ -34,6 +34,7 @@ import { LockedAdminPage } from '@/components/admin/locked-admin-page';
 import {
   adminPageRequirementOf,
   adminPageTierOf,
+  EVERY_VIEWER_ADMIN_PAGES,
   lockedAdminPageOf,
   reachesAdminPage,
   type AdminPageRequirement,
@@ -54,6 +55,12 @@ export interface AdminTierGateProps {
   pageRequirements?: readonly AdminPageRequirement[];
   /** The switches the viewer's org lacks that the app shows locked (t-1053), as the layout read them. */
   lockedSwitches?: readonly LockedAdminSwitch[];
+  /**
+   * Every page open to every admin viewer, core's and the fork's, as the layout read them
+   * (#1456). Left out, core's alone, as the sidebar: the browser runs no fork init, and the
+   * server render must agree with it.
+   */
+  everyViewerPages?: readonly string[];
   children: React.ReactNode;
 }
 
@@ -65,13 +72,14 @@ export function AdminTierGate({
   namedTierPages = [],
   pageRequirements = [],
   lockedSwitches = NO_LOCKED_SWITCHES,
+  everyViewerPages = EVERY_VIEWER_ADMIN_PAGES,
   children,
 }: AdminTierGateProps) {
   const pathname = usePathname();
   const router = useRouter();
   const pageTier = adminPageTierOf(pathname, orgTierPages, namedTierPages);
   const pageRequires = adminPageRequirementOf(pathname, orgTierPages, pageRequirements);
-  const allowed = reachesAdminPage(reach, pathname, pageTier, pageRequires);
+  const allowed = reachesAdminPage(reach, pathname, pageTier, pageRequires, everyViewerPages);
   const locked = allowed
     ? null
     : lockedAdminPageOf(reach, pathname, pageTier, pageRequires, lockedSwitches);

@@ -34,7 +34,8 @@
  *   with no `page.tsx` behind it, one that is also on an org-tier list (a
  *   page is in one class), and a fork's page in the class's section — the
  *   registrar already refuses one, so this catches a fork that edited core's
- *   list or section list instead.
+ *   list or section list instead. A fork's own page of the class
+ *   (`registerEveryViewerAdminPage()`, #1456) is held to the first two.
  *
  * Named tiers (t-999) are held to the same checks, and to three of their own:
  * a route, page or nav item may declare a tier only if the fork registered it
@@ -64,6 +65,7 @@ import {
   adminPageTier,
   adminPageTierOf,
   adminSectionOf,
+  isEveryViewerAdminPage,
   matchesAdminPagePattern,
   withoutClosedSections,
   type AdminPageRequirement,
@@ -342,6 +344,12 @@ export interface RosterInput {
    * console admits. Unchecked when left out.
    */
   everyViewerPages?: readonly string[];
+  /**
+   * The fork's pages open to every admin viewer, from `lib/app/admin-tier.ts`
+   * (`getAppEveryViewerAdminPages()`, #1456). Held to the same page and
+   * one-class checks as core's, and named as the fork's in a problem.
+   */
+  appEveryViewerPages?: readonly string[];
   /** `CORE_ADMIN_SECTIONS`. Unchecked when left out. */
   coreSections?: readonly string[];
   /** Core's sidebar hrefs alone, for the section check. */
@@ -484,11 +492,26 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
 
   const allPages = [...input.listedPages, ...appPages];
   const listedSet = new Set(allPages);
+  const appEveryViewer = input.appEveryViewerPages ?? [];
+  // Every page open to every admin viewer, core's and the fork's (#1456).
+  const everyViewerAll = [...(input.everyViewerPages ?? []), ...appEveryViewer];
   for (const file of input.pageFiles) {
     const path = pagePattern(file);
     // A catch-all page is matched by nothing here; the catch-all check above
     // keeps one off the list.
-    if (listedSet.has(path) || /\[\[|\[\.\.\./.test(path)) continue;
+    if (/\[\[|\[\.\.\./.test(path)) continue;
+    // A fork's page open to every admin viewer (#1456) is held to the
+    // same rule, and a page on a tier's list is no exception: the every-viewer
+    // pattern would open it to every tier holder.
+    const everyViewerBy = appEveryViewer.find(
+      (pattern) => pattern !== path && matchesAdminPagePattern(pattern, path)
+    );
+    if (everyViewerBy && !appEveryViewer.includes(path)) {
+      problems.push(
+        `${path}: not listed as open to every admin viewer, but the pattern ${everyViewerBy} lib/app/admin-tier.ts lists as one names its URL, so every admin viewer would be let into it. Give the dynamic page a section of its own, or list this page as open to every admin viewer too.`
+      );
+    }
+    if (listedSet.has(path)) continue;
     const by = allPages.find((pattern) => matchesAdminPagePattern(pattern, path));
     if (by) {
       problems.push(
@@ -536,6 +559,9 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
   const coreHrefs = new Set(input.coreNavHrefs ?? []);
   const namedPages = input.appNamedTierPages ?? [];
   for (const item of input.navItems) {
+    // A page open to every admin viewer: the sidebar shows its item to anyone
+    // admitted to a tier, whatever tier the item names (#1456).
+    if (isEveryViewerAdminPage(item.href.split(/[?#]/)[0], everyViewerAll)) continue;
     if (item.tier !== undefined && item.tier !== 'org') {
       const page = item.href.split(/[?#]/)[0];
       if (!tierNames.has(item.tier)) {
@@ -572,7 +598,7 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
   problems.push(...requirementProblems(input, allDeclarations, allPages));
   for (const { name, landing } of namedTiers) {
     if (landing === undefined) continue;
-    const problem = namedTierLandingProblem(name, landing, namedPages);
+    const problem = namedTierLandingProblem(name, landing, namedPages, everyViewerAll);
     if (problem !== null) {
       problems.push(
         `named tier '${name}': its landing ${landing} ${problem} /admin would ignore it and log why.`
@@ -593,15 +619,27 @@ function everyViewerProblems(input: RosterInput, appPages: readonly string[]): s
   const everyViewer = input.everyViewerPages ?? [];
   const pageFiles = new Set(input.pageFiles);
   const orgTier = new Set([...input.listedPages, ...appPages]);
-  for (const pattern of everyViewer) {
-    const file = `app${pattern}/page.tsx`;
-    if (!pageFiles.has(file)) {
-      problems.push(`${pattern}: listed in EVERY_VIEWER_ADMIN_PAGES but ${file} does not exist.`);
-    }
-    if (orgTier.has(pattern)) {
-      problems.push(
-        `${pattern}: listed in EVERY_VIEWER_ADMIN_PAGES and on an org-tier list. A page is in one class: take it off the org-tier list.`
-      );
+  const lists: [string, readonly string[]][] = [
+    ['EVERY_VIEWER_ADMIN_PAGES', everyViewer],
+    ['lib/app/admin-tier.ts as open to every admin viewer', input.appEveryViewerPages ?? []],
+  ];
+  for (const [where, patterns] of lists) {
+    for (const pattern of patterns) {
+      if (/\[\[|\[\.\.\.|\(/.test(pattern)) {
+        problems.push(
+          `${pattern}: listed in ${where} with a catch-all or route-group segment, which the matcher cannot match. List the URL pattern with [x] segments only.`
+        );
+        continue;
+      }
+      const file = `app${pattern}/page.tsx`;
+      if (!pageFiles.has(file)) {
+        problems.push(`${pattern}: listed in ${where} but ${file} does not exist.`);
+      }
+      if (orgTier.has(pattern)) {
+        problems.push(
+          `${pattern}: listed in ${where} and on an org-tier list. A page is in one class: take it off the org-tier list.`
+        );
+      }
     }
   }
   const sections = new Set(everyViewer.map(adminSectionOf).filter((s): s is string => s !== null));
