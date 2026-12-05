@@ -40,14 +40,15 @@ export function takeUnmockedDbUses(): string[] {
 /**
  * What the setup's hooks throw when a test reached the guard.
  *
- * @param where - who made the use: `'this test'` from `afterEach`, or the
- *   file's `afterAll` for a use after its last test.
+ * @param where - who made the use: `'This test'` (the default) from
+ *   `afterEach`, the file's `afterAll` for a use after its last test, or
+ *   `'Code'` for the throw at the moment of use, which may be outside a test.
  */
 export function unmockedDbUseMessage(uses: readonly string[], where = 'This test'): string {
   return (
     `${where} reached the database client (${[...new Set(uses)].join(', ')}), ` +
-    `and the suite has no database. (A use in a beforeAll or at module load is ` +
-    `reported by the first test after it.) Mock '@/lib/db/client' in this file, or ` +
+    `and the suite has no database. (A use in a beforeAll, at module load, or in an ` +
+    `earlier test's unawaited work is reported by the next test to finish.) Mock '@/lib/db/client' in this file, or ` +
     `the helper that reads it. A helper that catches the error does not make this ` +
     `pass: the use is recorded either way. See tests/helpers/db-guard.ts (#924).`
   );
@@ -84,7 +85,7 @@ export function createDbGuardClient(modelNames: readonly string[]): object {
         if (isUse(key, delegates)) {
           const use = `prisma.${key}`;
           usesList().push(use);
-          throw new Error(unmockedDbUseMessage([use]));
+          throw new Error(unmockedDbUseMessage([use], 'Code'));
         }
         return Reflect.get(target, key, receiver);
       },

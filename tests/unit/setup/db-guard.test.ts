@@ -29,7 +29,9 @@ describe('database guard', () => {
   });
 
   it('throws on a model delegate, naming how to fix it', () => {
-    expect(() => prisma.user).toThrow(/prisma\.user.*Mock '@\/lib\/db\/client' in this file/s);
+    expect(() => prisma.user).toThrow(
+      /^Code reached the database client \(prisma\.user\).*Mock '@\/lib\/db\/client' in this file/s
+    );
     expect(takeUnmockedDbUses()).toEqual(['prisma.user']);
   });
 
