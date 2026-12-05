@@ -606,12 +606,35 @@ vi.mock('@/lib/api/context', () => ({
 }));
 
 /**
+ * Block the database (#924).
+ *
+ * The suite has no database (#630), but `DATABASE_URL` above is real-looking
+ * and `lib/db/client.ts` builds a real Pool and PrismaClient. A test without
+ * its own `vi.mock('@/lib/db/client')` reached them through any server helper,
+ * and a helper that caught the connection error turned it into a quiet pass.
+ *
+ * The guard imports cleanly and throws on use; the `afterEach` below fails the
+ * test that used it, even when a helper swallowed the throw. A per-file
+ * `vi.mock('@/lib/db/client', …)` replaces it. See `tests/helpers/db-guard.ts`.
+ */
+vi.mock('@/lib/db/client', async () => {
+  const { createDbGuardClient } = await import('@/tests/helpers/db-guard');
+  const { Prisma } = await vi.importActual<typeof import('@prisma/client')>('@prisma/client');
+  const prisma = createDbGuardClient(Object.values(Prisma.ModelName));
+  return { prisma, default: prisma };
+});
+
+/**
  * Clean up after each test
  *
  * Restore all mocks to prevent test interference
  */
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+
+  const { takeUnmockedDbUses, unmockedDbUseMessage } = await import('@/tests/helpers/db-guard');
+  const uses = takeUnmockedDbUses();
+  if (uses.length > 0) throw new Error(unmockedDbUseMessage(uses));
 });
 
 /**
