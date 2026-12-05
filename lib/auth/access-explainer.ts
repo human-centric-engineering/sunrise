@@ -73,6 +73,7 @@ import {
 import { registeredEntitlementSwitches } from '@/lib/tenancy/entitlements';
 import { ORG_ROLES } from '@/lib/tenancy/roles';
 import { logger } from '@/lib/logging';
+import { isWaitlistEnabled } from '@/lib/waitlist/config';
 
 const appInit = createAppInitGate({
   label: 'access-explainer: initAppAccessExplainer',
@@ -694,6 +695,8 @@ function areasFor(
     if (pattern === ADMIN_INDEX_PATH) continue;
     // With billing off the billing page does not exist (t-1095).
     if (pattern === ORG_BILLING_PAGE_PATH && !billingEnabled()) continue;
+    // With no waitlist config the waitlist page answers 404 (#1445).
+    if (pattern === '/admin/waitlist' && !isWaitlistEnabled()) continue;
     const tier: DeclaredAdminTier = tierOf.get(pattern) ?? 'org';
     const requires = requiresOf.get(pattern) ?? null;
     // A holder sees their tiers' pages, not the org admin's.
