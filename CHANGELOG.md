@@ -31,6 +31,23 @@ release process.
   edited `app/admin/access/page.tsx` to render its own view can move that view
   here and drop the edit.
 
+- **A fork can reword the tenant on staff pages, the orchestration console and
+  in API refusals (t-1199, #1450).** Every admin string that names the tenant
+  ("organisation", "this org", "org-wide") is now in the catalogue, so
+  `overridePlatformMessages('en', …)` in `lib/app/messages.ts` rewords it
+  without editing a Sunrise file. Those that §138 keeps in English are under a
+  new top-level `englishOnly` namespace in `lib/i18n/messages/en.json`
+  (`englishOnly.shell`, `.staff`, `.orchestration`, `.api`): the
+  pseudo-locale copies it through unchanged, so those screens still read as
+  English under `en-XA`, and a registered locale is not warned it lacks them.
+  Code with no request formats them with `englishOnlyTranslator(namespace)`
+  (`lib/i18n/english-only.ts`), used by the switch, meter and subdomain
+  refusals and the chat handler. `getUserFacingError(code, words?)` takes an
+  optional translator for a message that names the tenant.
+  `ENGLISH_ONLY_NAMESPACE` is exported from `lib/i18n/tags.ts`. Sunrise's
+  English is unchanged; `tests/unit/lib/i18n/tenant-words.test.ts` fails on a
+  new hard-coded one. See `.context/ui/i18n.md`.
+
 ### Changed
 
 - **`AccessExplainerViewProps` now requires `searchParams` (t-1200, #1437).**
@@ -39,6 +56,11 @@ release process.
   and `orgName`, so rendering it directly is unchanged; code that builds a
   whole `AccessExplainerViewProps` object adds
   `searchParams: {}` (or the page's own).
+
+- **`CONFIDENTIAL_MOVED_NOTES` in `lib/orchestration/chat/streaming-handler.ts`
+  is now `confidentialMovedNote(movedTo)`** (#1450), so the note is read from
+  the catalogue when it is sent and an app's override reaches it. The words
+  are unchanged.
 
 ### Fixed
 
