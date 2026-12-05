@@ -57,6 +57,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   AlertTriangle,
   ChevronDown,
@@ -695,6 +696,8 @@ export function ChatInterface({
   downloadFilename,
   persistenceKey,
 }: ChatInterfaceProps) {
+  // A chat error that names the tenant, in the catalogue's English-only words (#1450).
+  const tChat = useTranslations('englishOnly.api.chat');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -1131,7 +1134,7 @@ export function ChatInterface({
                   typeof parsed.data.code === 'string' ? parsed.data.code : 'internal_error';
                 await ensureMinThinking();
                 if (abandoned()) return;
-                setError(getUserFacingError(code));
+                setError(getUserFacingError(code, (key) => tChat(key)));
                 return;
               } else if (parsed.type === 'budget_exceeded_per_turn') {
                 // Discrete cap event — render the friendly cap message.
@@ -1247,6 +1250,7 @@ export function ChatInterface({
       typing,
       onCapabilityResult,
       onStreamComplete,
+      tChat,
     ]
   );
 

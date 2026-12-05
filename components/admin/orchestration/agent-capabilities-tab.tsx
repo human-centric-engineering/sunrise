@@ -18,6 +18,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Loader2, Search } from 'lucide-react';
 import { z } from 'zod';
 
@@ -464,6 +465,8 @@ interface ConfigureDialogProps {
 }
 
 function ConfigureDialog({ link, agentId, onOpenChange, onSaved }: ConfigureDialogProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.capabilityBinding');
   const [configText, setConfigText] = useState('');
   const [rateLimit, setRateLimit] = useState<string>('');
   const save = useSaveFailure({
@@ -634,8 +637,7 @@ function ConfigureDialog({ link, agentId, onOpenChange, onSaved }: ConfigureDial
               data-testid="unavailable-env-vars-warning"
             >
               <p className="font-medium text-amber-900 dark:text-amber-100">
-                Saved — but this organisation cannot use{' '}
-                {unavailableEnvVars.names.length === 1 ? 'this env var' : 'these env vars'}:
+                {tEn('unavailableTitle', { count: unavailableEnvVars.names.length })}
               </p>
               <ul className="mt-1 list-disc pl-5 text-amber-900 dark:text-amber-100">
                 {unavailableEnvVars.names.map((name) => (
@@ -645,9 +647,10 @@ function ConfigureDialog({ link, agentId, onOpenChange, onSaved }: ConfigureDial
                 ))}
               </ul>
               <p className="mt-2 text-amber-900 dark:text-amber-100">
-                Calls will fail until the binding names an env var starting{' '}
-                <code>{unavailableEnvVars.prefix ?? 'with this organisation’s prefix'}</code>. Ask
-                your platform operator to set the value under that name, then update the binding.
+                {tEn.rich('unavailableFix', {
+                  prefix: unavailableEnvVars.prefix ?? tEn('prefixFallback'),
+                  code: (chunks) => <code>{chunks}</code>,
+                })}
               </p>
             </div>
           )}

@@ -14,6 +14,7 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 export interface UnapprovedProvidersBannerProps {
   /** The agent's primary provider slug (`''` when it inherits one). */
@@ -28,6 +29,8 @@ export function UnapprovedProvidersBanner({
   provider,
   unapproved,
 }: UnapprovedProvidersBannerProps): React.ReactElement | null {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.unapprovedBanner');
   if (unapproved.length === 0) return null;
 
   const primaryRefused = provider.length > 0 && unapproved.includes(provider);
@@ -46,9 +49,7 @@ export function UnapprovedProvidersBanner({
         />
         <div className="min-w-0 flex-1 space-y-2">
           <p className="font-medium text-amber-900 dark:text-amber-100">
-            {primaryRefused
-              ? 'This agent cannot respond — this organisation is not approved to use its provider'
-              : 'Some of this agent’s fallback providers are not approved for this organisation'}
+            {primaryRefused ? t('primaryRefused') : t('fallbacksRefused')}
           </p>
           <ul className="list-disc space-y-1 pl-5">
             {primaryRefused && (
@@ -64,10 +65,7 @@ export function UnapprovedProvidersBanner({
               </li>
             )}
           </ul>
-          <p className="text-muted-foreground text-xs">
-            A platform admin grants providers on the organisation&apos;s page (Management →
-            Organisations), or choose an approved provider on the Model tab below.
-          </p>
+          <p className="text-muted-foreground text-xs">{t('whereToFix')}</p>
         </div>
       </div>
     </div>

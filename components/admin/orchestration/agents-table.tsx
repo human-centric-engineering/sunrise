@@ -21,6 +21,7 @@
 
 import type { AiAgentListItem } from '@/types/orchestration';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -126,6 +127,8 @@ const PROFILE_FILTER_ALL = '__all__';
 const PROFILE_FILTER_UNASSIGNED = 'none';
 
 export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.agentsTable');
   const router = useRouter();
   const [agents, setAgents] = useState(initialAgents);
   const [meta, setMeta] = useState(initialMeta);
@@ -679,13 +682,10 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
           )}
           {agent._unapprovedProviders && agent._unapprovedProviders.length > 0 && (
             <Tip
-              label={`This organisation is not approved to use ${agent._unapprovedProviders
-                .map((slug) => `"${slug}"`)
-                .join(', ')}, so ${
-                agent._unapprovedProviders.includes(agent.provider)
-                  ? 'every call this agent makes is refused'
-                  : 'failover to the named providers is refused'
-              }. A platform admin grants providers under Management → Organisations.`}
+              label={tEn('notApproved', {
+                providers: agent._unapprovedProviders.map((slug) => `"${slug}"`).join(', '),
+                primary: agent._unapprovedProviders.includes(agent.provider) ? 'yes' : 'no',
+              })}
             >
               <Badge
                 variant="outline"

@@ -19,6 +19,7 @@
  */
 
 import { createContext, useContext, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Lock } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -89,13 +90,10 @@ export function SharedSettingsEditOnly({ children }: { children: React.ReactNode
  * admin is looking. Renders nothing where the settings can be changed.
  */
 export function SharedSettingsSaveHint({ className }: { className?: string }) {
+  const t = useTranslations('englishOnly.shell.sharedSettings');
   const readOnly = useSharedSettingsReadOnly();
   if (!readOnly) return null;
-  return (
-    <p className={cn('text-muted-foreground text-xs', className)}>
-      Read-only here: changes save from the install organisation.
-    </p>
-  );
+  return <p className={cn('text-muted-foreground text-xs', className)}>{t('saveHint')}</p>;
 }
 
 /**
@@ -108,11 +106,14 @@ export function SharedSettingsSaveHint({ className }: { className?: string }) {
  */
 export function SharedSettingsReadOnlyNotice({
   className,
-  reason = 'These settings are shared by every organisation, so they can only be changed from the install organisation.',
+  reason,
 }: {
   className?: string;
   reason?: string;
 }) {
+  // English-only (#1450): staff and orchestration screens, catalogued so an
+  // app can reword the tenant.
+  const t = useTranslations('englishOnly.shell.sharedSettings');
   const { readOnly, canSwitch, installOrgMember } = useContext(SharedSettingsAccessContext);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,9 +132,7 @@ export function SharedSettingsReadOnlyNotice({
       // stays "Switching…" until then, so it cannot be sent twice.
       window.location.reload();
     } catch (err) {
-      setError(
-        err instanceof APIClientError ? err.message : 'Could not switch organisation. Try again.'
-      );
+      setError(err instanceof APIClientError ? err.message : t('switchFailed'));
       setSwitching(false);
     }
   }
@@ -149,14 +148,10 @@ export function SharedSettingsReadOnlyNotice({
     >
       <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="font-medium">Read-only in this organisation</p>
+        <p className="font-medium">{t('title')}</p>
         <p className="text-muted-foreground">
-          {reason}
-          {canSwitch
-            ? ''
-            : !installOrgMember
-              ? ' You are not a member of the install organisation, so ask one of its admins to make the change.'
-              : ' This address decides the organisation, so open the admin from the install organisation’s address to change them.'}
+          {reason ?? t('sharedReason')}
+          {canSwitch ? '' : ` ${!installOrgMember ? t('notInstallMember') : t('viaResolver')}`}
         </p>
         {error && (
           <p role="alert" className="text-destructive">
@@ -172,7 +167,7 @@ export function SharedSettingsReadOnlyNotice({
           onClick={() => void switchToInstallOrg()}
           disabled={switching}
         >
-          {switching ? 'Switching…' : 'Switch to the install organisation'}
+          {switching ? 'Switching…' : t('switch')}
         </Button>
       )}
     </div>

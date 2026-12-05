@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { API } from '@/lib/api/endpoints';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { logger } from '@/lib/logging';
@@ -56,19 +57,25 @@ const SUPPORT_FILTERS: { value: SupportFilter; label: string }[] = [
   { value: 'none', label: 'Not support sessions' },
 ];
 
+/** A translator over `englishOnly.orchestration.auditLog` (#1450). */
+type AuditWords = (key: 'erasedOrg', values: { id: string }) => string;
+
 /** Where a support row was made: the org's name, or its id once it is erased. */
-function supportOrgLabel(entry: AuditEntry): string {
-  return entry.supportGrant?.org.name ?? `erased org ${entry.supportOrgId ?? ''}`.trim();
+function supportOrgLabel(entry: AuditEntry, words: AuditWords): string {
+  return (
+    entry.supportGrant?.org.name ?? words('erasedOrg', { id: entry.supportOrgId ?? '' }).trim()
+  );
 }
 
-const ENTITY_TYPES = [
+/** An entry with no `label` names the tenant, so its words come from the catalogue (#1450). */
+const ENTITY_TYPES: { value: string; label?: string }[] = [
   { value: 'all', label: 'All types' },
   { value: 'agent', label: 'Agents' },
   { value: 'workflow', label: 'Workflows' },
   { value: 'capability', label: 'Capabilities' },
   { value: 'provider', label: 'Providers' },
   { value: 'provider_model', label: 'Provider models' },
-  { value: 'org', label: 'Organisations' },
+  { value: 'org' },
   { value: 'mcp_api_key', label: 'MCP API keys' },
   { value: 'knowledge_document', label: 'Knowledge' },
   { value: 'settings', label: 'Settings' },
@@ -99,6 +106,8 @@ function formatDate(iso: string): string {
 }
 
 export function AuditLogView() {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.auditLog');
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -216,7 +225,7 @@ export function AuditLogView() {
           <SelectContent>
             {ENTITY_TYPES.map((t) => (
               <SelectItem key={t.value} value={t.value}>
-                {t.label}
+                {t.label ?? tEn('orgsType')}
               </SelectItem>
             ))}
           </SelectContent>
@@ -336,7 +345,7 @@ export function AuditLogView() {
                           {entry.supportOrgId && (
                             <div className="flex flex-wrap items-center gap-2">
                               <span>
-                                Made during a support session in {supportOrgLabel(entry)}
+                                Made during a support session in {supportOrgLabel(entry, tEn)}
                                 {entry.supportGrant
                                   ? `, under a ${entry.supportGrant.level === 'READ_ONLY' ? 'read-only' : 'admin'} grant`
                                   : ''}
@@ -385,7 +394,7 @@ export function AuditLogView() {
                       <Badge
                         variant="outline"
                         className="ml-2"
-                        title={`Support session in ${supportOrgLabel(entry)}`}
+                        title={`Support session in ${supportOrgLabel(entry, tEn)}`}
                       >
                         Support
                       </Badge>

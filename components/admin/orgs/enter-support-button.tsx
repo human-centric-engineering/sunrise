@@ -12,11 +12,14 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { apiClient, APIClientError } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 
 export function EnterSupportButton({ orgId, orgName }: { orgId: string; orgName: string }) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.orgs');
   const [entering, setEntering] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,7 +30,7 @@ export function EnterSupportButton({ orgId, orgName }: { orgId: string; orgName:
       await apiClient.post(API.ORGS.SWITCH, { body: { orgId } });
       window.location.assign('/admin');
     } catch (err) {
-      setError(err instanceof APIClientError ? err.message : 'Could not enter the organisation');
+      setError(err instanceof APIClientError ? err.message : t('enterFailed'));
       setEntering(false);
     }
   }

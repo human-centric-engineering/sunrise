@@ -10,6 +10,7 @@
  */
 
 import { Fragment, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, Loader2, Pencil, Trash2 } from 'lucide-react';
@@ -136,6 +137,8 @@ interface TagUsage {
 export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): React.ReactElement {
   const router = useRouter();
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.knowledgeTags');
   // The action column is dropped when read-only; spanning rows follow it.
   const columnCount = 6 + (readOnly ? 0 : 1);
   const [tags, setTags] = useState<KnowledgeTagListItem[]>(initialTags);
@@ -259,7 +262,7 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
                   className="text-muted-foreground py-12 text-center text-sm"
                 >
                   {readOnly
-                    ? 'No tags yet. Tags are shared by every organisation and are created from the install organisation.'
+                    ? tEn('readOnlyEmpty')
                     : 'No tags yet. Create one above, or run the backfill script to lift legacy knowledge-category strings into tags.'}
                 </TableCell>
               </TableRow>
@@ -646,6 +649,8 @@ function DeleteDialog({
   onClose,
   onConfirm,
 }: DialogCommonProps & { onConfirm: () => Promise<void> }): React.ReactElement | null {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.knowledgeTags');
   // Committed while the delete runs: Escape waits for it.
   const dialog = useCommittedDialog({
     open: state.kind === 'delete',
@@ -699,7 +704,7 @@ function DeleteDialog({
             </ul>
             {unlistedOwnGrants > 0 ? (
               <p className="text-muted-foreground mt-2 text-xs">
-                …and {unlistedOwnGrants} more in this organisation.
+                {tEn('moreInThisOrg', { count: unlistedOwnGrants })}
               </p>
             ) : null}
           </div>
@@ -708,8 +713,8 @@ function DeleteDialog({
         {(isAgentBlocked || isForceConfirm) && otherOrgCount > 0 ? (
           <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
             {isAgentBlocked
-              ? `${otherOrgCount} agent${otherOrgCount === 1 ? '' : 's'} in other organisations also hold${otherOrgCount === 1 ? 's' : ''} this grant. They are not listed here: remove those grants from inside each organisation.`
-              : `${otherOrgCount} of these documents ${otherOrgCount === 1 ? 'is in another organisation' : 'are in other organisations'}. Deleting the tag strips it from theirs too.`}
+              ? tEn('otherOrgGrants', { count: otherOrgCount })
+              : tEn('otherOrgDocuments', { count: otherOrgCount })}
           </p>
         ) : null}
 
@@ -816,6 +821,8 @@ function TagUsagePanel({
   error: string | null;
   usage: TagUsage | undefined;
 }): React.ReactElement {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.knowledgeTags');
   if (loading) {
     return (
       <div className="text-muted-foreground flex items-center gap-2 text-xs">
@@ -837,8 +844,7 @@ function TagUsagePanel({
   const elsewhere =
     otherDocs + otherAgents > 0 ? (
       <p className="text-muted-foreground text-xs md:col-span-2">
-        Also used in other organisations: {otherDocs} document{otherDocs === 1 ? '' : 's'} and{' '}
-        {otherAgents} agent grant{otherAgents === 1 ? '' : 's'}, not listed here.
+        {tEn('alsoUsedElsewhere', { docs: otherDocs, grants: otherAgents })}
       </p>
     ) : null;
 

@@ -17,6 +17,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
@@ -89,6 +90,8 @@ function deriveSlug(name: string): string {
 
 export function AgentProfileForm({ mode, profile }: Props) {
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.otherOrgs');
   const router = useRouter();
   const schedule = useTimeout();
   const isEdit = mode === 'edit';
@@ -391,11 +394,10 @@ export function AgentProfileForm({ mode, profile }: Props) {
           )}
           {(profile?.otherOrgAgentCount ?? 0) > 0 && (
             <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
-              {(profile?.agents?.length ?? 0) > 0 ? 'Also, ' : ''}
-              {profile?.otherOrgAgentCount} agent
-              {profile?.otherOrgAgentCount === 1 ? '' : 's'} in other organisations inherit
-              {profile?.otherOrgAgentCount === 1 ? 's' : ''} from this profile. Changes here reach
-              them too; they are not listed here.
+              {tEn('otherOrgAgents', {
+                also: (profile?.agents?.length ?? 0) > 0 ? 'yes' : 'no',
+                count: profile?.otherOrgAgentCount ?? 0,
+              })}
             </p>
           )}
         </div>

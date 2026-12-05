@@ -145,7 +145,8 @@ import {
   countOpenAiToolDefinitionTokens,
   isOpenAiModel,
 } from '@/lib/orchestration/chat/openai-token-counter';
-import { getUserFacingError } from '@/lib/orchestration/chat/error-messages';
+import { getUserFacingError, type ChatErrorWords } from '@/lib/orchestration/chat/error-messages';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { queueMessageEmbedding } from '@/lib/orchestration/chat/message-embedder';
 import { emitHookEvent } from '@/lib/orchestration/hooks/registry';
 import {
@@ -486,14 +487,17 @@ export const CONFIDENTIAL_MOVED_CODE = 'confidential_moved';
 
 /**
  * What it says, by where it moved. Never what was found. Shown once per
- * conversation: later turns stay on the model it moved to.
+ * conversation: later turns stay on the model it moved to. English-only
+ * catalogue words (`englishOnly.api.chat`, #1450), so an app can reword the
+ * tenant; read when the note is sent, never at import.
  */
-export const CONFIDENTIAL_MOVED_NOTES: Record<'local' | 'trusted', string> = {
-  local:
-    'This conversation includes confidential information, so it is now answered by an AI model your organisation runs itself.',
-  trusted:
-    'This conversation includes confidential information, so it is now answered by an AI provider your organisation trusts with it.',
-};
+export function confidentialMovedNote(movedTo: 'local' | 'trusted'): string {
+  const t = englishOnlyTranslator('englishOnly.api.chat');
+  return movedTo === 'local' ? t('confidentialMovedLocal') : t('confidentialMovedTrusted');
+}
+
+/** The catalogue's words for a chat error that names the tenant (#1450). */
+const chatErrorWords: ChatErrorWords = (key) => englishOnlyTranslator('englishOnly.api.chat')(key);
 
 /** What the note says. Never what was found: a group, and that it went to the provider. */
 export const CONFIDENTIAL_NOTES: Record<SensitivityGroup, string> = {
@@ -3430,7 +3434,7 @@ export class StreamingChatHandler {
         // Use the registry's safe message — raw ProviderError messages
         // contain internal details (env var names, provider slugs, base URLs)
         // that must not reach the browser.
-        const safe = getUserFacingError(err.code);
+        const safe = getUserFacingError(err.code, chatErrorWords);
         if (err instanceof SpendCapExceededError && budgetNotice) {
           notifyBudgetExceeded({ ...budgetNotice, cap: err.cap, request, conversationId });
         }
@@ -3489,7 +3493,7 @@ export class StreamingChatHandler {
           }
           const code = placed?.code ?? err.code;
           await persistErrorMarker(code);
-          yield errorEvent(code, getUserFacingError(code).message);
+          yield errorEvent(code, getUserFacingError(code, chatErrorWords).message);
           return;
         }
         await persistErrorMarker(err.code);
@@ -3747,7 +3751,7 @@ export class StreamingChatHandler {
       yield {
         type: 'warning',
         code: CONFIDENTIAL_MOVED_CODE,
-        message: CONFIDENTIAL_MOVED_NOTES[movedTo],
+        message: confidentialMovedNote(movedTo),
       };
     }
     for (const group of toNote) {
@@ -4331,7 +4335,7 @@ interface BudgetRefusalReason {
  * (which maps the code through the registry itself) agrees with both.
  */
 function refusalText(code: string): string {
-  const { message, action } = getUserFacingError(code);
+  const { message, action } = getUserFacingError(code, chatErrorWords);
   return action ? `${message} ${action}` : message;
 }
 

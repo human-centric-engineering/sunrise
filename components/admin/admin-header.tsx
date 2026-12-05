@@ -71,7 +71,7 @@ const segmentLabels: Record<string, string> = {
   features: 'Feature Flags',
   members: 'Members',
   // Named as the sidebar names them, where title-casing would get them wrong.
-  orgs: 'Organisations',
+  // `orgs` is named from the catalogue's English-only strings (#1450), below.
   'provider-keys': 'AI keys',
   orchestration: 'AI Orchestration',
   mcp: 'MCP Server',
@@ -110,14 +110,20 @@ export function AdminHeader({
 }: AdminHeaderProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
+  const tEnglish = useTranslations('englishOnly.shell.breadcrumbs');
   const tLayout = useTranslations('layout.nav');
   const pathname = usePathname();
   // Pages register readable names for their dynamic id segments here.
   const labelOverrides = useBreadcrumbLabels();
 
-  /** Core's name for a segment the catalogue names, in the viewer's language. */
+  /**
+   * Core's name for a segment the catalogue names, in the viewer's language;
+   * `orgs` in English-only words, which an app can reword but which are never
+   * translated (#1450).
+   */
   const catalogueLabel = (segment: string): string | undefined => {
     if (segment === 'admin') return t('admin');
+    if (segment === 'orgs') return tEnglish('orgs');
     return Object.hasOwn(catalogueSegments, segment) ? tNav(catalogueSegments[segment]) : undefined;
   };
 

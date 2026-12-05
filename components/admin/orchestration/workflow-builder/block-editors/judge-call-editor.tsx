@@ -10,6 +10,8 @@
  * `{{stepId.output}}`) so the prompt is glued together at run time.
  */
 
+import { useTranslations } from 'next-intl';
+
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -27,6 +29,8 @@ export interface JudgeCallConfig extends Record<string, unknown> {
 }
 
 export function JudgeCallEditor({ config, onChange }: EditorProps<JudgeCallConfig>) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.judgeCall');
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
@@ -104,14 +108,7 @@ export function JudgeCallEditor({ config, onChange }: EditorProps<JudgeCallConfi
         <Label htmlFor="judge-call-threshold" className="flex items-center text-xs">
           Pass threshold{' '}
           <FieldHelp title="Pass threshold">
-            Optional. The step&apos;s output carries <code>passed: true</code> when{' '}
-            <code>score &gt;= threshold</code>. Use it from a downstream <code>route</code> step:
-            condition <code>passed</code> publishes; <code>!passed</code> escalates. If the judge
-            returns no score, or one outside 0–1, the step fails and its error strategy decides; it
-            never passes unjudged. That covers a judge that could not score (its provider failed or
-            is not allowed for this org) and one whose criterion does not apply, such as a
-            faithfulness judge on an answer with no citations, or a correctness judge with no
-            expected output. Leave empty to always pass.
+            {tEn.rich('thresholdHelp', { code: (chunks) => <code>{chunks}</code> })}
           </FieldHelp>
         </Label>
         <Input

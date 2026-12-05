@@ -37,6 +37,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -185,6 +186,8 @@ interface ModelCountState {
 export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: ProvidersListProps) {
   const router = useRouter();
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.providers');
   const [providers, setProviders] = useState<ProviderRow[]>(initialProviders);
 
   // The server component (`app/admin/orchestration/providers/page.tsx`)
@@ -616,7 +619,7 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
         <div className="rounded-md border border-dashed py-12 text-center">
           <p className="text-muted-foreground text-sm">
             {readOnly
-              ? 'No providers configured yet. Providers are shared by every organisation and are set up from the install organisation.'
+              ? tEn('readOnlyEmpty')
               : hasAnyEnvKey
                 ? 'No providers configured yet.'
                 : 'No providers configured. Add an LLM API key to your .env and restart the server to get started.'}

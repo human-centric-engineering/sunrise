@@ -40,6 +40,7 @@ import type { PrismaClient } from '@prisma/client';
 import { initAppEntitlements } from '@/lib/app/entitlements';
 import { prisma } from '@/lib/db/client';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { logger } from '@/lib/logging';
 import {
   loadOrgEntitlements,
@@ -629,7 +630,10 @@ export const SWITCH_REQUIRED_REASON = 'entitlement_required';
 export function switchRequiredMessage(key: string): string {
   const registered = switchOf(key);
   if (registered?.refusalMessage) return registered.refusalMessage;
-  return `Your organisation does not have ${registered?.label ?? key}. Ask whoever manages your organisation's account to switch it on.`;
+  // English-only (#1450): API text stays English, catalogued so an app can reword the tenant.
+  return englishOnlyTranslator('englishOnly.api.entitlements')('switchRequired', {
+    feature: registered?.label ?? key,
+  });
 }
 
 /**
@@ -651,7 +655,8 @@ export const SWITCH_UNVERIFIED_REASON = 'entitlement_unverified';
 export function switchUnverifiedMessage(key: string): string {
   // No label when the app's switch init failed, which is one way to get here:
   // say what it is for rather than show a reader an internal key.
-  return `We could not check whether your organisation has ${labelOf(key) ?? 'the feature this needs'}, so this was refused. Try again in a moment.`;
+  const t = englishOnlyTranslator('englishOnly.api.entitlements');
+  return t('switchUnverified', { feature: labelOf(key) ?? t('unnamedFeature') });
 }
 
 /** A registered switch's label, or `undefined` for a key nothing registers. */

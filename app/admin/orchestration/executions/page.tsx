@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 
 import { ExecutionsListView } from '@/components/admin/orchestration/executions-list-view';
@@ -110,6 +111,8 @@ export default async function ExecutionsListPage({ searchParams }: PageProps) {
     getOrchestrationSettings(),
   ]);
   const platform = viewerTier === 'platform';
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = await getTranslations('englishOnly.orchestration.executions');
 
   return (
     <div className="space-y-6">
@@ -137,10 +140,7 @@ export default async function ExecutionsListPage({ searchParams }: PageProps) {
                 stuck run.
               </p>
             ) : (
-              <p>
-                The list shows your organisation&apos;s executions. Click any row to inspect the
-                step-by-step trace.
-              </p>
+              <p>{t('orgHelp')}</p>
             )}
           </FieldHelp>
         </h1>

@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 import { useForm, Controller, type Control } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -475,6 +476,9 @@ export function SettingsForm({
   showOrgProviderKeys = false,
 }: SettingsFormProps) {
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.settings');
+  const code = (chunks: React.ReactNode) => <code>{chunks}</code>;
   const [savedAt, setSavedAt] = React.useState<Date | null>(null);
   // What the server holds for the model for confidential messages: the page's
   // copy at load, moved on by each save that sent it. A save sends it only
@@ -1222,10 +1226,8 @@ export function SettingsForm({
       {showOrgProviderKeys && (
         <Card data-testid="org-provider-keys-section">
           <CardHeader>
-            <CardTitle className="text-base">Organisations&apos; own AI keys</CardTitle>
-            <p className="text-muted-foreground text-xs">
-              Whether an organisation can send its AI calls on its own account with a provider.
-            </p>
+            <CardTitle className="text-base">{tEn('ownKeysTitle')}</CardTitle>
+            <p className="text-muted-foreground text-xs">{tEn('ownKeysDescription')}</p>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center gap-2">
@@ -1244,25 +1246,11 @@ export function SettingsForm({
                       onChange={(e) => field.onChange(e.target.checked)}
                       className="h-4 w-4 rounded border-gray-300"
                     />
-                    Let organisations use their own AI keys
-                    <FieldHelp title="Organisations' own AI keys">
-                      <p>
-                        Default: off. When on, an organisation that has saved its own key for a
-                        provider has its calls on that provider sent with that key, so the vendor
-                        bills it and its own agreement with the vendor applies. Other organisations
-                        use this install&apos;s keys as before.
-                      </p>
-                      <p className="mt-2">
-                        Saving a key does not approve a provider: an organisation still uses only
-                        the providers you have approved for it. Keys are stored encrypted under the
-                        install&apos;s master key, so this can be turned on only once that key is
-                        configured.
-                      </p>
-                      <p className="mt-2">
-                        Turning it off does not move those organisations onto this install&apos;s
-                        keys. Their calls on those providers are refused until it is back on, or
-                        until they remove their keys.
-                      </p>
+                    {tEn('ownKeysToggle')}
+                    <FieldHelp title={tEn('ownKeysTitle')}>
+                      <p>{tEn('ownKeysHelpOn')}</p>
+                      <p className="mt-2">{tEn('ownKeysHelpApproval')}</p>
+                      <p className="mt-2">{tEn('ownKeysHelpOff')}</p>
                     </FieldHelp>
                   </label>
                 )}
@@ -1282,9 +1270,7 @@ export function SettingsForm({
                 className="text-sm text-amber-700 dark:text-amber-400"
                 data-testid="org-provider-keys-turning-off"
               >
-                How many organisations have saved their own keys could not be read. Any that have
-                will have their AI calls on those providers refused once this is saved, until it is
-                turned back on.
+                {tEn('ownKeysCountUnknown')}
               </p>
             )}
             {savedOrgKeysEnabled &&
@@ -1295,12 +1281,7 @@ export function SettingsForm({
                   className="text-sm text-amber-700 dark:text-amber-400"
                   data-testid="org-provider-keys-turning-off"
                 >
-                  {orgsWithProviderKeys === 1
-                    ? '1 organisation has'
-                    : `${orgsWithProviderKeys} organisations have`}{' '}
-                  saved their own keys. Once this is saved, their AI calls on those providers are
-                  refused until it is turned back on. They are not moved onto this install&apos;s
-                  keys.
+                  {tEn('ownKeysTurningOff', { count: orgsWithProviderKeys })}
                 </p>
               )}
           </CardContent>
@@ -1311,9 +1292,7 @@ export function SettingsForm({
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Voice input</CardTitle>
-          <p className="text-muted-foreground text-xs">
-            Org-wide kill switch for the speech-to-text feature.
-          </p>
+          <p className="text-muted-foreground text-xs">{tEn('voiceDescription')}</p>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-center gap-2">
@@ -1329,7 +1308,7 @@ export function SettingsForm({
                     className="h-4 w-4 rounded border-gray-300"
                   />
                   Voice input globally enabled
-                  <FieldHelp title="Org-wide voice-input kill switch">
+                  <FieldHelp title={tEn('voiceHelpTitle')}>
                     Default: on. When off, every agent&apos;s individual{' '}
                     <code>enableVoiceInput</code> toggle is treated as off regardless of its own
                     value — the mic button disappears from admin chat and embed widgets and the
@@ -1348,9 +1327,7 @@ export function SettingsForm({
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Image & document input</CardTitle>
-          <p className="text-muted-foreground text-xs">
-            Org-wide kill switches for chat attachments (images and PDFs).
-          </p>
+          <p className="text-muted-foreground text-xs">{tEn('attachmentsDescription')}</p>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-center gap-2">
@@ -1366,7 +1343,7 @@ export function SettingsForm({
                     className="h-4 w-4 rounded border-gray-300"
                   />
                   Image input globally enabled
-                  <FieldHelp title="Org-wide image-attachment kill switch">
+                  <FieldHelp title={tEn('imageHelpTitle')}>
                     Default: on. When off, every agent&apos;s individual{' '}
                     <code>enableImageInput</code> toggle is treated as off — the paperclip control
                     disappears from admin chat and embed widgets and chat endpoints reject any
@@ -1391,13 +1368,7 @@ export function SettingsForm({
                     className="h-4 w-4 rounded border-gray-300"
                   />
                   Document (PDF) input globally enabled
-                  <FieldHelp title="Org-wide PDF-attachment kill switch">
-                    Default: on. When off, every agent&apos;s individual{' '}
-                    <code>enableDocumentInput</code> toggle is treated as off — chat endpoints
-                    reject any request that carries an <code>application/pdf</code> attachment with{' '}
-                    <code>PDF_DISABLED</code>. Distinct from the image switch so an org can serve
-                    images without enabling native PDF parsing on any agent.
-                  </FieldHelp>
+                  <FieldHelp title={tEn('pdfHelpTitle')}>{tEn.rich('pdfHelp', { code })}</FieldHelp>
                 </label>
               )}
             />
@@ -1464,12 +1435,7 @@ export function SettingsForm({
           <div className="space-y-1.5">
             <Label htmlFor="defaultMaxCostPerTurnUsd" className="flex items-center gap-1">
               Per-turn cap default (USD)
-              <FieldHelp title="Chat runaway-loop guard">
-                Default cap on a single chat turn&apos;s LLM cost. Agents without their own per-turn
-                cap inherit this value. Protects against a tool loop that keeps round-tripping the
-                chat model. Leave blank to apply no default — chat turns then only respect the agent
-                monthly budget and this org-wide monthly budget.
-              </FieldHelp>
+              <FieldHelp title="Chat runaway-loop guard">{tEn('perTurnHelp')}</FieldHelp>
             </Label>
             <Input
               id="defaultMaxCostPerTurnUsd"

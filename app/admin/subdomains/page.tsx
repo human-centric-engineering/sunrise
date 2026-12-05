@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 
 import { BlockedNames, type BlockedNameRow } from '@/components/admin/subdomains/blocked-names';
 import {
@@ -10,10 +11,12 @@ import { loadServerData } from '@/lib/api/server-load';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { parsePaginationMeta } from '@/lib/validations/common';
 
-export const metadata: Metadata = {
-  title: 'Subdomains',
-  description: 'Subdomain names awaiting review, and names blocked from every organisation.',
-};
+// English-only strings (#1450): a staff page stays English (§138), and reads
+// from the catalogue so an app can reword the tenant.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('englishOnly.staff.subdomains');
+  return { title: 'Subdomains', description: t('metaDescription') };
+}
 
 /** The most names the queue shows at once: the list endpoint's page limit. */
 const QUEUE_PAGE = 100;
@@ -48,13 +51,12 @@ async function getBlocked(): Promise<BlockedNameRow[] | null> {
  * loaded says so in its place, never as an empty list.
  */
 export default async function SubdomainsPage() {
+  const t = await getTranslations('englishOnly.staff.subdomains');
   if (!isMultiTenant()) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-semibold">Subdomains</h1>
-        <p className="text-muted-foreground text-sm">
-          Subdomains are for installs with more than one organisation. This install has one.
-        </p>
+        <p className="text-muted-foreground text-sm">{t('singleTenant')}</p>
       </div>
     );
   }
@@ -65,20 +67,12 @@ export default async function SubdomainsPage() {
     <div className="space-y-6">
       <header>
         <h1 className="text-2xl font-semibold">Subdomains</h1>
-        <p className="text-muted-foreground text-sm">
-          Names organisations claimed that the app&apos;s name check sent to review, and names no
-          organisation may claim. To revoke one organisation&apos;s name, open it under
-          Organisations.
-        </p>
+        <p className="text-muted-foreground text-sm">{t('intro')}</p>
       </header>
 
       <section className="space-y-3">
         <h2 className="text-lg font-medium">Awaiting review</h2>
-        <p className="text-muted-foreground text-sm">
-          A name awaiting review counts against its organisation&apos;s limit but does not open its
-          pages. Approving makes it live, and primary if the organisation has no other name.
-          Refusing frees it.
-        </p>
+        <p className="text-muted-foreground text-sm">{t('reviewIntro')}</p>
         {queue ? (
           <>
             <StaffSubdomainsTable rows={queue.rows} showOrg empty="No names are awaiting review." />
@@ -98,7 +92,7 @@ export default async function SubdomainsPage() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-medium">Blocked names</h2>
-        <p className="text-muted-foreground text-sm">No organisation can claim a blocked name.</p>
+        <p className="text-muted-foreground text-sm">{t('blockedIntro')}</p>
         {blocked ? (
           <BlockedNames blocked={blocked} />
         ) : (

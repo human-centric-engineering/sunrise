@@ -9,6 +9,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Pencil } from 'lucide-react';
 import {
   Table,
@@ -105,6 +106,8 @@ interface EditForm {
 
 export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) {
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.mcp');
   // The action column is dropped when read-only; spanning rows follow it.
   const columnCount = 6 + (readOnly ? 0 : 1);
   const [tools, setTools] = useState(initialTools);
@@ -515,7 +518,7 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
                   <p className="text-muted-foreground mb-1">No tools exposed yet.</p>
                   <p className="text-muted-foreground text-xs">
                     {readOnly
-                      ? 'MCP exposure is shared by every organisation, so tools are added from the install organisation.'
+                      ? tEn('toolsReadOnly')
                       : availableCapabilities.length > 0
                         ? 'Select a capability from the dropdown above and click "Add Tool" to expose it to MCP clients. Tools are disabled by default — toggle them on when ready.'
                         : 'Create capabilities in the Capabilities section first, then return here to expose them to MCP clients.'}

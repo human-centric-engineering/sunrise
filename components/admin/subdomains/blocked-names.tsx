@@ -13,6 +13,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -77,6 +78,8 @@ function dateOf(iso: string): string {
 }
 
 export function BlockedNames({ blocked }: BlockedNamesProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.subdomains');
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -115,7 +118,7 @@ export function BlockedNames({ blocked }: BlockedNamesProps) {
       const name = result.success ? result.data.blocked.name : data.name.trim().toLowerCase();
       setNotice(
         result.success && result.data.takenAway
-          ? `${name} is blocked, and was taken from the organisation that held it.`
+          ? t('blockedTakenAway', { name })
           : `${name} is blocked.`
       );
       reset();
@@ -154,15 +157,8 @@ export function BlockedNames({ blocked }: BlockedNamesProps) {
             <Label htmlFor="blocked-name" className="flex items-center gap-1">
               Name{' '}
               <FieldHelp title="Blocking a name">
-                <p>
-                  An exact name, such as <code>acme</code>. No organisation can claim it while it is
-                  blocked.
-                </p>
-                <p className="mt-2">
-                  If an organisation holds it now, it is taken from them in the same change: it
-                  stops opening their pages, and when it was their primary, their oldest other name
-                  becomes primary and their owners are emailed.
-                </p>
+                <p>{t.rich('nameHelp', { code: (chunks) => <code>{chunks}</code> })}</p>
+                <p className="mt-2">{t('nameHelpHeld')}</p>
               </FieldHelp>
             </Label>
             <Input id="blocked-name" autoComplete="off" spellCheck={false} {...register('name')} />
@@ -172,10 +168,7 @@ export function BlockedNames({ blocked }: BlockedNamesProps) {
             <Label htmlFor="blocked-reason" className="flex items-center gap-1">
               Reason{' '}
               <FieldHelp title="Why it is blocked">
-                <p>
-                  Shown to staff in this list, for example a trademark complaint or a ticket number.
-                  Organisations never see it.
-                </p>
+                <p>{t('reasonHelp')}</p>
               </FieldHelp>
             </Label>
             <Textarea id="blocked-reason" rows={2} {...register('reason')} />

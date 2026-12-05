@@ -14,6 +14,7 @@
  */
 
 import { Sparkles } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 import { Card, CardContent } from '@/components/ui/card';
 import { useSharedSettingsReadOnly } from '@/components/admin/shared-settings-access';
@@ -28,6 +29,8 @@ export function SetupRequiredBanner({
   // Shared settings read-only here (§107 t-753): the wizard does not open,
   // so the banner says where providers are set up instead.
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.setupBanner');
   if (hasProvider) return null;
 
   return (
@@ -41,10 +44,7 @@ export function SetupRequiredBanner({
           <p className="font-medium">No LLM provider is configured yet.</p>
           <p className="text-muted-foreground">
             {readOnly ? (
-              <>
-                Providers are shared by every organisation, so they are set up from the install
-                organisation.
-              </>
+              t('readOnly')
             ) : (
               <>
                 The setup wizard has opened to walk you through it — it will detect any API keys

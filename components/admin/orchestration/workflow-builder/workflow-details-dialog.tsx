@@ -15,6 +15,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -71,6 +72,8 @@ export function WorkflowDetailsDialog({
   onOpenChange,
   onConfirm,
 }: WorkflowDetailsDialogProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.workflowDetails');
   // `slugOverride` is null until the user manually edits the slug field —
   // while null, the slug is derived from `workflowName` on every render,
   // which keeps auto-derivation without an effect + setState.
@@ -218,14 +221,7 @@ export function WorkflowDetailsDialog({
             <Label htmlFor="details-max-cost-per-execution" className="flex items-center">
               Per-execution cost cap (USD){' '}
               <FieldHelp title="Runaway-loop guard">
-                Caps the total LLM + tool spend for a single run of this workflow. A reflect /
-                orchestrator loop that doesn&apos;t converge is the runaway case this protects
-                against — a single bad input becomes a few cents instead of a few dollars. When the
-                cap is hit, the execution stops with status &ldquo;failed&rdquo; and a clear
-                &ldquo;Budget exceeded&rdquo; reason. Leave blank to inherit the org-wide default
-                (Settings → Orchestration). When that is also blank, no per-execution cap applies.
-                Callers can still pass an explicit <code>budgetLimitUsd</code> per-execution to
-                override.
+                {tEn.rich('costCapHelp', { code: (chunks) => <code>{chunks}</code> })}
               </FieldHelp>
             </Label>
             <Input
@@ -236,7 +232,7 @@ export function WorkflowDetailsDialog({
               max="10000"
               value={maxCostPerExecutionUsdInput}
               onChange={(e) => setMaxCostPerExecutionUsdInput(e.target.value)}
-              placeholder="Leave blank to inherit org default"
+              placeholder={tEn('costCapPlaceholder')}
               aria-invalid={!capValid}
             />
             {!capValid && (

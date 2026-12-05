@@ -10,6 +10,7 @@
 
 import { useCallback, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,8 +27,6 @@ type StepStatus = 'idle' | 'running' | 'pass' | 'fail';
 
 /** The test routes' answer to an org admin naming a provider their org may not use. */
 const NOT_APPROVED = 'provider_not_approved';
-const NOT_APPROVED_DETAIL =
-  'This provider is not approved for your organisation. Pick an approved one, or ask a platform admin to approve it.';
 
 interface StepState {
   status: StepStatus;
@@ -35,6 +34,9 @@ interface StepState {
 }
 
 export function AgentTestCard({ providerId, model }: AgentTestCardProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.agentTest');
+  const notApprovedDetail = t('notApproved');
   const [connection, setConnection] = useState<StepState>({ status: 'idle', detail: null });
   const [modelTest, setModelTest] = useState<StepState>({ status: 'idle', detail: null });
   const [running, setRunning] = useState(false);
@@ -64,7 +66,7 @@ export function AgentTestCard({ providerId, model }: AgentTestCardProps) {
           status: 'fail',
           detail:
             res.error === NOT_APPROVED
-              ? NOT_APPROVED_DETAIL
+              ? notApprovedDetail
               : "Couldn't reach this provider. Check server logs for details.",
         });
         setRunning(false);
@@ -101,7 +103,7 @@ export function AgentTestCard({ providerId, model }: AgentTestCardProps) {
           status: 'fail',
           detail:
             res.error === NOT_APPROVED
-              ? NOT_APPROVED_DETAIL
+              ? notApprovedDetail
               : 'Model did not respond. Check server logs for details.',
         });
       }
@@ -113,7 +115,7 @@ export function AgentTestCard({ providerId, model }: AgentTestCardProps) {
     } finally {
       setRunning(false);
     }
-  }, [providerId, model]);
+  }, [providerId, model, notApprovedDetail]);
 
   return (
     <Card>

@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
@@ -291,6 +292,8 @@ interface ProviderModelFormProps {
 // ---------------------------------------------------------------------------
 
 export function ProviderModelForm({ model, replacementOptions = [] }: ProviderModelFormProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.modelForm');
   const readOnly = useSharedSettingsReadOnly();
   const router = useRouter();
   const schedule = useTimeout();
@@ -1191,14 +1194,7 @@ export function ProviderModelForm({ model, replacementOptions = [] }: ProviderMo
               </div>
               <div className="space-y-2">
                 <Label>
-                  Replacement{' '}
-                  <FieldHelp title="Replacement">
-                    The model whatever uses this one should move to. Only models on the same
-                    provider are offered: an org&apos;s approval and its own key are per provider,
-                    so a same-provider move never changes what an org may use or who pays. A
-                    replacement must be active, not itself retiring, and have every capability this
-                    model has.
-                  </FieldHelp>
+                  Replacement <FieldHelp title="Replacement">{tEn('replacementHelp')}</FieldHelp>
                 </Label>
                 <Select
                   value={providerChanged ? NO_REPLACEMENT : replacementId}
