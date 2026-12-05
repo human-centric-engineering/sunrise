@@ -589,19 +589,32 @@ function CollapsibleSubgroup({
 }
 
 /**
+ * A section as the sidebar draws it. `untitled` marks the arrangement's
+ * pinned pages (#1454), drawn with no heading; its `title` is only the React
+ * key, never shown.
+ */
+export interface ShownNavSection extends NavSection {
+  untitled?: true;
+}
+
+/** The key of the pinned pages' section. No core or app section is titled so. */
+export const PINNED_NAV_SECTION_KEY = 'sunrise:pinned';
+
+/**
  * Applies the app's arrangement (#1391) to the sections a viewer is shown,
- * after every rule that decides what they may see. The arranged groups come
- * first, holding the pages they name that are still shown; a staff group is
- * left out unless the viewer is a platform viewer, and a group or subgroup
- * left empty is dropped. A page it omits is drawn nowhere. Every other shown
- * page it does not place stays in its own section after them, so nothing is
- * lost by accident. With no arrangement the sections are returned unchanged.
+ * after every rule that decides what they may see. Its pinned pages come
+ * first, in one section with no heading (#1454); then the arranged groups,
+ * holding the pages they name that are still shown; a staff group is left
+ * out unless the viewer is a platform viewer, and a group or subgroup left
+ * empty is dropped. A page it omits is drawn nowhere. Every other shown page
+ * it does not place stays in its own section after them, so nothing is lost
+ * by accident. With no arrangement the sections are returned unchanged.
  */
 export function arrangeNavSections(
   sections: NavSection[],
   arrangement: NavArrangement | null,
   reach: AdminReach
-): NavSection[] {
+): ShownNavSection[] {
   if (!arrangement) return sections;
 
   const shown = new Map<string, NavItem>();
@@ -625,7 +638,12 @@ export function arrangeNavSections(
       return [item];
     });
 
-  const arranged: NavSection[] = [];
+  const arranged: ShownNavSection[] = [];
+  // Taken before any group, so a page both pinned and grouped is pinned.
+  const pinned = take(arrangement.pinned);
+  if (pinned.length > 0) {
+    arranged.push({ title: PINNED_NAV_SECTION_KEY, untitled: true, items: pinned });
+  }
   for (const group of arrangement.groups) {
     if (group.audience === 'staff' && reach !== 'platform') continue;
     const items = take(group.hrefs);
@@ -662,6 +680,7 @@ export function arrangeNavSections(
   // own, so a title is drawn once (it is the React key).
   const mergedTitles = new Set<string>();
   const merged = arranged.map((group) => {
+    if (group.untitled) return group;
     const same = remaining.find((section) => section.title === group.title);
     if (!same) return group;
     mergedTitles.add(same.title);
@@ -683,7 +702,7 @@ export function arrangeNavSections(
  * section its matching items and subgroups; anything left empty is dropped.
  * A blank query returns the sections unchanged.
  */
-export function filterNavSections(sections: NavSection[], query: string): NavSection[] {
+export function filterNavSections<S extends NavSection>(sections: S[], query: string): S[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return sections;
   const matches = (item: NavItem) => {
@@ -1028,10 +1047,10 @@ const APPROVAL_STATUSES = ['paused_for_approval'] as const;
 const IN_PROGRESS_STATUSES = ['pending', 'running'] as const;
 const BADGE_STATUSES = [...APPROVAL_STATUSES, ...IN_PROGRESS_STATUSES] as const;
 
-function injectBadges(
-  sections: NavSection[],
+function injectBadges<S extends NavSection>(
+  sections: S[],
   badges: Record<string, number | undefined>
-): NavSection[] {
+): S[] {
   const withBadge = (item: NavItem): NavItem => {
     const badge = badges[item.href];
     return badge != null ? { ...item, badge } : item;
@@ -1482,7 +1501,7 @@ export function AdminSidebar({
             )}
             {shownSections.map((section) => (
               <div key={section.title}>
-                {!collapsed && (
+                {!collapsed && !section.untitled && (
                   <h3
                     // A custom node carries no text of its own (a wordmark image,
                     // say), so `title` stays the accessible name for the heading.

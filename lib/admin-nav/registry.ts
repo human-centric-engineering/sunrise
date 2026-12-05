@@ -142,8 +142,8 @@ export interface NavArrangementGroup {
 }
 
 /**
- * The app's arrangement of the admin sidebar (#1391). Its groups are drawn
- * first, in order. It moves pages; it never decides who sees them: the
+ * The app's arrangement of the admin sidebar (#1391). Its pinned pages are
+ * drawn first, with no heading (#1454), then its groups, in order. It moves pages; it never decides who sees them: the
  * sidebar's viewer, mode, capability and lock rules run first, and the
  * arrangement places only what they left. A page it names that the viewer
  * may not open is skipped, and a group left empty is not drawn.
@@ -155,6 +155,16 @@ export interface NavArrangementGroup {
  */
 export interface NavArrangement {
   groups: readonly NavArrangementGroup[];
+  /**
+   * Pages, by `href`, drawn before every group with no heading over them
+   * (#1454): a launchpad such as the app's Home, alone at the top. They pass
+   * the same rules as any page the arrangement places: one the viewer may
+   * not open is skipped, and one also in `omit` is drawn nowhere. A pinned
+   * page counts as placed, so no group draws it again and it is not left in
+   * its own section. They come first in the collapsed rail, the phone menu
+   * and Go to too, since those draw the same list.
+   */
+  pinned?: readonly string[];
   /**
    * Pages, by `href`, left out of the sidebar and its Go to filter (#1420):
    * usually core pages the app has replaced with its own, though any item's
