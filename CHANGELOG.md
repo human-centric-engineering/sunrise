@@ -18,6 +18,13 @@ release process.
 
 ### Added
 
+- **An app can rename or leave out the admin sidebar's "Back to" link, per
+  viewer (t-1204, #1455).** New `registerNavBackLabel()` / `getNavBackLabel()`
+  in `lib/admin-nav/registry.ts`, with `NavViewer` (`platform`, `multiTenant`)
+  and `NavBackLabel`. The function returns the destination's name, `null` for
+  the platform's own, or `false` for no link in the expanded sidebar, the
+  collapsed rail and the phone menu. Where the link goes does not change. With
+  none registered the sidebar is unchanged.
 - **An app's nav arrangement can pin pages above every group, with no
   heading (t-1203, #1454).** `NavArrangement` gains `pinned`: hrefs drawn
   first in the admin sidebar, in the collapsed rail, the phone menu and Go to,

@@ -1137,6 +1137,24 @@ group titled like a section that still has pages (one of core's four, or one
 you registered) takes those pages after its own, so each title is drawn once.
 Subgroups remember being opened by label, so give each a label of its own.
 
+**The way back — `registerNavBackLabel()`.** The foot of the admin sidebar
+links back to the auth landing, as "Back to Dashboard" or your landing's own
+label. To say something else for some viewers, or to leave the link out where
+your app's home is inside the admin, set one label from `initAppNav()`:
+
+```ts
+import { registerNavBackLabel } from '@/lib/admin-nav/registry';
+
+registerNavBackLabel(({ platform, multiTenant }) => (multiTenant && !platform ? false : null));
+```
+
+The function gets the viewer (`platform`: a platform admin; `multiTenant`: the
+install runs `TENANCY_MODE=multi`) and returns a string to name the
+destination ("Back to {destination}"), `null` for the platform's own name, or
+`false` for no link at all, expanded, collapsed and on a phone. It never
+changes where the link goes. Setting it again replaces it; with none set the
+link is as it was.
+
 **Admin breadcrumb labels — `lib/app/admin-breadcrumbs.ts`.** The admin
 breadcrumb is built from the URL. Name your own segments in `appSegmentLabels`;
 an entry also renames a core segment. A segment nobody names is title-cased
