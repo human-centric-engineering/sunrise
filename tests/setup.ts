@@ -63,7 +63,7 @@ if (typeof document !== 'undefined') {
     },
   });
 }
-import { expect, vi, afterEach } from 'vitest';
+import { expect, vi, afterEach, afterAll } from 'vitest';
 
 /**
  * Refuse real network requests.
@@ -632,9 +632,17 @@ vi.mock('@/lib/db/client', async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
 
-  const { takeUnmockedDbUses, unmockedDbUseMessage } = await import('@/tests/helpers/db-guard');
-  const uses = takeUnmockedDbUses();
-  if (uses.length > 0) throw new Error(unmockedDbUseMessage(uses));
+  const { failOnUnmockedDbUses } = await import('@/tests/helpers/db-guard');
+  failOnUnmockedDbUses();
+});
+
+/**
+ * A database use after the last test — an `afterAll` cleanup whose helper
+ * swallowed the guard's throw — has no `afterEach` left to report it (#924).
+ */
+afterAll(async () => {
+  const { failOnUnmockedDbUses } = await import('@/tests/helpers/db-guard');
+  failOnUnmockedDbUses("This file's afterAll");
 });
 
 /**

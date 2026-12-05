@@ -20,7 +20,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { prisma } from '@/lib/db/client';
-import { takeUnmockedDbUses } from '@/tests/helpers/db-guard';
+import { failOnUnmockedDbUses, takeUnmockedDbUses } from '@/tests/helpers/db-guard';
 
 describe('database guard', () => {
   it('imports the client without touching the database', () => {
@@ -61,5 +61,15 @@ describe('database guard', () => {
     expect(await Promise.resolve(prisma)).toBe(prisma);
     expect(String(Object.prototype.toString.call(prisma))).toBe('[object Object]');
     expect(takeUnmockedDbUses()).toEqual([]);
+  });
+
+  it('fails on a recorded use and clears it, naming who made it', () => {
+    // The check both setup hooks run: `afterEach` for a test, `afterAll` for a
+    // use after the file's last test, which no `afterEach` would see.
+    expect(() => prisma.session).toThrow();
+    expect(() => failOnUnmockedDbUses("This file's afterAll")).toThrow(
+      /^This file's afterAll reached the database client \(prisma\.session\)/
+    );
+    expect(() => failOnUnmockedDbUses()).not.toThrow();
   });
 });
