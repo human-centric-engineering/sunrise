@@ -177,6 +177,13 @@ layout's no-flash script so the first paint and the hook agree.
 - Writes `localStorage` only when `setTheme` is called. The device setting is
   never stored, so a visitor who never uses the toggle keeps following the
   device (#756).
+- If a storage write or remove fails (blocked in private mode or a sandboxed
+  frame, or over quota) the pick still applies for the page view: `setTheme`
+  and `clearTheme` remember the failure, and a device light/dark switch then no
+  longer re-reads storage, so the pick (or the clear) survives it. It is gone
+  on reload, as nothing was saved. While writes succeed, storage stays the
+  truth: a device switch re-reads it, so a pick made in another tab, even a
+  later one, wins.
 
 ### useTheme Hook
 
@@ -188,13 +195,15 @@ Hook for reading and updating the current theme.
 import { useTheme } from '@/hooks/use-theme';
 
 export function MyComponent() {
-  const { theme, setTheme } = useTheme();
+  const { theme, choice, setTheme, clearTheme } = useTheme();
 
   return (
     <div>
       <p>Current theme: {theme}</p>
+      <p>{choice === null ? 'Following the device' : `Picked: ${choice}`}</p>
       <button onClick={() => setTheme('dark')}>Dark Mode</button>
       <button onClick={() => setTheme('light')}>Light Mode</button>
+      <button onClick={clearTheme}>Follow my device</button>
     </div>
   );
 }
@@ -202,10 +211,12 @@ export function MyComponent() {
 
 **Return Value:**
 
-| Property   | Type                     | Description                  |
-| ---------- | ------------------------ | ---------------------------- |
-| `theme`    | `"light"` \| `"dark"`    | Current active theme         |
-| `setTheme` | `(theme: Theme) => void` | Function to update the theme |
+| Property     | Type                            | Description                                                               |
+| ------------ | ------------------------------- | ------------------------------------------------------------------------- |
+| `theme`      | `"light"` \| `"dark"`           | Current active theme                                                      |
+| `choice`     | `"light"` \| `"dark"` \| `null` | The visitor's explicit pick; `null` while following the device            |
+| `setTheme`   | `(theme: Theme) => void`        | Pick a theme: stored, and applied for the page view even if storage fails |
+| `clearTheme` | `() => void`                    | Remove the stored pick and return to following the device                 |
 
 **Requirements:**
 
