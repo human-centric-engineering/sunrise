@@ -1078,9 +1078,10 @@ export function initAppNav(): void {
 
 Each group names its pages by `href`, core's or your own, in the order drawn;
 `subgroups` fold as core's do, and `titleNode` works as on a section. The
-groups are drawn first, in order. The arrangement **moves pages; it never
-decides who sees them**: the sidebar's viewer, mode, capability and lock rules
-run first, and the arrangement places only what they left. So:
+groups are drawn first, in order, after any `pinned` pages (below). The
+arrangement **moves pages; it never decides who sees them**: the sidebar's
+viewer, mode, capability and lock rules run first, and the arrangement places
+only what they left. So:
 
 - a page the viewer may not open is skipped, and a group left empty is not drawn;
 - `audience: 'staff'` draws a group for a platform viewer only. For anyone else
@@ -1115,10 +1116,50 @@ replacement. Check after each sync. An omitted page with a count badge
 (Approvals, Executions, Subdomains) loses that badge too, so give your
 replacement page its own.
 
+**A page above every group — `pinned`.** To put a page on its own at the very
+top of the sidebar, with no heading over it (your app's Home, say), name it in
+`pinned`:
+
+```ts
+registerNavArrangement({
+  pinned: ['/admin/home'],
+  groups: [{ title: 'Your team', hrefs: ['/admin/members', '/admin/people'] }],
+});
+```
+
+Pinned pages are drawn before your first group, in the order you list them,
+in the collapsed rail, the phone menu and Go to as well. They follow the same
+rules as a page a group places: one the viewer may not open is skipped, one
+also in `omit` is drawn nowhere, and a pinned page is not drawn again by a
+group or left in its own section.
+
 Setting it again replaces it. With nothing set the sidebar is as it was. A
 group titled like a section that still has pages (one of core's four, or one
 you registered) takes those pages after its own, so each title is drawn once.
 Subgroups remember being opened by label, so give each a label of its own.
+
+**The way back — `registerNavBackLabel()`.** The foot of the admin sidebar
+links back to the auth landing, as "Back to Dashboard" or your landing's own
+label. To say something else for some viewers, or to leave the link out where
+your app's home is inside the admin, set one label from `initAppNav()`:
+
+```ts
+import { registerNavBackLabel } from '@/lib/admin-nav/registry';
+
+registerNavBackLabel(({ platform, multiTenant }) => (multiTenant && !platform ? false : null));
+```
+
+The function gets the viewer (`platform`: a platform admin; `multiTenant`: the
+install runs `TENANCY_MODE=multi`) and returns a string to name the
+destination ("Back to {destination}"), `null` for the platform's own name, or
+`false` for no link at all, expanded, collapsed and on a phone. It never
+changes where the link goes. Setting it again replaces it; with none set the
+link is as it was.
+
+A string is drawn as you return it, inside the translated "Back to …", so
+return it in the viewer's language. The label covers the sidebar's foot only:
+the Home crumb at the start of the admin header and the button on the admin
+error page still lead to the auth landing under its own name.
 
 **Admin breadcrumb labels — `lib/app/admin-breadcrumbs.ts`.** The admin
 breadcrumb is built from the URL. Name your own segments in `appSegmentLabels`;

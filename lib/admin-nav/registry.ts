@@ -142,9 +142,10 @@ export interface NavArrangementGroup {
 }
 
 /**
- * The app's arrangement of the admin sidebar (#1391). Its groups are drawn
- * first, in order. It moves pages; it never decides who sees them: the
- * sidebar's viewer, mode, capability and lock rules run first, and the
+ * The app's arrangement of the admin sidebar (#1391). Its pinned pages are
+ * drawn first, with no heading (#1454), then its groups, in order. It moves
+ * pages; it never decides who sees them: the sidebar's viewer, mode,
+ * capability and lock rules run first, and the
  * arrangement places only what they left. A page it names that the viewer
  * may not open is skipped, and a group left empty is not drawn.
  *
@@ -155,6 +156,16 @@ export interface NavArrangementGroup {
  */
 export interface NavArrangement {
   groups: readonly NavArrangementGroup[];
+  /**
+   * Pages, by `href`, drawn before every group with no heading over them
+   * (#1454): a launchpad such as the app's Home, alone at the top. They pass
+   * the same rules as any page the arrangement places: one the viewer may
+   * not open is skipped, and one also in `omit` is drawn nowhere. A pinned
+   * page counts as placed, so no group draws it again and it is not left in
+   * its own section. They come first in the collapsed rail, the phone menu
+   * and Go to too, since those draw the same list.
+   */
+  pinned?: readonly string[];
   /**
    * Pages, by `href`, left out of the sidebar and its Go to filter (#1420):
    * usually core pages the app has replaced with its own, though any item's
@@ -183,8 +194,45 @@ export function getNavArrangement(): NavArrangement | null {
   return appArrangement;
 }
 
+/** Who is looking at the admin sidebar, as far as its way back depends on it. */
+export interface NavViewer {
+  /** A platform admin (the `'platform'` reach). */
+  platform: boolean;
+  /** The install runs `TENANCY_MODE=multi`. */
+  multiTenant: boolean;
+}
+
+/**
+ * The way back at the foot of the admin sidebar, for this viewer (#1455):
+ * - a string names where it leads, the `{destination}` in "Back to {destination}";
+ * - `null` keeps the platform's own name (the auth landing's label);
+ * - `false` draws no way back at all, for a viewer whose home is inside the
+ *   admin, in the expanded sidebar, the collapsed rail and the phone menu.
+ * It never changes where the link goes. A string is drawn as given, so
+ * return it in the viewer's language. Only the sidebar's foot reads this:
+ * the Home crumb at the start of the admin header and the admin error page's
+ * button still lead to the auth landing under its own name.
+ */
+export type NavBackLabel = (viewer: NavViewer) => string | null | false;
+
+let appBackLabel: NavBackLabel | null = null;
+
+/**
+ * Set the app's way back. Call at module-import time from `initAppNav()` in
+ * `lib/app/admin-nav.ts`. One label: setting it again replaces it.
+ */
+export function registerNavBackLabel(label: NavBackLabel): void {
+  appBackLabel = label;
+}
+
+/** The app's way back, or `null` when it set none: the link as it was. */
+export function getNavBackLabel(): NavBackLabel | null {
+  return appBackLabel;
+}
+
 /** Test-only: clear the registry so each test starts from a known state. */
 export function __resetNavRegistryForTests(): void {
   appSections.clear();
   appArrangement = null;
+  appBackLabel = null;
 }

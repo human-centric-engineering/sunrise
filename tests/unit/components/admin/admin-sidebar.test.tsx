@@ -13,18 +13,22 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
+import { AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
+
 import {
   AdminSidebar,
   arrangeNavSections,
   coreNavSections,
   filterNavSections,
   lockedNavItemSwitch,
+  PINNED_NAV_SECTION_KEY,
   sectionsForViewer,
   sectionsForMode,
   sectionsForCapabilities,
 } from '@/components/admin/admin-sidebar';
 import {
   registerNavArrangement,
+  registerNavBackLabel,
   registerNavSection,
   __resetNavRegistryForTests,
   type NavSection,
@@ -1712,6 +1716,48 @@ describe('arrangeNavSections (#1391)', () => {
     );
   });
 
+  it('draws pinned pages first, untitled, once each, and skips one the viewer cannot see (#1454)', () => {
+    const shown = arrangeNavSections(
+      sections,
+      {
+        pinned: ['/a/overview', '/a/nope', '/a/overview'],
+        groups: [{ title: 'Your organisation', hrefs: ['/a/overview', '/a/members'] }],
+      },
+      'platform'
+    );
+
+    expect(shown[0]).toEqual({
+      title: PINNED_NAV_SECTION_KEY,
+      untitled: true,
+      items: [sections[0].items![0]],
+    });
+    // A group that also names it does not draw it again, and its own section,
+    // left empty, is dropped.
+    expect(shown[1].items?.map((i) => i.href)).toEqual(['/a/members']);
+    expect(shown.map((s) => s.title)).not.toContain('Overview');
+    const hrefs = hrefsOf(shown);
+    expect([...hrefs].sort()).toEqual([...hrefsOf(sections)].sort());
+    // Only the pinned section is untitled.
+    expect(shown.filter((s) => s.untitled)).toHaveLength(1);
+  });
+
+  it('draws a page both pinned and omitted nowhere (#1454)', () => {
+    const shown = arrangeNavSections(
+      sections,
+      { pinned: ['/a/users'], groups: [], omit: ['/a/users'] },
+      'platform'
+    );
+    expect(hrefsOf(shown)).not.toContain('/a/users');
+    expect(shown.some((s) => s.untitled)).toBe(false);
+  });
+
+  it('changes nothing with an empty pinned list (#1454)', () => {
+    const groups = [{ title: 'Your organisation', hrefs: ['/a/support'] }];
+    expect(arrangeNavSections(sections, { groups, pinned: [] }, 'platform')).toEqual(
+      arrangeNavSections(sections, { groups }, 'platform')
+    );
+  });
+
   it('keeps a group’s custom heading', () => {
     const heading = <span>Brand</span>;
     const shown = arrangeNavSections(
@@ -1773,6 +1819,37 @@ describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
     expect(links()).toContain('/admin/orgs');
   });
 
+  it('draws a pinned page above every heading, with no heading of its own (#1454)', async () => {
+    const user = userEvent.setup();
+    registerNavArrangement({
+      pinned: ['/admin/overview'],
+      groups: [{ title: 'People', hrefs: ['/admin/users'] }],
+    });
+    const { container } = render(
+      <AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />
+    );
+
+    // The pinned page is the nav's first link, before the first heading.
+    const nav = container.querySelector('nav')!;
+    const firstLink = nav.querySelector('a');
+    const firstHeading = nav.querySelector('h3');
+    expect(firstLink?.getAttribute('href')).toBe('/admin/overview');
+    expect(
+      firstLink!.compareDocumentPosition(firstHeading!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // No heading is drawn for it: not its key, and not the section it came from.
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(['People', 'Management', 'AI Orchestration', 'System']);
+    expect(headings.join(' ')).not.toContain(PINNED_NAV_SECTION_KEY);
+
+    // Go to still finds it, still with no heading over it.
+    await user.type(screen.getByRole('searchbox', { name: 'Go to' }), 'dashboard');
+    expect(nav.querySelector('a')?.getAttribute('href')).toBe('/admin/overview');
+    expect(screen.queryAllByRole('heading', { level: 3 }).map((h) => h.textContent)).not.toContain(
+      PINNED_NAV_SECTION_KEY
+    );
+  });
+
   it('is the sidebar as before with nothing set', () => {
     render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
 
@@ -1782,5 +1859,58 @@ describe('AdminSidebar draws the app’s arrangement (#1391)', () => {
       'AI Orchestration',
       'System',
     ]);
+  });
+});
+
+describe('AdminSidebar — the way back at its foot (#1455)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReset();
+    pathnameMock.mockReturnValue('/admin/overview');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __resetNavRegistryForTests();
+  });
+
+  const backLink = () => screen.queryByRole('link', { name: /^Back to/ });
+
+  it('reads as the platform’s own with no label set', () => {
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(backLink()).toHaveTextContent('Back to Dashboard');
+  });
+
+  it('names the app’s destination, and keeps the platform’s for null, from the viewer it is given', () => {
+    const label = vi.fn(({ platform, multiTenant }: { platform: boolean; multiTenant: boolean }) =>
+      multiTenant && !platform ? 'workspace' : null
+    );
+    registerNavBackLabel(label);
+
+    const org = render(
+      <AdminSidebar reach={ORG_REACH} orgTierPages={ORG_TIER_ADMIN_PAGES} multiTenant />
+    );
+    expect(label).toHaveBeenLastCalledWith({ platform: false, multiTenant: true });
+    expect(backLink()).toHaveTextContent('Back to workspace');
+    expect(backLink()).toHaveAttribute('href', AUTH_LANDING_ROUTE);
+    org.unmount();
+
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} multiTenant />);
+    expect(label).toHaveBeenLastCalledWith({ platform: true, multiTenant: true });
+    expect(backLink()).toHaveTextContent('Back to Dashboard');
+  });
+
+  it('draws no way back when the label says false, expanded or collapsed', async () => {
+    const user = userEvent.setup();
+    registerNavBackLabel(() => false);
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const toLanding = () =>
+      screen.queryAllByRole('link').filter((el) => el.getAttribute('href') === AUTH_LANDING_ROUTE);
+    expect(backLink()).toBeNull();
+    expect(toLanding()).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    expect(toLanding()).toHaveLength(0);
   });
 });
