@@ -65,6 +65,7 @@ import {
   adminPageTier,
   adminPageTierOf,
   adminSectionOf,
+  isEveryViewerAdminPage,
   matchesAdminPagePattern,
   withoutClosedSections,
   type AdminPageRequirement,
@@ -347,7 +348,6 @@ export interface RosterInput {
    * The fork's pages open to every admin viewer, from `lib/app/admin-tier.ts`
    * (`getAppEveryViewerAdminPages()`, #1456). Held to the same page and
    * one-class checks as core's, and named as the fork's in a problem.
-   *
    */
   appEveryViewerPages?: readonly string[];
   /** `CORE_ADMIN_SECTIONS`. Unchecked when left out. */
@@ -493,6 +493,8 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
   const allPages = [...input.listedPages, ...appPages];
   const listedSet = new Set(allPages);
   const appEveryViewer = input.appEveryViewerPages ?? [];
+  // Every page open to every admin viewer, core's and the fork's (#1456).
+  const everyViewerAll = [...(input.everyViewerPages ?? []), ...appEveryViewer];
   for (const file of input.pageFiles) {
     const path = pagePattern(file);
     // A catch-all page is matched by nothing here; the catch-all check above
@@ -557,6 +559,9 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
   const coreHrefs = new Set(input.coreNavHrefs ?? []);
   const namedPages = input.appNamedTierPages ?? [];
   for (const item of input.navItems) {
+    // A page open to every admin viewer: the sidebar shows its item to anyone
+    // admitted to a tier, whatever tier the item names (#1456).
+    if (isEveryViewerAdminPage(item.href.split(/[?#]/)[0], everyViewerAll)) continue;
     if (item.tier !== undefined && item.tier !== 'org') {
       const page = item.href.split(/[?#]/)[0];
       if (!tierNames.has(item.tier)) {
@@ -593,7 +598,7 @@ export function findAdminTierRosterProblems(input: RosterInput): string[] {
   problems.push(...requirementProblems(input, allDeclarations, allPages));
   for (const { name, landing } of namedTiers) {
     if (landing === undefined) continue;
-    const problem = namedTierLandingProblem(name, landing, namedPages);
+    const problem = namedTierLandingProblem(name, landing, namedPages, everyViewerAll);
     if (problem !== null) {
       problems.push(
         `named tier '${name}': its landing ${landing} ${problem} /admin would ignore it and log why.`

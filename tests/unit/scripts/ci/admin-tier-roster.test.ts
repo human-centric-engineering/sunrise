@@ -47,6 +47,7 @@ import {
   getAppOrgTierAdminPages,
   namedAdminTier,
   namedAdminTiers,
+  everyViewerAdminPages,
   namedTierAdminPages,
   orgTierAdminPages,
 } from '@/lib/auth/org-tier-admin-pages';
@@ -403,7 +404,9 @@ describe('the tree', () => {
     // A landing outside the org tier turns an org admin away the moment they
     // arrive; /admin falls back to the default at runtime, and this says so in CI.
     const landing = appOrgAdminLandingRoute ?? defaultOrgAdminLanding(orgTierAdminPages());
-    expect(orgAdminLandingProblem(landing, orgTierAdminPages())).toBeNull();
+    expect(
+      orgAdminLandingProblem(landing, orgTierAdminPages(), everyViewerAdminPages())
+    ).toBeNull();
   });
 
   it('sees the tree it judges', () => {
@@ -845,6 +848,19 @@ describe('what it catches', () => {
           input({ appEveryViewerPages: [HOME], pageFiles: [HOME_FILE], appListedPages: [HOME] })
         )
       ).toEqual([expect.stringContaining(`${HOME}: listed in ${fork} and on an org-tier list`)]);
+    });
+
+    it('a nav item over a fork’s every-viewer page, whatever tier it names, and a tier landing on one (#1456)', () => {
+      const HOME = '/admin/home';
+      const base = { appEveryViewerPages: [HOME], pageFiles: ['app/admin/home/page.tsx'] };
+      for (const tier of [undefined, 'org', 'page_designs'] as const) {
+        expect(
+          findAdminTierRosterProblems(
+            input({ ...base, navItems: [{ href: HOME, ...(tier ? { tier } : {}) }] })
+          ),
+          `nav item tier ${String(tier)}`
+        ).toEqual([]);
+      }
     });
 
     it('a page a fork’s dynamic every-viewer pattern names without listing it, listed for a tier or not', () => {

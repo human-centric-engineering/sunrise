@@ -205,6 +205,19 @@ describe('heldTierLanding (t-999)', () => {
     expect(heldTierLanding(['page_designs'])).toBe('/admin/designs');
   });
 
+  it('lands a holder on a page open to every admin viewer when the tier names it (#1456)', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    registerAdminTier('page_designs', { holds, landing: '/admin/home' });
+    registerOrgTierAdminPage('/admin/designs', { tier: 'page_designs' });
+
+    expect(heldTierLanding(['page_designs'])).toBe('/admin/home');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(namedTierLandingProblem('page_designs', '/admin/home', [], ['/admin/home'])).toBeNull();
+    expect(namedTierLandingProblem('page_designs', '/admin/home', [])).toContain(
+      'or open to every admin viewer'
+    );
+  });
+
   it('falls back to that default when the landing named is not the tier’s page', () => {
     registerAdminTier('page_designs', { holds, landing: '/admin/members' });
     registerOrgTierAdminPage('/admin/designs', { tier: 'page_designs' });

@@ -1311,9 +1311,11 @@ it narrow that to the caller. It opens the page only; each route it calls still
 declares its own tier. The registrar refuses what `registerOrgTierAdminPage()`
 refuses, and a pattern already listed for a tier (a page is in one class). An
 org MEMBER with no tier is still turned away. The roster test fails on a listed
-page with no file behind it, and an org admin may land on it
-(`appOrgAdminLandingRoute`, below). With nothing listed the console is
-unchanged.
+page with no file behind it. An org admin may land on it
+(`appOrgAdminLandingRoute`, below), and so may a named tier's holders (its
+`landing`). Its nav item needs no `tier`: the sidebar shows it to everyone
+admitted to some tier, as it does Roles and access. With nothing listed the
+console is unchanged.
 
 **Org-tier admin routes — `lib/app/admin-tier-routes.ts`.** A route opens to
 an org admin at its call site, `withAdminAuth(handler, { tier: 'org',
