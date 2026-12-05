@@ -13,11 +13,13 @@
  * app's own uses, when it reports any (§136 t-1067), are listed after the
  * rest: the app moves those itself.
  *
- * Server-safe (no hooks).
+ * Server-safe: its one hook is next-intl's `useTranslations`, which a
+ * non-async server component may call, for its English-only strings (#1450).
  */
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 
 import { Badge } from '@/components/ui/badge';
 import { agentCount } from '@/components/admin/orchestration/other-org-usage';
@@ -148,6 +150,8 @@ export function modelHasMovableUses(uses: ProviderModelUsesData): boolean {
 
 /** The app's own uses (§136 t-1067): named in the caller's org, counted elsewhere. */
 function AppUses({ uses }: { uses: ProviderModelUsesData }) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.modelUses');
   const own = uses.appPins ?? [];
   const elsewhere = uses.otherOrgAppPins ?? 0;
   if (own.length === 0 && elsewhere === 0 && !uses.appPinsUnavailable) return null;
@@ -163,15 +167,13 @@ function AppUses({ uses }: { uses: ProviderModelUsesData }) {
         ))}
       </ul>
       {elsewhere > 0 && (
-        <p className="text-muted-foreground text-xs">
-          {elsewhere} in other organisations. They are counted, not named.
-        </p>
+        <p className="text-muted-foreground text-xs">{tEn('appPinsElsewhere', { elsewhere })}</p>
       )}
       {(own.length > 0 || elsewhere > 0) && (
         <p className="text-muted-foreground text-xs">
           {uses.appPinsMovable
             ? elsewhere > 0
-              ? 'The app moves these when the model’s uses are moved, except in an organisation the move skips: a suspended one, or one whose own key cannot use the replacement.'
+              ? tEn('appPinsMovedExcept')
               : 'The app moves these when the model’s uses are moved.'
             : 'The app sets these itself, so moving the model’s uses does not change them.'}
         </p>
@@ -186,6 +188,8 @@ function AppUses({ uses }: { uses: ProviderModelUsesData }) {
 }
 
 export function ProviderModelUses({ retiresAt, lifecycle, uses, action }: ProviderModelUsesProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.modelUses');
   const nothing = !modelHasUses(uses);
   // The platform's own uses: the grid, which the app's uses alone leave out.
   const platform = modelHasPlatformUses(uses);
@@ -276,11 +280,10 @@ export function ProviderModelUses({ retiresAt, lifecycle, uses, action }: Provid
             </ul>
             {uses.otherOrgAgents > 0 && (
               <p className="text-muted-foreground text-xs">
-                {agentCount(uses.otherOrgAgents)} in other organisations
-                {uses.otherOrgAgentsFollowingPlatform > 0
-                  ? `, ${uses.otherOrgAgentsFollowingPlatform} following the platform`
-                  : ''}
-                . They are counted, not named.
+                {tEn('agentsElsewhere', {
+                  agents: agentCount(uses.otherOrgAgents),
+                  following: uses.otherOrgAgentsFollowingPlatform,
+                })}
               </p>
             )}
           </div>
@@ -307,11 +310,13 @@ export function ProviderModelUses({ retiresAt, lifecycle, uses, action }: Provid
             </ul>
             {uses.otherOrgWorkflows > 0 && (
               <p className="text-muted-foreground text-xs">
-                {workflowCount(uses.otherOrgWorkflows)} in other organisations
-                {uses.sharedWith.length > 0 && uses.otherOrgWorkflowsByIdOnly > 0
-                  ? ` (${uses.otherOrgWorkflowsByIdOnly} by model id alone)`
-                  : ''}
-                . They are counted, not named.
+                {tEn('workflowsElsewhere', {
+                  workflows: workflowCount(uses.otherOrgWorkflows),
+                  byIdOnly:
+                    uses.sharedWith.length > 0 && uses.otherOrgWorkflowsByIdOnly > 0
+                      ? uses.otherOrgWorkflowsByIdOnly
+                      : 0,
+                })}
               </p>
             )}
           </div>

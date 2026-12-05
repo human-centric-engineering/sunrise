@@ -25,6 +25,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -50,6 +51,8 @@ export function PlatformBindingOwner({
   hasUnsavedChanges,
   onHandedBack,
 }: PlatformBindingOwnerProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.bindingOwner');
   const [handingBack, setHandingBack] = useState(false);
   const save = useSaveFailure({
     fallback: 'Could not hand the provider and model back. Try again in a moment.',
@@ -80,24 +83,17 @@ export function PlatformBindingOwner({
     >
       <p className="flex items-center gap-1 font-medium">
         Who picks the provider and model{' '}
-        <FieldHelp title="Who picks the provider and model">
-          While the platform picks them, it keeps this agent on the strongest tool-using model this
-          organisation can reach, and moves it when that changes. Saving your own provider or model
-          makes them this organisation&apos;s, and the platform leaves them alone. &ldquo;Let the
-          platform choose&rdquo; hands them back: the agent moves at once, or on the next
-          maintenance pass if the platform can&apos;t pick just then.
-        </FieldHelp>
+        <FieldHelp title="Who picks the provider and model">{t('help')}</FieldHelp>
       </p>
       {platformDecides ? (
         <p data-testid="binding-owner-platform" className="text-muted-foreground">
-          The platform picks them: the strongest model this organisation can reach. Choosing a
-          provider or model below and saving makes them this organisation&apos;s.
+          {t('platformPicks')}
         </p>
       ) : (
         <>
           <p data-testid="binding-owner-org" className="text-muted-foreground">
             {bindingOwner === 'org'
-              ? 'Set by this organisation. The platform no longer moves them.'
+              ? t('setByOrg')
               : 'Not yet decided. The platform settles this on its next maintenance pass.'}
           </p>
           <SaveError failure={save.failure} />

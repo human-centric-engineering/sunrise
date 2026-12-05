@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 
 import type { PerModelRow } from '@/components/admin/orchestration/costs/cost-trend-chart';
 import { CostsView } from '@/components/admin/orchestration/costs/costs-view';
@@ -85,6 +86,8 @@ export default async function CostsPage() {
   // is fresh (< 24h); only hits OpenRouter when stale or on cold start.
   const [, viewerTier] = await Promise.all([refreshFromOpenRouter(), adminPageViewerTier()]);
   const platform = viewerTier === 'platform';
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = await getTranslations('englishOnly.orchestration.costs');
 
   // Settings are no longer needed here — the default-models form moved
   // to the Settings page; the Costs page keeps a footer link to it.
@@ -138,7 +141,7 @@ export default async function CostsPage() {
       {!perModel.ok && <LoadFailedNotice what="the per-model spend breakdown" />}
       {!modelsResponse.ok && <LoadFailedNotice what="the model registry" />}
       {orgUsage && !orgUsage.ok && !isRefusal(orgUsage) && (
-        <LoadFailedNotice what="per-organisation usage" />
+        <LoadFailedNotice what={t('perOrgUsage')} />
       )}
 
       <CostsView

@@ -48,7 +48,13 @@ import { parse } from '@formatjs/icu-messageformat-parser';
 import en from '@/lib/i18n/messages/en.json';
 import { initAppMessages } from '@/lib/app/messages';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
-import { DEFAULT_LOCALE, PLATFORM_LOCALES, PSEUDO_LOCALE, isLanguageTag } from '@/lib/i18n/tags';
+import {
+  DEFAULT_LOCALE,
+  ENGLISH_ONLY_NAMESPACE,
+  PLATFORM_LOCALES,
+  PSEUDO_LOCALE,
+  isLanguageTag,
+} from '@/lib/i18n/tags';
 import { pseudoLocalize, type MessageTree } from '@/lib/i18n/pseudo';
 import { logger } from '@/lib/logging';
 
@@ -223,7 +229,10 @@ function build(locale: string): MessageTree {
   if (locale === DEFAULT_LOCALE) return source;
   if (locale === PSEUDO_LOCALE) return pseudoLocalize(source);
   const own = merge(appLocales.get(locale), appMessages.get(locale), overrides.get(locale));
-  const missing = missingKeys(source, own);
+  // English-only strings (#1450) are not expected in a translation, so a
+  // locale without them is not missing anything.
+  const { [ENGLISH_ONLY_NAMESPACE]: _englishOnly, ...translatable } = source;
+  const missing = missingKeys(translatable, own);
   const warning = `${locale}:${missing.length}`;
   if (missing.length > 0 && !warnedMissing.has(warning)) {
     warnedMissing.add(warning);

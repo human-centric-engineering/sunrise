@@ -23,6 +23,16 @@ export const DEFAULT_LOCALE = 'en';
 /** The pseudo-locale generated from {@link DEFAULT_LOCALE}, for checking screens. */
 export const PSEUDO_LOCALE = 'en-XA';
 
+/**
+ * The top-level catalogue namespace for strings that stay English (#1450):
+ * staff pages, the orchestration console and API messages, which §138 left
+ * untranslated. They are in the catalogue so an app can reword them with
+ * `overridePlatformMessages('en', …)` (a fork's word for the tenant, say),
+ * not so they can be translated. The pseudo-locale copies them through
+ * unchanged, so those screens still read as plain English under `en-XA`.
+ */
+export const ENGLISH_ONLY_NAMESPACE = 'englishOnly';
+
 /** The locales Sunrise ships a catalogue for. */
 export const PLATFORM_LOCALES: readonly string[] = Object.freeze([DEFAULT_LOCALE, PSEUDO_LOCALE]);
 

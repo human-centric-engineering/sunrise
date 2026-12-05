@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { IntlMessageFormat } from 'intl-messageformat';
 import { pseudoLocalize, pseudoLocalizeMessage } from '@/lib/i18n/pseudo';
 import { messagesFor, sourceMessages } from '@/lib/i18n/catalogue';
+import { ENGLISH_ONLY_NAMESPACE } from '@/lib/i18n/tags';
 
 function format(message: string, values?: Record<string, unknown>): string {
   return String(new IntlMessageFormat(message, 'en').format(values as never));
@@ -68,9 +69,10 @@ describe('the catalogue', () => {
     expect(leafKeys(messagesFor('en-XA'))).toEqual(en);
   });
 
-  it('turns every en message into a different, valid pseudo message', () => {
+  it('turns every en message into a different, valid pseudo message, but the English-only ones', () => {
     const pseudo = pseudoLocalize(sourceMessages());
     const en = sourceMessages();
+    let englishOnly = 0;
     for (const key of leafKeys(en)) {
       const path = key.split('.');
       const source = path.reduce<unknown>((node, k) => (node as Record<string, unknown>)[k], en);
@@ -78,9 +80,16 @@ describe('the catalogue', () => {
         (node, k) => (node as Record<string, unknown>)[k],
         pseudo
       );
-      expect(translated, key).not.toBe(source);
+      // Staff and API text that stays English (§138, #1450): passed through as written.
+      if (path[0] === ENGLISH_ONLY_NAMESPACE) {
+        englishOnly++;
+        expect(translated, key).toBe(source);
+      } else {
+        expect(translated, key).not.toBe(source);
+      }
       expect(() => new IntlMessageFormat(translated as string, 'en')).not.toThrow();
     }
+    expect(englishOnly).toBeGreaterThan(0);
   });
 
   it('serves en for a locale with no catalogue', () => {

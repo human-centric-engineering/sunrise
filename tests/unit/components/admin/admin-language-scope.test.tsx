@@ -10,6 +10,11 @@
  * and bracketed (`Members` → `[Ṁéṁƀéŕš]`), so English that survives is
  * English that was never converted, and pseudo text on a staff screen is a
  * staff string that moved into the catalogue by mistake.
+ *
+ * Staff and console strings that name the tenant are in the catalogue too
+ * (#1450), so a fork can reword them, but under `englishOnly`, which the
+ * pseudo-locale copies through as English. They render here as plain
+ * English, exactly as a literal would: the line holds.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -44,6 +49,8 @@ vi.mock('next-intl', async (importOriginal) => {
 import { AdminSidebar } from '@/components/admin/admin-sidebar';
 import { AdminHeader } from '@/components/admin/admin-header';
 import { FeatureFlagsPage } from '@/components/admin/feature-flags-page';
+import { OrgsTable } from '@/components/admin/orgs/orgs-table';
+import { UnapprovedProvidersBanner } from '@/components/admin/orchestration/agents/unapproved-providers-banner';
 import { ORG_TIER_ADMIN_PAGES } from '@/lib/auth/admin-tier';
 import { pseudoLocalizeMessage } from '@/lib/i18n/pseudo';
 
@@ -91,6 +98,20 @@ describe('the admin console under the pseudo-locale', () => {
     pathname.current = '/admin/users';
     render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Users$/);
+  });
+
+  it('renders English-only catalogue strings on staff and console screens in English', () => {
+    const { unmount } = render(<OrgsTable orgs={[]} installOrgId="install" />);
+    expect(screen.getByText('No organisations could be loaded.')).toBeInTheDocument();
+    unmount();
+
+    render(<UnapprovedProvidersBanner provider="openai" unapproved={['openai']} />);
+    expect(
+      screen.getByText(
+        'This agent cannot respond — this organisation is not approved to use its provider'
+      )
+    ).toBeInTheDocument();
+    expect(document.body.textContent ?? '').not.toMatch(/\[[^\]]*[À-ɏḀ-ỿ][^\]]*\]/);
   });
 
   it('renders a staff-only page in English', async () => {

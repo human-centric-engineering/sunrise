@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { LifeBuoy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { apiClient, APIClientError } from '@/lib/api/client';
@@ -38,6 +39,8 @@ export function formatTimeLeft(msLeft: number): string {
 }
 
 export function SupportBanner({ view }: { view: SupportSessionView }) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.shell.supportBanner');
   // Read the clock only after mount: the server and the browser would read it
   // at different moments, and the time left would differ between the HTML and
   // hydration. Until then the time left is simply not shown.
@@ -80,11 +83,10 @@ export function SupportBanner({ view }: { view: SupportSessionView }) {
       <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
       <p className="flex-1">
         {expired ? (
-          <>
-            Your support session in <strong>{view.orgName}</strong> has ended. Its grant expired or
-            was revoked, or the organisation is no longer available, so this console can no longer
-            act in it.
-          </>
+          t.rich('ended', {
+            org: view.orgName,
+            strong: (chunks) => <strong>{chunks}</strong>,
+          })
         ) : (
           <>
             Support session in <strong>{view.orgName}</strong>
@@ -106,7 +108,7 @@ export function SupportBanner({ view }: { view: SupportSessionView }) {
       {error && <p className="text-xs">{error}</p>}
       {view.state === 'active' && view.viaResolver ? (
         // This address picks the org, so switching cannot leave it.
-        <p className="text-xs">Leave this organisation’s address to end the session.</p>
+        <p className="text-xs">{t('leaveAddress')}</p>
       ) : (
         <Button size="sm" variant="outline" onClick={() => void endSession()} disabled={ending}>
           {ending ? 'Ending…' : 'End support session'}

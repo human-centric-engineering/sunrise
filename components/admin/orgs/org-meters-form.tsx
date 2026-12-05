@@ -24,6 +24,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
 import { Badge } from '@/components/ui/badge';
@@ -65,10 +66,6 @@ export interface OrgMetersFormProps {
   meters: OrgMetersView;
 }
 
-/** Why the limits are read-only from a customer's org, for the shared notice. */
-const LIMITS_READ_ONLY =
-  'An organisation’s limits can only be changed from the install organisation, so that no organisation can raise its own.';
-
 type Meter = OrgMetersView['meters'][number];
 
 function draftsOf(view: OrgMetersView): Record<string, string> {
@@ -103,6 +100,8 @@ function parseLimit(text: string): number | null | undefined {
 }
 
 export function OrgMetersForm({ orgId, meters: initial }: OrgMetersFormProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.meters');
   const [view, setView] = useState(initial);
   const [drafts, setDrafts] = useState(() => draftsOf(initial));
   const [saving, setSaving] = useState(false);
@@ -161,22 +160,16 @@ export function OrgMetersForm({ orgId, meters: initial }: OrgMetersFormProps) {
           why.
         </p>
       )}
-      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={LIMITS_READ_ONLY} />}
+      {/* Why the limits are read-only from a customer's org. */}
+      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={t('readOnly')} />}
 
       {/* Locked while a save runs, so an edit made meanwhile is not lost when it lands. */}
       <fieldset className="grid gap-2" disabled={saving || !view.mayChange}>
         <legend className="mb-2 text-sm font-medium">
           Usage and limits{' '}
           <FieldHelp title="Limits">
-            <p>
-              Each meter counts something this organisation has, such as its seats. A limit is the
-              most it may have in the period shown; once it is reached, adding another is refused
-              until the count falls or the limit is raised. Leave the box empty for no limit.
-            </p>
-            <p className="mt-2">
-              Lowering a limit below what the organisation already has takes nothing away; it cannot
-              add more until it is back under. Its own admins cannot change these.
-            </p>
+            <p>{t('helpMeters')}</p>
+            <p className="mt-2">{t('helpLowering')}</p>
           </FieldHelp>
         </legend>
         <div className="divide-y rounded-md border">

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
 import Link from 'next/link';
 
@@ -84,6 +85,8 @@ export default async function McpDashboardPage() {
     getStats(platformRead),
   ]);
   const platform = viewerTier === 'platform';
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = await getTranslations('englishOnly.orchestration.mcp');
 
   return (
     <div className="space-y-6">
@@ -127,7 +130,7 @@ export default async function McpDashboardPage() {
           app&apos;s capabilities.{' '}
           {platform
             ? 'You control exactly what is exposed — nothing is shared until you enable it.'
-            : 'The platform admin decides what the server exposes. Here you manage the API keys your organisation uses to connect.'}
+            : t('orgIntro')}
         </p>
       </header>
 

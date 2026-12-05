@@ -14,6 +14,7 @@
  */
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -29,11 +30,27 @@ import type {
   AccessExplainerResponse,
 } from '@/lib/validations/access-explainer';
 
+/**
+ * What `/admin/access` hands the view that draws it: Sunrise's, or the app's
+ * own named in `lib/app/access-explainer-view.ts`. This is that seam's stable
+ * contract.
+ */
 export interface AccessExplainerViewProps {
+  /** The response for this viewer, already loaded and checked against the schema. */
   explainer: AccessExplainerResponse;
   /** The org the viewer entered, named in their panel; `null` outside one. */
   orgName: string | null;
+  /** The page's query string, as Next.js parsed it. Sunrise's view does not read it. */
+  searchParams: Record<string, string | string[] | undefined>;
 }
+
+/** A view that draws the access explainer: a server or client component. */
+export type AccessExplainerViewComponent = (
+  props: AccessExplainerViewProps
+) => ReactNode | Promise<ReactNode>;
+
+/** What Sunrise's view and each of its sections read. */
+type SectionProps = Pick<AccessExplainerViewProps, 'explainer' | 'orgName'>;
 
 type Translate = ReturnType<typeof useTranslations<'admin.access.page'>>;
 
@@ -115,7 +132,7 @@ function Section({
   );
 }
 
-function YourAccess({ explainer, orgName }: AccessExplainerViewProps) {
+function YourAccess({ explainer, orgName }: SectionProps) {
   const t = useTranslations('admin.access.page');
   const tRoles = useTranslations('admin.access.roles');
   const you = explainer.you;
@@ -257,7 +274,7 @@ function RoleTable({
  * holder, who sees only their own tiers. At `single` the org roles carry a
  * note that they are not in force on this install.
  */
-function Roles({ explainer }: AccessExplainerViewProps) {
+function Roles({ explainer }: SectionProps) {
   const t = useTranslations('admin.access.page');
   const roles = explainer.roles;
   const model = explainer.model;
@@ -338,7 +355,7 @@ function Roles({ explainer }: AccessExplainerViewProps) {
   );
 }
 
-function Areas({ explainer }: AccessExplainerViewProps) {
+function Areas({ explainer }: SectionProps) {
   const t = useTranslations('admin.access.page');
   const areas = explainer.areas;
   if (!areas) return null;
@@ -391,7 +408,7 @@ function Areas({ explainer }: AccessExplainerViewProps) {
   );
 }
 
-function Switches({ explainer }: AccessExplainerViewProps) {
+function Switches({ explainer }: SectionProps) {
   const t = useTranslations('admin.access.page');
   const switches = explainer.switches;
   if (!switches || switches.length === 0) return null;
@@ -449,7 +466,7 @@ function Switches({ explainer }: AccessExplainerViewProps) {
   );
 }
 
-function PlatformOnly({ explainer }: AccessExplainerViewProps) {
+function PlatformOnly({ explainer }: SectionProps) {
   const t = useTranslations('admin.access.page');
   const items = explainer.platformOnly;
   if (!items || items.length === 0) return null;
@@ -493,7 +510,12 @@ const SECTION_VIEWS = {
   'platform-only': PlatformOnly,
 } as const;
 
-export function AccessExplainerView({ explainer, orgName }: AccessExplainerViewProps) {
+/**
+ * Sunrise's view. It reads only `explainer` and `orgName`, so it renders
+ * without `searchParams`; the page types it as `AccessExplainerViewComponent`,
+ * so it is held to the same contract as an app's view.
+ */
+export function AccessExplainerView({ explainer, orgName }: SectionProps) {
   return (
     <div className="space-y-8">
       {explainer.sections.map((section) => {

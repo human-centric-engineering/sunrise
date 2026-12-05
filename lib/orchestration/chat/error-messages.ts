@@ -4,6 +4,13 @@
  * Static map of error codes to user-facing messages with title,
  * description, and optional action. Developer-authored, not
  * admin-editable. Zero runtime cost, fully testable.
+ *
+ * A message that names the tenant is also an English-only catalogue string
+ * (`englishOnly.api.chat`, #1450), so an app can reword it. This module runs
+ * in the browser too, where the catalogue registry does not, so a caller
+ * passes the words in ({@link ChatErrorWords}): the streaming handler from
+ * the English catalogue, the admin chat from `useTranslations`. Without
+ * them the English here is used, which is the catalogue's own English.
  */
 
 export interface UserFacingError {
@@ -11,6 +18,17 @@ export interface UserFacingError {
   message: string;
   action?: string;
 }
+
+/** A key in `englishOnly.api.chat`: a message that names the tenant. */
+export type ChatErrorWordKey = 'orgBudgetExceeded';
+
+/** The catalogue's words for {@link ChatErrorWordKey}, as a translator gives them. */
+export type ChatErrorWords = (key: ChatErrorWordKey) => string;
+
+/** The codes whose `message` comes from the catalogue when words are given. */
+const CATALOGUED_MESSAGES: Readonly<Record<string, ChatErrorWordKey>> = {
+  org_budget_exceeded: 'orgBudgetExceeded',
+};
 
 const ERROR_MAP: Record<string, UserFacingError> = {
   budget_exceeded: {
@@ -332,10 +350,15 @@ const ERROR_MAP: Record<string, UserFacingError> = {
  * Resolution order: exact match → bucket-by-family (any unrecognised
  * `http_*` code falls back to the generic `provider_error` copy so the
  * user gets a "the provider is having trouble" message instead of the
- * scary "Something Went Wrong" default) → `internal_error`.
+ * scary "Something Went Wrong" default) → `internal_error`. With `words`,
+ * a message that names the tenant is the catalogue's (#1450).
  */
-export function getUserFacingError(code: string): UserFacingError {
-  if (ERROR_MAP[code]) return ERROR_MAP[code];
-  if (code.startsWith('http_')) return ERROR_MAP.provider_error;
-  return ERROR_MAP.internal_error;
+export function getUserFacingError(code: string, words?: ChatErrorWords): UserFacingError {
+  const entry = ERROR_MAP[code]
+    ? ERROR_MAP[code]
+    : code.startsWith('http_')
+      ? ERROR_MAP.provider_error
+      : ERROR_MAP.internal_error;
+  const key = Object.hasOwn(CATALOGUED_MESSAGES, code) ? CATALOGUED_MESSAGES[code] : undefined;
+  return words && key ? { ...entry, message: words(key) } : entry;
 }

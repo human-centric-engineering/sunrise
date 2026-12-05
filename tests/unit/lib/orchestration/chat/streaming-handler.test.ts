@@ -277,7 +277,7 @@ const { getCapabilityDefinitions } = await import('@/lib/orchestration/capabilit
 const { buildContext, invalidateContext } =
   await import('@/lib/orchestration/chat/context-builder');
 const { emitHookEvent } = await import('@/lib/orchestration/hooks/registry');
-const { streamChat, CONFIDENTIAL_NOTES, CONFIDENTIAL_MOVED_NOTES } =
+const { streamChat, CONFIDENTIAL_NOTES } =
   await import('@/lib/orchestration/chat/streaming-handler');
 const { readAgentConsistently } = await import('@/lib/orchestration/agents/agent-versioning');
 const { CostOperation } = await import('@/types/orchestration');
@@ -11083,7 +11083,13 @@ describe('a block caused by something earlier, the setup or a memory (t-1017, t-
       );
       // Told once, before the turn ends; the conversation keeps that it is flagged.
       expect(notes(events)).toEqual([
-        { type: 'warning', code: 'confidential_moved', message: CONFIDENTIAL_MOVED_NOTES.local },
+        {
+          type: 'warning',
+          code: 'confidential_moved',
+          // The English-only catalogue's words (#1450), unchanged.
+          message:
+            'This conversation includes confidential information, so it is now answered by an AI model your organisation runs itself.',
+        },
       ]);
       const kinds = events.map((e) => e.type);
       expect(kinds.indexOf('warning')).toBeLessThan(kinds.indexOf('done'));

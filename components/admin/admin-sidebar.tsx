@@ -899,6 +899,21 @@ const CATALOGUE_ITEMS: Readonly<Record<string, { label: NavKey; description: Nav
 };
 const CATALOGUE_SECTIONS: Readonly<Record<string, NavKey>> = { Management: 'management' };
 
+/** A key in `englishOnly.shell.nav`. */
+type EnglishOnlyNavKey = 'orgs' | 'orgsDescription';
+
+/**
+ * Staff items whose words name the tenant (#1450). They stay English (§138),
+ * but come from the catalogue's English-only strings, so an app can reword
+ * them with `overridePlatformMessages('en', …)`. The pseudo-locale leaves
+ * them as English.
+ */
+const ENGLISH_ONLY_ITEMS: Readonly<
+  Record<string, { label: EnglishOnlyNavKey; description: EnglishOnlyNavKey }>
+> = {
+  '/admin/orgs': { label: 'orgs', description: 'orgsDescription' },
+};
+
 /** A section's heading: the catalogue's word for a section listed above, else its title. */
 function sectionHeading(title: string, t: (key: NavKey) => string): string {
   return Object.hasOwn(CATALOGUE_SECTIONS, title) ? t(CATALOGUE_SECTIONS[title]) : title;
@@ -908,12 +923,22 @@ function sectionHeading(title: string, t: (key: NavKey) => string): string {
  * The items listed above with the catalogue's words, the rest as given. The
  * href, the tier and everything the sidebar decides by are untouched.
  */
-export function itemsInLanguage(sections: NavSection[], t: (key: NavKey) => string): NavSection[] {
+export function itemsInLanguage(
+  sections: NavSection[],
+  t: (key: NavKey) => string,
+  tEnglish: (key: EnglishOnlyNavKey) => string
+): NavSection[] {
   const item = (navItem: NavItem): NavItem => {
     const keys = Object.hasOwn(CATALOGUE_ITEMS, navItem.href)
       ? CATALOGUE_ITEMS[navItem.href]
       : null;
-    return keys ? { ...navItem, label: t(keys.label), description: t(keys.description) } : navItem;
+    if (keys) return { ...navItem, label: t(keys.label), description: t(keys.description) };
+    const english = Object.hasOwn(ENGLISH_ONLY_ITEMS, navItem.href)
+      ? ENGLISH_ONLY_ITEMS[navItem.href]
+      : null;
+    return english
+      ? { ...navItem, label: tEnglish(english.label), description: tEnglish(english.description) }
+      : navItem;
   };
   return sections.map((section) => ({
     ...section,
@@ -1190,6 +1215,7 @@ export function AdminSidebar({
 }: AdminSidebarProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
+  const tEnglishNav = useTranslations('englishOnly.shell.nav');
   const tLayout = useTranslations('layout.nav');
   const pathname = usePathname();
   const router = useRouter();
@@ -1237,7 +1263,8 @@ export function AdminSidebar({
               pageRequirements,
               lockedSwitches
             ),
-            tNav
+            tNav,
+            tEnglishNav
           ),
           getNavArrangement(),
           reach
@@ -1261,6 +1288,7 @@ export function AdminSidebar({
       waitlistEnabled,
       billingEnabled,
       tNav,
+      tEnglishNav,
     ]
   );
   // Which shown items are locked, by href, for every item renderer below.

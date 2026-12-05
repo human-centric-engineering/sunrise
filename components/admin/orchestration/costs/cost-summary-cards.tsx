@@ -15,6 +15,8 @@
  * rather than throwing, matching the dashboard stats-cards posture.
  */
 
+import { useTranslations } from 'next-intl';
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHelp } from '@/components/ui/field-help';
 import { Usd } from '@/components/admin/orchestration/costs/usd';
@@ -37,15 +39,18 @@ function projectedMonth(monthSpend: number, now: Date): number {
 
 /** The line under a figure naming its window's spend on organisations' own keys, if any. */
 function OwnKeyLine({ value }: { value: number | undefined }) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.costs');
   if (!value || value <= 0) return null;
   return (
     <p className="text-muted-foreground mt-1 text-xs" data-testid="own-key-spend">
-      Plus <Usd value={value} /> on organisations&apos; own keys
+      {t.rich('plusOwnKeys', { amount: () => <Usd value={value} /> })}
     </p>
   );
 }
 
 export function CostSummaryCards({ summary, now }: CostSummaryCardsProps) {
+  const t = useTranslations('englishOnly.orchestration.costs');
   const today = summary ? summary.totals.today - summary.ownKey.today : null;
   const week = summary ? summary.totals.week - summary.ownKey.week : null;
   const month = summary ? summary.totals.month - summary.ownKey.month : null;
@@ -99,10 +104,7 @@ export function CostSummaryCards({ summary, now }: CostSummaryCardsProps) {
                 Treat this as a rough forecast. It assumes traffic stays constant and does not
                 account for weekend or time-of-day patterns.
               </p>
-              <p>
-                Like the other figures, it is the platform&apos;s spend: calls on an
-                organisation&apos;s own AI key are billed to that organisation and left out.
-              </p>
+              <p>{t('projectedPlatformOnly')}</p>
             </FieldHelp>
           </CardTitle>
         </CardHeader>

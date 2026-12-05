@@ -21,6 +21,7 @@
  */
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { AlertTriangle, ChevronDown, ChevronRight, ShieldOff, ShieldCheck } from 'lucide-react';
 
@@ -149,6 +150,8 @@ function ActiveView({
   affectedAgents: QuarantineCapabilityCardProps['affectedAgents'];
   otherOrgAffectedCount: number;
 }): React.ReactElement {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.quarantine');
   const [mode, setMode] = React.useState<QuarantineMode>('quarantined-soft');
   const [reason, setReason] = React.useState('');
   const [expiresAt, setExpiresAt] = React.useState('');
@@ -348,11 +351,11 @@ function ActiveView({
               </p>
             ) : (
               <p className="text-muted-foreground text-xs">
-                Will affect{' '}
-                <strong>{agentCount(affectedAgents.length + otherOrgAffectedCount)}</strong> with
-                this capability attached
-                {otherOrgAffectedCount > 0 ? ', in every organisation' : ''}. Counts include
-                deactivated agents.
+                {tEn.rich('willAffect', {
+                  agents: agentCount(affectedAgents.length + otherOrgAffectedCount),
+                  everyOrg: otherOrgAffectedCount > 0 ? 'yes' : 'no',
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                })}
               </p>
             )}
             <Button

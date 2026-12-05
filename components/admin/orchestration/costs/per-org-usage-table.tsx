@@ -15,6 +15,7 @@
  */
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 
 import { FieldHelp } from '@/components/ui/field-help';
 import { Tip } from '@/components/ui/tooltip';
@@ -48,27 +49,19 @@ function platformSpend(totals: UsageTotals): number {
 export function PerOrgUsageTable({ report }: PerOrgUsageTableProps) {
   const detached = report.detached && report.detached.count > 0 ? report.detached : null;
   const showOwnKeys = report.totals.ownKeyCostUsd > 0;
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.perOrgUsage');
+  const strong = (chunks: React.ReactNode) => <strong>{chunks}</strong>;
 
   return (
     <Card data-testid="per-org-usage-table">
       <CardHeader>
         <CardTitle className="flex items-center gap-1 text-base">
-          Spend by organisation ({report.period})
-          <FieldHelp title="Spend by organisation">
-            <p>
-              Each organisation&apos;s AI spend for this calendar month (UTC), against the monthly
-              cap set on the organisation. When an organisation reaches its cap, its calls to paid
-              providers are refused until the next month.
-            </p>
-            <p className="mt-2">
-              <strong>Own keys</strong> is spend on an organisation&apos;s own AI key. The provider
-              bills the organisation for it, so it is not in Spend and no cap counts it, except an
-              agent&apos;s own monthly budget.
-            </p>
-            <p className="mt-2">
-              <strong>No org</strong> is spend from organisations that have been deleted. It still
-              counts towards the global monthly budget.
-            </p>
+          {t('title', { period: report.period })}
+          <FieldHelp title={t('helpTitle')}>
+            <p>{t('helpSpend')}</p>
+            <p className="mt-2">{t.rich('helpOwnKeys', { strong })}</p>
+            <p className="mt-2">{t.rich('helpNoOrg', { strong })}</p>
           </FieldHelp>
         </CardTitle>
       </CardHeader>
@@ -76,7 +69,7 @@ export function PerOrgUsageTable({ report }: PerOrgUsageTableProps) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Organisation</TableHead>
+              <TableHead>{t('orgColumn')}</TableHead>
               <TableHead className="text-right">
                 <Tip label="LLM spend on the platform's keys this calendar month (UTC)">
                   <span>Spend</span>
@@ -84,7 +77,7 @@ export function PerOrgUsageTable({ report }: PerOrgUsageTableProps) {
               </TableHead>
               {showOwnKeys && (
                 <TableHead className="text-right">
-                  <Tip label="LLM spend on the organisation's own AI keys, billed to it by the provider">
+                  <Tip label={t('ownKeysTip')}>
                     <span>Own keys</span>
                   </Tip>
                 </TableHead>
@@ -100,7 +93,7 @@ export function PerOrgUsageTable({ report }: PerOrgUsageTableProps) {
                 </Tip>
               </TableHead>
               <TableHead className="text-right">
-                <Tip label="The organisation's monthly budget cap in USD — blank means no cap of its own">
+                <Tip label={t('capTip')}>
                   <span>Cap</span>
                 </Tip>
               </TableHead>
@@ -153,7 +146,7 @@ export function PerOrgUsageTable({ report }: PerOrgUsageTableProps) {
             ))}
             {detached && (
               <TableRow data-testid="per-org-usage-detached">
-                <TableCell className="text-muted-foreground italic">No org</TableCell>
+                <TableCell className="text-muted-foreground italic">{t('noOrg')}</TableCell>
                 <TableCell className="text-right">
                   <Usd value={platformSpend(detached)} />
                 </TableCell>

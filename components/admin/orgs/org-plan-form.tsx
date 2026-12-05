@@ -19,6 +19,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
 import { SaveError } from '@/components/forms/form-error';
@@ -66,10 +67,6 @@ export interface OrgPlanFormProps {
 /** The radio value for "no plan". Not a plan key: keys start with a letter. */
 const NO_PLAN = '';
 
-/** Why the plan is read-only from a customer's org, for the shared notice. */
-const PLAN_READ_ONLY =
-  'An organisation’s plan can only be changed from the install organisation, so that no organisation can choose its own.';
-
 type Plan = OrgPlanView['plans'][number];
 
 /** What a plan decides, in a line: "reports on, leads off · seats 25 · AI budget $100". */
@@ -92,6 +89,8 @@ function summary(plan: Plan): string {
 }
 
 export function OrgPlanForm({ orgId, plan: initial }: OrgPlanFormProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.plan');
   const router = useRouter();
   const [view, setView] = useState(initial);
   const current = view.subscription?.planKey ?? NO_PLAN;
@@ -145,19 +144,19 @@ export function OrgPlanForm({ orgId, plan: initial }: OrgPlanFormProps) {
           Plans apply only when the install runs with <code>TENANCY_MODE=multi</code>.
         </p>
       )}
-      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={PLAN_READ_ONLY} />}
+      {/* Why the plan is read-only from a customer's org. */}
+      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={t('readOnly')} />}
       {subscription?.providerManaged && (
         <p className="text-muted-foreground text-sm">
-          This organisation pays for its plan through{' '}
-          {subscription.provider ?? 'a payment provider'}, so its plan follows that subscription and
-          cannot be changed here.
+          {t('providerManaged', { provider: subscription.provider ?? t('aPaymentProvider') })}
         </p>
       )}
       {unregisteredPlan && (
         <p className="text-muted-foreground text-sm">
-          This organisation is on <span className="font-mono">{unregisteredPlan}</span>, which the
-          app no longer registers. Its switches, limits and budget stay as that plan left them until
-          another plan is assigned.
+          {t.rich('unregisteredPlan', {
+            plan: unregisteredPlan,
+            mono: (chunks) => <span className="font-mono">{chunks}</span>,
+          })}
         </p>
       )}
 
@@ -165,11 +164,7 @@ export function OrgPlanForm({ orgId, plan: initial }: OrgPlanFormProps) {
         <legend className="mb-2 text-sm font-medium">
           Plan{' '}
           <FieldHelp title="Plan">
-            <p>
-              A plan is a set of switches, limits and an AI budget that the app defines. Assigning
-              one writes what the plan decides to this organisation, replacing those values in the
-              Entitlements and Limits sections. Anything the plan does not mention is left as it is.
-            </p>
+            <p>{t('helpPlan')}</p>
             <p className="mt-2">
               Choosing &ldquo;No plan&rdquo; stops naming a plan and leaves the switches, limits and
               budget as they are. Its own admins cannot change this.

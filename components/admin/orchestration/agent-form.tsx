@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useForm, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -398,6 +399,8 @@ export function AgentForm({
   effectiveDefaults,
   profiles,
 }: AgentFormProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.agentForm');
   const router = useRouter();
   const searchParams = useSearchParams();
   const schedule = useTimeout();
@@ -1021,15 +1024,12 @@ export function AgentForm({
         >
           <Shield className="h-4 w-4 shrink-0" />
           <span>
-            This is a platform agent. The platform sets what it is — its instructions, settings,
-            knowledge
-            {platformAgent?.bindingsLocked === false ? '' : ' and capabilities'} — and updates it
-            with each release, so those are read-only here and it cannot be deleted. Here, this org
-            sets its{' '}
-            {describeTunableFields(platformAgent?.tunableFields ?? [], {
-              capabilitiesToo: platformAgent?.bindingsLocked === false,
+            {tEn('platformAgent', {
+              capabilities: platformAgent?.bindingsLocked === false ? 'no' : 'yes',
+              fields: describeTunableFields(platformAgent?.tunableFields ?? [], {
+                capabilitiesToo: platformAgent?.bindingsLocked === false,
+              }),
             })}
-            .
           </span>
         </div>
       )}
@@ -1325,14 +1325,10 @@ export function AgentForm({
               </FieldHelp>
               {someNotApproved && (
                 <FieldHelp
-                  title="Providers not approved for this organisation"
+                  title={tEn('notApprovedTitle')}
                   ariaLabel="Why some providers are unavailable"
                 >
-                  An organisation may use only the providers a platform admin has approved it for. A
-                  provider it is not approved for is shown greyed out and cannot be chosen, here or
-                  as a fallback — every call to it would be refused. A platform admin grants
-                  providers on the organisation&apos;s page under Management → Organisations. A
-                  provider this agent already uses stays selectable, so it can be kept or removed.
+                  {tEn('notApprovedHelp')}
                 </FieldHelp>
               )}
             </Label>
@@ -1365,7 +1361,7 @@ export function AgentForm({
                         )}
                         {p.approvedForOrg === false && (
                           <span className="text-muted-foreground text-xs">
-                            · not approved for this organisation
+                            {tEn('notApprovedSuffix')}
                           </span>
                         )}
                       </span>
@@ -1402,13 +1398,7 @@ export function AgentForm({
             <div className="grid gap-2">
               <Label>
                 Fallback providers{' '}
-                <FieldHelp title="Automatic provider failover">
-                  If the primary provider is experiencing errors, the agent will try these providers
-                  in order. Failover kicks in after repeated failures within a short window. Only
-                  providers other than the primary are shown. Leave unchecked to disable failover. A
-                  provider this organisation is not approved for is greyed out: a fallback to it
-                  would be refused like any other call.
-                </FieldHelp>
+                <FieldHelp title="Automatic provider failover">{tEn('fallbackHelp')}</FieldHelp>
               </Label>
               <div className="space-y-2 rounded-md border p-3">
                 {providers
@@ -1443,7 +1433,7 @@ export function AgentForm({
                         <span className="text-muted-foreground font-mono text-xs">{p.slug}</span>
                         {p.approvedForOrg === false && (
                           <span className="text-muted-foreground text-xs">
-                            · not approved for this organisation
+                            {tEn('notApprovedSuffix')}
                           </span>
                         )}
                       </label>
@@ -1673,17 +1663,7 @@ export function AgentForm({
           <div className="grid gap-2">
             <Label htmlFor="maxCostPerTurnUsd">
               Per-turn cost cap (USD){' '}
-              <FieldHelp title="Runaway-loop guard">
-                Caps the total LLM cost of a single chat turn or workflow agent_call step (the
-                messages exchanged before the model returns a final answer). Protects against a tool
-                loop that keeps round-tripping without converging — a single bad question becomes a
-                few cents instead of a few dollars. When the cap is hit, the loop stops: in chat the
-                user sees a friendly &ldquo;response stopped early&rdquo; message; in a workflow the
-                step fails with budget_exceeded_per_turn and the workflow&apos;s error strategy
-                decides what happens next. Leave blank to inherit the org-wide default (Settings →
-                Orchestration). When that is also blank, no per-turn cap applies — only the monthly
-                budget above.
-              </FieldHelp>
+              <FieldHelp title="Runaway-loop guard">{tEn('perTurnHelp')}</FieldHelp>
             </Label>
             <Input
               id="maxCostPerTurnUsd"
@@ -2052,15 +2032,7 @@ export function AgentForm({
             <div className="grid gap-2 rounded-md border p-3">
               <Label htmlFor="privacyMode">
                 LLM privacy mode{' '}
-                <FieldHelp title="LLM privacy mode">
-                  How this agent&apos;s calls to an AI provider protect personal details: names,
-                  contact details, account and ID numbers. It can only make protection stricter. The
-                  install&apos;s mode (Settings &rarr; LLM privacy) and the organisation&apos;s
-                  minimum still apply, and whichever of the three is strictest wins. Use it for an
-                  agent that handles personal data, such as HR or support, while the rest of the
-                  install stays lighter. Leave on &ldquo;Use the install&apos;s mode&rdquo; to
-                  inherit it.
-                </FieldHelp>
+                <FieldHelp title="LLM privacy mode">{tEn('privacyHelp')}</FieldHelp>
               </Label>
               <Select
                 value={

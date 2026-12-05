@@ -30,7 +30,7 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-import OrgsPage from '@/app/admin/orgs/page';
+import OrgsPage, { generateMetadata } from '@/app/admin/orgs/page';
 import { serverFetch } from '@/lib/api/server-fetch';
 import { ServerLoadError } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
@@ -70,6 +70,21 @@ describe('OrgsPage', () => {
     render(await OrgsPage());
 
     expect(screen.getByText('No organisations could be loaded.')).toBeInTheDocument();
+  });
+
+  it('treats an answer with no orgs array as an empty list', async () => {
+    vi.mocked(serverFetch).mockResolvedValue(apiSuccess({}));
+
+    render(await OrgsPage());
+
+    expect(screen.getByText('No organisations could be loaded.')).toBeInTheDocument();
+  });
+
+  it('names the page in the catalogue’s English-only words (#1450)', async () => {
+    await expect(generateMetadata()).resolves.toEqual({
+      title: 'Organisations',
+      description: 'Every organisation on this install, and the providers each may use.',
+    });
   });
 
   // ── A failed load is a failure, not an empty table (#518) ───────────────

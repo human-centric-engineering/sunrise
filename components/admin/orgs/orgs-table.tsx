@@ -10,6 +10,7 @@
  */
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 
 import { SUPPORT_GRANT_LEVEL_LABELS } from '@/components/admin/support-access/support-level-help';
 import { EnterSupportButton } from '@/components/admin/orgs/enter-support-button';
@@ -44,10 +45,12 @@ export interface OrgsTableProps {
 }
 
 export function OrgsTable({ orgs, installOrgId }: OrgsTableProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.orgs');
   if (orgs.length === 0) {
     return (
       <p className="text-muted-foreground rounded-md border p-6 text-center text-sm">
-        No organisations could be loaded.
+        {t('loadFailed')}
       </p>
     );
   }
@@ -75,7 +78,7 @@ export function OrgsTable({ orgs, installOrgId }: OrgsTableProps) {
                 </Link>
                 {org.id === installOrgId && (
                   <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-[10px]">
-                    Install org
+                    {t('installOrgBadge')}
                   </Badge>
                 )}
               </TableCell>

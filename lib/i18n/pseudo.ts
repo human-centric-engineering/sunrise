@@ -10,10 +10,15 @@
  * Only the text is changed. Arguments, plural and select branches, rich-text
  * tags and number or date skeletons go through untouched, because the
  * message is parsed as ICU and only its literal parts are rewritten.
+ *
+ * The English-only namespace (`englishOnly`, #1450) is the one exception: it
+ * is copied through as written, so the screens §138 kept in English still
+ * show English here.
  */
 
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
 import { printAST } from '@formatjs/icu-messageformat-parser/printer.js';
+import { ENGLISH_ONLY_NAMESPACE } from '@/lib/i18n/tags';
 
 const ACCENTED: Record<string, string> = {
   a: 'å',
@@ -109,12 +114,24 @@ export interface MessageTree {
   [key: string]: string | MessageTree;
 }
 
-/** A whole catalogue in the pseudo-locale, with the same keys. */
+/**
+ * A whole catalogue in the pseudo-locale, with the same keys. The top-level
+ * {@link ENGLISH_ONLY_NAMESPACE} is copied through as it is: those strings
+ * stay English by ruling (§138), so a screen built from them reads as plain
+ * English under `en-XA`, as it did before they were catalogued (#1450).
+ */
 export function pseudoLocalize(messages: MessageTree): MessageTree {
   return Object.fromEntries(
     Object.entries(messages).map(([key, value]) => [
       key,
-      typeof value === 'string' ? pseudoLocalizeMessage(value) : pseudoLocalize(value),
+      key === ENGLISH_ONLY_NAMESPACE ? value : pseudoLocalizeTree(value),
     ])
+  );
+}
+
+function pseudoLocalizeTree(value: string | MessageTree): string | MessageTree {
+  if (typeof value === 'string') return pseudoLocalizeMessage(value);
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, pseudoLocalizeTree(child)])
   );
 }

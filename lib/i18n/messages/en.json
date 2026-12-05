@@ -2094,5 +2094,284 @@
       "changes": "Changes",
       "footer": "You're receiving this because you subscribed to <code>{event}</code> via <link>{brand} event subscriptions</link>."
     }
+  },
+  "englishOnly": {
+    "api": {
+      "entitlements": {
+        "switchRequired": "Your organisation does not have {feature}. Ask whoever manages your organisation's account to switch it on.",
+        "switchUnverified": "We could not check whether your organisation has {feature}, so this was refused. Try again in a moment.",
+        "unnamedFeature": "the feature this needs"
+      },
+      "meters": {
+        "limitReached": "Your organisation has reached its limit of {limit} for {label}. Ask whoever manages your organisation's account to raise it.",
+        "seatsDescription": "Members who are not platform staff, plus open invitations into the organisation.",
+        "subdomainsDescription": "Names the organisation holds on the install’s domain, live or awaiting review. With no limit set, the limit is {limit}."
+      },
+      "subdomains": {
+        "limitUnreadable": "Your organisation’s subdomain limit could not be checked; try again",
+        "alreadyHeld": "Your organisation already holds that name",
+        "countUnreadable": "Your organisation’s subdomains could not be counted; try again",
+        "holdLimit": "Your organisation already holds as many released names as its subdomain limit. Reclaim one, or wait for one to expire.",
+        "nameInvalid": "That is not a name an org could claim"
+      },
+      "chat": {
+        "orgBudgetExceeded": "Your organisation has reached its AI budget for this period.",
+        "confidentialMovedLocal": "This conversation includes confidential information, so it is now answered by an AI model your organisation runs itself.",
+        "confidentialMovedTrusted": "This conversation includes confidential information, so it is now answered by an AI provider your organisation trusts with it."
+      }
+    },
+    "orchestration": {
+      "costs": {
+        "perOrgUsage": "per-organisation usage",
+        "trendLeavesOut": "Leaves out <amount></amount> on organisations' own keys in this period",
+        "perModelOwnKeysTip": "Month-to-date LLM cost for this model on organisations' own AI keys, billed to them by the provider",
+        "plusOwnKeys": "Plus <amount></amount> on organisations' own keys",
+        "projectedPlatformOnly": "Like the other figures, it is the platform's spend: calls on an organisation's own AI key are billed to that organisation and left out."
+      },
+      "perOrgUsage": {
+        "title": "Spend by organisation ({period})",
+        "helpTitle": "Spend by organisation",
+        "helpSpend": "Each organisation's AI spend for this calendar month (UTC), against the monthly cap set on the organisation. When an organisation reaches its cap, its calls to paid providers are refused until the next month.",
+        "helpOwnKeys": "<strong>Own keys</strong> is spend on an organisation's own AI key. The provider bills the organisation for it, so it is not in Spend and no cap counts it, except an agent's own monthly budget.",
+        "helpNoOrg": "<strong>No org</strong> is spend from organisations that have been deleted. It still counts towards the global monthly budget.",
+        "orgColumn": "Organisation",
+        "ownKeysTip": "LLM spend on the organisation's own AI keys, billed to it by the provider",
+        "capTip": "The organisation's monthly budget cap in USD — blank means no cap of its own",
+        "noOrg": "No org"
+      },
+      "settings": {
+        "ownKeysTitle": "Organisations' own AI keys",
+        "ownKeysDescription": "Whether an organisation can send its AI calls on its own account with a provider.",
+        "ownKeysToggle": "Let organisations use their own AI keys",
+        "ownKeysHelpOn": "Default: off. When on, an organisation that has saved its own key for a provider has its calls on that provider sent with that key, so the vendor bills it and its own agreement with the vendor applies. Other organisations use this install's keys as before.",
+        "ownKeysHelpApproval": "Saving a key does not approve a provider: an organisation still uses only the providers you have approved for it. Keys are stored encrypted under the install's master key, so this can be turned on only once that key is configured.",
+        "ownKeysHelpOff": "Turning it off does not move those organisations onto this install's keys. Their calls on those providers are refused until it is back on, or until they remove their keys.",
+        "ownKeysCountUnknown": "How many organisations have saved their own keys could not be read. Any that have will have their AI calls on those providers refused once this is saved, until it is turned back on.",
+        "ownKeysTurningOff": "{count, plural, one {{count} organisation has} other {{count} organisations have}} saved their own keys. Once this is saved, their AI calls on those providers are refused until it is turned back on. They are not moved onto this install's keys.",
+        "voiceDescription": "Org-wide kill switch for the speech-to-text feature.",
+        "voiceHelpTitle": "Org-wide voice-input kill switch",
+        "attachmentsDescription": "Org-wide kill switches for chat attachments (images and PDFs).",
+        "imageHelpTitle": "Org-wide image-attachment kill switch",
+        "pdfHelpTitle": "Org-wide PDF-attachment kill switch",
+        "pdfHelp": "Default: on. When off, every agent's individual <code>enableDocumentInput</code> toggle is treated as off — chat endpoints reject any request that carries an <code>application/pdf</code> attachment with <code>PDF_DISABLED</code>. Distinct from the image switch so an org can serve images without enabling native PDF parsing on any agent.",
+        "perTurnHelp": "Default cap on a single chat turn's LLM cost. Agents without their own per-turn cap inherit this value. Protects against a tool loop that keeps round-tripping the chat model. Leave blank to apply no default — chat turns then only respect the agent monthly budget and this org-wide monthly budget."
+      },
+      "agentTest": {
+        "notApproved": "This provider is not approved for your organisation. Pick an approved one, or ask a platform admin to approve it."
+      },
+      "mcp": {
+        "orgIntro": "The platform admin decides what the server exposes. Here you manage the API keys your organisation uses to connect.",
+        "toolsReadOnly": "MCP exposure is shared by every organisation, so tools are added from the install organisation."
+      },
+      "providers": {
+        "readOnlyEmpty": "No providers configured yet. Providers are shared by every organisation and are set up from the install organisation."
+      },
+      "quarantine": {
+        "willAffect": "Will affect <strong>{agents}</strong> with this capability attached{everyOrg, select, yes {, in every organisation} other {}}. Counts include deactivated agents."
+      },
+      "unapprovedBanner": {
+        "primaryRefused": "This agent cannot respond — this organisation is not approved to use its provider",
+        "fallbacksRefused": "Some of this agent’s fallback providers are not approved for this organisation",
+        "whereToFix": "A platform admin grants providers on the organisation's page (Management → Organisations), or choose an approved provider on the Model tab below."
+      },
+      "otherOrgs": {
+        "usage": "{afterList, select, yes {…and {count, plural, one {{count} agent} other {{count} agents}} in other organisations} other {{count, plural, one {{count} agent in other organisations uses it} other {{count} agents in other organisations use it}}}}. They are counted, not named.",
+        "otherOrgAgents": "{also, select, yes {Also, } other {}}{count, plural, one {{count} agent in other organisations inherits} other {{count} agents in other organisations inherit}} from this profile. Changes here reach them too; they are not listed here."
+      },
+      "models": {
+        "cannotDelete": "Cannot delete — {agents} still {count, plural, one {uses} other {use}} this model{everyOrg, select, yes {, counting every organisation} other {}}.",
+        "blockedElsewhere": "{count, plural, one {{count} agent or workflow in other organisations also uses} other {{count} agents or workflows in other organisations also use}} this model. They are not listed here: re-point them from inside each organisation."
+      },
+      "auditLog": {
+        "orgsType": "Organisations",
+        "erasedOrg": "erased org {id}"
+      },
+      "knowledgeTags": {
+        "readOnlyEmpty": "No tags yet. Tags are shared by every organisation and are created from the install organisation.",
+        "moreInThisOrg": "…and {count} more in this organisation.",
+        "otherOrgGrants": "{count, plural, one {{count} agent in other organisations also holds} other {{count} agents in other organisations also hold}} this grant. They are not listed here: remove those grants from inside each organisation.",
+        "otherOrgDocuments": "{count, plural, one {{count} of these documents is in another organisation} other {{count} of these documents are in other organisations}}. Deleting the tag strips it from theirs too.",
+        "alsoUsedElsewhere": "Also used in other organisations: {docs, plural, one {{docs} document} other {{docs} documents}} and {grants, plural, one {{grants} agent grant} other {{grants} agent grants}}, not listed here."
+      },
+      "knowledge": {
+        "patternsReadOnly": "The built-in patterns are the install organisation's knowledge, loaded and used there."
+      },
+      "capabilityBinding": {
+        "unavailableTitle": "Saved — but this organisation cannot use {count, plural, one {this env var} other {these env vars}}:",
+        "unavailableFix": "Calls will fail until the binding names an env var starting <code>{prefix}</code>. Ask your platform operator to set the value under that name, then update the binding.",
+        "prefixFallback": "with this organisation’s prefix"
+      },
+      "modelUses": {
+        "appPinsElsewhere": "{elsewhere} in other organisations. They are counted, not named.",
+        "appPinsMovedExcept": "The app moves these when the model’s uses are moved, except in an organisation the move skips: a suspended one, or one whose own key cannot use the replacement.",
+        "agentsElsewhere": "{agents} in other organisations{following, plural, =0 {} other {, {following} following the platform}}. They are counted, not named.",
+        "workflowsElsewhere": "{workflows} in other organisations{byIdOnly, plural, =0 {} other { ({byIdOnly} by model id alone)}}. They are counted, not named."
+      },
+      "agentForm": {
+        "platformAgent": "This is a platform agent. The platform sets what it is — its instructions, settings, knowledge{capabilities, select, yes { and capabilities} other {}} — and updates it with each release, so those are read-only here and it cannot be deleted. Here, this org sets its {fields}.",
+        "notApprovedTitle": "Providers not approved for this organisation",
+        "notApprovedHelp": "An organisation may use only the providers a platform admin has approved it for. A provider it is not approved for is shown greyed out and cannot be chosen, here or as a fallback — every call to it would be refused. A platform admin grants providers on the organisation's page under Management → Organisations. A provider this agent already uses stays selectable, so it can be kept or removed.",
+        "notApprovedSuffix": "· not approved for this organisation",
+        "fallbackHelp": "If the primary provider is experiencing errors, the agent will try these providers in order. Failover kicks in after repeated failures within a short window. Only providers other than the primary are shown. Leave unchecked to disable failover. A provider this organisation is not approved for is greyed out: a fallback to it would be refused like any other call.",
+        "perTurnHelp": "Caps the total LLM cost of a single chat turn or workflow agent_call step (the messages exchanged before the model returns a final answer). Protects against a tool loop that keeps round-tripping without converging — a single bad question becomes a few cents instead of a few dollars. When the cap is hit, the loop stops: in chat the user sees a friendly “response stopped early” message; in a workflow the step fails with budget_exceeded_per_turn and the workflow's error strategy decides what happens next. Leave blank to inherit the org-wide default (Settings → Orchestration). When that is also blank, no per-turn cap applies — only the monthly budget above.",
+        "privacyHelp": "How this agent's calls to an AI provider protect personal details: names, contact details, account and ID numbers. It can only make protection stricter. The install's mode (Settings → LLM privacy) and the organisation's minimum still apply, and whichever of the three is strictest wins. Use it for an agent that handles personal data, such as HR or support, while the rest of the install stays lighter. Leave on “Use the install's mode” to inherit it."
+      },
+      "agentsTable": {
+        "notApproved": "This organisation is not approved to use {providers}, so {primary, select, yes {every call this agent makes is refused} other {failover to the named providers is refused}}. A platform admin grants providers under Management → Organisations."
+      },
+      "moveModelUses": {
+        "cutOff": "The move stopped before it could answer. Some organisations may have moved: reload the page to see what still uses the model, then run it again.",
+        "description": "Agents, workflows and settings in every organisation move to the replacement, on the same provider. Each agent gets a new version and each workflow a new published version, and every change is in the audit log.",
+        "replacementHelp": "A model on the same provider, turned on, not itself being retired, with every capability this one has. Moving to another provider is a change made per agent in the agent form, since it changes what each organisation may use and who pays.",
+        "noUses": "No agent or workflow in any organisation uses this model.",
+        "orgsHeading": "Organisations",
+        "ownKey": "Uses its own key for this provider. The key is sent one short test message to {replacement} first, billed to it. If that fails the organisation is skipped, and the settings are left too.",
+        "appUncounted": "The app’s own uses were not all counted. The move asks the app to move its uses in every organisation it enters.",
+        "suspended": "{count, plural, one {{count} suspended organisation} other {{count} suspended organisations}} not looked at: nothing is changed in an organisation while it is suspended.",
+        "skipped": "{count, plural, one {{count} organisation} other {{count} organisations}} skipped.",
+        "failed": "{count, plural, one {{count} organisation} other {{count} organisations}} failed; run the move again for them."
+      },
+      "versionHistory": {
+        "bindingLeftAlone": "Its {fields}. The platform picks these for this org, on the strongest tool-using model it can reach.",
+        "restoreTitle": "Restore this org's settings from version {version}",
+        "restoreIntro": "This is a platform agent, so a restore brings back only this org's settings.",
+        "restoreNothing": "None of the settings this org tunes. Only a new version entry is written."
+      },
+      "workflowDetails": {
+        "costCapPlaceholder": "Leave blank to inherit org default",
+        "costCapHelp": "Caps the total LLM + tool spend for a single run of this workflow. A reflect / orchestrator loop that doesn't converge is the runaway case this protects against — a single bad input becomes a few cents instead of a few dollars. When the cap is hit, the execution stops with status “failed” and a clear “Budget exceeded” reason. Leave blank to inherit the org-wide default (Settings → Orchestration). When that is also blank, no per-execution cap applies. Callers can still pass an explicit <code>budgetLimitUsd</code> per-execution to override."
+      },
+      "judgeCall": {
+        "thresholdHelp": "Optional. The step's output carries <code>passed: true</code> when <code>score >= threshold</code>. Use it from a downstream <code>route</code> step: condition <code>passed</code> publishes; <code>!passed</code> escalates. If the judge returns no score, or one outside 0–1, the step fails and its error strategy decides; it never passes unjudged. That covers a judge that could not score (its provider failed or is not allowed for this org) and one whose criterion does not apply, such as a faithfulness judge on an answer with no citations, or a correctness judge with no expected output. Leave empty to always pass."
+      },
+      "modelForm": {
+        "replacementHelp": "The model whatever uses this one should move to. Only models on the same provider are offered: an org's approval and its own key are per provider, so a same-provider move never changes what an org may use or who pays. A replacement must be active, not itself retiring, and have every capability this model has."
+      },
+      "bindingOwner": {
+        "help": "While the platform picks them, it keeps this agent on the strongest tool-using model this organisation can reach, and moves it when that changes. Saving your own provider or model makes them this organisation's, and the platform leaves them alone. “Let the platform choose” hands them back: the agent moves at once, or on the next maintenance pass if the platform can't pick just then.",
+        "platformPicks": "The platform picks them: the strongest model this organisation can reach. Choosing a provider or model below and saving makes them this organisation's.",
+        "setByOrg": "Set by this organisation. The platform no longer moves them."
+      },
+      "executions": {
+        "orgHelp": "The list shows your organisation's executions. Click any row to inspect the step-by-step trace."
+      },
+      "setupBanner": {
+        "readOnly": "Providers are shared by every organisation, so they are set up from the install organisation."
+      },
+      "backup": {
+        "readOnly": "Backups from this organisation cover its own agents, workflows and webhooks. Shared settings apply to every organisation and are backed up from the install organisation.",
+        "sharedHelp": "Capabilities, knowledge tags and the orchestration settings. One copy serves every organisation, so exporting or importing them affects all of them.",
+        "sharedUntick": "Untick to back up or restore only this organisation's own agents, workflows and webhooks. On import, a backup's shared settings are then skipped with a warning."
+      }
+    },
+    "shell": {
+      "nav": {
+        "orgs": "Organisations",
+        "orgsDescription": "Organisations and their approved providers"
+      },
+      "breadcrumbs": {
+        "orgs": "Organisations"
+      },
+      "supportBanner": {
+        "ended": "Your support session in <strong>{org}</strong> has ended. Its grant expired or was revoked, or the organisation is no longer available, so this console can no longer act in it.",
+        "leaveAddress": "Leave this organisation’s address to end the session."
+      },
+      "sharedSettings": {
+        "saveHint": "Read-only here: changes save from the install organisation.",
+        "sharedReason": "These settings are shared by every organisation, so they can only be changed from the install organisation.",
+        "switchFailed": "Could not switch organisation. Try again.",
+        "title": "Read-only in this organisation",
+        "notInstallMember": "You are not a member of the install organisation, so ask one of its admins to make the change.",
+        "viaResolver": "This address decides the organisation, so open the admin from the install organisation’s address to change them.",
+        "switch": "Switch to the install organisation"
+      }
+    },
+    "staff": {
+      "orgs": {
+        "metaTitle": "Organisations",
+        "metaDescription": "Every organisation on this install, and the providers each may use.",
+        "title": "Organisations",
+        "helpTitle": "What is an organisation?",
+        "helpTenant": "An organisation is a tenant: its agents, knowledge and conversations are kept apart from every other organisation's. The install organisation exists on every install and is the only one when multi-tenancy is off.",
+        "helpOpen": "Open an organisation to choose which AI providers it may use. Renaming, suspending and managing members are done through the API for now.",
+        "intro": "Every organisation on this install. Open one to set the providers it may use.",
+        "loadFailed": "No organisations could be loaded.",
+        "installOrgBadge": "Install org",
+        "enterFailed": "Could not enter the organisation"
+      },
+      "meters": {
+        "readOnly": "An organisation’s limits can only be changed from the install organisation, so that no organisation can raise its own.",
+        "helpMeters": "Each meter counts something this organisation has, such as its seats. A limit is the most it may have in the period shown; once it is reached, adding another is refused until the count falls or the limit is raised. Leave the box empty for no limit.",
+        "helpLowering": "Lowering a limit below what the organisation already has takes nothing away; it cannot add more until it is back under. Its own admins cannot change these."
+      },
+      "plan": {
+        "readOnly": "An organisation’s plan can only be changed from the install organisation, so that no organisation can choose its own.",
+        "providerManaged": "This organisation pays for its plan through {provider}, so its plan follows that subscription and cannot be changed here.",
+        "aPaymentProvider": "a payment provider",
+        "unregisteredPlan": "This organisation is on <mono>{plan}</mono>, which the app no longer registers. Its switches, limits and budget stay as that plan left them until another plan is assigned.",
+        "helpPlan": "A plan is a set of switches, limits and an AI budget that the app defines. Assigning one writes what the plan decides to this organisation, replacing those values in the Entitlements and Limits sections. Anything the plan does not mention is left as it is."
+      },
+      "usage": {
+        "helpCap": "The most this organisation may spend on paid AI providers in a calendar month (UTC). Once it is reached, its paid calls are refused until the next month; local models keep working. The global monthly budget still applies on top of it.",
+        "helpOwnKeys": "Calls on the organisation's own AI keys are not counted and not refused: the provider bills the organisation for them. An agent's own monthly budget counts them, and stops its chat turns once reached.",
+        "helpSetIt": "Set it from the install organisation with <code>PATCH /api/v1/admin/orgs/[id]</code> and <code>settings.quotas</code>."
+      },
+      "entitlements": {
+        "readOnly": "An organisation’s switches can only be changed from the install organisation, so that no organisation can grant itself one.",
+        "registrationFailed": "The app's switches could not be registered, so every organisation has none of them. The server log says why.",
+        "unreadable": "The switches stored on this organisation could not be read, so it has none of them on until they are saved again.",
+        "unreadableFromInstall": "They can be set again from the install organisation.",
+        "nothingSet": "None of these switches has been set on this organisation, so each is at its default, as ticked below. A switch you change, or set here, is set on the organisation; the rest stay at their defaults.",
+        "legend": "What this organisation has",
+        "helpSwitches": "Each switch opens a part of the app this organisation has bought or may use. Ticking one gives it to the organisation. Its own admins cannot change these, except the ones marked <em>organisation can change</em>, which they can also set on their Organisation options page.",
+        "helpDefaults": "A switch nobody has set on this organisation is at its default, marked <em>on by default</em> when that is on, and follows it if the app changes it. <em>Set it here</em> keeps it as it is now instead. Clearing puts every switch back to its default.",
+        "orgCanChange": "organisation can change",
+        "willBeSet": "Will be set on this organisation as it is now.",
+        "notSetYet": "Not set on this organisation yet, so it is at its default.",
+        "setItHereLabel": "Set {label} on this organisation as it is now",
+        "clearTitle": "Clear this organisation's switches",
+        "clearDescription": "Every switch goes back to its default now: the organisation loses each one that is off by default and gains each one that is on by default. You can set them again at any time."
+      },
+      "providers": {
+        "installOrg": "This is the install organisation. It may use every provider by rule, so it has no approved set to edit.",
+        "notEnforced": "Provider policy is not enforced on this install (it runs single-tenant): every organisation may use every provider. What you save here is stored, and applies once multi-tenancy is enabled.",
+        "approvedHelpTitle": "Which providers this organisation may use",
+        "approvedHelp": "An organisation may call only the providers ticked here — every other call is refused, and its agents cannot be saved naming one. A new organisation starts with none.",
+        "jurisdictionsHelpTitle": "Holding an organisation to jurisdictions",
+        "jurisdictionsHelp": "When on, the organisation may use an approved provider only if the provider's recorded jurisdiction is one listed here. A provider with no jurisdiction recorded does not match — record it on the provider's own page."
+      },
+      "privacy": {
+        "unreadable": "This organisation's stored privacy settings cannot be read, so every AI call made for it is refused. Choose its settings below and save to fix this.",
+        "suggested": "The organisation's own name is suggested as a first protected term. Nothing is protected until you save.",
+        "minimumHelp": "The least protection every AI call made for this organisation gets. It can only make protection stricter: a call runs under whichever is strictest of the install's mode, the agent's own mode and this minimum.",
+        "minimumWhen": "Use it when this organisation needs more protection than the install gives everyone, for example a client whose contract requires personal details to be masked.",
+        "blockTerms": "Under Block, any call that contains a protected term is refused, and that includes an agent's own instructions: an agent told it works for {org} cannot answer at all if that name is protected. Remove the organisation's own name from the terms, or choose Pseudonymise, which masks it instead.",
+        "termsHelp": "Names that are always treated as personal details in this organisation's AI calls: its clients, its staff, its own name. They are found the ways people write them, such as a surname alone or initials, and protected as the privacy mode says: counted, masked or refused."
+      },
+      "org": {
+        "metaTitle": "Organisation",
+        "metaDescription": "One organisation, the providers it may use, and how its AI calls are protected.",
+        "backToList": "Organisations",
+        "usageRefused": "Usage can only be viewed from the install organisation.",
+        "noSubdomains": "This organisation has no subdomains."
+      },
+      "subdomains": {
+        "metaDescription": "Subdomain names awaiting review, and names blocked from every organisation.",
+        "singleTenant": "Subdomains are for installs with more than one organisation. This install has one.",
+        "intro": "Names organisations claimed that the app's name check sent to review, and names no organisation may claim. To revoke one organisation's name, open it under Organisations.",
+        "reviewIntro": "A name awaiting review counts against its organisation's limit but does not open its pages. Approving makes it live, and primary if the organisation has no other name. Refusing frees it.",
+        "blockedIntro": "No organisation can claim a blocked name.",
+        "blockedTakenAway": "{name} is blocked, and was taken from the organisation that held it.",
+        "nameHelp": "An exact name, such as <code>acme</code>. No organisation can claim it while it is blocked.",
+        "nameHelpHeld": "If an organisation holds it now, it is taken from them in the same change: it stops opening their pages, and when it was their primary, their oldest other name becomes primary and their owners are emailed.",
+        "reasonHelp": "Shown to staff in this list, for example a trademark complaint or a ticket number. Organisations never see it.",
+        "orgColumn": "Organisation",
+        "refuseDescription": "{org} loses the name and it is freed now, for any organisation to claim. The organisation is not told why.",
+        "revokeDescription": "{name} stops opening {org}'s pages now. No organisation can claim it for 90 days, and {org} cannot take it back.",
+        "revokePrimary": "It is the primary: the organisation’s oldest other live name, if it has one, becomes primary, and its owners are emailed.",
+        "refuseReasonHelp": "Kept on the audit log entry for this refusal, so other staff can see why. The organisation does not see it.",
+        "refuseBlockHint": "To stop every organisation claiming it, block the name."
+      }
+    }
   }
 }

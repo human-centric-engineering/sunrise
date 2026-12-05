@@ -19,6 +19,7 @@
  */
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Area,
   CartesianGrid,
@@ -166,6 +167,8 @@ export function CostTrendChart({
     () => inWindow.reduce((sum, pt) => sum + pt.ownKeyCostUsd, 0),
     [inWindow]
   );
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.costs');
 
   return (
     <Card data-testid="cost-trend-chart">
@@ -235,7 +238,7 @@ export function CostTrendChart({
         )}
         {ownKeyTotal > 0 && (
           <p className="text-muted-foreground mt-2 text-xs" data-testid="trend-own-key-spend">
-            Leaves out <Usd value={ownKeyTotal} /> on organisations&apos; own keys in this period
+            {t.rich('trendLeavesOut', { amount: () => <Usd value={ownKeyTotal} /> })}
           </p>
         )}
       </CardContent>

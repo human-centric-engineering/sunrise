@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 
 import { OrgsTable, type OrgListItem } from '@/components/admin/orgs/orgs-table';
 import { FieldHelp } from '@/components/ui/field-help';
@@ -6,10 +7,12 @@ import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
-export const metadata: Metadata = {
-  title: 'Organisations',
-  description: 'Every organisation on this install, and the providers each may use.',
-};
+// English-only strings (#1450): a staff page stays English (§138), and reads
+// from the catalogue so an app can reword the tenant.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('englishOnly.staff.orgs');
+  return { title: t('metaTitle'), description: t('metaDescription') };
+}
 
 /**
  * Admin — Organisations list (§120 t-745).
@@ -26,27 +29,19 @@ async function getOrgs(): Promise<OrgListItem[]> {
 
 export default async function OrgsPage() {
   const orgs = await getOrgs();
+  const t = await getTranslations('englishOnly.staff.orgs');
 
   return (
     <div className="space-y-6">
       <header>
         <h1 className="text-2xl font-semibold">
-          Organisations{' '}
-          <FieldHelp title="What is an organisation?">
-            <p>
-              An organisation is a tenant: its agents, knowledge and conversations are kept apart
-              from every other organisation&apos;s. The install organisation exists on every install
-              and is the only one when multi-tenancy is off.
-            </p>
-            <p className="mt-2">
-              Open an organisation to choose which AI providers it may use. Renaming, suspending and
-              managing members are done through the API for now.
-            </p>
+          {t('title')}{' '}
+          <FieldHelp title={t('helpTitle')}>
+            <p>{t('helpTenant')}</p>
+            <p className="mt-2">{t('helpOpen')}</p>
           </FieldHelp>
         </h1>
-        <p className="text-muted-foreground text-sm">
-          Every organisation on this install. Open one to set the providers it may use.
-        </p>
+        <p className="text-muted-foreground text-sm">{t('intro')}</p>
       </header>
 
       <OrgsTable orgs={orgs} installOrgId={INSTALL_ORG_ID} />

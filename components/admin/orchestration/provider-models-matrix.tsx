@@ -11,6 +11,7 @@ import { z } from 'zod';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React, { useCallback, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ArrowUpDown, ClipboardCheck, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -378,6 +379,8 @@ export function ProviderModelsMatrix({
 }: ProviderModelsMatrixProps): React.ReactElement {
   const router = useRouter();
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.models');
   // The action column is dropped when read-only; spanning rows follow it.
   const columnCount = 11 + (readOnly ? 0 : 1);
   const [providerFilter, setProviderFilter] = useState<string>('all');
@@ -1051,13 +1054,11 @@ export function ProviderModelsMatrix({
                     <TableCell className="text-right">
                       {agentsInEveryOrg(model) > 0 ? (
                         <Tip
-                          label={`Cannot delete — ${agentCount(agentsInEveryOrg(model))} still ${
-                            agentsInEveryOrg(model) === 1 ? 'uses' : 'use'
-                          } this model${
-                            (model.otherOrgAgentCount ?? 0) > 0
-                              ? ', counting every organisation'
-                              : ''
-                          }.`}
+                          label={tEn('cannotDelete', {
+                            agents: agentCount(agentsInEveryOrg(model)),
+                            count: agentsInEveryOrg(model),
+                            everyOrg: (model.otherOrgAgentCount ?? 0) > 0 ? 'yes' : 'no',
+                          })}
                         >
                           <span className="inline-flex">
                             <Button
@@ -1177,10 +1178,7 @@ export function ProviderModelsMatrix({
 
           {deleteBlockedElsewhere > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
-              {deleteBlockedElsewhere} agent{deleteBlockedElsewhere === 1 ? '' : 's'} or workflow
-              {deleteBlockedElsewhere === 1 ? '' : 's'} in other organisations also{' '}
-              {deleteBlockedElsewhere === 1 ? 'uses' : 'use'} this model. They are not listed here:
-              re-point them from inside each organisation.
+              {tEn('blockedElsewhere', { count: deleteBlockedElsewhere })}
             </p>
           )}
 

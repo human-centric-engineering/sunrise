@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -177,6 +178,8 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
 const DEFAULT_PAGE_LIMIT = 25;
 
 export function ManageTab({ documents: initialDocuments, onRefresh, scope }: ManageTabProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.knowledge');
   // Internal data layer — the server-fetched `initialDocuments` is just
   // the SSR seed. After mount, the tab does its own paginated fetches
   // so search / status filter / page changes don't have to round-trip
@@ -574,10 +577,7 @@ export function ManageTab({ documents: initialDocuments, onRefresh, scope }: Man
               // install-org only at `multi` (§107 t-751). The patterns are the
               // install org's own knowledge too (§116 ruling): they serve the
               // install's admins on the Learn page, and no other org gets a copy.
-              <p className="text-muted-foreground text-xs">
-                The built-in patterns are the install organisation&apos;s knowledge, loaded and used
-                there.
-              </p>
+              <p className="text-muted-foreground text-xs">{tEn('patternsReadOnly')}</p>
             ) : (
               <div className="flex items-center gap-1.5">
                 <Button

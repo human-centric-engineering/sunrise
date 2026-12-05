@@ -217,6 +217,13 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'usage module. A new caller is a file no import chain connects to this test (§107 t-752).',
   },
   {
+    path: 'tests/unit/lib/i18n/tenant-words.test.ts',
+    reason:
+      'reads every source file under `app/admin`, `components/admin` and `components/layouts`, ' +
+      'and the API files whose refusals name the tenant, and fails on hard-coded English that ' +
+      'names it outside the catalogue (#1450). A new admin file reaches it through no import chain.',
+  },
+  {
     path: 'tests/unit/lib/tenancy/liveness-probe-sites.test.ts',
     reason:
       'scans every non-test source file in the checkout, root files included, with the ' +

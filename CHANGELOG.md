@@ -16,7 +16,46 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **A fork can draw the access explainer with a view of its own (t-1200,
+  #1437).** New scaffold `lib/app/access-explainer-view.ts`, which ships
+  `appAccessExplainerView = null`. Set it to a component and `/admin/access`
+  draws the loaded response with it in place of `AccessExplainerView`, so a
+  client org's admins can read their access by area or package rather than by
+  route. The page still loads and checks `GET /api/v1/admin/access`, and
+  keeps its heading and its failure message. The view receives
+  `AccessExplainerViewProps`, now with `searchParams` beside `explainer` and
+  `orgName`; that type and `AccessExplainerViewComponent` are exported from
+  `components/admin/access-explainer/access-explainer-view.tsx`. A fork that
+  edited `app/admin/access/page.tsx` to render its own view can move that view
+  here and drop the edit.
+
+- **A fork can reword the tenant on staff pages, the orchestration console and
+  in API refusals (t-1199, #1450).** Every admin string that names the tenant
+  ("organisation", "this org", "org-wide") is now in the catalogue, so
+  `overridePlatformMessages('en', …)` in `lib/app/messages.ts` rewords it
+  without editing a Sunrise file. Those that §138 keeps in English are under a
+  new top-level `englishOnly` namespace in `lib/i18n/messages/en.json`
+  (`englishOnly.shell`, `.staff`, `.orchestration`, `.api`): the
+  pseudo-locale copies it through unchanged, so those screens still read as
+  English under `en-XA`, and a registered locale is not warned it lacks them.
+  Code with no request formats them with `englishOnlyTranslator(namespace)`
+  (`lib/i18n/english-only.ts`), used by the switch, meter and subdomain
+  refusals and the chat handler. `getUserFacingError(code, words?)` takes an
+  optional translator for a message that names the tenant.
+  `ENGLISH_ONLY_NAMESPACE` is exported from `lib/i18n/tags.ts`. Sunrise's
+  English is unchanged; `tests/unit/lib/i18n/tenant-words.test.ts` fails on a
+  new hard-coded one. See `.context/ui/i18n.md`.
+
 ### Changed
+
+- **`AccessExplainerViewProps` now requires `searchParams` (t-1200, #1437).**
+  It is the contract of the new access-explainer view seam, so the page passes
+  it to every view. `AccessExplainerView` itself still takes only `explainer`
+  and `orgName`, so rendering it directly is unchanged; code that builds a
+  whole `AccessExplainerViewProps` object adds
+  `searchParams: {}` (or the page's own).
 
 - **`eraseOrg()` takes an `actor` instead of `actorUserId`, and audits every
   org erasure itself (t-1202, #1368).** `EraseOrgParams.actorUserId: string`
@@ -34,6 +73,14 @@ release process.
   since the row's `userId` is a foreign key. The log lines keep
   `actorUserId` for a user and add `systemActor` for a job. Drop any `org.erase` row you write
   yourself after `eraseOrg`, or each erasure is recorded twice.
+
+### Removed
+
+- **The `CONFIDENTIAL_MOVED_NOTES` export of
+  `lib/orchestration/chat/streaming-handler.ts`** (#1450). Use
+  `confidentialMovedNote(movedTo)` instead, which reads the note from the
+  catalogue when it is sent, so an app's override reaches it. The words are
+  unchanged. A fork that imported the constant needs the function.
 
 ### Fixed
 

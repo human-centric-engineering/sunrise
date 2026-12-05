@@ -17,6 +17,7 @@
 import * as React from 'react';
 import { useState, useCallback, useRef } from 'react';
 import { Download, Upload, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -42,6 +43,8 @@ interface ImportResult {
 export function BackupPanel() {
   // True only in a customer's org at `multi`, where the shared part cannot move.
   const readOnly = useSharedSettingsReadOnly();
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.backup');
   const [includeShared, setIncludeShared] = useState(true);
   // Asked for explicitly where it is offered, so `single` and the install org
   // keep a full backup; left out elsewhere, where the API leaves it out too.
@@ -170,10 +173,7 @@ export function BackupPanel() {
       <CardContent className="space-y-4">
         {/* Shared part — only where it may move (§109 t-738). */}
         {readOnly ? (
-          <p className="text-muted-foreground text-sm">
-            Backups from this organisation cover its own agents, workflows and webhooks. Shared
-            settings apply to every organisation and are backed up from the install organisation.
-          </p>
+          <p className="text-muted-foreground text-sm">{t('readOnly')}</p>
         ) : (
           <div className="flex items-center gap-2">
             <Checkbox
@@ -185,15 +185,8 @@ export function BackupPanel() {
               Include shared settings
             </Label>
             <FieldHelp title="Shared settings">
-              <p>
-                Capabilities, knowledge tags and the orchestration settings. One copy serves every
-                organisation, so exporting or importing them affects all of them.
-              </p>
-              <p className="mt-2 text-xs">
-                Untick to back up or restore only this organisation&apos;s own agents, workflows and
-                webhooks. On import, a backup&apos;s shared settings are then skipped with a
-                warning.
-              </p>
+              <p>{t('sharedHelp')}</p>
+              <p className="mt-2 text-xs">{t('sharedUntick')}</p>
             </FieldHelp>
           </div>
         )}

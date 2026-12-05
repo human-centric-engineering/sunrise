@@ -67,6 +67,7 @@ import { APIError, ErrorCodes } from '@/lib/api/errors';
 import { PLATFORM_ADMIN_ROLE } from '@/lib/auth/roles';
 import { runAcrossOwners } from '@/lib/auth/subject-context';
 import { prisma } from '@/lib/db/client';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { logger } from '@/lib/logging';
 import {
   entitlementSwitchesFailed,
@@ -127,11 +128,20 @@ export interface MeterQuotaCheck {
   window: MeterWindow | null;
 }
 
+/*
+ * The platform's own meters. Each description is an English-only catalogue
+ * string (#1450) an app may reword, so it is a getter, read when the meter is
+ * shown: the catalogue is not read at import, and an override registered
+ * later must still reach it. The objects themselves are made once.
+ */
+
 /** The platform's own seats count, used unless the app registers `seats`. */
 const CORE_SEATS: Meter = Object.freeze({
   key: SEATS_METER_KEY,
   label: 'Seats',
-  description: 'Members who are not platform staff, plus open invitations into the organisation.',
+  get description(): string {
+    return englishOnlyTranslator('englishOnly.api.meters')('seatsDescription');
+  },
   period: 'standing' as const,
   count: ({ orgId }: { orgId: string }) => countSeats(orgId),
   core: true,
@@ -141,7 +151,11 @@ const CORE_SEATS: Meter = Object.freeze({
 const CORE_SUBDOMAINS: Meter = Object.freeze({
   key: SUBDOMAINS_METER_KEY,
   label: 'Subdomains',
-  description: `Names the organisation holds on the install’s domain, live or awaiting review. With no limit set, the limit is ${SUBDOMAINS_DEFAULT_LIMIT}.`,
+  get description(): string {
+    return englishOnlyTranslator('englishOnly.api.meters')('subdomainsDescription', {
+      limit: String(SUBDOMAINS_DEFAULT_LIMIT),
+    });
+  },
   period: 'standing' as const,
   count: ({ orgId }: { orgId: string }) => countSubdomains(orgId),
   core: true,
@@ -437,7 +451,12 @@ export async function checkMeterQuota(
  * so every refusal reads the same.
  */
 export function meterLimitMessage(check: Pick<MeterQuotaCheck, 'label' | 'limit'>): string {
-  return `Your organisation has reached its limit of ${check.limit ?? 0} for ${check.label}. Ask whoever manages your organisation's account to raise it.`;
+  // English-only (#1450): API text stays English, catalogued so an app can
+  // reword the tenant. The limit is a plain argument, which ICU prints as written.
+  return englishOnlyTranslator('englishOnly.api.meters')('limitReached', {
+    limit: String(check.limit ?? 0),
+    label: check.label,
+  });
 }
 
 /**
