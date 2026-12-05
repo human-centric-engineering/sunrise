@@ -1078,9 +1078,10 @@ export function initAppNav(): void {
 
 Each group names its pages by `href`, core's or your own, in the order drawn;
 `subgroups` fold as core's do, and `titleNode` works as on a section. The
-groups are drawn first, in order, after any `pinned` pages (below). The arrangement **moves pages; it never
-decides who sees them**: the sidebar's viewer, mode, capability and lock rules
-run first, and the arrangement places only what they left. So:
+groups are drawn first, in order, after any `pinned` pages (below). The
+arrangement **moves pages; it never decides who sees them**: the sidebar's
+viewer, mode, capability and lock rules run first, and the arrangement places
+only what they left. So:
 
 - a page the viewer may not open is skipped, and a group left empty is not drawn;
 - `audience: 'staff'` draws a group for a platform viewer only. For anyone else
@@ -1154,6 +1155,11 @@ destination ("Back to {destination}"), `null` for the platform's own name, or
 `false` for no link at all, expanded, collapsed and on a phone. It never
 changes where the link goes. Setting it again replaces it; with none set the
 link is as it was.
+
+A string is drawn as you return it, inside the translated "Back to …", so
+return it in the viewer's language. The label covers the sidebar's foot only:
+the Home crumb at the start of the admin header and the button on the admin
+error page still lead to the auth landing under its own name.
 
 **Admin breadcrumb labels — `lib/app/admin-breadcrumbs.ts`.** The admin
 breadcrumb is built from the URL. Name your own segments in `appSegmentLabels`;

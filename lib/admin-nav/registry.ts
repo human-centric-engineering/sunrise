@@ -143,8 +143,9 @@ export interface NavArrangementGroup {
 
 /**
  * The app's arrangement of the admin sidebar (#1391). Its pinned pages are
- * drawn first, with no heading (#1454), then its groups, in order. It moves pages; it never decides who sees them: the
- * sidebar's viewer, mode, capability and lock rules run first, and the
+ * drawn first, with no heading (#1454), then its groups, in order. It moves
+ * pages; it never decides who sees them: the sidebar's viewer, mode,
+ * capability and lock rules run first, and the
  * arrangement places only what they left. A page it names that the viewer
  * may not open is skipped, and a group left empty is not drawn.
  *
@@ -207,7 +208,10 @@ export interface NavViewer {
  * - `null` keeps the platform's own name (the auth landing's label);
  * - `false` draws no way back at all, for a viewer whose home is inside the
  *   admin, in the expanded sidebar, the collapsed rail and the phone menu.
- * It never changes where the link goes.
+ * It never changes where the link goes. A string is drawn as given, so
+ * return it in the viewer's language. Only the sidebar's foot reads this:
+ * the Home crumb at the start of the admin header and the admin error page's
+ * button still lead to the auth landing under its own name.
  */
 export type NavBackLabel = (viewer: NavViewer) => string | null | false;
 
