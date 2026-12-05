@@ -129,8 +129,10 @@ describe('serializeClientQueries', () => {
 
   it('wraps a client once, however often it is checked out', async () => {
     const fake = fakeClient();
-    serializeClientQueries(fake.client);
+    const once = serializeClientQueries(fake.client).query;
     const client = serializeClientQueries(fake.client);
+    // The second wrap is refused outright: the same wrapper, not one queued behind another.
+    expect(client.query).toBe(once);
 
     const first = client.query('SELECT 1');
     await flush();
