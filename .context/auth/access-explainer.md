@@ -126,7 +126,8 @@ and the viewer's own panel still names everything in it.
 `GET /api/v1/admin/access` through `loadServerData`, checks the response with
 `accessExplainerResponseSchema` (`lib/validations/access-explainer.ts`), and
 renders the sections the response names, in its order, then the app's own
-(`AccessExplainerView`). It decides nothing and filters nothing: a section
+(`AccessExplainerView`, or the app's own view: see
+[Drawing it with a view of your own](#drawing-it-with-a-view-of-your-own)). It decides nothing and filters nothing: a section
 missing from the response is one this viewer does not get. A failed load, or a
 response the schema rejects, shows "Couldn't load roles and access" and is
 logged, never an empty page.
@@ -227,6 +228,32 @@ sees. The scaffold's init runs once, lazily, on the server, through the shared
 init gate ([fork-init-seams.md](../architecture/fork-init-seams.md)). If it
 throws, everything it registered is rolled back and logged, and the explainer
 shows Sunrise's own words with what the access registrations decide.
+
+### Drawing it with a view of your own
+
+`lib/app/access-explainer-view.ts` ships `appAccessExplainerView = null`, and
+the page draws the response with Sunrise's `AccessExplainerView`. That view
+lists each page by its route pattern, which suits an install's developers.
+When the readers are your customers' admins, set the scaffold to a component
+of your own, kept in `components/app/`, and the page draws with it instead
+(tested in `tests/unit/app/admin/access/page.test.tsx`).
+
+Draw it here rather than on a page of your own: `/admin/access` is the only
+admin page every viewer may open, so a page at another path would shut out
+named-tier holders. The page keeps everything but the drawing: it loads and
+checks the response, shows the heading, and says so when the load fails, so
+your view is never called without a response. It receives
+`AccessExplainerViewProps` (`components/admin/access-explainer/access-explainer-view.tsx`):
+
+| Prop           | What it is                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `explainer`    | the parsed `AccessExplainerResponse`, already narrowed to this viewer; draw only what it holds |
+| `orgName`      | the org the viewer entered, or `null` for a platform admin or at `single`                      |
+| `searchParams` | the page's query string, for tabs or filters of your own                                       |
+
+It may be a server or a client component, typed `AccessExplainerViewComponent`.
+The registrations above still shape the response it receives, so areas,
+sections and permission rows are registered once whichever view draws them.
 
 ## Anti-patterns
 
