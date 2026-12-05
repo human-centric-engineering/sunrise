@@ -35,8 +35,11 @@ import { eraseOrg } from '@/lib/privacy/erase-org';
 
 const { members, pendingInvitations, sessionsCleared, storageSwept } = await eraseOrg({
   orgId,
-  actorUserId: session.user.id,
+  actor: { kind: 'user', userId: session.user.id, clientIp: getClientIP(request) },
 });
+
+// A job with no user names itself instead. Never pass a made-up user id.
+await eraseOrg({ orgId, actor: { kind: 'system', name: 'app.org-stage-job' } });
 ```
 
 ## What goes, and what stays
@@ -129,10 +132,11 @@ than an omission:
 
 **The admin audit rows made in the org stay, still naming it** (t-1005).
 `AiAdminAuditLog.actingOrgId` has no FK, like `supportOrgId`, so the org delete
-neither removes them nor nulls the column, and `eraseOrg` writes nothing to
+neither removes them nor nulls the column, and `eraseOrg` changes none of
 them. The log is the vendor's (a system model), not the org's data. The people
 on those rows are erased through `eraseUser()`, which nulls `userId`.
-`erase-org.test.ts` asserts both halves: no write, and no relation on the
+`erase-org.test.ts` asserts both halves: no change to the rows already there (it adds its own
+`org.erase` row, below), and no relation on the
 column.
 
 **The install org is refused** (ruling b). It is the one row that always
@@ -140,8 +144,30 @@ exists; `eraseOrg` throws `INSTALL_ORG_IMMUTABLE` before opening a
 transaction, and the endpoint answers 400 with that code.
 
 **No receipt.** The org is not a data subject; the memberships that go with it
-are exported to their subjects while they exist, not after. The acting admin
-and the counts are logged.
+are exported to their subjects while they exist, not after.
+
+**One audit row, written by `eraseOrg` itself** (t-1202, #1368). Inside the
+transaction, after the org row goes, `eraseOrg` writes an `org.erase` admin
+audit row (`ORG_ERASE_AUDIT_ACTION`) naming the org (`entityId`,
+`entityName`, `actingOrgId`) and the counts in `metadata`. So it lands only
+with the erasure: a refusal or a rollback writes none. Who did it comes from
+the `actor` every caller passes:
+
+| `actor`                                     | `userId` on the row | Also recorded                        |
+| ------------------------------------------- | ------------------- | ------------------------------------ |
+| `{ kind: 'user', userId, clientIp? }`       | the user            | `clientIp`                           |
+| `{ kind: 'system', name }` (a job, no user) | `null`              | `metadata.systemActor`: the job name |
+
+`userId` has an FK to `User`, so a made-up id such as `'system:my-job'` would
+fail the insert and roll the erasure back; a system job names itself instead.
+A system actor with an empty name, or a user actor whose user does not exist,
+is refused before anything is touched, the payment provider included. The row
+is written before the org row is deleted, so inside a support session in that
+org its grant stamp is set to null by the cascade, like every other support
+row's.
+Callers write no row of their own: the admin route does not, and an app job
+that wrote its own `org.erase` row before t-1202 should stop, or each erasure
+is recorded twice. The acting user or job and the counts are also logged.
 
 ## The database part is all-or-nothing; the storage sweep is not
 

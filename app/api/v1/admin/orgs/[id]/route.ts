@@ -214,7 +214,12 @@ export const DELETE = withAdminAuth<{ id: string }>(async (request, session, { p
   const log = await getRouteLogger(request);
   const { id } = validateQueryParams(new URLSearchParams(await params), orgIdParamSchema);
 
-  const result = await eraseOrg({ orgId: id, actorUserId: session.user.id });
+  // eraseOrg writes the `org.erase` audit row itself, inside its transaction
+  // (t-1202), so this route writes none.
+  const result = await eraseOrg({
+    orgId: id,
+    actor: { kind: 'user', userId: session.user.id, clientIp: getClientIP(request) },
+  });
 
   log.info('Org erased by admin', { orgId: id, actorUserId: session.user.id, ...result });
 

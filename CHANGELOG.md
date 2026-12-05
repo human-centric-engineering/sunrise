@@ -57,6 +57,23 @@ release process.
   whole `AccessExplainerViewProps` object adds
   `searchParams: {}` (or the page's own).
 
+- **`eraseOrg()` takes an `actor` instead of `actorUserId`, and audits every
+  org erasure itself (t-1202, #1368).** `EraseOrgParams.actorUserId: string`
+  is replaced by `actor: OrgErasureActor`: `{ kind: 'user', userId, clientIp? }`
+  for a person, or `{ kind: 'system', name }` for a job with no user, so a
+  system job no longer passes a made-up user id. Inside its transaction,
+  `eraseOrg` now writes one `org.erase` admin audit row
+  (`ORG_ERASE_AUDIT_ACTION`): `userId` is the user, or `null` for a system
+  actor, whose name is in `metadata.systemActor`. A refused or rolled-back
+  erasure writes none. **Forks:** change each call from
+  `{ orgId, actorUserId }` to `{ orgId, actor: { kind: 'user', userId } }`, or
+  to a `system` actor for a job. A fork that passed a string that is not a
+  user id must use a `system` actor: a `user` actor whose user does not exist
+  is now refused before anything is touched, the payment provider included,
+  since the row's `userId` is a foreign key. The log lines keep
+  `actorUserId` for a user and add `systemActor` for a job. Drop any `org.erase` row you write
+  yourself after `eraseOrg`, or each erasure is recorded twice.
+
 ### Removed
 
 - **The `CONFIDENTIAL_MOVED_NOTES` export of

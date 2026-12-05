@@ -26,9 +26,9 @@
  * **The admin audit rows made in the org are kept, still naming it** (t-1005).
  * `AiAdminAuditLog.actingOrgId` has no FK, like `supportOrgId`, so the org
  * delete neither removes those rows nor nulls the column, and nothing here
- * writes to them. The log is the vendor's (a system model), and the org is
- * not a data subject. The people on those rows are erased through
- * `eraseUser()`, which nulls `userId`.
+ * changes them (it adds its own `org.erase` row, below). The log is the
+ * vendor's (a system model), and the org is not a data subject. The people
+ * on those rows are erased through `eraseUser()`, which nulls `userId`.
  *
  * **The install org is refused** (ruling b): it is the one row that always
  * exists. No receipt is written: the org is not a data subject, and the
@@ -59,6 +59,15 @@
  * existed (`agent-uploads/{agentId}/…`) name no org, so nothing can say they
  * were this org's, and they stay.
  *
+ * **Every erasure is audited here, once** (t-1202, #1368). The
+ * `org.erase` admin audit row is written inside the transaction, so it lands
+ * only if the org is gone and never for a refusal or a rollback, and no
+ * caller writes its own. The actor is a user (the platform admin acting on
+ * the customer's request) or a named system job, such as an app's job that
+ * erases an org some days after it ends. A system job has no user, so its
+ * row has `userId: null` and carries the job's name in `metadata.systemActor`;
+ * nothing that expects a user id ever receives a made-up one.
+ *
  * @see lib/tenancy/lifecycle.ts — every other org mutation, and why this one is not there
  * @see lib/privacy/export-org.ts — the export that precedes this
  * @see .context/privacy/org-erasure.md — the guide
@@ -73,12 +82,27 @@ import { orgKeyPrefix } from '@/lib/storage/org-keys';
 import { cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
 import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
 import { holdNamesOfErasedOrg, liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
+import { adminAuditLogData } from '@/lib/orchestration/audit/admin-audit-logger';
+
+/** The audit action every org erasure is recorded under. */
+export const ORG_ERASE_AUDIT_ACTION = 'org.erase';
+
+/**
+ * Who is erasing the org (t-1202).
+ *
+ * - `user`: a person, by their user id. The admin route passes the signed-in
+ *   platform admin, with the request's IP for the audit row.
+ * - `system`: a job with no user, named so the audit row and the log say
+ *   which one, for example `'conquest.org-stage-job'`.
+ */
+export type OrgErasureActor =
+  { kind: 'user'; userId: string; clientIp?: string | null } | { kind: 'system'; name: string };
 
 export interface EraseOrgParams {
   /** Id of the org to erase. */
   orgId: string;
-  /** The platform admin acting on the customer's request. */
-  actorUserId: string;
+  /** Who is erasing it: a user, or a named system job. Recorded on the audit row. */
+  actor: OrgErasureActor;
 }
 
 export interface EraseOrgResult {
@@ -113,7 +137,11 @@ export interface EraseOrgResult {
  *   it refuses a cancellation. Either way nothing is deleted.
  */
 export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> {
-  const { orgId, actorUserId } = params;
+  const { orgId, actor } = params;
+  if (actor.kind === 'system' && actor.name.trim() === '') {
+    throw new Error('eraseOrg: a system actor needs a name, so the audit row can say which job');
+  }
+  const actorForLog = actorLogFields(actor);
 
   if (orgId === INSTALL_ORG_ID) {
     throw new OrgLifecycleError(
@@ -126,6 +154,22 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   // so an org that does not exist never reaches the payment provider.
   const exists = await prisma.org.findUnique({ where: { id: orgId }, select: { id: true } });
   if (!exists) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
+
+  // The audit row's `userId` is a foreign key. A user actor that is not a
+  // user would fail that insert at the end of the transaction, after the
+  // provider had cancelled the subscriptions, and fail again on every retry.
+  // So it is refused here, before anything is touched.
+  if (actor.kind === 'user') {
+    const user = await prisma.user.findUnique({
+      where: { id: actor.userId },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new Error(
+        'eraseOrg: the acting user does not exist. A job with no user passes { kind: "system", name }.'
+      );
+    }
+  }
 
   // Before anything is deleted: the billing rows are the only link to the
   // org's customer at the provider, and with them gone it would go on
@@ -144,7 +188,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   const erase = prisma.$transaction(async (tx) => {
     const org = await tx.org.findUnique({
       where: { id: orgId },
-      select: { id: true, _count: { select: { memberships: true } } },
+      select: { id: true, name: true, _count: { select: { memberships: true } } },
     });
     if (!org) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
 
@@ -166,14 +210,40 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     // and every hold drops the org's id, so none links back to it.
     await holdNamesOfErasedOrg(tx, orgId, liveSubdomains);
 
-    // Memberships, credentials and subdomains cascade.
-    await tx.org.delete({ where: { id: orgId } });
-
-    return {
+    const counts = {
       members: org._count.memberships,
       pendingInvitations: invitations.count,
       sessionsCleared: sessions.count,
     };
+
+    // In the transaction, so the row lands only with the erasure it records.
+    // Before the delete: inside a support session in this org the row is
+    // stamped with its grant, which the delete cascades away, and the grant
+    // FK then sets the stamp to null as it does on every support row, rather
+    // than failing an insert that names a grant already gone. The log is a
+    // system model with no FK on `actingOrgId`, so the row outlives the org
+    // and still names it.
+    await tx.aiAdminAuditLog.create({
+      data: adminAuditLogData({
+        userId: actor.kind === 'user' ? actor.userId : null,
+        action: ORG_ERASE_AUDIT_ACTION,
+        entityType: 'org',
+        entityId: orgId,
+        entityName: org.name,
+        actingOrgId: orgId,
+        metadata: {
+          ...counts,
+          subscriptionsCancelled: billing?.cancelled.length ?? 0,
+          ...(actor.kind === 'system' ? { systemActor: actor.name } : {}),
+        },
+        clientIp: actor.kind === 'user' ? (actor.clientIp ?? null) : null,
+      }),
+    });
+
+    // Memberships, credentials and subdomains cascade.
+    await tx.org.delete({ where: { id: orgId } });
+
+    return counts;
   });
 
   let result: Awaited<typeof erase>;
@@ -187,7 +257,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
       logger.error(
         'Org erasure failed after its subscriptions were cancelled at the payment provider; the org still exists without them. Erase it again.',
         error,
-        { orgId, actorUserId, provider: billing.provider, cancelled: billing.cancelled }
+        { orgId, ...actorForLog, provider: billing.provider, cancelled: billing.cancelled }
       );
     }
     throw error;
@@ -201,7 +271,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   const storageSwept = await sweepOrgStorage(orgId);
   logger.info('Org erased', {
     orgId,
-    actorUserId,
+    ...actorForLog,
     ...result,
     storageSwept,
     subscriptionsCancelledRefs: billing?.cancelled ?? [],
@@ -213,6 +283,14 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
     storageSwept,
     subscriptionsCancelled: billing?.cancelled.length ?? 0,
   };
+}
+
+/**
+ * The actor's fields on a log line: `actorUserId` for a user, as before
+ * t-1202 so log searches by admin still match, or `systemActor` for a job.
+ */
+function actorLogFields(actor: OrgErasureActor): { actorUserId: string } | { systemActor: string } {
+  return actor.kind === 'user' ? { actorUserId: actor.userId } : { systemActor: actor.name };
 }
 
 /**

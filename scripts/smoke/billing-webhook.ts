@@ -47,7 +47,7 @@ import {
   type ProviderSubscription,
 } from '@/lib/billing/provider';
 import { handleBillingWebhook } from '@/lib/billing/webhook';
-import { eraseOrg } from '@/lib/privacy/erase-org';
+import { eraseOrg, ORG_ERASE_AUDIT_ACTION } from '@/lib/privacy/erase-org';
 import { ORG_DATA_SOURCES } from '@/lib/privacy/org-sources';
 import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { registerEntitlementSwitch } from '@/lib/tenancy/entitlements';
@@ -397,8 +397,13 @@ async function main(): Promise<void> {
       'the org export’s source returns every ledger row'
     );
 
-    const actor = await prisma.user.findFirst({ select: { id: true } });
-    await eraseOrg({ orgId: id, actorUserId: actor?.id ?? 'smoke' });
+    // A system actor: the smoke has no user of its own, and naming whichever
+    // user comes first would put an erasure in a real person's history.
+    await eraseOrg({ orgId: id, actor: { kind: 'system', name: 'smoke:billing-webhook' } });
+    // eraseOrg's own audit row (t-1202), removed so runs do not pile up.
+    await prisma.aiAdminAuditLog.deleteMany({
+      where: { action: ORG_ERASE_AUDIT_ACTION, entityId: id },
+    });
     check(
       cancelled.includes(`sub2_${stamp}`),
       'erasure cancelled the live subscription at the provider'

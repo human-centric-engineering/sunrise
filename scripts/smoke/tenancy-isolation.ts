@@ -4111,7 +4111,7 @@ async function main(): Promise<void> {
     try {
       const erased = await runAsOrg(
         a.orgId,
-        () => eraseOrg({ orgId: b.orgId, actorUserId: a.ownerId }),
+        () => eraseOrg({ orgId: b.orgId, actor: { kind: 'user', userId: a.ownerId } }),
         { source: 'session' }
       );
       check(erased.members === 1, `the erasure counts B’s one member (${erased.members})`);
@@ -4134,7 +4134,7 @@ async function main(): Promise<void> {
     );
     // An admin API key enters no org: the same erasure, of A, from nowhere.
     try {
-      await eraseOrg({ orgId: a.orgId, actorUserId: a.ownerId });
+      await eraseOrg({ orgId: a.orgId, actor: { kind: 'user', userId: a.ownerId } });
     } catch (err) {
       check(
         false,
