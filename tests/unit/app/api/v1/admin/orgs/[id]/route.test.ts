@@ -23,6 +23,7 @@ vi.mock('@/lib/db/client', () => ({
     org: { findUnique: vi.fn(), delete: vi.fn() },
     orgMembership: { findUnique: vi.fn() },
     aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
+    aiAdminAuditLog: { create: vi.fn() },
   },
 }));
 
@@ -184,12 +185,17 @@ describe('PATCH /api/v1/admin/orgs/[id]', () => {
 });
 
 describe('DELETE /api/v1/admin/orgs/[id]', () => {
-  it('erases through eraseOrg with the acting admin, and reports the counts', async () => {
+  it('erases through eraseOrg with the acting admin as a user actor, and reports the counts', async () => {
     const res = await del();
     const json = JSON.parse(await res.text());
 
     expect(res.status).toBe(200);
-    expect(mockEraseOrg).toHaveBeenCalledWith({ orgId: OTHER, actorUserId: ADMIN_ID });
+    expect(mockEraseOrg).toHaveBeenCalledWith({
+      orgId: OTHER,
+      actor: expect.objectContaining({ kind: 'user', userId: ADMIN_ID }),
+    });
+    // eraseOrg audits the erasure itself (t-1202); the route writes no row of its own.
+    expect(prisma.aiAdminAuditLog.create).not.toHaveBeenCalled();
     expect(json.data).toEqual(
       expect.objectContaining({ orgId: OTHER, members: 1, sessionsCleared: 2 })
     );

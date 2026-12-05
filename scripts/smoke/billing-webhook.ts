@@ -398,7 +398,12 @@ async function main(): Promise<void> {
     );
 
     const actor = await prisma.user.findFirst({ select: { id: true } });
-    await eraseOrg({ orgId: id, actorUserId: actor?.id ?? 'smoke' });
+    await eraseOrg({
+      orgId: id,
+      actor: actor
+        ? { kind: 'user', userId: actor.id }
+        : { kind: 'system', name: 'smoke:billing-webhook' },
+    });
     check(
       cancelled.includes(`sub2_${stamp}`),
       'erasure cancelled the live subscription at the provider'

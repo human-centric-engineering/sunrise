@@ -75,7 +75,7 @@ import {
 } from '@/lib/orchestration/mcp/auth';
 import { resolveInviteToken } from '@/lib/orchestration/invite-tokens';
 import { exportOrgData } from '@/lib/privacy/export-org';
-import { eraseOrg } from '@/lib/privacy/erase-org';
+import { eraseOrg, ORG_ERASE_AUDIT_ACTION } from '@/lib/privacy/erase-org';
 import { ORG_DATA_SOURCES } from '@/lib/privacy/org-sources';
 
 const PREFIX = 'smoke-test-tenancy';
@@ -390,7 +390,7 @@ async function main(): Promise<void> {
     );
     await refuses(
       'INSTALL_ORG_IMMUTABLE',
-      () => eraseOrg({ orgId: INSTALL_ORG_ID, actorUserId: owner.id }),
+      () => eraseOrg({ orgId: INSTALL_ORG_ID, actor: { kind: 'user', userId: owner.id } }),
       'the install org cannot be erased'
     );
     await refuses(
@@ -673,7 +673,7 @@ async function main(): Promise<void> {
       },
     });
     costLogId = orgCost.id;
-    const erased = await eraseOrg({ orgId: org.id, actorUserId: owner.id });
+    const erased = await eraseOrg({ orgId: org.id, actor: { kind: 'user', userId: owner.id } });
     orgId = null;
     check(
       (await prisma.aiAgentEmbedToken.findUnique({ where: { id: orgToken.id } })) === null,
@@ -690,6 +690,19 @@ async function main(): Promise<void> {
       'eraseOrg() cleared the one session still acting in the org'
     );
     check((await prisma.org.findUnique({ where: { id: org.id } })) === null, 'the org row is gone');
+    // t-1202: eraseOrg audits itself, once, naming the user who erased it.
+    const eraseRows = await prisma.aiAdminAuditLog.findMany({
+      where: { action: ORG_ERASE_AUDIT_ACTION, entityId: org.id },
+      select: { id: true, userId: true, actingOrgId: true },
+    });
+    check(
+      eraseRows.length === 1 &&
+        eraseRows[0].userId === owner.id &&
+        eraseRows[0].actingOrgId === org.id,
+      `eraseOrg() wrote one org.erase audit row naming the user and the org (${JSON.stringify(eraseRows)})`
+    );
+    // The smoke's own row: removed so runs do not pile up in the log.
+    await prisma.aiAdminAuditLog.deleteMany({ where: { id: { in: eraseRows.map((r) => r.id) } } });
     check(
       (await prisma.user.count({ where: { id: { in: [owner.id, other.id] } } })) === 2,
       'both users still exist after their org was erased'
