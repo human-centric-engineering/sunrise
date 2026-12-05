@@ -676,6 +676,65 @@ describe('sectionsForViewer — a page open to every admin viewer (t-1091)', () 
   });
 });
 
+describe('sectionsForViewer: a page the fork opens to every admin viewer (#1456)', () => {
+  const Icon: ComponentType<{ className?: string }> = () => null;
+  const item = (href: string) => ({ href, label: href, icon: Icon, description: '' });
+  const sections = [{ title: 'Start', items: [item('/admin/home'), item('/admin/access')] }];
+  const LAYOUT_LIST = ['/admin/access', '/admin/home'];
+  const hrefs = (reach: AdminReach, everyViewer?: readonly string[]) =>
+    sectionsForViewer(sections, reach, ORG_TIER_ADMIN_PAGES, [], [], [], everyViewer).flatMap((s) =>
+      (s.items ?? []).map((i) => i.href)
+    );
+
+  it('shows its item, with no tier, to an org admin and a named-tier holder when the layout’s list has it', () => {
+    expect(hrefs(ORG_REACH, LAYOUT_LIST)).toEqual(['/admin/home', '/admin/access']);
+    expect(hrefs({ tiers: ['analyst'], landing: null }, LAYOUT_LIST)).toEqual([
+      '/admin/home',
+      '/admin/access',
+    ]);
+  });
+
+  it('hides it from a viewer the policy admitted to no tier', () => {
+    expect(hrefs({ tiers: [], landing: null }, LAYOUT_LIST)).toEqual([]);
+  });
+
+  it('hides it when handed no list, judging by core’s alone', () => {
+    expect(hrefs({ tiers: ['analyst'], landing: null })).toEqual(['/admin/access']);
+  });
+
+  describe('AdminSidebar, given the list as a prop', () => {
+    beforeEach(() => {
+      pathnameMock.mockReturnValue('/admin/access');
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+      registerNavSection({
+        title: 'Start',
+        items: [{ href: '/admin/home', label: 'Home', icon: Icon, description: 'Start here' }],
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      __resetNavRegistryForTests();
+    });
+
+    it('shows a holder the fork’s item when the layout hands the page down', () => {
+      render(
+        <AdminSidebar
+          reach={{ tiers: ['analyst'], landing: null }}
+          orgTierPages={[]}
+          everyViewerPages={LAYOUT_LIST}
+        />
+      );
+      expect(screen.getByRole('link', { name: /^Home/ })).toHaveAttribute('href', '/admin/home');
+    });
+
+    it('leaves it out without the prop', () => {
+      render(<AdminSidebar reach={{ tiers: ['analyst'], landing: null }} orgTierPages={[]} />);
+      expect(screen.queryByRole('link', { name: /^Home/ })).not.toBeInTheDocument();
+    });
+  });
+});
+
 // Members (§111 t-813) is shown at `multi` only; at `single` the console is
 // what it was before it.
 describe('AdminSidebar — Members at multi (t-813)', () => {

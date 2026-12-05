@@ -117,11 +117,13 @@ vi.mock('@/components/admin/admin-sidebar', () => ({
     multiTenant,
     orgTierPages,
     namedTierPages = [],
+    everyViewerPages = [],
   }: {
     reach: 'platform' | { tiers: readonly string[]; landing: string | null };
     multiTenant?: boolean;
     orgTierPages: readonly string[];
     namedTierPages?: readonly { pattern: string; tier: string }[];
+    everyViewerPages?: readonly string[];
   }) => (
     <div
       data-testid="admin-sidebar"
@@ -132,6 +134,7 @@ vi.mock('@/components/admin/admin-sidebar', () => ({
       data-multi-tenant={String(!!multiTenant)}
       data-org-tier-pages={orgTierPages.join(' ')}
       data-named-tier-pages={namedTierPages.map((p) => `${p.pattern}=${p.tier}`).join(' ')}
+      data-every-viewer-pages={everyViewerPages.join(' ')}
     />
   ),
 }));
@@ -203,6 +206,7 @@ import {
   ADMIN_PATHNAME_HEADER,
   closeCoreOrgTierSection,
   registerAdminTier,
+  registerEveryViewerAdminPage,
   registerOrgTierAdminPage,
 } from '@/lib/auth/admin-tier';
 import { __resetAppOrgTierAdminPagesForTests } from '@/lib/auth/org-tier-admin-pages';
@@ -906,6 +910,87 @@ describe('AdminLayout admits an org admin to org-tier pages only (§111 t-810)',
       );
       expect(holds).toHaveBeenCalled();
       holds.mockImplementation((viewer) => viewer.orgRole === 'MEMBER');
+    });
+  });
+
+  describe('a page the fork opens to every admin viewer (#1456)', () => {
+    const HOME = '/admin/home';
+    /** The fork's stand-in for its access rows: every MEMBER here holds the tier. */
+    const holds = vi.fn((viewer: { orgRole?: string | null }) => viewer.orgRole === 'MEMBER');
+
+    beforeEach(() => {
+      roster.pages = null; // the real roster: core's, then the fork's
+      __resetAppOrgTierAdminPagesForTests();
+      holds.mockClear();
+      fork.init = () => {
+        registerAdminTier('analyst', { holds, landing: '/admin/results' });
+        registerOrgTierAdminPage('/admin/results', { tier: 'analyst' });
+        registerEveryViewerAdminPage(HOME);
+      };
+    });
+
+    afterEach(() => {
+      fork.init = () => {};
+      holds.mockImplementation((viewer) => viewer.orgRole === 'MEMBER');
+      __resetAppOrgTierAdminPagesForTests();
+    });
+
+    it.each(['OWNER', 'ADMIN'])(
+      'opens to an org %s, and hands the sidebar the list, under the real gate',
+      async (role) => {
+        actingAs(role);
+        onPage(HOME);
+
+        render(await AdminLayout({ children: <div data-testid="admin-content">home</div> }));
+
+        expect(screen.getByTestId('admin-content')).toBeInTheDocument();
+        expect(
+          screen.getByTestId('admin-sidebar').getAttribute('data-every-viewer-pages')?.split(' ')
+        ).toEqual(['/admin/access', HOME]);
+      }
+    );
+
+    it('opens to a holder of a named tier, who holds no org tier', async () => {
+      actingAs('MEMBER');
+      onPage(HOME);
+
+      render(await AdminLayout({ children: <div data-testid="admin-content">home</div> }));
+
+      expect(screen.getByTestId('admin-content')).toBeInTheDocument();
+      expect(screen.getByTestId('admin-sidebar')).toHaveAttribute('data-viewer-tier', 'analyst');
+    });
+
+    it('turns away a MEMBER the fork says holds nothing', async () => {
+      holds.mockReturnValue(false);
+      actingAs('MEMBER');
+      onPage(HOME);
+
+      await expect(AdminLayout({ children: <div>home</div> })).rejects.toThrow(
+        `NEXT_REDIRECT:${AUTH_LANDING_ROUTE}`
+      );
+    });
+
+    it('turns away someone with no membership in the org they entered', async () => {
+      actingAs('OWNER');
+      membership.row = null;
+      onPage(HOME);
+
+      await expect(AdminLayout({ children: <div>home</div> })).rejects.toThrow(
+        `NEXT_REDIRECT:${AUTH_LANDING_ROUTE}`
+      );
+    });
+
+    it('stays the platform’s when the fork’s init throws after registering it', async () => {
+      fork.init = () => {
+        registerEveryViewerAdminPage(HOME);
+        throw new Error('fork init failed');
+      };
+      actingAs('OWNER');
+      onPage(HOME);
+
+      await expect(AdminLayout({ children: <div>home</div> })).rejects.toThrow(
+        `NEXT_REDIRECT:${AUTH_LANDING_ROUTE}`
+      );
     });
   });
 

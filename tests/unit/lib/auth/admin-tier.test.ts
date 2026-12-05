@@ -53,6 +53,9 @@ import {
   adminPageRequirementOf,
   reachesTier,
   registeredAppAdminPageRequirements,
+  registerEveryViewerAdminPage,
+  registeredAppEveryViewerAdminPages,
+  restoreAppEveryViewerAdminPages,
 } from '@/lib/auth/admin-tier';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 
@@ -60,6 +63,7 @@ afterEach(() => {
   restoreAppOrgTierAdminPages([]);
   restoreNamedAdminTiers([]);
   restoreClosedCoreOrgTierSections([]);
+  restoreAppEveryViewerAdminPages([]);
 });
 
 describe('matchesAdminPagePattern', () => {
@@ -585,6 +589,170 @@ describe('pages open to every admin viewer (t-1091)', () => {
       expect(() => registerOrgTierAdminPage(`${pattern}/agency`)).toThrow(/core's/);
     }
     expect(Object.isFrozen(EVERY_VIEWER_ADMIN_PAGES)).toBe(true);
+  });
+});
+
+describe('registerEveryViewerAdminPage (#1456)', () => {
+  const HOME = '/admin/home';
+  const reaches = (reach: AdminReach, path: string, everyViewer?: readonly string[]) =>
+    reachesAdminPage(
+      reach,
+      path,
+      adminPageTierOf(path, [...ORG_TIER_ADMIN_PAGES, ...registeredAppOrgTierAdminPages()], []),
+      null,
+      everyViewer
+    );
+  const ORG_ADMIN: AdminReach = { tiers: ['org'], landing: null };
+  const RESULTS_ONLY: AdminReach = { tiers: ['analyst'], landing: '/admin/results' };
+  const AGENCY: AdminReach = { tiers: ['page_designs'], landing: '/admin/designs' };
+  const NO_TIER: AdminReach = { tiers: [], landing: null };
+
+  it('with nothing registered, opens /admin/access to every viewer and nothing else', () => {
+    expect(registeredAppEveryViewerAdminPages()).toEqual([]);
+    expect(isEveryViewerAdminPage('/admin/access')).toBe(true);
+    // `/admin` itself is left out: it lets a holder with a landing through to be sent on.
+    for (const path of [HOME, '/admin/reports', '/admin/users']) {
+      expect([path, isEveryViewerAdminPage(path)]).toEqual([path, false]);
+      expect([path, reaches(RESULTS_ONLY, path)]).toEqual([path, false]);
+    }
+  });
+
+  it('opens a registered page to an org admin, a Results-only member and an agency person, and a platform admin', () => {
+    registerEveryViewerAdminPage(HOME);
+
+    for (const reach of ['platform', ORG_ADMIN, RESULTS_ONLY, AGENCY] satisfies AdminReach[]) {
+      expect(reaches(reach, HOME)).toBe(true);
+      expect(reaches(reach, `${HOME}/`)).toBe(true);
+    }
+    // Still the access explainer beside it.
+    expect(reaches(AGENCY, '/admin/access')).toBe(true);
+  });
+
+  it('refuses a registered page to a viewer the policy admitted to no tier', () => {
+    registerEveryViewerAdminPage(HOME);
+
+    expect(reaches(NO_TIER, HOME)).toBe(false);
+  });
+
+  it('opens the page listed and not one below it', () => {
+    registerEveryViewerAdminPage(HOME);
+
+    expect(reaches(RESULTS_ONLY, `${HOME}/x`)).toBe(false);
+    expect(reaches(RESULTS_ONLY, '/admin/homes')).toBe(false);
+  });
+
+  it('judges by the list it is handed over what this realm registered, as the browser must', () => {
+    registerEveryViewerAdminPage(HOME);
+
+    // The browser realm runs no fork init: handed core's list alone, the page is closed.
+    expect(reaches(RESULTS_ONLY, HOME, EVERY_VIEWER_ADMIN_PAGES)).toBe(false);
+    restoreAppEveryViewerAdminPages([]);
+    // Handed the layout's list, it opens with nothing registered here.
+    expect(reaches(RESULTS_ONLY, HOME, [...EVERY_VIEWER_ADMIN_PAGES, HOME])).toBe(true);
+    expect(isEveryViewerAdminPage(HOME, [HOME])).toBe(true);
+  });
+
+  it('lists a pattern once however often it is registered, in a frozen list kept until it changes', () => {
+    registerEveryViewerAdminPage(HOME);
+    const first = registeredAppEveryViewerAdminPages();
+    registerEveryViewerAdminPage(HOME);
+
+    expect(registeredAppEveryViewerAdminPages()).toBe(first);
+    expect(first).toEqual([HOME]);
+    expect(Object.isFrozen(first)).toBe(true);
+    // Core's list is untouched.
+    expect(EVERY_VIEWER_ADMIN_PAGES).toEqual(['/admin/access']);
+  });
+
+  it.each([
+    '/reports',
+    '/admin',
+    'admin/home',
+    '/admin//home',
+    '/admin/home/',
+    '/admin/home?tab=1',
+    '/admin/(fork)/home',
+    '/admin/home/[...slug]',
+    '/admin/home/[[...slug]]',
+    '/admin/home/@panel',
+    '/admin/home/..',
+    '/admin/[slug]',
+    '/admin/[slug]/edit',
+    '/admin/users',
+    '/admin/access',
+    '/admin/access/agency',
+    '/admin/orchestration/home',
+    '/admin/members',
+  ])('refuses %s with the words registerOrgTierAdminPage refuses it with', (pattern) => {
+    let orgTierWhy = '';
+    try {
+      registerOrgTierAdminPage(pattern);
+    } catch (error) {
+      orgTierWhy = (error as Error).message.replace(/^registerOrgTierAdminPage: /, '');
+    }
+    expect(orgTierWhy).not.toBe('');
+    expect(() => registerEveryViewerAdminPage(pattern)).toThrow(
+      `registerEveryViewerAdminPage: ${orgTierWhy}`
+    );
+    expect(registeredAppEveryViewerAdminPages()).toEqual([]);
+  });
+
+  it('refuses every core section, by name', () => {
+    for (const section of CORE_ADMIN_SECTIONS) {
+      expect(() => registerEveryViewerAdminPage(`/admin/${section}`)).toThrow("which is core's");
+    }
+  });
+
+  it('refuses a page already listed for a tier, and the org-tier registrar refuses one listed here', () => {
+    registerAdminTier('page_designs', { holds: () => true });
+    registerOrgTierAdminPage('/admin/designs', { tier: 'page_designs' });
+    registerOrgTierAdminPage('/admin/reports');
+    registerEveryViewerAdminPage(HOME);
+
+    expect(() => registerEveryViewerAdminPage('/admin/designs')).toThrow(
+      /already listed for tier "page_designs".*one class/
+    );
+    expect(() => registerEveryViewerAdminPage('/admin/reports')).toThrow(
+      /already listed for tier "org".*one class/
+    );
+    expect(() => registerOrgTierAdminPage(HOME)).toThrow(/every admin viewer.*one class/);
+    expect(registeredAppEveryViewerAdminPages()).toEqual([HOME]);
+    expect(registeredAppOrgTierAdminPages()).toEqual(['/admin/designs', '/admin/reports']);
+  });
+
+  it('refuses a pattern naming a URL a tier’s page names, in either order, so no stricter page opens to every viewer', () => {
+    registerAdminTier('finance', { holds: () => true });
+    registerOrgTierAdminPage('/admin/foo/billing', { tier: 'finance' });
+    registerEveryViewerAdminPage('/admin/bar/[id]');
+
+    // A dynamic every-viewer pattern over a named-tier page.
+    expect(() => registerEveryViewerAdminPage('/admin/foo/[id]')).toThrow(
+      /names a URL "\/admin\/foo\/billing" also names.*tier "finance".*one class/
+    );
+    // A tier's page under a dynamic every-viewer pattern.
+    expect(() => registerOrgTierAdminPage('/admin/bar/settings')).toThrow(
+      /names a URL "\/admin\/bar\/\[id\]" also names.*every admin viewer.*one class/
+    );
+    expect(() => registerOrgTierAdminPage('/admin/bar/[x]')).toThrow(/one class/);
+    // Different depths share no URL.
+    registerOrgTierAdminPage('/admin/bar');
+    registerOrgTierAdminPage('/admin/bar/[id]/edit');
+    registerEveryViewerAdminPage('/admin/foo');
+
+    const finance: AdminReach = { tiers: ['analyst'], landing: null };
+    expect(reaches(finance, '/admin/foo/billing')).toBe(false);
+    expect(registeredAppEveryViewerAdminPages()).toEqual(['/admin/bar/[id]', '/admin/foo']);
+  });
+
+  it('restores to a list it returned, which is how a failed init rolls it back', () => {
+    const before = registeredAppEveryViewerAdminPages();
+    registerEveryViewerAdminPage(HOME);
+    expect(isEveryViewerAdminPage(HOME)).toBe(true);
+
+    restoreAppEveryViewerAdminPages(before);
+
+    expect(registeredAppEveryViewerAdminPages()).toEqual([]);
+    expect(isEveryViewerAdminPage(HOME)).toBe(false);
   });
 });
 

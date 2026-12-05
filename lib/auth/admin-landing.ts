@@ -35,6 +35,7 @@ import { logger } from '@/lib/logging';
 import { appOrgAdminLandingRoute } from '@/lib/app/admin-landing';
 import {
   adminPageRequirements,
+  everyViewerAdminPages,
   namedAdminTier,
   namedAdminTiers,
   namedTierAdminPages,
@@ -100,15 +101,21 @@ function plainPathProblem(route: unknown): string | null {
 
 /**
  * Why an org admin could not land on this page, or `null` when they can.
- * Judges against the org-tier page patterns it is handed.
+ * Judges against the org-tier page patterns it is handed, and the pages open
+ * to every admin viewer (#1456): an org admin opens those too, so one is a
+ * landing as good as an org-tier page. Left out, none.
  */
-export function orgAdminLandingProblem(route: unknown, pages: readonly string[]): string | null {
+export function orgAdminLandingProblem(
+  route: unknown,
+  pages: readonly string[],
+  everyViewerPages: readonly string[] = []
+): string | null {
   const pathProblem = plainPathProblem(route);
   if (pathProblem !== null || typeof route !== 'string') return pathProblem;
   // Exactly a listed page, not a URL an `[x]` pattern also names: a concrete
   // `/admin/workflows/abc123` is one org's row, a not-found for every other.
-  if (!pages.includes(route)) {
-    return 'is not a page an org admin may open. Name a page listed as org-tier, word for word, or list it in lib/app/admin-tier.ts.';
+  if (!pages.includes(route) && !everyViewerPages.includes(route)) {
+    return 'is not a page an org admin may open. Name a page listed as org-tier or open to every admin viewer, word for word, or list it in lib/app/admin-tier.ts.';
   }
   return null;
 }
@@ -133,7 +140,7 @@ export function orgAdminLanding(met: SwitchMet = NO_SWITCH_MET): string {
   const pages = orgTierAdminPages();
   const route = appOrgAdminLandingRoute;
   if (route === null) return defaultOrgAdminLanding(pages);
-  const problem = orgAdminLandingProblem(route, pages);
+  const problem = orgAdminLandingProblem(route, pages, everyViewerAdminPages());
   if (problem) {
     logger.error('admin-landing: ignoring the app org-admin landing', { route, problem });
     return defaultOrgAdminLanding(pages);
