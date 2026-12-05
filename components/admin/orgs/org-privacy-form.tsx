@@ -12,6 +12,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { FieldHelp } from '@/components/ui/field-help';
@@ -76,6 +77,8 @@ function initialTerms(privacy: OrgPrivacyView, orgName: string): OrgProtectedTer
 }
 
 export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyFormProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.staff.privacy');
   const [privacy, setPrivacy] = useState(initial);
   const [minimumMode, setMinimumMode] = useState<PrivacyTighteningMode | null>(initial.minimumMode);
   const [terms, setTerms] = useState(() => initialTerms(initial, orgName));
@@ -150,14 +153,12 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
           className="border-destructive/50 bg-destructive/10 rounded-md border p-3 text-sm"
           data-testid="org-privacy-unreadable"
         >
-          This organisation&apos;s stored privacy settings cannot be read, so every AI call made for
-          it is refused. Choose its settings below and save to fix this.
+          {tEn('unreadable')}
         </div>
       )}
       {!privacy.saved && !privacy.unreadable && terms.length > 0 && (
         <p className="text-muted-foreground text-sm" data-testid="org-privacy-suggested">
-          The organisation&apos;s own name is suggested as a first protected term. Nothing is
-          protected until you save.
+          {tEn('suggested')}
         </p>
       )}
 
@@ -165,15 +166,8 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
         <Label htmlFor="org-privacy-minimum">
           Minimum privacy mode{' '}
           <FieldHelp title="Minimum privacy mode">
-            <p>
-              The least protection every AI call made for this organisation gets. It can only make
-              protection stricter: a call runs under whichever is strictest of the install&apos;s
-              mode, the agent&apos;s own mode and this minimum.
-            </p>
-            <p className="mt-2">
-              Use it when this organisation needs more protection than the install gives everyone,
-              for example a client whose contract requires personal details to be masked.
-            </p>
+            <p>{tEn('minimumHelp')}</p>
+            <p className="mt-2">{tEn('minimumWhen')}</p>
           </FieldHelp>
         </Label>
         <Select
@@ -202,10 +196,7 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
           className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
           data-testid="org-privacy-block-terms"
         >
-          Under Block, any call that contains a protected term is refused, and that includes an
-          agent&apos;s own instructions: an agent told it works for {orgName} cannot answer at all
-          if that name is protected. Remove the organisation&apos;s own name from the terms, or
-          choose Pseudonymise, which masks it instead.
+          {tEn('blockTerms', { org: orgName })}
         </div>
       )}
 
@@ -213,12 +204,7 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
         <legend className="mb-2 text-sm font-medium">
           Protected terms{' '}
           <FieldHelp title="Protected terms">
-            <p>
-              Names that are always treated as personal details in this organisation&apos;s AI
-              calls: its clients, its staff, its own name. They are found the ways people write
-              them, such as a surname alone or initials, and protected as the privacy mode says:
-              counted, masked or refused.
-            </p>
+            <p>{tEn('termsHelp')}</p>
             <p className="mt-2">
               Each needs at least 3 characters. Choose Person or Organisation so the variants looked
               for fit the name.

@@ -31,6 +31,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import {
   AlertDialog,
@@ -88,10 +89,6 @@ export interface OrgEntitlementsFormProps {
   onSaved?: (view: OrgEntitlementsView) => void;
 }
 
-/** Why the switches are read-only from a customer's org, for the shared notice. */
-const SWITCHES_READ_ONLY =
-  'An organisation’s switches can only be changed from the install organisation, so that no organisation can grant itself one.';
-
 function onKeys(view: OrgEntitlementsView): Set<string> {
   return new Set(view.switches.filter((s) => s.on).map((s) => s.key));
 }
@@ -101,6 +98,8 @@ export function OrgEntitlementsForm({
   entitlements: initial,
   onSaved,
 }: OrgEntitlementsFormProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.entitlements');
   const [view, setView] = useState(initial);
   const [ticked, setTicked] = useState(() => onKeys(initial));
   const [saving, setSaving] = useState(false);
@@ -217,52 +216,29 @@ export function OrgEntitlementsForm({
   };
 
   if (view.registrationFailed) {
-    return (
-      <p className="text-destructive text-sm">
-        The app&apos;s switches could not be registered, so every organisation has none of them. The
-        server log says why.
-      </p>
-    );
+    return <p className="text-destructive text-sm">{t('registrationFailed')}</p>;
   }
 
   return (
     <div className="space-y-5">
       {view.unreadable && (
         <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-          The switches stored on this organisation could not be read, so it has none of them on
-          until they are saved again.{' '}
-          {view.mayChange
-            ? 'Tick what it should have and save.'
-            : 'They can be set again from the install organisation.'}
+          {t('unreadable')}{' '}
+          {view.mayChange ? 'Tick what it should have and save.' : t('unreadableFromInstall')}
         </div>
       )}
-      {view.nothingSet && (
-        <p className="text-muted-foreground text-sm">
-          None of these switches has been set on this organisation, so each is at its default, as
-          ticked below. A switch you change, or set here, is set on the organisation; the rest stay
-          at their defaults.
-        </p>
-      )}
-      {/* The shared notice: it offers the switch, or says why there is none. */}
-      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={SWITCHES_READ_ONLY} />}
+      {view.nothingSet && <p className="text-muted-foreground text-sm">{t('nothingSet')}</p>}
+      {/* The shared notice: it offers the switch, or says why there is none. Why
+          the switches are read-only from a customer's org. */}
+      {!view.mayChange && <SharedSettingsReadOnlyNotice reason={t('readOnly')} />}
 
       {/* Locked while a save runs, so a tick made meanwhile is not lost when it lands. */}
       <fieldset className="grid gap-2" disabled={saving || !view.mayChange}>
         <legend className="mb-2 text-sm font-medium">
-          What this organisation has{' '}
+          {t('legend')}{' '}
           <FieldHelp title="Entitlement switches">
-            <p>
-              Each switch opens a part of the app this organisation has bought or may use. Ticking
-              one gives it to the organisation. Its own admins cannot change these, except the ones
-              marked <em>organisation can change</em>, which they can also set on their Organisation
-              options page.
-            </p>
-            <p className="mt-2">
-              A switch nobody has set on this organisation is at its default, marked{' '}
-              <em>on by default</em> when that is on, and follows it if the app changes it.{' '}
-              <em>Set it here</em> keeps it as it is now instead. Clearing puts every switch back to
-              its default.
-            </p>
+            <p>{t.rich('helpSwitches', { em: (chunks) => <em>{chunks}</em> })}</p>
+            <p className="mt-2">{t.rich('helpDefaults', { em: (chunks) => <em>{chunks}</em> })}</p>
           </FieldHelp>
         </legend>
         <div className="space-y-3 rounded-md border p-3">
@@ -289,7 +265,7 @@ export function OrgEntitlementsForm({
                   )}
                   {s.setBy === 'org' && (
                     <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                      organisation can change
+                      {t('orgCanChange')}
                     </Badge>
                   )}
                 </label>
@@ -298,7 +274,7 @@ export function OrgEntitlementsForm({
                   <p className="text-muted-foreground text-xs italic">
                     {pinned.has(s.key) ? (
                       <>
-                        Will be set on this organisation as it is now.{' '}
+                        {t('willBeSet')}{' '}
                         <button
                           type="button"
                           className="underline"
@@ -309,13 +285,11 @@ export function OrgEntitlementsForm({
                       </>
                     ) : (
                       <>
-                        {view.nothingSet
-                          ? 'At its default.'
-                          : 'Not set on this organisation yet, so it is at its default.'}{' '}
+                        {view.nothingSet ? 'At its default.' : t('notSetYet')}{' '}
                         <button
                           type="button"
                           className="underline"
-                          aria-label={`Set ${s.label} on this organisation as it is now`}
+                          aria-label={t('setItHereLabel', { label: s.label })}
                           onClick={() => pin(s.key, true)}
                         >
                           Set it here
@@ -358,12 +332,8 @@ export function OrgEntitlementsForm({
       <AlertDialog open={confirmingClear} onOpenChange={clearDialog.onOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Clear this organisation&apos;s switches</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every switch goes back to its default now: the organisation loses each one that is off
-              by default and gains each one that is on by default. You can set them again at any
-              time.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{t('clearTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('clearDescription')}</AlertDialogDescription>
           </AlertDialogHeader>
           <SaveError failure={clearFailure.failure} />
           <AlertDialogFooter>

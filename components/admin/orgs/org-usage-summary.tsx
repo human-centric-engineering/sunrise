@@ -12,6 +12,8 @@
  * it, so the cap leaves it out.
  */
 
+import { useTranslations } from 'next-intl';
+
 import { UtilisationBar } from '@/components/admin/orchestration/costs/per-agent-cost-table';
 import { Usd } from '@/components/admin/orchestration/costs/usd';
 import { FieldHelp } from '@/components/ui/field-help';
@@ -24,6 +26,8 @@ export interface OrgUsageSummaryProps {
 }
 
 export function OrgUsageSummary({ period, row }: OrgUsageSummaryProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.usage');
   return (
     <div className="space-y-3" data-testid="org-usage-summary">
       <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
@@ -43,19 +47,10 @@ export function OrgUsageSummary({ period, row }: OrgUsageSummaryProps) {
           <dt className="text-muted-foreground flex items-center gap-1">
             Monthly cap
             <FieldHelp title="Monthly cap">
-              <p>
-                The most this organisation may spend on paid AI providers in a calendar month (UTC).
-                Once it is reached, its paid calls are refused until the next month; local models
-                keep working. The global monthly budget still applies on top of it.
-              </p>
+              <p>{t('helpCap')}</p>
+              <p className="mt-2">{t('helpOwnKeys')}</p>
               <p className="mt-2">
-                Calls on the organisation&apos;s own AI keys are not counted and not refused: the
-                provider bills the organisation for them. An agent&apos;s own monthly budget counts
-                them, and stops its chat turns once reached.
-              </p>
-              <p className="mt-2">
-                Set it from the install organisation with <code>PATCH /api/v1/admin/orgs/[id]</code>{' '}
-                and <code>settings.quotas</code>.
+                {t.rich('helpSetIt', { code: (chunks) => <code>{chunks}</code> })}
               </p>
             </FieldHelp>
           </dt>

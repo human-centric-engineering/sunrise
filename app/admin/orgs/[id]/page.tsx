@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { getTranslations } from 'next-intl/server';
 
 import {
   OrgProvidersForm,
@@ -26,10 +27,12 @@ import { isMultiTenant } from '@/lib/tenancy/context';
 import type { OrgUsageReport } from '@/lib/orchestration/llm/cost-reports';
 import { parsePaginationMeta } from '@/lib/validations/common';
 
-export const metadata: Metadata = {
-  title: 'Organisation',
-  description: 'One organisation, the providers it may use, and how its AI calls are protected.',
-};
+// English-only strings (#1450): a staff page stays English (§138), and reads
+// from the catalogue so an app can reword the tenant.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('englishOnly.staff.org');
+  return { title: t('metaTitle'), description: t('metaDescription') };
+}
 
 interface OrgDetail {
   id: string;
@@ -190,12 +193,13 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
   // they are remounted on the new values rather than left showing the old.
   // The record's `updatedAt` moves on every assignment that changed anything.
   const planVersion = plan?.subscription?.updatedAt ?? 'no-plan';
+  const t = await getTranslations('englishOnly.staff.org');
 
   return (
     <div className="space-y-6">
       <nav className="text-muted-foreground text-xs">
         <Link href="/admin/orgs" className="hover:underline">
-          Organisations
+          {t('backToList')}
         </Link>
         {' / '}
         <span>{org.name}</span>
@@ -220,9 +224,7 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
       <section className="space-y-3 rounded-md border p-4">
         <h2 className="text-lg font-medium">AI usage this month</h2>
         {usage === 'refused' ? (
-          <p className="text-muted-foreground text-sm">
-            Usage can only be viewed from the install organisation.
-          </p>
+          <p className="text-muted-foreground text-sm">{t('usageRefused')}</p>
         ) : usage && usage.orgs[0] ? (
           <OrgUsageSummary period={usage.period} row={usage.orgs[0]} />
         ) : (
@@ -273,11 +275,7 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
         <section className="space-y-3 rounded-md border p-4">
           <h2 className="text-lg font-medium">Subdomains</h2>
           {subdomains ? (
-            <StaffSubdomainsTable
-              rows={subdomains}
-              showOrg={false}
-              empty="This organisation has no subdomains."
-            />
+            <StaffSubdomainsTable rows={subdomains} showOrg={false} empty={t('noSubdomains')} />
           ) : (
             <p className="text-destructive text-sm">
               The subdomains could not be loaded. Reload the page to try again.

@@ -15,6 +15,7 @@
  */
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 
 import {
   Table,
@@ -46,6 +47,8 @@ function tierVariant(tier?: string): 'default' | 'secondary' | 'outline' {
 
 export function PerModelBreakdownTable({ rows, models }: PerModelBreakdownTableProps) {
   const modelIndex = React.useMemo(() => buildModelIndex(models), [models]);
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.orchestration.costs');
 
   const enriched = React.useMemo(() => {
     const list = rows ?? [];
@@ -103,7 +106,7 @@ export function PerModelBreakdownTable({ rows, models }: PerModelBreakdownTableP
                 </TableHead>
                 {showOwnKeys && (
                   <TableHead className="text-right">
-                    <Tip label="Month-to-date LLM cost for this model on organisations' own AI keys, billed to them by the provider">
+                    <Tip label={t('perModelOwnKeysTip')}>
                       <span>Own keys</span>
                     </Tip>
                   </TableHead>

@@ -16,6 +16,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -62,6 +63,8 @@ function parseJurisdictions(text: string): string[] {
 }
 
 export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvidersFormProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.providers');
   const [policy, setPolicy] = useState(initial);
   const [approvedIds, setApprovedIds] = useState(
     () => new Set(initial.approved.map((grant) => grant.id))
@@ -81,12 +84,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
   });
 
   if (policy.unrestricted) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        This is the install organisation. It may use every provider by rule, so it has no approved
-        set to edit.
-      </p>
-    );
+    return <p className="text-muted-foreground text-sm">{t('installOrg')}</p>;
   }
 
   // A grant whose provider row was deleted is inert; a save (which names
@@ -144,20 +142,15 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
     <div className="space-y-5">
       {!policy.enforced && (
         <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-          Provider policy is not enforced on this install (it runs single-tenant): every
-          organisation may use every provider. What you save here is stored, and applies once
-          multi-tenancy is enabled.
+          {t('notEnforced')}
         </div>
       )}
 
       <fieldset className="grid gap-2">
         <legend className="mb-2 text-sm font-medium">
           Approved providers{' '}
-          <FieldHelp title="Which providers this organisation may use">
-            <p>
-              An organisation may call only the providers ticked here — every other call is refused,
-              and its agents cannot be saved naming one. A new organisation starts with none.
-            </p>
+          <FieldHelp title={t('approvedHelpTitle')}>
+            <p>{t('approvedHelp')}</p>
             <p className="mt-2">
               A grant follows the provider itself, so renaming a provider keeps it. An inactive
               provider can be approved ahead of being switched on.
@@ -224,12 +217,8 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
           />
           <Label htmlFor="restrict-jurisdictions">
             Restrict to jurisdictions{' '}
-            <FieldHelp title="Holding an organisation to jurisdictions">
-              <p>
-                When on, the organisation may use an approved provider only if the provider&apos;s
-                recorded jurisdiction is one listed here. A provider with no jurisdiction recorded
-                does not match — record it on the provider&apos;s own page.
-              </p>
+            <FieldHelp title={t('jurisdictionsHelpTitle')}>
+              <p>{t('jurisdictionsHelp')}</p>
               <p className="mt-2">
                 Codes are short and case-insensitive, separated by commas: for example{' '}
                 <code>EU, UK</code>.

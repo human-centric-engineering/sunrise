@@ -17,6 +17,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -81,6 +82,8 @@ function dateOf(iso: string): string {
 }
 
 export function StaffSubdomainsTable({ rows, showOrg, empty }: StaffSubdomainsTableProps) {
+  // English-only (#1450): a staff screen, catalogued so an app can reword the tenant.
+  const t = useTranslations('englishOnly.staff.subdomains');
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -155,7 +158,7 @@ export function StaffSubdomainsTable({ rows, showOrg, empty }: StaffSubdomainsTa
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              {showOrg && <TableHead>Organisation</TableHead>}
+              {showOrg && <TableHead>{t('orgColumn')}</TableHead>}
               <TableHead>Status</TableHead>
               <TableHead>Claimed by</TableHead>
               <TableHead>Claimed</TableHead>
@@ -240,14 +243,11 @@ export function StaffSubdomainsTable({ rows, showOrg, empty }: StaffSubdomainsTa
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dialog?.kind === 'refuse'
-                ? `${dialog.row.org.name} loses the name and it is freed now, for any organisation to claim. The organisation is not told why.`
+                ? t('refuseDescription', { org: dialog.row.org.name })
                 : null}
               {dialog?.kind === 'revoke'
-                ? `${dialog.row.name} stops opening ${dialog.row.org.name}'s pages now. No organisation can claim it for 90 days, and ${dialog.row.org.name} cannot take it back.${
-                    dialog.row.primary
-                      ? ' It is the primary: the organisation’s oldest other live name, if it has one, becomes primary, and its owners are emailed.'
-                      : ''
-                  }`
+                ? t('revokeDescription', { name: dialog.row.name, org: dialog.row.org.name }) +
+                  (dialog.row.primary ? ` ${t('revokePrimary')}` : '')
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -256,11 +256,8 @@ export function StaffSubdomainsTable({ rows, showOrg, empty }: StaffSubdomainsTa
               <Label htmlFor="refuse-reason" className="flex items-center gap-1">
                 Reason{' '}
                 <FieldHelp title="Why the name is refused">
-                  <p>
-                    Kept on the audit log entry for this refusal, so other staff can see why. The
-                    organisation does not see it.
-                  </p>
-                  <p className="mt-2">To stop every organisation claiming it, block the name.</p>
+                  <p>{t('refuseReasonHelp')}</p>
+                  <p className="mt-2">{t('refuseBlockHint')}</p>
                 </FieldHelp>
               </Label>
               <Textarea

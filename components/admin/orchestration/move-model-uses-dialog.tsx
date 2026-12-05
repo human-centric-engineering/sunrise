@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
@@ -212,6 +213,8 @@ export function MoveModelUsesDialog({
   replacementId,
   hasUses,
 }: MoveModelUsesDialogProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.moveModelUses');
   const router = useRouter();
   const readOnly = useSharedSettingsReadOnly();
   const [open, setOpen] = useState(false);
@@ -222,10 +225,7 @@ export function MoveModelUsesDialog({
   const [result, setResult] = useState<MoveResult | null>(null);
   // A move cut off part way has committed the orgs it finished, so this does
   // not say nothing moved.
-  const failure = useSaveFailure({
-    fallback:
-      'The move stopped before it could answer. Some organisations may have moved: reload the page to see what still uses the model, then run it again.',
-  });
+  const failure = useSaveFailure({ fallback: tEn('cutOff') });
   const { report, clear } = failure;
 
   // Only the newest preview request may show: an earlier one answering late
@@ -319,23 +319,14 @@ export function MoveModelUsesDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Move everything that uses {modelName}</DialogTitle>
-          <DialogDescription>
-            Agents, workflows and settings in every organisation move to the replacement, on the
-            same provider. Each agent gets a new version and each workflow a new published version,
-            and every change is in the audit log.
-          </DialogDescription>
+          <DialogDescription>{tEn('description')}</DialogDescription>
         </DialogHeader>
 
         {!result && (
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="move-replacement" className="flex items-center text-xs">
-                Replacement{' '}
-                <FieldHelp title="Replacement">
-                  A model on the same provider, turned on, not itself being retired, with every
-                  capability this one has. Moving to another provider is a change made per agent in
-                  the agent form, since it changes what each organisation may use and who pays.
-                </FieldHelp>
+                Replacement <FieldHelp title="Replacement">{tEn('replacementHelp')}</FieldHelp>
               </Label>
               <Select
                 value={chosen}
@@ -363,13 +354,11 @@ export function MoveModelUsesDialog({
             {preview && (
               <div className="space-y-4">
                 {platformOrgs.length === 0 ? (
-                  <p className="text-muted-foreground text-sm">
-                    No agent or workflow in any organisation uses this model.
-                  </p>
+                  <p className="text-muted-foreground text-sm">{tEn('noUses')}</p>
                 ) : (
                   <div className="space-y-1">
                     <h3 className="text-muted-foreground text-xs font-medium uppercase">
-                      Organisations
+                      {tEn('orgsHeading')}
                     </h3>
                     <ul className="space-y-2 text-sm">
                       {platformOrgs.map((org) => (
@@ -381,9 +370,7 @@ export function MoveModelUsesDialog({
                             : ''}, {plural(org.workflows, 'workflow')}
                           {org.ownKey && (
                             <p className="text-muted-foreground text-xs">
-                              Uses its own key for this provider. The key is sent one short test
-                              message to {preview.replacement.name} first, billed to it. If that
-                              fails the organisation is skipped, and the settings are left too.
+                              {tEn('ownKey', { replacement: preview.replacement.name })}
                             </p>
                           )}
                           <LeftList
@@ -425,10 +412,7 @@ export function MoveModelUsesDialog({
                   </div>
                 )}
                 {appMoves && preview.app?.uncounted === true && (
-                  <p className="text-muted-foreground text-xs">
-                    The app’s own uses were not all counted. The move asks the app to move its uses
-                    in every organisation it enters.
-                  </p>
+                  <p className="text-muted-foreground text-xs">{tEn('appUncounted')}</p>
                 )}
                 {preview.app?.pinsUnavailable && (
                   <p className="text-muted-foreground text-xs">
@@ -447,8 +431,7 @@ export function MoveModelUsesDialog({
                 )}
                 {preview.suspendedOrgs > 0 && (
                   <p className="text-muted-foreground text-xs">
-                    {plural(preview.suspendedOrgs, 'suspended organisation')} not looked at: nothing
-                    is changed in an organisation while it is suspended.
+                    {tEn('suspended', { count: preview.suspendedOrgs })}
                   </p>
                 )}
               </div>
@@ -464,10 +447,8 @@ export function MoveModelUsesDialog({
               {plural(result.totals.settings, 'setting')} to {result.replacement.name}.
               {(result.totals.appPins ?? 0) > 0 &&
                 ` The app moved ${plural(result.totals.appPins ?? 0, 'use')} of its own.`}
-              {result.totals.skipped > 0 &&
-                ` ${plural(result.totals.skipped, 'organisation')} skipped.`}
-              {result.totals.failed > 0 &&
-                ` ${plural(result.totals.failed, 'organisation')} failed; run the move again for them.`}
+              {result.totals.skipped > 0 && ` ${tEn('skipped', { count: result.totals.skipped })}`}
+              {result.totals.failed > 0 && ` ${tEn('failed', { count: result.totals.failed })}`}
             </p>
             {result.orgs.length > 0 && (
               <ul className="space-y-2 text-sm">

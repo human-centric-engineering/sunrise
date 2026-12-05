@@ -8,8 +8,12 @@
  * number, because their names are that org's business. Renders nothing at
  * zero, which is always the case on a single-org install.
  *
- * Server-safe (no hooks), so a server page and a client table use it alike.
+ * Server-safe: its one hook is next-intl's `useTranslations`, which a
+ * non-async server component may call, so a server page and a client table
+ * use it alike. The words are English-only catalogue strings (#1450).
  */
+
+import { useTranslations } from 'next-intl';
 
 import { cn } from '@/lib/utils';
 
@@ -38,12 +42,11 @@ export function agentsInEveryOrg(row: { agents?: unknown[]; otherOrgAgentCount?:
 }
 
 export function OtherOrgUsage({ count, afterList = false, className }: OtherOrgUsageProps) {
+  const t = useTranslations('englishOnly.orchestration.otherOrgs');
   if (count <= 0) return null;
   return (
     <p className={cn('text-muted-foreground text-xs', className)}>
-      {afterList ? '…and ' : ''}
-      {agentCount(count)} in other organisations
-      {afterList ? '' : ` ${count === 1 ? 'uses' : 'use'} it`}. They are counted, not named.
+      {t('usage', { count, afterList: afterList ? 'yes' : 'no' })}
     </p>
   );
 }

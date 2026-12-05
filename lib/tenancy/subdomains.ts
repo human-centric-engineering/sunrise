@@ -46,6 +46,7 @@ import { APIError } from '@/lib/api/errors';
 import { prisma } from '@/lib/db/client';
 import { isSerializableConflict } from '@/lib/db/serializable-conflict';
 import { isUniqueViolationOn, UNIQUE_CONSTRAINTS } from '@/lib/db/unique-violation';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { logger } from '@/lib/logging';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
@@ -119,6 +120,16 @@ export class SubdomainError extends APIError {
     super(message, code, STATUS_FOR[code], details);
     this.name = 'SubdomainError';
   }
+}
+
+/**
+ * A refusal that names the tenant, in English-only catalogue words (#1450):
+ * API text stays English, and an app can reword it.
+ */
+function refusalText(
+  key: 'limitUnreadable' | 'alreadyHeld' | 'countUnreadable' | 'holdLimit' | 'nameInvalid'
+): string {
+  return englishOnlyTranslator('englishOnly.api.subdomains')(key);
 }
 
 /** A claim refused by a name rule: the class, and nothing about which list matched. */
@@ -233,10 +244,7 @@ async function limitOrRefuse(orgId: string): Promise<number> {
       orgId,
       error: error instanceof Error ? error.message : String(error),
     });
-    throw new SubdomainError(
-      'SUBDOMAIN_LIMIT_UNREADABLE',
-      'Your organisation’s subdomain limit could not be checked; try again'
-    );
+    throw new SubdomainError('SUBDOMAIN_LIMIT_UNREADABLE', refusalText('limitUnreadable'));
   }
 }
 
@@ -346,7 +354,7 @@ export async function claimSubdomain(
   if (isHeld(hold, now) && !reclaiming) throw refused('not_available_yet');
   const holder = await nameHolder(orgId, name);
   if (holder === 'own') {
-    throw new SubdomainError('SUBDOMAIN_ALREADY_HELD', 'Your organisation already holds that name');
+    throw new SubdomainError('SUBDOMAIN_ALREADY_HELD', refusalText('alreadyHeld'));
   }
   if (holder === 'other') throw refused('taken');
 
@@ -384,10 +392,7 @@ export async function claimSubdomain(
           orgId,
           error: error instanceof Error ? error.message : String(error),
         });
-        throw new SubdomainError(
-          'SUBDOMAIN_LIMIT_UNREADABLE',
-          'Your organisation’s subdomains could not be counted; try again'
-        );
+        throw new SubdomainError('SUBDOMAIN_LIMIT_UNREADABLE', refusalText('countUnreadable'));
       }
       if (used + 1 > limit) {
         throw new SubdomainError(
@@ -419,10 +424,7 @@ export async function claimSubdomain(
       // A claim of the same name committed first: another org's, or this
       // org's own (a double submit), which is not "taken" from its side.
       if ((await nameHolder(orgId, name)) === 'own') {
-        throw new SubdomainError(
-          'SUBDOMAIN_ALREADY_HELD',
-          'Your organisation already holds that name'
-        );
+        throw new SubdomainError('SUBDOMAIN_ALREADY_HELD', refusalText('alreadyHeld'));
       }
       throw refused('taken');
     }
@@ -494,11 +496,10 @@ export async function releaseSubdomain(
       where: { orgId, revoked: false, heldUntil: { gt: now } },
     });
     if (reclaimableHolds + 1 > limit) {
-      throw new SubdomainError(
-        'SUBDOMAIN_HOLD_LIMIT',
-        'Your organisation already holds as many released names as its subdomain limit. Reclaim one, or wait for one to expire.',
-        { holds: reclaimableHolds, limit }
-      );
+      throw new SubdomainError('SUBDOMAIN_HOLD_LIMIT', refusalText('holdLimit'), {
+        holds: reclaimableHolds,
+        limit,
+      });
     }
 
     const heldUntil = heldUntilFrom(now);
@@ -826,7 +827,7 @@ export async function blockSubdomainName(
 ): Promise<{ blocked: BlockedNameRecord; takenAway: TakenAway | null }> {
   const name = normaliseSubdomainName(input);
   if (!isValidSubdomainLabel(name)) {
-    throw new SubdomainError('SUBDOMAIN_NAME_INVALID', 'That is not a name an org could claim');
+    throw new SubdomainError('SUBDOMAIN_NAME_INVALID', refusalText('nameInvalid'));
   }
   let result: { blocked: BlockedNameRecord; takenAway: TakenAway | null };
   try {

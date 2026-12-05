@@ -39,6 +39,7 @@
 
 import { PLATFORM_BINDING_FIELDS } from '@/lib/orchestration/agents/binding-owner';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, Clock, Loader2, RotateCcw } from 'lucide-react';
 
 import {
@@ -191,6 +192,8 @@ export function AgentVersionHistoryTab({
   platformTunableFields,
   bindingFollowsPlatform = false,
 }: AgentVersionHistoryTabProps) {
+  // English-only (#1450): the console stays English, catalogued so an app can reword the tenant.
+  const tEn = useTranslations('englishOnly.orchestration.versionHistory');
   const isPlatformAgent = platformTunableFields != null;
   // What a restore brings back on a platform agent: while the platform owns
   // the binding, not the provider, model or provider configuration (t-821).
@@ -202,7 +205,9 @@ export function AgentVersionHistoryTab({
   const leftAlone = [
     ...(bindingFollowsPlatform
       ? [
-          `Its ${describeTunableFields(PLATFORM_BINDING_FIELDS, { includeProviderConfig: true })}. The platform picks these for this org, on the strongest tool-using model it can reach.`,
+          tEn('bindingLeftAlone', {
+            fields: describeTunableFields(PLATFORM_BINDING_FIELDS, { includeProviderConfig: true }),
+          }),
         ]
       : []),
     'Its instructions, knowledge and the other settings the platform owns.',
@@ -451,7 +456,7 @@ export function AgentVersionHistoryTab({
                         onClick={() => setRestoreTarget(v)}
                         title={
                           isPlatformAgent
-                            ? `Restore this org's settings from version ${v.version}`
+                            ? tEn('restoreTitle', { version: String(v.version) })
                             : `Restore agent to version ${v.version}`
                         }
                       >
@@ -493,10 +498,7 @@ export function AgentVersionHistoryTab({
               {isPlatformAgent ? (
                 // Two labelled parts, so what comes back and what stays read apart (t-957).
                 <div className="space-y-3">
-                  <p>
-                    This is a platform agent, so a restore brings back only this org&apos;s
-                    settings.
-                  </p>
+                  <p>{tEn('restoreIntro')}</p>
                   <div data-testid="restore-brings-back">
                     <p className="text-foreground font-medium">
                       Brought back from version {restoreTarget?.version}
@@ -504,7 +506,7 @@ export function AgentVersionHistoryTab({
                     <p>
                       {restoredFields.length > 0
                         ? `Its ${describeTunableFields(restoredFields, { includeProviderConfig: true })}.`
-                        : 'None of the settings this org tunes. Only a new version entry is written.'}
+                        : tEn('restoreNothing')}
                     </p>
                   </div>
                   <div data-testid="restore-leaves">
