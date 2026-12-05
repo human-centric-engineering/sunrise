@@ -23,6 +23,7 @@ import {
   ORG_TIER_ADMIN_PAGES,
   closeCoreOrgTierSection,
   registerAdminTier,
+  registerEveryViewerAdminPage,
   registerOrgTierAdminPage,
 } from '@/lib/auth/admin-tier';
 import { __resetAppOrgTierAdminPagesForTests } from '@/lib/auth/org-tier-admin-pages';
@@ -103,6 +104,30 @@ describe('orgAdminLanding', () => {
         problem: expect.stringContaining('not a page an org admin may open'),
       })
     );
+  });
+});
+
+describe('a landing on a page open to every admin viewer (#1456)', () => {
+  it('is accepted when the list is handed in, and refused when it is not', () => {
+    const pages = [...ORG_TIER_ADMIN_PAGES];
+    expect(orgAdminLandingProblem('/admin/home', pages, ['/admin/home'])).toBeNull();
+    expect(orgAdminLandingProblem('/admin/home', pages)).toContain(
+      'not a page an org admin may open'
+    );
+  });
+
+  it('is used by orgAdminLanding when the fork registered the page for every viewer', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    app.route = '/admin/home';
+    expect(orgAdminLanding()).toBe('/admin/home');
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a page that is neither org-tier nor open to every viewer', () => {
+    registerEveryViewerAdminPage('/admin/home');
+    app.route = '/admin/users';
+    expect(orgAdminLanding()).toBe('/admin/orchestration');
+    expect(logger.error).toHaveBeenCalled();
   });
 });
 

@@ -140,6 +140,62 @@ describe('AdminTierGate on a page the fork lists in lib/app/admin-tier.ts (t-817
   });
 });
 
+describe('AdminTierGate on a page the fork opens to every admin viewer (#1456)', () => {
+  // The layout reads core's list and the fork's on the server and hands them here; the browser
+  // registers nothing, so the gate opens the fork's page only from the list it is handed.
+  const HOME = '/admin/home';
+  const EVERY_VIEWER = ['/admin/access', HOME];
+
+  beforeEach(() => {
+    nav.pathname = HOME;
+  });
+
+  it.each([
+    ['an org admin', ORG_REACH],
+    ['a member given Results alone', { tiers: ['analyst'], landing: '/admin/results' }],
+    ['an agency person', { tiers: ['page_designs'], landing: '/admin/designs' }],
+  ] satisfies [string, AdminReach][])(
+    'renders it for %s when the list it is handed has it',
+    (_l, reach) => {
+      render(
+        <AdminTierGate reach={reach} orgTierPages={PAGES} everyViewerPages={EVERY_VIEWER}>
+          {page}
+        </AdminTierGate>
+      );
+
+      expect(screen.getByTestId('page')).toBeInTheDocument();
+      expect(nav.replace).not.toHaveBeenCalled(); // test-review:accept no_arg_called — error-path guard: function must not be called;
+      expect(fork.init).not.toHaveBeenCalled(); // test-review:accept no_arg_called — the browser must build no list of its own;
+    }
+  );
+
+  it('sends a viewer admitted to no tier away from it', () => {
+    render(
+      <AdminTierGate
+        reach={{ tiers: [], landing: null }}
+        orgTierPages={PAGES}
+        everyViewerPages={EVERY_VIEWER}
+      >
+        {page}
+      </AdminTierGate>
+    );
+
+    expect(screen.queryByTestId('page')).not.toBeInTheDocument();
+    expect(nav.replace).toHaveBeenCalledWith(AUTH_LANDING_ROUTE);
+  });
+
+  it('sends a holder away when it is handed no list, judging by core’s alone', () => {
+    render(
+      <AdminTierGate reach={{ tiers: ['analyst'], landing: null }} orgTierPages={PAGES}>
+        {page}
+      </AdminTierGate>
+    );
+
+    expect(screen.queryByTestId('page')).not.toBeInTheDocument();
+    expect(nav.replace).toHaveBeenCalledWith(AUTH_LANDING_ROUTE);
+  });
+});
+
 describe('AdminTierGate for a holder of a fork’s named tier (t-999)', () => {
   const ORG_PAGES = ['/admin/designs', '/admin/designs/[id]', '/admin/designs/settings'];
   const NAMED = [

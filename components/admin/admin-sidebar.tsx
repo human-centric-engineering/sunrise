@@ -72,6 +72,7 @@ import {
   ACCESS_EXPLAINER_PAGE,
   adminPageRequirementOf,
   adminPageTierOf,
+  EVERY_VIEWER_ADMIN_PAGES,
   isEveryViewerAdminPage,
   lockedSwitchFor,
   reachesTier,
@@ -801,6 +802,12 @@ interface AdminSidebarProps {
    */
   lockedSwitches?: readonly LockedAdminSwitch[];
   /**
+   * Every page open to every admin viewer, core's and the fork's, as the
+   * layout read them (#1456). Left out, core's alone: the browser runs
+   * no fork init.
+   */
+  everyViewerPages?: readonly string[];
+  /**
    * The install runs `TENANCY_MODE=multi`. Items that only mean something
    * with more than one org (`MULTI_TENANT_ONLY`) are hidden otherwise, so the
    * console at `single` is what it was before them.
@@ -1141,15 +1148,17 @@ export function sectionsForViewer(
   orgTierPages: readonly string[],
   namedTierPages: readonly NamedTierAdminPage[] = [],
   pageRequirements: readonly AdminPageRequirement[] = [],
-  lockedSwitches: readonly LockedAdminSwitch[] = []
+  lockedSwitches: readonly LockedAdminSwitch[] = [],
+  everyViewerPages: readonly string[] = EVERY_VIEWER_ADMIN_PAGES
 ): NavSection[] {
   if (reach === 'platform') return sections;
   const reachable = (items: NavItem[]) =>
     items.filter((item) => {
       const page = item.href.split(/[?#]/)[0];
-      // A page every admitted viewer opens (t-1091), shown to anyone the
-      // policy admitted to a tier, as the layout and the gate let them in.
-      if (isEveryViewerAdminPage(page)) return reach.tiers.length > 0;
+      // A page every admitted viewer opens (t-1091, and a fork's, #1456),
+      // shown to anyone the policy admitted to a tier, as the layout and the
+      // gate let them in.
+      if (isEveryViewerAdminPage(page, everyViewerPages)) return reach.tiers.length > 0;
       return (
         (reachesTier(reach, item.tier, item.requires) &&
           reachesTier(
@@ -1229,6 +1238,7 @@ export function AdminSidebar({
   namedTierPages = NO_NAMED_TIER_PAGES,
   pageRequirements = NO_PAGE_REQUIREMENTS,
   lockedSwitches = NO_LOCKED_SWITCHES,
+  everyViewerPages = EVERY_VIEWER_ADMIN_PAGES,
   multiTenant = false,
   waitlistEnabled = false,
   billingEnabled = false,
@@ -1281,7 +1291,8 @@ export function AdminSidebar({
               orgTierPages,
               namedTierPages,
               pageRequirements,
-              lockedSwitches
+              lockedSwitches,
+              everyViewerPages
             ),
             tNav,
             tEnglishNav
@@ -1304,6 +1315,7 @@ export function AdminSidebar({
       namedTierPages,
       pageRequirements,
       lockedSwitches,
+      everyViewerPages,
       multiTenant,
       waitlistEnabled,
       billingEnabled,

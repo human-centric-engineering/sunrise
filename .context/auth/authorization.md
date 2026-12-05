@@ -159,8 +159,14 @@ by the access explainer ([access-explainer.md](./access-explainer.md), §143),
 which reads these declarations and decides nothing. Its page, `/admin/access`,
 is the one core page outside every tier: `EVERY_VIEWER_ADMIN_PAGES` opens it to
 any viewer the policy admits to some tier (or to the platform), because its
-route answers each of them for themselves. The list is core's and a fork
-cannot add to it (t-1091).
+route answers each of them for themselves. The list is core's (t-1091). A fork
+lists a page of its own in the same class with `registerEveryViewerAdminPage(pattern)`,
+called from `initAppOrgTierAdminPages()` in `lib/app/admin-tier.ts`. It refuses what `registerOrgTierAdminPage()` refuses, and a page
+already listed for a tier: a page is in one class. Only a page whose route answers
+each viewer for themselves belongs there, since every tier holder opens it. The
+admin layout reads core's list and the fork's (`everyViewerAdminPages()` in
+`lib/auth/org-tier-admin-pages.ts`) and hands it to `AdminTierGate` and the sidebar,
+because the browser runs no fork init.
 
 **How a surface declares it:**
 

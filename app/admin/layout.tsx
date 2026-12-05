@@ -36,6 +36,7 @@ import {
 } from '@/lib/auth/admin-tier';
 import {
   adminPageRequirements,
+  everyViewerAdminPages,
   namedTierAdminPages,
   orgScopedAdminPages,
   orgTierAdminPages,
@@ -119,12 +120,15 @@ export default async function AdminLayout({
   const orgTierPages = orgTierAdminPages();
   const namedTierPages = namedTierAdminPages();
   const pageRequirements = adminPageRequirements();
+  // Core's pages open to every admin viewer and the fork's (#1456),
+  // handed to the gate and the sidebar like the rest.
+  const everyViewerPages = everyViewerAdminPages();
   const reach = await requestAdminReach();
   const lockedSwitches = await requestLockedSwitches();
   const pageTier = adminPageTierOf(pathname, orgTierPages, namedTierPages);
   const pageRequires = adminPageRequirementOf(pathname, orgTierPages, pageRequirements);
   if (
-    !reachesAdminPage(reach, pathname, pageTier, pageRequires) &&
+    !reachesAdminPage(reach, pathname, pageTier, pageRequires, everyViewerPages) &&
     !lockedAdminPageOf(reach, pathname, pageTier, pageRequires, lockedSwitches)
   ) {
     redirect(AUTH_LANDING_ROUTE);
@@ -195,6 +199,7 @@ export default async function AdminLayout({
               namedTierPages={namedTierPages}
               pageRequirements={pageRequirements}
               lockedSwitches={lockedSwitches}
+              everyViewerPages={everyViewerPages}
               waitlistEnabled={isWaitlistEnabled()}
               billingEnabled={billingEnabled()}
             />
@@ -229,6 +234,7 @@ export default async function AdminLayout({
                       namedTierPages={namedTierPages}
                       pageRequirements={pageRequirements}
                       lockedSwitches={lockedSwitches}
+                      everyViewerPages={everyViewerPages}
                     >
                       {children}
                     </AdminTierGate>

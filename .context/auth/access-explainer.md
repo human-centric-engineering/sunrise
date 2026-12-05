@@ -178,10 +178,13 @@ the table could not be loaded; the role tables still show.
 tier says (an `'org'` page is closed to a named-tier holder, a named-tier page
 to every other tier). `reachesAdminPage()` admits any reach that holds a tier
 there, so the layout, `AdminTierGate` and the sidebar agree, and a reach of
-nothing is still refused. The class is core's: it is a frozen list with no
-registrar, `access` is in `CORE_ADMIN_SECTIONS` so a fork cannot register a
-page under it, and the roster test (`tests/unit/scripts/ci/admin-tier-roster.test.ts`)
-pins the list and fails on a fork page in its section. The route stays the
+nothing is still refused. Core's list is frozen, `access` is in
+`CORE_ADMIN_SECTIONS` so a fork cannot register a page under it, and the roster
+test (`tests/unit/scripts/ci/admin-tier-roster.test.ts`) pins the list and fails
+on a fork page in its section. A fork adds a page of its own to the class with
+`registerEveryViewerAdminPage()`; the explainer
+does not list such a page, as it does not list this one, because it lists the
+pages a tier opens and these need none. The route stays the
 boundary; the page-level gate only decides who is shown the shell.
 
 **Where viewers find it.** A sidebar item, "Roles and access", under
@@ -273,5 +276,7 @@ sections and permission rows are registered once whichever view draws them.
   another audience's view on the wire.
 - **Adding a page to `EVERY_VIEWER_ADMIN_PAGES`.** It opens the page to every
   holder of every named tier a fork registers. It holds pages whose route
-  answers each viewer for themselves, and a fork cannot add to it; open a
-  fork page to its audience with a tier instead.
+  answers each viewer for themselves. A fork registers its own with
+  `registerEveryViewerAdminPage()` under the same rule; a page that shows one
+  tier something another may not see is opened to its audience with a tier
+  instead.

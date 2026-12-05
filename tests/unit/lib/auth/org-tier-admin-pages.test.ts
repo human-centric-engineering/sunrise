@@ -21,8 +21,10 @@ import { logger } from '@/lib/logging';
 import {
   adminPageTier,
   closeCoreOrgTierSection,
+  EVERY_VIEWER_ADMIN_PAGES,
   ORG_TIER_ADMIN_PAGES,
   registerAdminTier,
+  registerEveryViewerAdminPage,
   registerOrgTierAdminPage,
 } from '@/lib/auth/admin-tier';
 import {
@@ -30,6 +32,8 @@ import {
   adminPageRequirements,
   appOrgTierAdminPagesInitState,
   closedCoreOrgTierSections,
+  everyViewerAdminPages,
+  getAppEveryViewerAdminPages,
   getAppOrgTierAdminPages,
   namedAdminTier,
   namedAdminTiers,
@@ -304,5 +308,53 @@ describe('pages that require a switch (t-1034)', () => {
       expect.stringContaining('initAppOrgTierAdminPages threw'),
       expect.objectContaining({ error: expect.stringContaining('is not a switch key') })
     );
+  });
+});
+
+describe('pages open to every admin viewer (#1456)', () => {
+  it('is core’s list alone as shipped', () => {
+    expect(getAppEveryViewerAdminPages()).toEqual([]);
+    expect(everyViewerAdminPages()).toEqual(EVERY_VIEWER_ADMIN_PAGES);
+  });
+
+  it('reads the fork’s through the same lazy init, once, after core’s, and keeps one list until it changes', () => {
+    const init = vi.fn(() => {
+      registerEveryViewerAdminPage('/admin/home');
+    });
+    fork.init = init;
+
+    const first = everyViewerAdminPages();
+
+    expect(first).toEqual(['/admin/access', '/admin/home']);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(everyViewerAdminPages()).toBe(first);
+    expect(init).toHaveBeenCalledTimes(1);
+    // The page is on no org-tier list: a page is in one class.
+    expect(orgTierAdminPages()).not.toContain('/admin/home');
+
+    registerEveryViewerAdminPage('/admin/start');
+    expect(everyViewerAdminPages()).toEqual(['/admin/access', '/admin/home', '/admin/start']);
+  });
+
+  it('rolls the fork’s back when the init throws part-way, and says so', () => {
+    fork.init = () => {
+      registerEveryViewerAdminPage('/admin/home');
+      throw new Error('boom');
+    };
+
+    expect(everyViewerAdminPages()).toEqual(EVERY_VIEWER_ADMIN_PAGES);
+    expect(appOrgTierAdminPagesInitState()).toBe('failed');
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('rolls everything back when the init registers a page the registrar refuses', () => {
+    fork.init = () => {
+      registerOrgTierAdminPage('/admin/reports');
+      registerEveryViewerAdminPage('/admin/users');
+    };
+
+    expect(everyViewerAdminPages()).toEqual(EVERY_VIEWER_ADMIN_PAGES);
+    expect(getAppOrgTierAdminPages()).toEqual([]);
+    expect(appOrgTierAdminPagesInitState()).toBe('failed');
   });
 });
