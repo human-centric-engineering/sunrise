@@ -18,6 +18,20 @@ release process.
 
 ### Added
 
+- **A fork can open an admin page of its own to every admin viewer (t-1205,
+  #1456).** New `registerEveryViewerAdminPage(pattern)` in
+  `lib/auth/admin-tier.ts`, called from `initAppOrgTierAdminPages()`, lists a
+  page beside core's `/admin/access`: a platform admin, an org's OWNER/ADMIN
+  and every named-tier holder open it. It refuses what
+  `registerOrgTierAdminPage()` refuses, and each registrar refuses a pattern
+  the other already names. `EVERY_VIEWER_ADMIN_PAGES` stays core's and frozen;
+  `everyViewerAdminPages()` (`lib/auth/org-tier-admin-pages.ts`) is core's list
+  then the fork's. The admin layout hands it to `AdminTierGate` and
+  `AdminSidebar` as the new optional `everyViewerPages` prop, and
+  `reachesAdminPage()`, `sectionsForViewer()` and `orgAdminLandingProblem()`
+  take it as a new optional last argument, so an org admin may land on such a
+  page. All default to core's list (none, for the landing). With nothing
+  registered the console is unchanged.
 - **An app can rename or leave out the admin sidebar's "Back to" link, per
   viewer (t-1204, #1455).** New `registerNavBackLabel()` / `getNavBackLabel()`
   in `lib/admin-nav/registry.ts`, with `NavViewer` (`platform`, `multiTenant`)
