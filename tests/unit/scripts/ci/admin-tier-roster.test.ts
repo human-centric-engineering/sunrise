@@ -115,7 +115,8 @@ const TREE: RosterInput = {
   closedSections: closedCoreOrgTierSections(),
   // The fork's named tiers and the pages declared for them (t-999), from
   // lib/app/admin-tier.ts: a route, page or nav item may only name one of
-  // these, and each landing must be one of its own tier's pages.
+  // these, and each landing must be one of its own tier's pages or a page
+  // open to every admin viewer (#1456).
   namedTiers: namedAdminTiers().map((name) => ({ name, landing: namedAdminTier(name)?.landing })),
   appNamedTierPages: namedTierAdminPages(),
   // The app's switches, from lib/app/entitlements.ts, and the fork's pages
@@ -861,6 +862,12 @@ describe('what it catches', () => {
           `nav item tier ${String(tier)}`
         ).toEqual([]);
       }
+      // A named tier may land on it; without the page listed, the landing is refused.
+      const landing = { namedTiers: [{ name: 'page_designs', landing: HOME }] };
+      expect(findAdminTierRosterProblems(input({ ...base, ...landing }))).toEqual([]);
+      expect(
+        findAdminTierRosterProblems(input({ ...landing, pageFiles: base.pageFiles }))
+      ).toContainEqual(expect.stringContaining(`named tier 'page_designs': its landing ${HOME}`));
     });
 
     it('a page a fork’s dynamic every-viewer pattern names without listing it, listed for a tier or not', () => {

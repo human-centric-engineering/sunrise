@@ -213,10 +213,11 @@ export interface NamedAdminTierDefinition {
   grantable?: boolean;
   /**
    * Where `/admin` sends someone who holds this tier and is not an org admin:
-   * a page registered for this tier, written word for word with literal
-   * segments (`/admin/designs`). Optional; with none, it is the first page
-   * registered for the tier that has no `[x]` segment. One that is not such a
-   * page is ignored and logged (that default is used instead), and the roster
+   * a page registered for this tier, or one open to every admin viewer
+   * (`registerEveryViewerAdminPage()`, #1456), written word for word with
+   * literal segments (`/admin/designs`). Optional; with none, it is the first
+   * page registered for the tier that has no `[x]` segment. One that is
+   * neither is ignored and logged (that default is used instead), and the roster
    * test fails on it.
    */
   landing?: string;

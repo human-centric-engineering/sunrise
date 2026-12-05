@@ -188,8 +188,8 @@ export function __resetLandingLogForTests(): void {
  * for the first named tier they hold, in registration order, its `landing`
  * (one of its own literal pages, or a page open to every admin viewer), or,
  * when it names none, the first page registered for it that has no `[x]`
- * segment. A `landing` that is not one of the tier's own literal pages is
- * logged once and passed over for that default. A page that requires a switch
+ * segment. A `landing` that is neither one of the tier's own literal pages
+ * nor a page open to every admin viewer is logged once and passed over for that default. A page that requires a switch
  * (t-1034), the `landing` or a default, is passed over without a log line
  * when `met` says their org lacks it. `null` only when no tier they hold has a
  * literal page they can open — then `/admin` is not theirs to open, as it is
