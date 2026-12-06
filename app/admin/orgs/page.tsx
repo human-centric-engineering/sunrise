@@ -2,10 +2,10 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 
 import { OrgsTable, type OrgListItem } from '@/components/admin/orgs/orgs-table';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 // English-only strings (#1450): a staff page stays English (§138), and reads
 // from the catalogue so an app can reword the tenant.
@@ -33,16 +33,18 @@ export default async function OrgsPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {t('title')}{' '}
-          <FieldHelp title={t('helpTitle')}>
-            <p>{t('helpTenant')}</p>
-            <p className="mt-2">{t('helpOpen')}</p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader
+        description={t('intro')}
+        help={{
+          title: t('helpTitle'),
+          body: (
+            <>
+              <p>{t('helpTenant')}</p>
+              <p className="mt-2">{t('helpOpen')}</p>
+            </>
+          ),
+        }}
+      />
 
       <OrgsTable orgs={orgs} installOrgId={INSTALL_ORG_ID} />
     </div>

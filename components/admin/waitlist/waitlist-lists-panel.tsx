@@ -17,6 +17,7 @@ import { SaveError } from '@/components/forms/form-error';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 /** One list as `GET /api/v1/admin/waitlist/counts` returns it. */
 export interface WaitlistListCountsView {
@@ -166,18 +167,20 @@ function ListCard({
 export function WaitlistListsPanel({ lists, onListChange }: WaitlistListsPanelProps) {
   const t = useTranslations('admin.waitlist.lists');
   return (
-    <section className="space-y-3" aria-labelledby="waitlist-lists-heading">
-      <div className="flex items-center gap-1">
-        <h2 id="waitlist-lists-heading" className="text-lg font-semibold">
-          {t('title')}
-        </h2>
-        <FieldHelp title={t('countsHelpTitle')}>{t('countsHelp')}</FieldHelp>
-      </div>
+    <SectionCard labelledBy="waitlist-lists-heading">
       <div className="space-y-3">
-        {lists.map((list) => (
-          <ListCard key={list.key} list={list} onListChange={onListChange} />
-        ))}
+        <div className="flex items-center gap-1">
+          <h2 id="waitlist-lists-heading" className="text-base font-semibold">
+            {t('title')}
+          </h2>
+          <FieldHelp title={t('countsHelpTitle')}>{t('countsHelp')}</FieldHelp>
+        </div>
+        <div className="space-y-3">
+          {lists.map((list) => (
+            <ListCard key={list.key} list={list} onListChange={onListChange} />
+          ))}
+        </div>
       </div>
-    </section>
+    </SectionCard>
   );
 }

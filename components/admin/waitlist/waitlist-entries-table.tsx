@@ -79,6 +79,7 @@ import {
   type WaitlistFieldShape,
 } from '@/lib/validations/waitlist';
 import { entryStateRefusal } from '@/lib/waitlist/invite-refusals';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 /** One entry as the list endpoint returns it (dates as strings). */
 export interface WaitlistEntryRow {
@@ -499,311 +500,320 @@ export function WaitlistEntriesTable({
   ];
 
   return (
-    <section className="space-y-3" aria-labelledby="waitlist-entries-heading">
-      <h2 id="waitlist-entries-heading" className="text-lg font-semibold">
-        {t('title')}
-      </h2>
+    <SectionCard labelledBy="waitlist-entries-heading">
+      <div className="space-y-3">
+        <h2 id="waitlist-entries-heading" className="text-base font-semibold">
+          {t('title')}
+        </h2>
 
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="space-y-1">
-          <Label htmlFor="waitlist-search" className="flex items-center gap-1">
-            {t('search')}
-            <FieldHelp title={t('search')}>{t('searchHelp')}</FieldHelp>
-          </Label>
-          <Input
-            id="waitlist-search"
-            className="w-64"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder={t('searchPlaceholder')}
-          />
-        </div>
-        {lists.length > 1 && (
+        <div className="flex flex-wrap items-end gap-4">
           <div className="space-y-1">
-            <Label htmlFor="waitlist-list-filter" className="flex items-center gap-1">
-              {t('list')}
-              <FieldHelp title={t('list')}>{t('listHelp')}</FieldHelp>
+            <Label htmlFor="waitlist-search" className="flex items-center gap-1">
+              {t('search')}
+              <FieldHelp title={t('search')}>{t('searchHelp')}</FieldHelp>
             </Label>
-            <Select value={filters.list} onValueChange={(v) => setFilter('list', v)}>
-              <SelectTrigger id="waitlist-list-filter" className="w-[180px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>{t('allLists')}</SelectItem>
-                {lists.map((key) => (
-                  <SelectItem key={key} value={key}>
-                    {key}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        {toggles.map(([key, label, help]) => (
-          <div key={key} className="flex items-center gap-2 pb-2">
-            <Checkbox
-              id={`waitlist-${key}`}
-              checked={filters[key] === true}
-              onCheckedChange={(checked) => setFilter(key, checked === true)}
+            <Input
+              id="waitlist-search"
+              className="w-64"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder={t('searchPlaceholder')}
             />
-            <Label htmlFor={`waitlist-${key}`} className="flex items-center gap-1">
-              {label}
-              <FieldHelp title={label}>{help}</FieldHelp>
-            </Label>
           </div>
-        ))}
-        <div className="flex items-center gap-2 pb-1">
-          <Button
-            size="sm"
-            onClick={() => void inviteSelected()}
-            disabled={
-              selected.size === 0 || selected.size > WAITLIST_INVITE_WAVE_MAX || invitingSelected
-            }
-          >
-            {invitingSelected ? t('inviting') : t('inviteSelected', { count: selected.size })}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setWaveOpen(true)}>
-            {t('inviteWave')}
-          </Button>
-          <FieldHelp title={t('invitingHelpTitle')}>
-            {t('invitingHelp', { max: WAITLIST_INVITE_WAVE_MAX })}
-          </FieldHelp>
+          {lists.length > 1 && (
+            <div className="space-y-1">
+              <Label htmlFor="waitlist-list-filter" className="flex items-center gap-1">
+                {t('list')}
+                <FieldHelp title={t('list')}>{t('listHelp')}</FieldHelp>
+              </Label>
+              <Select value={filters.list} onValueChange={(v) => setFilter('list', v)}>
+                <SelectTrigger id="waitlist-list-filter" className="w-[180px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('allLists')}</SelectItem>
+                  {lists.map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {key}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {toggles.map(([key, label, help]) => (
+            <div key={key} className="flex items-center gap-2 pb-2">
+              <Checkbox
+                id={`waitlist-${key}`}
+                checked={filters[key] === true}
+                onCheckedChange={(checked) => setFilter(key, checked === true)}
+              />
+              <Label htmlFor={`waitlist-${key}`} className="flex items-center gap-1">
+                {label}
+                <FieldHelp title={label}>{help}</FieldHelp>
+              </Label>
+            </div>
+          ))}
+          <div className="flex items-center gap-2 pb-1">
+            <Button
+              size="sm"
+              onClick={() => void inviteSelected()}
+              disabled={
+                selected.size === 0 || selected.size > WAITLIST_INVITE_WAVE_MAX || invitingSelected
+              }
+            >
+              {invitingSelected ? t('inviting') : t('inviteSelected', { count: selected.size })}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setWaveOpen(true)}>
+              {t('inviteWave')}
+            </Button>
+            <FieldHelp title={t('invitingHelpTitle')}>
+              {t('invitingHelp', { max: WAITLIST_INVITE_WAVE_MAX })}
+            </FieldHelp>
+          </div>
+          <div className="ml-auto flex items-center gap-2 pb-1">
+            <span className="text-muted-foreground text-xs">
+              {t('exportLimit', { max: exportMaxRows })}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void exportCsv()}
+              disabled={exporting}
+            >
+              {exporting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+              ) : (
+                <Download className="mr-2 h-4 w-4" aria-hidden />
+              )}
+              {t('exportCsv')}
+            </Button>
+          </div>
         </div>
-        <div className="ml-auto flex items-center gap-2 pb-1">
-          <span className="text-muted-foreground text-xs">
-            {t('exportLimit', { max: exportMaxRows })}
-          </span>
-          <Button variant="outline" size="sm" onClick={() => void exportCsv()} disabled={exporting}>
-            {exporting ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-            ) : (
-              <Download className="mr-2 h-4 w-4" aria-hidden />
-            )}
-            {t('exportCsv')}
-          </Button>
-        </div>
-      </div>
 
-      {exportError && (
-        <p role="alert" className="text-destructive text-sm">
-          {exportError}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-destructive text-sm">
-          {error}
-        </p>
-      )}
-      <SaveError failure={rowSave.failure} />
-      {notice && (
-        <p role="status" className="text-sm">
-          {notice}
-        </p>
-      )}
-      {selectedWave && <WaveSummary result={selectedWave} />}
+        {exportError && (
+          <p role="alert" className="text-destructive text-sm">
+            {exportError}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        )}
+        <SaveError failure={rowSave.failure} />
+        {notice && (
+          <p role="status" className="text-sm">
+            {notice}
+          </p>
+        )}
+        {selectedWave && <WaveSummary result={selectedWave} />}
 
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-8">
-                <Checkbox
-                  aria-label={t('selectPage')}
-                  checked={allOnPageSelected}
-                  disabled={invitableOnPage.length === 0}
-                  onCheckedChange={(checked) =>
-                    setSelected(
-                      checked === true ? new Set(invitableOnPage.map((e) => e.id)) : new Set()
-                    )
-                  }
-                />
-              </TableHead>
-              <TableHead>
-                <button type="button" onClick={() => sortOn('email')}>
-                  {t('address')}
-                  {sortIcon('email')}
-                </button>
-              </TableHead>
-              <TableHead>{t('name')}</TableHead>
-              {lists.length > 1 && <TableHead>{t('list')}</TableHead>}
-              <TableHead>{t('answers')}</TableHead>
-              <TableHead>{t('source')}</TableHead>
-              <TableHead>
-                <button type="button" onClick={() => sortOn('createdAt')}>
-                  {t('joined')}
-                  {sortIcon('createdAt')}
-                </button>
-              </TableHead>
-              <TableHead>
-                <button type="button" onClick={() => sortOn('confirmedAt')}>
-                  {t('confirmed')}
-                  {sortIcon('confirmedAt')}
-                </button>
-              </TableHead>
-              <TableHead>{t('state')}</TableHead>
-              <TableHead className="text-right">{tShell('actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {entries.length === 0 ? (
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={columns} className="text-muted-foreground py-8 text-center">
-                  {loading ? tShell('loading') : error ? tShell('nothingToShow') : t('empty')}
-                </TableCell>
+                <TableHead className="w-8">
+                  <Checkbox
+                    aria-label={t('selectPage')}
+                    checked={allOnPageSelected}
+                    disabled={invitableOnPage.length === 0}
+                    onCheckedChange={(checked) =>
+                      setSelected(
+                        checked === true ? new Set(invitableOnPage.map((e) => e.id)) : new Set()
+                      )
+                    }
+                  />
+                </TableHead>
+                <TableHead>
+                  <button type="button" onClick={() => sortOn('email')}>
+                    {t('address')}
+                    {sortIcon('email')}
+                  </button>
+                </TableHead>
+                <TableHead>{t('name')}</TableHead>
+                {lists.length > 1 && <TableHead>{t('list')}</TableHead>}
+                <TableHead>{t('answers')}</TableHead>
+                <TableHead>{t('source')}</TableHead>
+                <TableHead>
+                  <button type="button" onClick={() => sortOn('createdAt')}>
+                    {t('joined')}
+                    {sortIcon('createdAt')}
+                  </button>
+                </TableHead>
+                <TableHead>
+                  <button type="button" onClick={() => sortOn('confirmedAt')}>
+                    {t('confirmed')}
+                    {sortIcon('confirmedAt')}
+                  </button>
+                </TableHead>
+                <TableHead>{t('state')}</TableHead>
+                <TableHead className="text-right">{tShell('actions')}</TableHead>
               </TableRow>
-            ) : (
-              entries.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell>
-                    {canInvite(entry) && (
-                      <Checkbox
-                        aria-label={t('selectOne', { email: entry.email })}
-                        checked={selected.has(entry.id)}
-                        onCheckedChange={(checked) => toggleSelected(entry.id, checked === true)}
-                      />
-                    )}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{entry.email}</TableCell>
-                  <TableCell>{entry.name ?? '—'}</TableCell>
-                  {lists.length > 1 && <TableCell>{entry.list}</TableCell>}
-                  <TableCell className="max-w-xs text-xs">
-                    {answers(entry, fields).map(([question, answer]) => {
-                      const line = t('answer', { question, answer });
-                      return (
-                        <div key={line} className="truncate" title={line}>
-                          {line}
-                        </div>
-                      );
-                    })}
-                  </TableCell>
-                  <TableCell className="text-xs">{entry.utmSource ?? entry.source}</TableCell>
-                  <TableCell>{format.dateTime(new Date(entry.createdAt), 'short')}</TableCell>
-                  <TableCell>
-                    {entry.confirmedAt
-                      ? format.dateTime(new Date(entry.confirmedAt), 'short')
-                      : '—'}
-                  </TableCell>
-                  <TableCell>
-                    <StateBadges entry={entry} />
-                  </TableCell>
-                  <TableCell className="space-x-2 text-right whitespace-nowrap">
-                    {canInvite(entry) && (
-                      <Button
-                        size="sm"
-                        onClick={() => void invite(entry)}
-                        disabled={busyId === entry.id}
-                      >
-                        {entry.invitedAt ? t('resend') : t('invite')}
-                      </Button>
-                    )}
-                    {entry.removedAt ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setRestoreTarget(entry)}
-                        disabled={busyId === entry.id}
-                      >
-                        {t('restore')}
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void remove(entry)}
-                        disabled={busyId === entry.id}
-                      >
-                        {t('remove')}
-                      </Button>
-                    )}
-                    <Button variant="destructive" size="sm" onClick={() => setEraseTarget(entry)}>
-                      {t('erase')}
-                    </Button>
+            </TableHeader>
+            <TableBody>
+              {entries.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={columns} className="text-muted-foreground py-8 text-center">
+                    {loading ? tShell('loading') : error ? tShell('nothingToShow') : t('empty')}
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-muted-foreground">{t('people', { count: total })}</span>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setPage((p) => p - 1)}
-            disabled={page <= 1 || loading}
-            aria-label={tShell('previousPage')}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span>{t('pageOf', { page, total: totalPages })}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setPage((p) => p + 1)}
-            disabled={page >= totalPages || loading}
-            aria-label={tShell('nextPage')}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
+              ) : (
+                entries.map((entry) => (
+                  <TableRow key={entry.id}>
+                    <TableCell>
+                      {canInvite(entry) && (
+                        <Checkbox
+                          aria-label={t('selectOne', { email: entry.email })}
+                          checked={selected.has(entry.id)}
+                          onCheckedChange={(checked) => toggleSelected(entry.id, checked === true)}
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{entry.email}</TableCell>
+                    <TableCell>{entry.name ?? '—'}</TableCell>
+                    {lists.length > 1 && <TableCell>{entry.list}</TableCell>}
+                    <TableCell className="max-w-xs text-xs">
+                      {answers(entry, fields).map(([question, answer]) => {
+                        const line = t('answer', { question, answer });
+                        return (
+                          <div key={line} className="truncate" title={line}>
+                            {line}
+                          </div>
+                        );
+                      })}
+                    </TableCell>
+                    <TableCell className="text-xs">{entry.utmSource ?? entry.source}</TableCell>
+                    <TableCell>{format.dateTime(new Date(entry.createdAt), 'short')}</TableCell>
+                    <TableCell>
+                      {entry.confirmedAt
+                        ? format.dateTime(new Date(entry.confirmedAt), 'short')
+                        : '—'}
+                    </TableCell>
+                    <TableCell>
+                      <StateBadges entry={entry} />
+                    </TableCell>
+                    <TableCell className="space-x-2 text-right whitespace-nowrap">
+                      {canInvite(entry) && (
+                        <Button
+                          size="sm"
+                          onClick={() => void invite(entry)}
+                          disabled={busyId === entry.id}
+                        >
+                          {entry.invitedAt ? t('resend') : t('invite')}
+                        </Button>
+                      )}
+                      {entry.removedAt ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setRestoreTarget(entry)}
+                          disabled={busyId === entry.id}
+                        >
+                          {t('restore')}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void remove(entry)}
+                          disabled={busyId === entry.id}
+                        >
+                          {t('remove')}
+                        </Button>
+                      )}
+                      <Button variant="destructive" size="sm" onClick={() => setEraseTarget(entry)}>
+                        {t('erase')}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
+
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-muted-foreground">{t('people', { count: total })}</span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage((p) => p - 1)}
+              disabled={page <= 1 || loading}
+              aria-label={tShell('previousPage')}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span>{t('pageOf', { page, total: totalPages })}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage((p) => p + 1)}
+              disabled={page >= totalPages || loading}
+              aria-label={tShell('nextPage')}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+
+        <WaitlistInviteWaveDialog
+          open={waveOpen}
+          onOpenChange={setWaveOpen}
+          lists={lists}
+          fields={fields}
+          onInvited={() => {
+            onChanged?.();
+            void load();
+          }}
+        />
+
+        <AlertDialog open={restoreTarget !== null} onOpenChange={restoreDialog.onOpenChange}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t('restoreTitle')}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {restoreTarget && restoreTarget.rejoinRequests > 0
+                  ? t('restoreDescriptionRejoined', { count: restoreTarget.rejoinRequests })
+                  : t('restoreDescription')}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <SaveError failure={restoreSave.failure} />
+            <AlertDialogFooter>
+              <AlertDialogCancel {...restoreDialog.cancelProps}>
+                {tShell('cancel')}
+              </AlertDialogCancel>
+              <AlertDialogAction
+                {...restoreDialog.actionProps()}
+                onClick={(e) => restoreDialog.confirm(e, handleRestore)}
+              >
+                {restoring ? t('restoring') : t('restore')}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog open={eraseTarget !== null} onOpenChange={eraseDialog.onOpenChange}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t('eraseTitle')}</AlertDialogTitle>
+              <AlertDialogDescription>{t('eraseDescription')}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <SaveError failure={eraseSave.failure} />
+            <AlertDialogFooter>
+              <AlertDialogCancel {...eraseDialog.cancelProps}>{tShell('cancel')}</AlertDialogCancel>
+              <AlertDialogAction
+                {...eraseDialog.actionProps()}
+                onClick={(e) => eraseDialog.confirm(e, handleErase)}
+                className="bg-red-600 hover:bg-red-700"
+              >
+                {erasing ? t('erasing') : t('erase')}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
-
-      <WaitlistInviteWaveDialog
-        open={waveOpen}
-        onOpenChange={setWaveOpen}
-        lists={lists}
-        fields={fields}
-        onInvited={() => {
-          onChanged?.();
-          void load();
-        }}
-      />
-
-      <AlertDialog open={restoreTarget !== null} onOpenChange={restoreDialog.onOpenChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('restoreTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {restoreTarget && restoreTarget.rejoinRequests > 0
-                ? t('restoreDescriptionRejoined', { count: restoreTarget.rejoinRequests })
-                : t('restoreDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <SaveError failure={restoreSave.failure} />
-          <AlertDialogFooter>
-            <AlertDialogCancel {...restoreDialog.cancelProps}>{tShell('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              {...restoreDialog.actionProps()}
-              onClick={(e) => restoreDialog.confirm(e, handleRestore)}
-            >
-              {restoring ? t('restoring') : t('restore')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog open={eraseTarget !== null} onOpenChange={eraseDialog.onOpenChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('eraseTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('eraseDescription')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <SaveError failure={eraseSave.failure} />
-          <AlertDialogFooter>
-            <AlertDialogCancel {...eraseDialog.cancelProps}>{tShell('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              {...eraseDialog.actionProps()}
-              onClick={(e) => eraseDialog.confirm(e, handleErase)}
-              className="bg-red-600 hover:bg-red-700"
-            >
-              {erasing ? t('erasing') : t('erase')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </section>
+    </SectionCard>
   );
 }

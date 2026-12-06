@@ -15,6 +15,7 @@ import {
   type WaitlistFieldShape,
 } from '@/lib/validations/waitlist';
 import { isWaitlistEnabled } from '@/lib/waitlist/config';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.waitlist');
@@ -58,10 +59,7 @@ export default async function WaitlistAdminPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">{t('title')}</h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
       <WaitlistAdmin
         lists={lists}

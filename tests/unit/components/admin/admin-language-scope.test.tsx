@@ -119,7 +119,7 @@ describe('the admin console under the pseudo-locale', () => {
 
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     const text = document.body.textContent ?? '';
-    expect(text).toContain('Feature Flags');
+    expect(text).toContain('Toggle features on or off without redeployment.');
     // No catalogue string on the page: pseudo text is always bracketed.
     expect(text).not.toMatch(/\[[^\]]*[À-ɏḀ-ỿ][^\]]*\]/);
   });

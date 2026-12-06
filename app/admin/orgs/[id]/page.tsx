@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 
 import {
@@ -26,6 +25,9 @@ import { logger } from '@/lib/logging';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import type { OrgUsageReport } from '@/lib/orchestration/llm/cost-reports';
 import { parsePaginationMeta } from '@/lib/validations/common';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 // English-only strings (#1450): a staff page stays English (§138), and reads
 // from the catalogue so an app can reword the tenant.
@@ -197,32 +199,26 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orgs" className="hover:underline">
-          {t('backToList')}
-        </Link>
-        {' / '}
-        <span>{org.name}</span>
-      </nav>
+      {/* The header strip is the page's title: name the record there. */}
+      <BreadcrumbLabel segment={id} label={org.name} />
+      <PageHeader
+        description={
+          <>
+            <Badge
+              variant={org.status === 'ACTIVE' ? 'outline' : 'destructive'}
+              className="px-1.5 py-0 text-[10px]"
+            >
+              {org.status.toLowerCase()}
+            </Badge>
+            <span>
+              <span className="font-mono">{org.slug}</span> · {org.members.length} member
+              {org.members.length === 1 ? '' : 's'}
+            </span>
+          </>
+        }
+      />
 
-      <header>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold">
-          {org.name}
-          <Badge
-            variant={org.status === 'ACTIVE' ? 'outline' : 'destructive'}
-            className="px-1.5 py-0 text-[10px]"
-          >
-            {org.status.toLowerCase()}
-          </Badge>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          <span className="font-mono">{org.slug}</span> · {org.members.length} member
-          {org.members.length === 1 ? '' : 's'}
-        </p>
-      </header>
-
-      <section className="space-y-3 rounded-md border p-4">
-        <h2 className="text-lg font-medium">AI usage this month</h2>
+      <SectionCard title="AI usage this month">
         {usage === 'refused' ? (
           <p className="text-muted-foreground text-sm">{t('usageRefused')}</p>
         ) : usage && usage.orgs[0] ? (
@@ -232,11 +228,10 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
             This month&apos;s usage could not be loaded. Reload the page to try again.
           </p>
         )}
-      </section>
+      </SectionCard>
 
       {showPlan && (
-        <section className="space-y-3 rounded-md border p-4">
-          <h2 className="text-lg font-medium">Plan</h2>
+        <SectionCard title="Plan">
           {plan ? (
             <OrgPlanForm orgId={org.id} plan={plan} />
           ) : (
@@ -244,12 +239,11 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
               The plan could not be loaded. Reload the page to try again.
             </p>
           )}
-        </section>
+        </SectionCard>
       )}
 
       {showSwitches && (
-        <section className="space-y-3 rounded-md border p-4">
-          <h2 className="text-lg font-medium">Entitlements</h2>
+        <SectionCard title="Entitlements">
           {entitlements ? (
             <OrgEntitlementsForm key={planVersion} orgId={org.id} entitlements={entitlements} />
           ) : (
@@ -257,11 +251,10 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
               The switches could not be loaded. Reload the page to try again.
             </p>
           )}
-        </section>
+        </SectionCard>
       )}
 
-      <section className="space-y-3 rounded-md border p-4">
-        <h2 className="text-lg font-medium">Limits</h2>
+      <SectionCard title="Limits">
         {meters ? (
           <OrgMetersForm key={planVersion} orgId={org.id} meters={meters} />
         ) : (
@@ -269,11 +262,10 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
             The limits could not be loaded. Reload the page to try again.
           </p>
         )}
-      </section>
+      </SectionCard>
 
       {multiTenant && (
-        <section className="space-y-3 rounded-md border p-4">
-          <h2 className="text-lg font-medium">Subdomains</h2>
+        <SectionCard title="Subdomains">
           {subdomains ? (
             <StaffSubdomainsTable rows={subdomains} showOrg={false} empty={t('noSubdomains')} />
           ) : (
@@ -281,11 +273,10 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
               The subdomains could not be loaded. Reload the page to try again.
             </p>
           )}
-        </section>
+        </SectionCard>
       )}
 
-      <section className="space-y-3 rounded-md border p-4">
-        <h2 className="text-lg font-medium">Approved providers</h2>
+      <SectionCard title="Approved providers">
         {policy && providers ? (
           <OrgProvidersForm orgId={org.id} policy={policy} providers={providers} />
         ) : (
@@ -293,10 +284,9 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
             The approved providers could not be loaded. Reload the page to try again.
           </p>
         )}
-      </section>
+      </SectionCard>
 
-      <section className="space-y-3 rounded-md border p-4">
-        <h2 className="text-lg font-medium">LLM privacy</h2>
+      <SectionCard title="LLM privacy">
         {privacy ? (
           <OrgPrivacyForm orgId={org.id} orgName={org.name} privacy={privacy} />
         ) : (
@@ -304,7 +294,7 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
             The privacy settings could not be loaded. Reload the page to try again.
           </p>
         )}
-      </section>
+      </SectionCard>
     </div>
   );
 }

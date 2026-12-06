@@ -25,8 +25,13 @@ export interface SectionCardProps {
   flush?: boolean;
   /** `section` (the default) names a region by its title; `div` for a plain container. */
   as?: 'section' | 'div';
-  /** The title's id, for a control elsewhere that names itself by it. */
+  /** The title's id, so the region is named by it (and a control can name itself by it). */
   titleId?: string;
+  /**
+   * The id of a heading inside the card that names the region, for a card
+   * whose body draws its own heading row (a heading beside a filter or an ⓘ).
+   */
+  labelledBy?: string;
   className?: string;
   children?: React.ReactNode;
 }
@@ -39,6 +44,7 @@ export function SectionCard({
   flush = false,
   as: Tag = 'section',
   titleId,
+  labelledBy,
   className,
   children,
 }: SectionCardProps) {
@@ -47,7 +53,11 @@ export function SectionCard({
     <Tag
       className={cn('bg-card text-card-foreground rounded-xl border', className)}
       data-page-part="section-card"
-      aria-labelledby={Tag === 'section' && title !== undefined && titleId ? titleId : undefined}
+      aria-labelledby={
+        Tag === 'section'
+          ? (labelledBy ?? (title !== undefined && titleId ? titleId : undefined))
+          : undefined
+      }
     >
       {hasHead && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">

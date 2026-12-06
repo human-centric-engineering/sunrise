@@ -54,11 +54,17 @@ vi.mock('next/link', () => ({
 }));
 
 import OrgPage from '@/app/admin/orgs/[id]/page';
+import { BreadcrumbProvider, useBreadcrumbLabels } from '@/components/admin/breadcrumb-context';
 import { notFound } from 'next/navigation';
 import { serverFetch } from '@/lib/api/server-fetch';
 import { ServerLoadError } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import { apiFailure, apiSuccess, apiIdRejected } from '@/tests/helpers/api';
+
+/** Reads what the page registered for the header strip, as the strip would. */
+function StripLabels() {
+  return <output data-testid="strip-labels">{JSON.stringify(useBreadcrumbLabels())}</output>;
+}
 
 const ID = 'cmorg00000000000000grant';
 const ORG_PATH = `/api/v1/admin/orgs/${ID}`;
@@ -179,9 +185,16 @@ describe('OrgPage', () => {
   it('renders the org and its approved providers for editing', async () => {
     serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
 
-    render(await OrgPage({ params }));
+    render(
+      <BreadcrumbProvider>
+        {await OrgPage({ params })}
+        <StripLabels />
+      </BreadcrumbProvider>
+    );
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Acme');
+    // No title of its own: the org is named in the header strip (#1444).
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByTestId('strip-labels')).toHaveTextContent('Acme');
     expect(screen.getByText(/1 member$/)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /Anthropic/ })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /OpenAI/ })).not.toBeChecked();
@@ -196,7 +209,7 @@ describe('OrgPage', () => {
 
     render(await OrgPage({ params }));
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('suspended');
+    expect(screen.getByText('suspended')).toBeInTheDocument();
     expect(screen.getByText(/2 members$/)).toBeInTheDocument();
   });
 

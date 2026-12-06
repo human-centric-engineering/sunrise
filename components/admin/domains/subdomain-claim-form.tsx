@@ -128,7 +128,7 @@ export function SubdomainClaimForm({ orgId }: SubdomainClaimFormProps) {
       className="space-y-3"
       noValidate
     >
-      <h2 className="text-lg font-medium">{t('claim.title')}</h2>
+      <h2 className="text-base font-semibold">{t('claim.title')}</h2>
       <div className="max-w-sm space-y-2">
         <Label htmlFor="subdomain-name" className="flex items-center gap-1">
           {t('claim.name')}{' '}

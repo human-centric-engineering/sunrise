@@ -25,6 +25,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import type { SupportGrantLevel } from '@/lib/tenancy/roles';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 /** One row of `GET /api/v1/admin/orgs`. */
 export interface OrgListItem {
@@ -49,14 +51,14 @@ export function OrgsTable({ orgs, installOrgId }: OrgsTableProps) {
   const t = useTranslations('englishOnly.staff.orgs');
   if (orgs.length === 0) {
     return (
-      <p className="text-muted-foreground rounded-md border p-6 text-center text-sm">
-        {t('loadFailed')}
-      </p>
+      <SectionCard as="div">
+        <p className="text-muted-foreground p-2 text-center text-sm">{t('loadFailed')}</p>
+      </SectionCard>
     );
   }
 
   return (
-    <div className="rounded-md border">
+    <TableCard label={t('title')}>
       <Table>
         <TableHeader>
           <TableRow>
@@ -117,6 +119,6 @@ export function OrgsTable({ orgs, installOrgId }: OrgsTableProps) {
           ))}
         </TableBody>
       </Table>
-    </div>
+    </TableCard>
   );
 }

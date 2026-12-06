@@ -93,7 +93,7 @@ describe('SupportAccessPage', () => {
     render(await SupportAccessPage());
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/orgs/org-entered/support-grants');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Support access for Acme');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(formProps).toHaveBeenCalledWith({ orgId: ORG.id, replacesOpenGrant: true });
     expect(tableProps).toHaveBeenCalledWith({ orgId: ORG.id, grants: [OPEN, ENDED] });
   });

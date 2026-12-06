@@ -13,6 +13,9 @@ import { requestActingOrg, requestPrincipal } from '@/lib/auth/admin-page-viewer
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
+import { Note } from '@/components/admin/page-parts/note';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.supportAccess');
@@ -37,7 +40,11 @@ async function getGrants(orgId: string): Promise<SupportGrantRow[] | null> {
 }
 
 function Unavailable({ children }: { children: React.ReactNode }) {
-  return <p className="text-muted-foreground text-sm">{children}</p>;
+  return (
+    <SectionCard as="div">
+      <p className="text-muted-foreground text-sm">{children}</p>
+    </SectionCard>
+  );
 }
 
 export default async function SupportAccessPage() {
@@ -48,12 +55,7 @@ export default async function SupportAccessPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {org ? t('titleFor', { org: org.name }) : t('title')}
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
       {!isMultiTenant() ? (
         <Unavailable>{t('singleTenant')}</Unavailable>
@@ -79,9 +81,9 @@ export default async function SupportAccessPage() {
               {grants.length > 0 && <SupportActivityTable orgId={org.id} grants={grants} />}
             </>
           ) : (
-            <p role="alert" className="text-destructive text-sm">
+            <Note tone="warning" role="alert">
               {isOwner ? t('loadFailedOwner') : t('loadFailed')}
-            </p>
+            </Note>
           )}
         </>
       )}

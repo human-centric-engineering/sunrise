@@ -80,7 +80,8 @@ export function PageHeader({ description, help, links, action, menu, className }
       data-page-part="page-header"
     >
       {hasLine && (
-        <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-sm">
+        // A div, not a p: a description may lead with a badge, which is a div.
+        <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
           {description !== undefined && <span>{description}</span>}
           {help && (
             <FieldHelp
@@ -91,7 +92,7 @@ export function PageHeader({ description, help, links, action, menu, className }
               {help.body}
             </FieldHelp>
           )}
-        </p>
+        </div>
       )}
       {hasButtons && (
         // Allowed to wrap, so a row with several buttons fits a phone.

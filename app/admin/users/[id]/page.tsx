@@ -4,12 +4,14 @@ import { notFound } from 'next/navigation';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { getServerSession } from '@/lib/auth/utils';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { ArrowLeft, Mail, Phone, MapPin, Clock, Calendar, RefreshCw, Pencil } from 'lucide-react';
+import { Mail, Phone, MapPin, Clock, Calendar, RefreshCw, Pencil } from 'lucide-react';
 import { ClientDate } from '@/components/ui/client-date';
 import type { AdminUser } from '@/types/admin';
 import { DEFAULT_USER_ROLE } from '@/lib/auth/roles';
@@ -76,25 +78,23 @@ export default async function AdminUserProfilePage({ params }: PageProps) {
 
   return (
     <div className="space-y-6">
-      {/* Navigation bar */}
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" asChild className="-ml-4">
-          <Link href="/admin/users">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Users
-          </Link>
-        </Button>
-        <Button asChild>
-          <Link href={`/admin/users/${id}/edit`}>
-            <Pencil className="mr-2 h-4 w-4" />
-            Edit User
-          </Link>
-        </Button>
-      </div>
+      {/* The header strip is the page's title: name the record there. */}
+      <BreadcrumbLabel segment={id} label={user.name} />
+      <PageHeader
+        description="A user's profile, as they set it, and their account details."
+        action={
+          <Button asChild>
+            <Link href={`/admin/users/${id}/edit`}>
+              <Pencil className="mr-2 h-4 w-4" aria-hidden />
+              Edit User
+            </Link>
+          </Button>
+        }
+      />
 
       {/* Profile Header Card */}
-      <Card>
-        <CardContent className="pt-6">
+      <SectionCard as="div">
+        <div>
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
             <Avatar className="h-24 w-24">
               <AvatarImage src={user.image || undefined} alt={user.name} />
@@ -102,7 +102,7 @@ export default async function AdminUserProfilePage({ params }: PageProps) {
             </Avatar>
 
             <div className="flex-1 text-center sm:text-left">
-              <h1 className="text-2xl font-bold">{user.name}</h1>
+              <h2 className="text-2xl font-bold">{user.name}</h2>
               <p className="text-muted-foreground">{user.email}</p>
               <div className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start">
                 <Badge variant="secondary">{user.role || DEFAULT_USER_ROLE}</Badge>
@@ -124,90 +124,80 @@ export default async function AdminUserProfilePage({ params }: PageProps) {
             <>
               <Separator className="my-6" />
               <div>
-                <h2 className="mb-2 font-medium">About</h2>
+                <h3 className="mb-2 font-medium">About</h3>
                 <p className="text-muted-foreground whitespace-pre-wrap">{user.bio}</p>
               </div>
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </SectionCard>
 
       {/* Profile Details Card */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Profile Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-6 sm:grid-cols-2">
-            <div className="flex items-start gap-3">
-              <Mail className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Email</p>
-                <p className="font-medium">{user.email}</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <Phone className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Phone</p>
-                <p className="font-medium">{user.phone || 'Not set'}</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <MapPin className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Location</p>
-                <p className="font-medium">{user.location || 'Not set'}</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <Clock className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Timezone</p>
-                <p className="font-medium">{timezoneDisplay}</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <Calendar className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Member Since</p>
-                <p className="font-medium">
-                  <ClientDate date={user.createdAt} />
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <RefreshCw className="text-muted-foreground mt-0.5 h-5 w-5" />
-              <div>
-                <p className="text-muted-foreground text-sm">Last Updated</p>
-                <p className="font-medium">
-                  <ClientDate date={user.updatedAt} />
-                </p>
-              </div>
+      <SectionCard title="Profile Details">
+        <div className="grid gap-6 sm:grid-cols-2">
+          <div className="flex items-start gap-3">
+            <Mail className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Email</p>
+              <p className="font-medium">{user.email}</p>
             </div>
           </div>
-        </CardContent>
-      </Card>
+
+          <div className="flex items-start gap-3">
+            <Phone className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Phone</p>
+              <p className="font-medium">{user.phone || 'Not set'}</p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <MapPin className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Location</p>
+              <p className="font-medium">{user.location || 'Not set'}</p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Clock className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Timezone</p>
+              <p className="font-medium">{timezoneDisplay}</p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Calendar className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Member Since</p>
+              <p className="font-medium">
+                <ClientDate date={user.createdAt} />
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <RefreshCw className="text-muted-foreground mt-0.5 h-5 w-5" />
+            <div>
+              <p className="text-muted-foreground text-sm">Last Updated</p>
+              <p className="font-medium">
+                <ClientDate date={user.updatedAt} />
+              </p>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
 
       {/* System Info */}
-      <Card>
-        <CardHeader>
-          <CardTitle>System Info</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-start gap-3">
-            <div>
-              <p className="text-muted-foreground text-sm">User ID</p>
-              <p className="font-mono text-sm">{user.id}</p>
-            </div>
+      <SectionCard title="System Info">
+        <div className="flex items-start gap-3">
+          <div>
+            <p className="text-muted-foreground text-sm">User ID</p>
+            <p className="font-mono text-sm">{user.id}</p>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </SectionCard>
     </div>
   );
 }

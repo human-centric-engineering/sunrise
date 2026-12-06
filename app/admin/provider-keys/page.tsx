@@ -11,6 +11,9 @@ import { loadServerData } from '@/lib/api/server-load';
 import { requestActingOrg } from '@/lib/auth/admin-page-viewer';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { isMultiTenant } from '@/lib/tenancy/context';
+import { Note } from '@/components/admin/page-parts/note';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.providerKeys');
@@ -39,7 +42,11 @@ async function getKeys(orgId: string): Promise<ProviderKeysData | null> {
 }
 
 function Unavailable({ children }: { children: React.ReactNode }) {
-  return <p className="text-muted-foreground text-sm">{children}</p>;
+  return (
+    <SectionCard as="div">
+      <p className="text-muted-foreground text-sm">{children}</p>
+    </SectionCard>
+  );
 }
 
 export default async function ProviderKeysPage() {
@@ -49,12 +56,7 @@ export default async function ProviderKeysPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {org ? t('titleFor', { org: org.name }) : t('title')}
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
       {!isMultiTenant() ? (
         <Unavailable>{t('singleTenant')}</Unavailable>
@@ -63,21 +65,15 @@ export default async function ProviderKeysPage() {
       ) : org.id === INSTALL_ORG_ID ? (
         <Unavailable>{t('installOrg')}</Unavailable>
       ) : !data ? (
-        <p role="alert" className="text-destructive text-sm">
+        <Note tone="warning" role="alert">
           {t('loadFailed')}
-        </p>
+        </Note>
       ) : (
         <>
           {data.readOnly ? (
-            <p role="note" className="rounded-md border p-3 text-sm">
-              {t('readOnly')}
-            </p>
+            <Note>{t('readOnly')}</Note>
           ) : (
-            data.saveBlocked && (
-              <p role="note" className="rounded-md border p-3 text-sm">
-                {t(`saveBlocked.${data.saveBlocked}`)}
-              </p>
-            )
+            data.saveBlocked && <Note>{t(`saveBlocked.${data.saveBlocked}`)}</Note>
           )}
           <ProviderKeysList
             orgId={org.id}
