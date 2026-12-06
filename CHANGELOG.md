@@ -16,6 +16,41 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **Admin page parts** (sunrise#1444): `PageHeader`, `SectionCard`, `TableCard`,
+  `SettingsRow` and `Note` in `components/admin/page-parts/`, for a fork's admin
+  pages as well as Sunrise's. A page header has no title of its own (the header
+  strip is the page's title), shows links to other pages as visible buttons,
+  and uses a ⋯ menu only for two or more actions. Guide:
+  `.context/ui/admin-page-parts.md`.
+- **Theme tokens for the admin canvas and notes**: `--color-canvas`,
+  `--color-note-info(-foreground)` and `--color-note-warning(-foreground)` in
+  `app/globals.css`. Set them per surface in `app/brand-theme.css` to restyle
+  every page built from the parts.
+- **`StatusPage` takes `headingLevel`** (`'h1'` by default, or `'h2'`), for a
+  page that shows the status as one section under a title of its own.
+
+### Changed
+
+- **The admin pages are built from the page parts.** Overview, Users, a user,
+  Logs, Feature flags, Organisations, an organisation, Subdomains, Members,
+  Options, AI keys, Support access, Domains, Billing, Waitlist and Roles and
+  access no longer draw a heading under the header strip, and their content
+  sits in cards on a tinted canvas (`bg-canvas` on the admin `<main>`). A
+  fork's test that finds one of these pages by its `<h1>` needs another
+  anchor; the header strip names a user's and an organisation's page, which
+  showed the raw id before. The catalogue keeps the page-title strings
+  (`admin.billing.titleFor` and the like) for forks that override or read
+  them.
+- **The users table has no ⋯ row menu.** Each row shows Edit as a link button
+  and Delete as a button; View Profile went, as the name already links to the
+  profile. The Invite User button moved from the tabs row to the Users page
+  header.
+- **ⓘ only opens help** (sunrise#1444): the decorative Info icons on the logs
+  viewer, the feature-flag list, the system information card and the system
+  capability note are gone. See `.context/ui/contextual-help.md`.
+
 ## [0.24.0] — 2026-12-05
 
 > **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new

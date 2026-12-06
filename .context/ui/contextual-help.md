@@ -69,6 +69,24 @@ Keep help text concise. Prefer this three-part pattern:
 
 If you catch yourself explaining a field in a tooltip, it should be a `<FieldHelp>` instead — tooltips aren't keyboard-accessible.
 
+## The info icon always opens help
+
+The ⓘ is the `<FieldHelp>` button, so people learn that it opens something.
+An ⓘ that opens nothing teaches them it might not be clickable, and then they
+stop trying it where it would help (sunrise#1444). So:
+
+- **Never draw the Info icon as decoration**: not on a note, an empty state, a
+  card title or a log level. A note is the `<Note>` page part, whose
+  information tone has no icon; an empty state or a title takes an icon that
+  says what it is about.
+- **An ⓘ that opens help in a dialog** (`McpInfoModal`, the workflow builder's
+  pattern coverage) is fine: it opens help. Give it an accessible name that
+  says so.
+- **Text that needs no opening is plain text**, not an ⓘ.
+
+The page header and settings row parts take a `help` prop that draws the ⓘ for
+you: see [admin-page-parts.md](./admin-page-parts.md).
+
 ## Linking to the Pattern Explorer
 
 When a setting has deeper explanation in the Pattern Explorer, include a `<Link>` at the end of the help body pointing at the relevant section. The explorer lives at `/admin/orchestration/learn`, with per-pattern detail pages at `/admin/orchestration/learn/patterns/:n`.
@@ -78,3 +96,4 @@ When a setting has deeper explanation in the Pattern Explorer, include a `<Link>
 - [Agent form](../admin/agent-form.md) — **reference implementation** for the directive (every FieldHelp copy line is documented verbatim there)
 - [Setup Wizard](../admin/setup-wizard.md) — first application of the directive
 - [Hooks reference](./hooks.md)
+- [Admin page parts](./admin-page-parts.md) — the `help` prop on the page header and settings row
