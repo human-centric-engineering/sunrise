@@ -1141,9 +1141,13 @@ any task's done-when.
   the plan the org was on when it closed and does not design around it.
 - **Invoices in the console**: the portal shows them. The billing page links to
   it rather than listing invoices.
+- **Charging for AI use**: a markup, a price per token, a prepaid balance,
+  one-off payments and saved-card charges are §144's, specified in
+  [`prepaid-balances.md`](./prepaid-balances.md).
 
 ## Related
 
+- [`prepaid-balances.md`](./prepaid-balances.md): charging for AI use itself (§144): prepaid balances, pricing rules, the price book, packs and automatic top-up
 - [`../tenancy/entitlements.md`](../tenancy/entitlements.md): switches, meters and limits, which a plan writes
 - [`../architecture/multi-tenancy-design.md`](../architecture/multi-tenancy-design.md): principle 8
 - [`../admin/config-health.md`](../admin/config-health.md): where missing keys and a missing fallback plan are reported
