@@ -16,7 +16,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { useSearchParams } from 'next/navigation';
+import userEvent from '@testing-library/user-event';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { createMockRouter } from '@/tests/types/mocks';
 
 vi.mock('@/components/admin/user-table', () => ({
   UserTable: ({ initialUsers }: { initialUsers: unknown[] }) => (
@@ -115,5 +117,25 @@ describe('UserManagementTabs', () => {
 
     expect(screen.getByTestId('user-table')).toHaveTextContent('USERS 1');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('writes the chosen tab to the URL when a tab is clicked', async () => {
+    const router = createMockRouter();
+    vi.mocked(useRouter).mockReturnValue(router);
+    const user = userEvent.setup();
+    render(
+      <UserManagementTabs
+        users={[USER]}
+        usersMeta={META(1)}
+        invitations={[INVITATION]}
+        invitationsMeta={META(1)}
+      />
+    );
+
+    await user.click(screen.getByRole('tab', { name: /Pending Invitations/ }));
+
+    expect(router.replace).toHaveBeenCalledWith(expect.stringContaining('tab=invitations'), {
+      scroll: false,
+    });
   });
 });
