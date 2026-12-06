@@ -483,6 +483,9 @@ describe('org-data source manifest', () => {
       AiWorkflowTrigger: 'signingSecret',
       AiWorkflowExecution: 'leaseToken',
       AiOrgProviderKey: 'sealedKey',
+      // Not a credential: a markup or fee rate, which the org never sees
+      // (§144 owner ruling). Withheld the same way, by name.
+      OrgPricingTerm: 'bps',
     };
     const MAPPED_SOURCES = new Set(['AiEventHook']);
     const lowerFirst = (name: string) => name[0].toLowerCase() + name.slice(1);

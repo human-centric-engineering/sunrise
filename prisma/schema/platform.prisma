@@ -391,3 +391,90 @@ enum BillingSubscriptionStatus {
   PAST_DUE
   ENDED
 }
+
+/// One version of the price list AI use is charged by (§144 t-1215,
+/// `.context/billing/prepaid-balances.md#the-price-book`). Platform staff
+/// draft it, date it and publish it; once published it never changes, which
+/// a trigger in the database enforces (`price_book_version_immutable`), and a
+/// partial unique index allows one draft at a time.
+///
+/// Install-wide, not org-owned: one price list for the operator, so no
+/// `orgId` (`GLOBAL_CONFIG_MODELS`). Nothing reads it until an app chooses a
+/// way to charge with `setAiCharging()`.
+model PriceBookVersion {
+  id            String                 @id @default(cuid())
+  /// The next whole number when published, so versions read in order; null
+  /// on the draft.
+  number        Int?                   @unique
+  status        PriceBookVersionStatus @default(DRAFT)
+  /// When it applies: at or after its publish time, and after every earlier
+  /// version's. Null on the draft.
+  effectiveFrom DateTime?
+  /// The price list: one JSON document validated by
+  /// `lib/validations/price-book.ts`, every amount a decimal string.
+  content       Json
+  /// What changed, as staff wrote it when publishing.
+  note          String?
+  publishedAt   DateTime?
+  /// Who published it. Retained (SetNull) when they are erased: the one
+  /// change the trigger lets through on a published row.
+  publishedById String?
+  publishedBy   User?                  @relation("PriceBookVersionPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  /// Orgs pinned to this version (`OrgPricingTerm` of kind VERSION_PIN).
+  pins OrgPricingTerm[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, effectiveFrom])
+  @@index([publishedById])
+  @@map("price_book_version")
+}
+
+/// Whether a price book version can still be edited.
+enum PriceBookVersionStatus {
+  /// Being edited; nothing reads it. One at a time.
+  DRAFT
+  /// Published: read by pricing from its `effectiveFrom`, and never changed.
+  PUBLISHED
+}
+
+/// One change to an org's pricing terms (§144 t-1215,
+/// `.context/billing/prepaid-balances.md#an-orgs-terms`). Never edited: a
+/// change is a new row, and the term in force at a date is the latest row of
+/// its kind at or before it. Org-owned, cascades with the org, and holds no
+/// `userId`: the admin audit log says who wrote it.
+model OrgPricingTerm {
+  id            String            @id @default(cuid())
+  kind          PricingTermKind
+  /// VERSION_PIN: the version the org is held on; null to follow the current one.
+  versionId     String?
+  version       PriceBookVersion? @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  /// TIER: a tier key of the version the org is on; null for its default tier.
+  tierKey       String?
+  /// MARKUP_OVERRIDE and OWN_KEY_FEE: basis points; null to use the tier's or
+  /// the version's.
+  bps           Int?
+  /// When it takes effect: not before it was written.
+  effectiveFrom DateTime
+  /// Why, as staff wrote it.
+  reason        String
+
+  orgId String
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([orgId, kind, effectiveFrom])
+  @@index([versionId])
+  @@map("org_pricing_term")
+}
+
+/// What an `OrgPricingTerm` sets.
+enum PricingTermKind {
+  VERSION_PIN
+  TIER
+  MARKUP_OVERRIDE
+  OWN_KEY_FEE
+}

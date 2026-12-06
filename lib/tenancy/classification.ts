@@ -80,7 +80,8 @@ export const SYSTEM_MODELS = [
 ] as const;
 
 /**
- * Platform configuration shared by every org. The two singletons
+ * Platform configuration shared by every org. `PriceBookVersion` (§144
+ * t-1215) is the operator's one price list, read for every org. The two singletons
  * (`AiOrchestrationSettings`, `McpServerConfig`) cannot take an `orgId` at
  * all; the rest could, and a fork *may* scope one as a product decision — by
  * adding the column and removing it from this list in the same change.
@@ -97,6 +98,7 @@ export const GLOBAL_CONFIG_MODELS = [
   'McpExposedResource',
   'McpServerConfig',
   'AiOrchestrationSettings',
+  'PriceBookVersion',
 ] as const;
 
 /**

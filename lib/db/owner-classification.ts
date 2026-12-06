@@ -334,6 +334,11 @@ export const OWNER_CLASSIFICATION = {
     kind: 'not-personal',
     because: 'Global config shared by every org; createdBy is authorship.',
   },
+  PriceBookVersion: {
+    kind: 'not-personal',
+    because:
+      "The operator's price list, shared by every org (§144 t-1215); publishedBy records which platform admin published it.",
+  },
   AiOrgProviderKey: {
     kind: 'not-personal',
     because:

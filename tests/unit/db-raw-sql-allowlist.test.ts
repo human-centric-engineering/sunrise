@@ -107,8 +107,8 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
   },
   {
     file: 'lib/db/drift-probes.ts',
-    calls: 7,
-    why: 'catalog queries (pg_indexes/pg_constraint/pg_class/pg_policies/information_schema) — reads system catalogs, never tenant rows',
+    calls: 8,
+    why: 'catalog queries (pg_indexes/pg_constraint/pg_class/pg_policies/pg_trigger/information_schema) — reads system catalogs, never tenant rows',
   },
   {
     file: 'lib/db/tenancy-extension.ts',
