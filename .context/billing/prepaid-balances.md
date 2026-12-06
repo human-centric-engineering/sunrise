@@ -26,7 +26,8 @@ Each section describes the design whether or not its task has merged.
 | The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | Not built |
 | Buying a pack; refunds and disputes                                   | t-1217 | Not built |
 | Automatic top-up                                                      | t-1218 | Not built |
-| The org billing page and the staff org page; the price list page      | t-1219 | Not built |
+| The org billing page and the staff org page                           | t-1219 | Not built |
+| The price list page for staff                                         | t-1223 | Not built |
 | Billing AI use after the period                                       | t-1221 | Not built |
 | The ledger as a CSV                                                   | t-1222 | Not built |
 
@@ -55,8 +56,10 @@ Checked against `main` at `ee97a594d`:
   `lib/billing/providers/stripe.ts` sends `mode: 'subscription'`, and
   `BillingProvider` (`lib/billing/provider.ts`) has no one-off payment, no
   saved payment method and no charge without the customer present.
-- **`BillingEvent` has four kinds**, none about a payment, a refund or a
-  dispute, and no payment reference.
+- **`BillingEvent` has four kinds**, all about a subscription. One is
+  `payment_failed`, a subscription invoice that did not collect. None is
+  about a one-off payment, a refund or a dispute, and none carries a payment
+  reference.
 - **Every AI cost row is written by `logCost`**
   (`lib/orchestration/llm/cost-tracker.ts`). Seventeen call sites call it
   `void logCost(...)` and one awaits it. It never throws: a failed write is
@@ -64,7 +67,9 @@ Checked against `main` at `ee97a594d`:
   (`keepRunningAfterResponse`).
 - **`AiCostLog` amounts are floats in US dollars** (`totalCostUsd`). A row
   holds its token counts, `isLocal`, `ownKey` (§137) and, when nobody could
-  price it, `metadata.pricing: 'unknown'` with a cost of zero.
+  price it, `metadata.pricing: 'unknown'`. Such a row's token cost is zero,
+  but `calculateCost` still adds the vendor's web searches and code runs, so
+  its total is not always zero.
 - **`assertWithinSpendCaps`** (`lib/orchestration/llm/spend-caps.ts`) runs
   before every vendor call, from the provider manager. It refuses a paid call
   on the platform's key when the global or the org's cap is reached, never a
@@ -128,7 +133,8 @@ calls; staff grant one, a plan includes an allowance, or the org buys a pack.
 
 - `logCost` writes its row and does nothing more;
 - `spendCapRefusal` reads no balance;
-- no ledger entry, lot or account exists, and no job here does any work;
+- no ledger entry, lot or account is ever made, and no job here does any
+  work;
 - the meter `ai_charge_minor` is not offered, so a plan naming it fails as it
   registers;
 - every route here answers `ai_charging_off`.
@@ -166,6 +172,7 @@ the pricing function. Everything after is integer arithmetic on `BigInt`.
 | A charge          | Computed exactly as a fraction, rounded half up to a whole micro, once per call   |
 | A purchase        | No rounding: a pack is a whole number of micros for a whole number of minor units |
 | A postpaid period | Charges summed in micros, rounded half up to whole minor units once per period    |
+| A refund's share  | Rounded half up to a whole micro; a payment's last refund takes what is left      |
 | Showing a balance | Rounded down for display only; the stored figure is never rounded                 |
 
 So a call's rounding error is at most half a micro, and a period's at most
@@ -200,7 +207,7 @@ priceAiCall({ orgId, at, cost }): Promise<AiCharge>
 
 interface AiCharge {
   chargeMicros: bigint; // 0n for a call that is not charged
-  notCharged: null | 'local' | 'own_key' | 'exempt' | 'refused_unpriced';
+  notCharged: null | 'local' | 'own_key' | 'exempt' | 'refused_unpriced' | 'unpriced_cost';
   ruleKey: string; // 'cost_plus_markup', 'per_native_token', or the app's
   priceBookVersionId: string;
   tierKey: string | null;
@@ -252,7 +259,14 @@ charge = (uncached × input + cacheRead × cacheReadRate + cacheWrite × cacheWr
           + outputTokens × output) ÷ 1,000,000
 ```
 
+- **The token counts come from the cost row.** `AiCostLog.inputTokens`
+  includes cached tokens, so `uncached = inputTokens − cacheReadTokens −
+cacheWriteTokens`, never below zero. Charging `inputTokens` at the input
+  rate would charge cached tokens twice.
 - Cache rates left out of the price list are the input rate.
+- **The cost of the parts that are not tokens** is
+  `totalCostUsd − inputCostUsd − outputCostUsd` on the cost row, never below
+  zero. On a model with no rate it is the whole `totalCostUsd`.
 - **What has no token rate is charged at cost plus the fallback markup**
   (owner ruling): a model the version has no rate for, and the parts of any
   call that are not tokens (the vendor's own web searches and code runs,
@@ -263,6 +277,14 @@ charge = (uncached × input + cacheRead × cacheReadRate + cacheWrite × cacheWr
   runs the same lookup), and a call that slipped through (a rate removed by
   a new version mid-call) is recorded with `notCharged: 'refused_unpriced'`
   and charged nothing.
+- **A model with a rate, on a call with parts that are not tokens, and no
+  fallback markup**: the tokens are charged at the rate and the other parts
+  are charged nothing. It is not refused: the org's price for the model is
+  published, and the operator chose to publish no markup.
+- **A row nobody could price** (`metadata.pricing: 'unknown'`) is charged
+  under either rule on whatever cost it does carry, by the same arithmetic.
+  Where that is zero the entry is still made, with `notCharged:
+'unpriced_cost'`, so the sweep does not return to it.
 - Config health lists each model in use by a per-token org that the current
   version has no rate for.
 - The published rate applies whatever tier served the call. A `flex` or
@@ -381,15 +403,31 @@ version need no org scope.
 
 All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 
-| Model                | One per                        | Holds                                                                                                                                                      |
-| -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                           |
-| `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                       |
-| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), the top-up settings and state                                               |
-| `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference) |
-| `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, the cost row or activity it is for, the pricing it used, `occurredAt`                          |
-| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, amounts paid, tax and refunded, dispute state, whether a top-up                                   |
-| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and the settings agreed to, when it ended                                                                                |
+| Model                | One per                        | Holds                                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
+| `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
+| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`                                                                     |
+| `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
+| `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
+| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up                                                                                      |
+| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and the settings agreed to, when it ended                                                                                                                                                              |
+
+**The account row is made on first need, never by hand.** Every writer and
+the gate's read first run `INSERT … ON CONFLICT ("orgId") DO NOTHING` for the
+org, with a zero balance and `chargedThrough` at that moment. Its currency
+is null until the first thing that fixes it: a purchase, a subscription's
+sync, or staff setting it ([Currency](#currency)).
+
+**A payment's `status`** is one of `PENDING` (made, the provider has not
+said), `NEEDS_CUSTOMER` (a top-up the bank wants the cardholder for), `PAID`,
+`FAILED` (declined, abandoned or timed out) and `REFUNDED` (wholly). A
+partial refund stays `PAID` with its refunded amount.
+
+**An entry's two dates.** `occurredAt` is when the thing charged for
+happened: the cost row's `createdAt` for a `USAGE` entry, the moment of the
+write for every other kind. `createdAt` is when the entry was written. They
+differ only when the sweep charges a row late.
 
 A ledger entry's `kind`:
 
@@ -402,6 +440,7 @@ A ledger entry's `kind`:
 | `USAGE`             | −    | A paid AI call                                      |
 | `ACTIVITY`          | −    | The app debiting something else it sells            |
 | `ADJUSTMENT`        | ±    | Staff correcting, with a reason                     |
+| `ACTIVITY_REVERSED` | +    | `refundDebit` giving back a general debit           |
 | `EXPIRY`            | −    | A lot lapsing                                       |
 | `REFUND`            | −    | The provider refunding a payment                    |
 | `DISPUTE`           | −    | A dispute lost                                      |
@@ -433,8 +472,21 @@ cost row.
   the exactly-once key.
 
 **Entries are append-only.** A trigger on `billing_ledger_entry` raises on
-`UPDATE` and `DELETE`, except setting `orgId` to null (an org's erasure). A
-correction is a new `ADJUSTMENT` entry.
+any `UPDATE` except one that changes `orgId` to null and no other column (an
+org's erasure), and on any `DELETE` of a row whose `orgId` is not null. So a
+live org's ledger cannot be changed or cut short, and the retention job can
+still delete a detached record when its time comes
+([Privacy](#privacy-export-and-erasure)). A correction is a new `ADJUSTMENT`
+entry.
+
+**`costLogId` is a plain column, not a foreign key.** Cost rows are pruned
+on their own schedule (`pruneCostLogs`, `lib/orchestration/retention.ts`),
+far sooner than a financial record may go, and any foreign-key action would
+either block that prune or need the entry changed. The unique key on
+`(costLogId, part)` does not need the cost row to exist. An entry therefore
+carries what the accountant needs from the cost row itself (the pricing
+scalars above, and own-key or not); the export joins to the cost row for
+nothing.
 
 ### Lots
 
@@ -455,7 +507,10 @@ paid for.
 
 **A debit draws from lots in this order:** allowance lots first; then the
 lot that expires soonest; a lot that never expires last; the older lot on a
-tie. Only lots not yet expired at the entry's `occurredAt` are drawn from.
+tie. **Every writer, once it holds the account row, first lapses the lots
+that are due** (an `EXPIRY` entry each, as [Expiry](#expiry) describes), and
+only then draws. So a lot past its date is never drawn from and never
+counted, whether or not the hourly job has run.
 Allowance first because it lapses at the period's end whatever happens, so
 spending it first is always in the org's favour.
 
@@ -476,9 +531,11 @@ transaction as each entry, so a check never sums the ledger. The entry's
 `balanceAfterMicros` is the counter after it.
 
 **The account row is the lock.** Every writer of a balance opens a
-transaction as the org (`runAsOrg`) and first takes
+transaction as the org (`runAsOrg`), makes sure the row exists (the insert
+above, which is what makes the next statement lock something for an org's
+very first write), and takes
 `SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Then it
-reads the lots it needs, writes its entries, updates the lots' remainders
+lapses the lots that are due, reads the lots it needs, writes its entries, updates the lots' remainders
 and the counter, and commits.
 
 - **Not the billing advisory lock**, which was the hypothesis. Checkout and
@@ -522,9 +579,29 @@ committed**, with a sweep behind it.
 3. **The sweep makes it durable.** A per-org maintenance job
    (`aiChargeSweep`, every tick) finds the org's cost rows created after
    `chargedThrough` and more than a minute old that have no part-0 entry,
-   charges each, and moves `chargedThrough` forward past the rows it has
-   settled. So a process that died between the two transactions, or a debit
-   that failed, is charged within a tick or two.
+   charges each oldest first, and moves `chargedThrough` forward. So a
+   process that died between the two transactions, or a debit that failed,
+   is charged within a tick or two.
+
+**The watermark only passes a row that is settled**, and stays an hour
+behind the newest row it has settled, so a cost row committed late is still
+found. A row is settled when it has a part-0 entry, or when it prices as
+never charged (local, own key with no fee, exempt: see
+[Zero charges](#where-a-debit-happens)), which needs no entry because
+pricing it again gives the same answer. A row that should be charged and
+cannot be is recorded as a zero entry with its `notCharged` reason
+(`refused_unpriced`, `unpriced_cost`) rather than skipped, so one bad row
+never stalls an org's sweep.
+
+- **No version was in force at the row's `createdAt`** (admitted work that
+  ran before the first version was published): the row is priced by the
+  earliest published version, and the entry says so (`lateVersion: true`).
+- **No version is published at all**: the sweep does nothing for that org
+  and config health says charging is chosen with no price list. The rows
+  wait.
+- **Any other failure** (the database, a bug) leaves the row for the next
+  tick and is logged; after it has failed for 24 hours config health lists
+  the org.
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the
 inline debit and the sweep can both try, and the second is a no-op.
@@ -549,7 +626,9 @@ billing page groups by. Left out, the entry shows the cost row's
 
 **Zero charges.** A call that is not charged (local, own key with no fee,
 exempt) gets no entry. A charged call whose charge rounds to zero gets an
-entry of zero, so the sweep can tell it was settled.
+entry of zero, so the sweep can tell it was settled; so does a call that
+should have been charged and could not be (`refused_unpriced`,
+`unpriced_cost`), with the reason in the entry's `notCharged`.
 
 ### The general debit
 
@@ -559,7 +638,7 @@ For anything else the app sells from the same balance:
 debitBalance(orgId, {
   activity: 'export_pdf',
   amountMicros: 2_000_000n,
-  idempotencyKey: exportId, // unique per org and activity
+  idempotencyKey: exportId, // unique per org and activity: a unique index on (orgId, activity, idempotencyKey)
   reason: 'PDF export', // shown to the org
 });
 // → { status: 'debited', entryId, balanceAfterMicros }
@@ -570,8 +649,20 @@ debitBalance(orgId, {
 It runs the same transaction as a usage debit, under the same lock, and
 draws from lots in the same order. Unlike a usage debit it **checks the
 reserve inside the lock and can refuse**, because the app calls it before
-doing the work, not after. `refundDebit(orgId, { entryId })` writes the
-opposite entry for work the app then could not do. Prepaid ways only: under
+doing the work, not after. A debit that spans lots is one entry per lot,
+as a usage debit is; the first carries the key.
+
+`refundDebit(orgId, { entryId })` gives a general debit back, for work the
+app then could not do. It takes any entry of the debit, and for each of the
+debit's entries writes an `ACTIVITY_REVERSED` entry of the opposite amount
+naming the entry it reverses (unique, so a second call does nothing):
+
+- to the same lot, raising its remainder, when the lot has not lapsed;
+- as a new grant lot of that amount that never expires, when it has, or
+  when the debit drew from no lot (a shortfall), in which case it settles
+  the shortfall first as any new lot does.
+
+So the three invariants hold after it. Prepaid ways only: under
 `postpaid` both throw, since there is no balance to draw.
 
 ### The reserve check
@@ -621,9 +712,13 @@ there is no price to charge it at.
 
 **The gate's read is cached**, as the caps' totals are: the balance per org
 for `SPEND_TOTAL_TTL_MS`, reduced in-process by each debit this process
-makes. Another process's debits are seen when the entry expires. That bounds
-how far past the reserve a busy org can start work to what it spends in ten
-seconds, and errs towards refusing early, never late.
+makes. Another process's debits are seen when the entry expires, so until
+then this process may think the balance higher than it is and admit work a
+fresh read would refuse. That is bounded by what the org spends in ten
+seconds, and is the same trade the caps make. A purchase or a grant made by
+another process is likewise seen up to ten seconds late, which refuses work
+for that long after a top-up. The gate's read lapses nothing: it subtracts
+the remainder of lots past their date from the counter it read.
 
 **Not under `postpaid`.** There is no balance; §110's caps are what hold a
 postpaid org.
@@ -639,7 +734,10 @@ that wants only the balance leaves the budget unset.
 
 A per-org maintenance job (`balanceExpiry`, hourly) takes the account row,
 and for each lot past its `expiresAt` with something left writes an `EXPIRY`
-entry for the remainder, zeroes the lot and lowers the counter.
+entry for the remainder, zeroes the lot and lowers the counter. The job is
+the backstop for an org with no activity: every other writer does the same
+for the lots that are due before it draws ([Lots](#lots)), so the hour
+between runs never lets a lapsed lot be spent.
 
 **A plan's allowance** is a lot made when a period starts:
 
@@ -682,6 +780,15 @@ through §139's usage report.
   plan naming an unregistered meter does. `countUsage` sums the org's
   `USAGE` entries with `occurredAt` in the period, in micros, and rounds to
   minor units once.
+- **A period is not counted until its calls are all charged.** §139 counts
+  a period once, five minutes after it ends, and a call charged late by the
+  sweep would otherwise fall in a period already sent and never be billed.
+  For this meter the count waits until the org's `chargedThrough` is past
+  the period's end. An entry that still lands in a counted period (the
+  sweep's hour of slack was not enough) is counted in the period current
+  when it was written: the sum also takes entries whose `createdAt` is in
+  the period and whose `occurredAt` is before a period already reported.
+  The CSV marks them.
 - **A plan bills it as a metered item**, the way it bills any other:
   `ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' }`.
   An allowance above zero is AI included in the plan, in minor units. The
@@ -867,11 +974,15 @@ has no refund button in this feature.
   - `lot_only`: only what the lot has left is taken, and the app has given
     the rest away.
 - **A dispute opened** changes nothing: most are answered.
-- **A dispute lost** takes back the whole lot's amount as `DISPUTE`
-  entries, always by `claw_back` whatever the app's rule (owner ruling): the
+- **A dispute lost** takes back the lot's amount less what refunds of the
+  same payment have already taken, as `DISPUTE` entries, always by `claw_back` whatever the app's rule (owner ruling): the
   money is gone. A balance left negative stops new work, as any does.
 - **A dispute won** changes nothing.
-- A dispute lost on a payment already fully refunded takes nothing more.
+- So a dispute lost on a payment already fully refunded takes nothing
+  more, and one lost after half was refunded takes the other half.
+- **A refund's share rounds half up** to a micro, and the last refund of a
+  payment takes whatever is left of the lot's amount, so the shares of a
+  fully refunded payment sum to the lot exactly.
 
 `BillingPayment` holds how many micros have been reversed for refunds and
 whether the dispute has been applied, so each is applied once however the
@@ -925,13 +1036,24 @@ through a pack checkout with `savePaymentMethod` first.
    from the call is not trusted to credit: the event, and the fetch, are.
    A tick that finds a top-up `PENDING` for more than five minutes fetches
    it itself and reconciles, so a lost webhook does not strand it.
+4. **A top-up with no answer recorded is asked again, not left.** If the
+   process dies between inserting the payment and recording what
+   `chargeForPack` said, the row is `PENDING` with no payment reference and
+   nothing to fetch. The next tick calls `chargeForPack` again with the same
+   `purchaseId`, which the contract makes safe: a repeat answers what the
+   first did. A top-up still `PENDING` after 24 hours is failed, so it can
+   never block the next one for good.
 
 ### When a charge does not go through
 
 - **`needs_customer`**: the org's OWNERs are emailed
   (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
   `NEEDS_CUSTOMER` for 24 hours, then fails. No balance changes. Reminders
-  are not sent.
+  are not sent. **While it waits, a failure reported for the first attempt
+  does not fail it**: the link is a second payment at the provider for the
+  same `purchaseId`, so an event is matched on its payment reference as well
+  as the `purchaseId`, and a top-up in `NEEDS_CUSTOMER` moves only on a
+  payment that succeeded or on the 24 hours passing.
 - **`declined`** or **`no_payment_method`**: the top-up fails, top-up is
   **paused** on the account, and the OWNERs are emailed with a link to buy a
   pack. **No automatic retry**: repeating a charge a bank has declined risks
@@ -988,8 +1110,15 @@ published prices.
   `SUBJECT_DATA_SOURCES` and with `onDelete: SetNull`.
 - **Financial records are kept, not deleted.** `BillingLedgerEntry`,
   `BillingLot`, `BillingPayment` and `TopUpConsent` are `onDelete: SetNull`
-  on the org, as `AiCostLog` is: erasing an org detaches them. Their erasure
-  disposition is `retain`, with the reason. They hold no person's details:
+  on the org, as `AiCostLog` is: erasing an org detaches them. The org
+  manifest has no word for that today (`SourceDisposition` is `export` or
+  `attribution`, and it describes the export only): t-1216 lists each model
+  there for export and states the retention in the row's reason, and whether
+  the manifest needs a third disposition is a call for that task to record.
+  **Each of the four tables is added to `BACKFILL_EXEMPTIONS`
+  (`lib/tenancy/isolation.ts`) with `null`**, as `ai_cost_log` is: without
+  it, `db:tenancy:enable` would hand an erased org's records to the install
+  org. They hold no person's details:
   amounts, dates, kinds, the provider's references, and free-text reasons
   and references staff wrote.
 - **What erasure removes**: an erased person's `userId` from their consent
@@ -1002,7 +1131,8 @@ published prices.
 - **Kept for the retention period, then deleted.** A detached record is
   deleted once it is older than `FINANCIAL_RECORD_RETENTION_YEARS` (default
   7: six years from the end of the financial year it falls in, which UK
-  company and tax law ask for, rounded up). The `retention` job does it. A
+  company and tax law ask for, rounded up). The `retention` job does it, and
+  the ledger's trigger allows it because the row's org is null. A
   live org's records are not pruned: its balance is the sum of its ledger.
 - **The provider's own records** (the customer, invoices, payments, the
   card) stay with the provider. The export includes each payment's and
@@ -1083,7 +1213,7 @@ charge = (12,000 × 2,800,000 + 30,000 × 280,000 + 1,500 × 14,000,000) ÷ 1,00
        = 33,600 + 8,400 + 21,000 = 63,000 micros = 6.3 pence
 ```
 
-The page shows £49.94 (49.937, rounded down). The entry records version 1,
+The page shows £49.93 (49.937, rounded down). The entry records version 1,
 rule `per_native_token`, no fallback.
 
 The same org then uses a model added to the catalogue yesterday, with no
