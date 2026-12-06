@@ -97,8 +97,8 @@ export function PageHeader({ description, help, links, action, menu, className }
       {hasButtons && (
         // Allowed to wrap, so a row with several buttons fits a phone.
         <div className="ml-auto flex max-w-full flex-none flex-wrap items-center justify-end gap-2">
-          {pageLinks.map((link) => (
-            <Button key={link.href} variant="outline" asChild>
+          {pageLinks.map((link, i) => (
+            <Button key={`${i}-${link.href}`} variant="outline" asChild>
               <Link href={link.href}>
                 {link.label}
                 <ArrowRight className="ml-1.5 h-4 w-4" aria-hidden />
@@ -127,9 +127,9 @@ export function PageHeader({ description, help, links, action, menu, className }
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {actions.map((item) => (
+                {actions.map((item, i) => (
                   <DropdownMenuItem
-                    key={item.label}
+                    key={`${i}-${item.label}`}
                     onSelect={item.onSelect}
                     aria-label={item.ariaLabel}
                     disabled={item.disabled}

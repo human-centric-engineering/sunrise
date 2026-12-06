@@ -36,6 +36,12 @@ describe('SectionCard', () => {
     expect(region).toHaveTextContent('Body');
   });
 
+  it('is a region named by its title even when no titleId is given', () => {
+    render(<SectionCard title="Plan">Body</SectionCard>);
+
+    expect(screen.getByRole('region', { name: 'Plan' })).toBeInTheDocument();
+  });
+
   it('is named by a heading its body draws, through labelledBy', () => {
     render(
       <SectionCard labelledBy="lists-heading">

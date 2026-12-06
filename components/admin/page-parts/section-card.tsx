@@ -7,8 +7,10 @@
  * Drawn only from theme tokens (`card`, `border`, `muted-foreground`), so a
  * fork restyles every card from its brand theme without editing a page.
  *
- * Server-renderable: no hooks.
+ * Server-renderable: its one hook, `useId`, runs on the server too.
  */
+
+import { useId } from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -25,7 +27,10 @@ export interface SectionCardProps {
   flush?: boolean;
   /** `section` (the default) names a region by its title; `div` for a plain container. */
   as?: 'section' | 'div';
-  /** The title's id, so the region is named by it (and a control can name itself by it). */
+  /**
+   * The title's id, for a control that names itself by it. A titled section is
+   * named by its title whether or not this is given; without it the id is generated.
+   */
   titleId?: string;
   /**
    * The id of a heading inside the card that names the region, for a card
@@ -48,6 +53,8 @@ export function SectionCard({
   className,
   children,
 }: SectionCardProps) {
+  const generatedId = useId();
+  const headingId = titleId ?? generatedId;
   const hasHead = title !== undefined || description !== undefined || action !== undefined;
   return (
     <Tag
@@ -55,7 +62,7 @@ export function SectionCard({
       data-page-part="section-card"
       aria-labelledby={
         Tag === 'section'
-          ? (labelledBy ?? (title !== undefined && titleId ? titleId : undefined))
+          ? (labelledBy ?? (title !== undefined ? headingId : undefined))
           : undefined
       }
     >
@@ -63,7 +70,7 @@ export function SectionCard({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
           <div className="min-w-0">
             {title !== undefined && (
-              <h2 id={titleId} className="text-base font-semibold">
+              <h2 id={headingId} className="text-base font-semibold">
                 {title}
               </h2>
             )}

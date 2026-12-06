@@ -351,7 +351,7 @@ export function UserTable({
                   {renderSortIcon('createdAt')}
                 </Button>
               </TableHead>
-              <TableHead className="w-12 text-center">Actions</TableHead>
+              <TableHead className="w-24 text-center">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

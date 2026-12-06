@@ -41,8 +41,9 @@ release process.
   fork's test that finds one of these pages by its `<h1>` needs another
   anchor; the header strip names a user's and an organisation's page, which
   showed the raw id before. The catalogue keeps the page-title strings
-  (`admin.billing.titleFor` and the like) for forks that override or read
-  them.
+  (`admin.billing.titleFor` and the like) for forks that read them, but
+  Sunrise's pages no longer show them, so rewording one changes nothing on
+  those pages.
 - **The users table has no ⋯ row menu.** Each row shows Edit as a link button
   and Delete as a button; View Profile went, as the name already links to the
   profile. The Invite User button moved from the tabs row to the Users page
