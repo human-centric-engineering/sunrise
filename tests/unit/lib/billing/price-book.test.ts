@@ -80,7 +80,7 @@ const mockPrisma = vi.hoisted(() => {
     (where.status === undefined || row.status === where.status) &&
     (where.publishedById === undefined || row.publishedById === where.publishedById) &&
     lte(row.effectiveFrom, where.effectiveFrom);
-  const sortBy = <T extends Record<string, unknown>>(rows: T[], orderBy: unknown): T[] => {
+  const sortBy = <T extends object>(rows: T[], orderBy: unknown): T[] => {
     const keys = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Record<
       string,
       'asc' | 'desc'
@@ -88,8 +88,10 @@ const mockPrisma = vi.hoisted(() => {
     return [...rows].sort((a, b) => {
       for (const key of keys) {
         const [field, dir] = Object.entries(key)[0];
-        const av = a[field] instanceof Date ? a[field].getTime() : a[field];
-        const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
+        const ar: unknown = Reflect.get(a, field);
+        const br: unknown = Reflect.get(b, field);
+        const av = ar instanceof Date ? ar.getTime() : ar;
+        const bv = br instanceof Date ? br.getTime() : br;
         if (av === bv) continue;
         if (av === null || av === undefined) return 1;
         if (bv === null || bv === undefined) return -1;
@@ -182,10 +184,10 @@ const mockPrisma = vi.hoisted(() => {
       create: vi.fn(async ({ data }: { data: Omit<TermRow, 'id' | 'createdAt'> }) => {
         db.seq += 1;
         const row: TermRow = {
-          versionId: null,
-          tierKey: null,
-          bps: null,
           ...data,
+          versionId: data.versionId ?? null,
+          tierKey: data.tierKey ?? null,
+          bps: data.bps ?? null,
           id: `cmterm00000000000000000${db.seq}`,
           createdAt: new Date(Date.now() + db.seq),
         };
