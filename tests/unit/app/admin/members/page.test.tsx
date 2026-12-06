@@ -67,7 +67,7 @@ describe('MembersPage', () => {
     vi.clearAllMocks();
   });
 
-  it('fetches the members of the entered org, names it, and hands roster and viewer to the table', async () => {
+  it('fetches the members of the entered org and hands roster and viewer to the table', async () => {
     actAs({ id: 'org-entered', name: 'Acme' });
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ members: MEMBERS }));
 
@@ -75,7 +75,13 @@ describe('MembersPage', () => {
 
     expect(serverFetch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/orgs/org-entered/members');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Members of Acme');
+    // No title of its own: the header strip names the page and the org (#1444).
+    expect(screen.getByText(/Who is in this organisation/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /See roles and access/ })).toHaveAttribute(
+      'href',
+      '/admin/access'
+    );
     expect(tableProps).toHaveBeenCalledWith({
       orgId: 'org-entered',
       members: MEMBERS,
@@ -145,7 +151,7 @@ describe('MembersPage', () => {
     render(await MembersPage());
 
     expect(screen.getByText(/not acting in an organisation/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Members$/);
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(serverFetch).not.toHaveBeenCalled();
     expect(screen.queryByTestId('members-table')).not.toBeInTheDocument();
     expect(screen.queryByTestId('invite-form')).not.toBeInTheDocument();

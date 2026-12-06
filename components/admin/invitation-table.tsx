@@ -57,6 +57,7 @@ import { parseApiResponse } from '@/lib/api/parse-response';
 import { API } from '@/lib/api/endpoints';
 import { ClientDate } from '@/components/ui/client-date';
 import { SaveError } from '@/components/forms/form-error';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { getRoleBadgeVariant } from '@/lib/utils/initials';
@@ -332,19 +333,6 @@ export function InvitationTable({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-          <Input
-            placeholder="Search invitations..."
-            value={search}
-            onChange={(e) => handleSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-      </div>
-
       {/* Success message */}
       {resendSuccess && (
         <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-600">
@@ -354,8 +342,59 @@ export function InvitationTable({
 
       <SaveError failure={listSave.failure} />
 
-      {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Pending invitations"
+        toolbar={
+          <div className="flex items-center justify-between gap-4">
+            <div className="relative max-w-sm flex-1">
+              <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+              <Input
+                placeholder="Search invitations..."
+                value={search}
+                onChange={(e) => handleSearch(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <p className="text-muted-foreground text-sm">
+              {meta.total === 0 ? (
+                'No invitations'
+              ) : (
+                <>
+                  Showing {(meta.page - 1) * meta.limit + 1} to{' '}
+                  {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} invitations
+                </>
+              )}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages || 1}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(meta.page + 1)}
+                disabled={meta.page >= (meta.totalPages || 1) || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        }
+      >
         <Table className="table-fixed">
           <TableHeader>
             <TableRow>
@@ -493,44 +532,7 @@ export function InvitationTable({
             )}
           </TableBody>
         </Table>
-      </div>
-
-      {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          {meta.total === 0 ? (
-            'No invitations'
-          ) : (
-            <>
-              Showing {(meta.page - 1) * meta.limit + 1} to{' '}
-              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} invitations
-            </>
-          )}
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePageChange(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages || 1}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePageChange(meta.page + 1)}
-            disabled={meta.page >= (meta.totalPages || 1) || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
+      </TableCard>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!deleteEmail} onOpenChange={deleteDialog.onOpenChange}>

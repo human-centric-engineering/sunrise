@@ -114,10 +114,6 @@ describe('UserManagementTabs', () => {
     );
 
     expect(screen.getByTestId('user-table')).toHaveTextContent('USERS 1');
-    expect(screen.getByRole('link', { name: /Invite User/ })).toHaveAttribute(
-      'href',
-      '/admin/users/invite'
-    );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

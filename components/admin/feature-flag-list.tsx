@@ -29,7 +29,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Plus, Trash2, Info } from 'lucide-react';
+import { Flag, Plus, Trash2 } from 'lucide-react';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import type { FeatureFlag } from '@/types/prisma';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
@@ -127,25 +128,25 @@ export function FeatureFlagList({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground text-sm">
-            {flags.length} feature flag{flags.length !== 1 ? 's' : ''}
-          </span>
-        </div>
-        {!readOnly && (
-          <Button onClick={onCreateClick}>
-            <Plus className="mr-2 h-4 w-4" />
-            Create Flag
-          </Button>
-        )}
-      </div>
-
       <SaveError failure={listSave.failure} />
 
-      {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Feature flags"
+        title="Flags"
+        action={
+          readOnly ? undefined : (
+            <Button onClick={onCreateClick}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create Flag
+            </Button>
+          )
+        }
+        footer={
+          <span>
+            {flags.length} feature flag{flags.length !== 1 ? 's' : ''}
+          </span>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -161,7 +162,7 @@ export function FeatureFlagList({
               <TableRow>
                 <TableCell colSpan={columnCount} className="h-24 text-center">
                   <div className="flex flex-col items-center gap-2">
-                    <Info className="text-muted-foreground h-8 w-8" />
+                    <Flag className="text-muted-foreground h-8 w-8" aria-hidden />
                     <p className="text-muted-foreground">No feature flags yet</p>
                     {!readOnly && (
                       <Button variant="outline" size="sm" onClick={onCreateClick}>
@@ -229,7 +230,7 @@ export function FeatureFlagList({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!deleteId} onOpenChange={deleteDialog.onOpenChange}>

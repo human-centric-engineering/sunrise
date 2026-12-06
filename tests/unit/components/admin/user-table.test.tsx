@@ -392,7 +392,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Click name header
-      await user.click(screen.getByRole('button', { name: /name/i }));
+      await user.click(screen.getByRole('button', { name: /^name$/i }));
 
       // Assert: Should fetch with name sorting
       await waitFor(() => {
@@ -423,7 +423,7 @@ describe('components/admin/user-table', () => {
       );
 
       // Act: Click name header again
-      await user.click(screen.getByRole('button', { name: /name/i }));
+      await user.click(screen.getByRole('button', { name: /^name$/i }));
 
       // Assert: Should toggle to ascending
       await waitFor(() => {
@@ -507,7 +507,7 @@ describe('components/admin/user-table', () => {
 
       // Assert: ArrowUp icon should be present for ascending sort
       // (We can't easily test the icon component directly, but we can verify the state)
-      expect(screen.getByRole('button', { name: /name/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^name$/i })).toBeInTheDocument();
 
       // Act: Change to descending
       rerender(
@@ -520,7 +520,7 @@ describe('components/admin/user-table', () => {
       );
 
       // Assert: ArrowDown icon should be present for descending sort
-      expect(screen.getByRole('button', { name: /name/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^name$/i })).toBeInTheDocument();
     });
   });
 
@@ -613,20 +613,15 @@ describe('components/admin/user-table', () => {
       expect(bobLink).toHaveAttribute('href', '/admin/users/user-2');
     });
 
-    it('should navigate to profile page when clicking View Profile', async () => {
-      // Arrange
-      const user = userEvent.setup();
+    it('draws no ⋯ menu: the row offers Edit as a link and Delete as a button (#1444)', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
-      // Act: Open actions menu and click View Profile
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[0]);
-      await user.click(screen.getByRole('menuitem', { name: /view profile/i }));
-
-      // Assert: Should navigate to profile page
-      await waitFor(() => {
-        expect(mockRouter.push).toHaveBeenCalledWith('/admin/users/user-1');
-      });
+      expect(screen.queryByRole('button', { name: /open menu/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Edit Alice Johnson' })).toHaveAttribute(
+        'href',
+        '/admin/users/user-1/edit'
+      );
+      expect(screen.getByRole('button', { name: 'Delete Bob Smith' })).toBeInTheDocument();
     });
 
     it('should show cannot-delete message for admin users', async () => {
@@ -635,11 +630,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Open actions menu for first user (Alice, ADMIN)
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[0]);
-
-      // Act: Click delete
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: 'Delete Alice Johnson' }));
 
       // Assert: Should show informational message, not delete confirmation
       await waitFor(() => {
@@ -662,11 +653,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Open actions menu for second user (Bob, non-admin)
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[1]);
-
-      // Act: Click delete
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: 'Delete Bob Smith' }));
 
       // Assert: Dialog should open
       await waitFor(() => {
@@ -682,9 +669,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Open delete dialog for second user (Bob, non-admin)
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[1]);
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: 'Delete Bob Smith' }));
 
       // Act: Cancel
       await user.click(screen.getByText('Cancel'));
@@ -707,9 +692,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Open delete dialog for second user (Bob, non-admin)
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[1]);
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: 'Delete Bob Smith' }));
 
       // Act: Confirm delete
       const deleteButton = screen.getByRole('button', { name: /^delete$/i });
@@ -736,9 +719,7 @@ describe('components/admin/user-table', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Act: Open delete dialog for second user (Bob, non-admin) and confirm
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[1]);
-      await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: 'Delete Bob Smith' }));
 
       // Wait for dialog to open
       await waitFor(() => {
@@ -760,20 +741,13 @@ describe('components/admin/user-table', () => {
       expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     });
 
-    it('should navigate to edit page', async () => {
-      // Arrange
-      const user = userEvent.setup();
+    it('links each row to its edit page', () => {
       render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
-      // Act: Open actions menu and click edit
-      const actionButtons = screen.getAllByRole('button', { name: /open menu/i });
-      await user.click(actionButtons[0]);
-      await user.click(screen.getByRole('menuitem', { name: /edit/i }));
-
-      // Assert: Should navigate to edit page
-      await waitFor(() => {
-        expect(mockRouter.push).toHaveBeenCalledWith('/admin/users/user-1/edit');
-      });
+      expect(screen.getByRole('link', { name: 'Edit Bob Smith' })).toHaveAttribute(
+        'href',
+        '/admin/users/user-2/edit'
+      );
     });
   });
 
@@ -801,26 +775,19 @@ describe('components/admin/user-table', () => {
       expect(screen.queryByText('Deletion pending')).not.toBeInTheDocument();
     });
 
-    it('leaves the Delete action out of the menu for that user, and keeps View Profile and Edit', async () => {
-      const user = userEvent.setup();
+    it('leaves Delete out for that user, and keeps Edit', () => {
       render(<UserTable initialUsers={withPendingBob} initialMeta={mockMeta} />);
 
-      // Bob (pending) is the second row.
-      await user.click(screen.getAllByRole('button', { name: /open menu/i })[1]);
-
-      expect(screen.getByRole('menuitem', { name: /view profile/i })).toBeInTheDocument();
-      expect(screen.getByRole('menuitem', { name: /edit/i })).toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: /delete/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Edit Bob Smith' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete Bob Smith' })).not.toBeInTheDocument();
     });
 
-    it('still offers Delete for a user whose deletion is not pending', async () => {
-      const user = userEvent.setup();
+    it('still offers Delete for a user whose deletion is not pending', () => {
       render(<UserTable initialUsers={withPendingBob} initialMeta={mockMeta} />);
 
-      // Charlie (erasureRequestedAt null) is the third row.
-      await user.click(screen.getAllByRole('button', { name: /open menu/i })[2]);
-
-      expect(screen.getByRole('menuitem', { name: /delete/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: `Delete ${withPendingBob[2].name}` })
+      ).toBeInTheDocument();
     });
 
     it('shows the badge on a refreshed list too, reading the ISO date the API sends', async () => {
@@ -847,8 +814,7 @@ describe('components/admin/user-table', () => {
       });
 
       expect(await screen.findByText('Deletion pending')).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: /open menu/i }));
-      expect(screen.queryByRole('menuitem', { name: /delete/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete Bob Smith' })).not.toBeInTheDocument();
     });
   });
 

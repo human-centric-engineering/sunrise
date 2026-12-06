@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
-import { AccessExplainerLink } from '@/components/admin/access-explainer/access-explainer-link';
+import { getTranslations } from 'next-intl/server';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { ACCESS_EXPLAINER_PAGE } from '@/lib/auth/admin-tier';
 import { StatsCards } from '@/components/admin/stats-cards';
 import { SystemInfo } from '@/components/admin/system-info';
 import { StatusPage } from '@/components/status/status-page';
@@ -38,17 +40,23 @@ export default async function AdminOverviewPage() {
   ]);
   const stats = result.ok ? result.data : null;
   const configHealth = health.ok ? health.data : null;
+  const t = await getTranslations('admin.access.page');
 
   return (
-    <div className="space-y-8">
-      <AccessExplainerLink />
+    <div className="space-y-6">
+      <PageHeader
+        description="How this install is doing: its users, its services and what it runs."
+        links={[{ label: t('linkAction'), href: ACCESS_EXPLAINER_PAGE }]}
+      />
 
       {/* Config health — renders only when a critical/warning setting is missing. */}
       <ConfigHealthBanner report={configHealth} variant="card" />
 
       {/* Stats Cards */}
-      <section>
-        <h2 className="mb-4 text-lg font-semibold">User Statistics</h2>
+      <section aria-labelledby="user-statistics-heading" className="space-y-3">
+        <h2 id="user-statistics-heading" className="text-base font-semibold">
+          User Statistics
+        </h2>
         {result.ok ? (
           <StatsCards stats={result.data} />
         ) : (
@@ -60,6 +68,7 @@ export default async function AdminOverviewPage() {
       <section>
         <StatusPage
           title="System Status"
+          headingLevel="h2"
           description="Real-time status of all services"
           pollingInterval={30000}
           showMemory={true}

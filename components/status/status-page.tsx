@@ -24,6 +24,12 @@ export interface StatusPageProps extends React.HTMLAttributes<HTMLDivElement> {
   title?: string;
   /** Custom description */
   description?: string;
+  /**
+   * The title's heading level. `h1` (the default) when the status is the page;
+   * `h2` when it is one section of a page whose title is elsewhere, as on the
+   * admin overview, where the header strip is the page's one title (#1444).
+   */
+  headingLevel?: 'h1' | 'h2';
 }
 
 /**
@@ -97,9 +103,11 @@ export function StatusPage({
   onStatusChange,
   title,
   description,
+  headingLevel = 'h1',
   className,
   ...props
 }: StatusPageProps) {
+  const Heading = headingLevel;
   const hookOptions: UseHealthCheckOptions = {
     pollingInterval,
     onStatusChange,
@@ -119,7 +127,15 @@ export function StatusPage({
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{title ?? t('title')}</h1>
+          <Heading
+            className={
+              headingLevel === 'h1'
+                ? 'text-2xl font-semibold tracking-tight'
+                : 'text-base font-semibold'
+            }
+          >
+            {title ?? t('title')}
+          </Heading>
           <p className="text-muted-foreground text-sm">{description ?? t('description')}</p>
         </div>
         <div className="flex items-center gap-2">

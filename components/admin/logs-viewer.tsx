@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useCopyToClipboard } from '@/lib/hooks/use-copy-to-clipboard';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import {
   Select,
   SelectContent,
@@ -32,7 +32,8 @@ import {
   ChevronRight,
   AlertCircle,
   AlertTriangle,
-  Info,
+  CircleDot,
+  ScrollText,
   Bug,
   Copy,
   Check,
@@ -74,7 +75,7 @@ function getLevelConfig(level: string): {
     case 'info':
       return {
         variant: 'outline',
-        icon: <Info className="h-3 w-3" />,
+        icon: <CircleDot className="h-3 w-3" />,
         className: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
       };
     case 'debug':
@@ -357,108 +358,107 @@ export function LogsViewer({ initialLogs, initialMeta }: LogsViewerProps) {
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="relative max-w-sm min-w-[200px] flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-          <Input
-            placeholder="Search logs..."
-            value={search}
-            onChange={(e) => handleSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-        <Select value={level} onValueChange={handleLevelChange}>
-          <SelectTrigger className="w-[140px]">
-            <SelectValue placeholder="Filter level" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Levels</SelectItem>
-            <SelectItem value="error">Error</SelectItem>
-            <SelectItem value="warn">Warning</SelectItem>
-            <SelectItem value="info">Info</SelectItem>
-            <SelectItem value="debug">Debug</SelectItem>
-          </SelectContent>
-        </Select>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void fetchLogs(meta.page)}
-            disabled={isLoading}
-          >
-            <RefreshCw className={cn('mr-2 h-4 w-4', isLoading && 'animate-spin')} />
-            Refresh
-          </Button>
-          <Button
-            variant={autoRefresh ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setAutoRefresh(!autoRefresh)}
-          >
-            {autoRefresh ? 'Stop' : 'Auto-refresh'}
-          </Button>
-        </div>
-      </div>
-
-      {/* Logs List */}
-      <Card>
-        <CardContent className="p-0">
-          {isLoading && logs.length === 0 ? (
-            <div className="flex h-48 items-center justify-center">
-              <RefreshCw className="text-muted-foreground h-6 w-6 animate-spin" />
+      <TableCard
+        label="Logs"
+        toolbar={
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="relative max-w-sm min-w-[200px] flex-1">
+              <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+              <Input
+                placeholder="Search logs..."
+                value={search}
+                onChange={(e) => handleSearch(e.target.value)}
+                className="pl-9"
+              />
             </div>
-          ) : logs.length === 0 ? (
-            <div className="flex h-48 flex-col items-center justify-center text-center">
-              <Info className="text-muted-foreground mb-2 h-8 w-8" />
-              <p className="text-muted-foreground text-sm">No logs found</p>
-              <p className="text-muted-foreground text-xs">
-                {search || level !== 'all'
-                  ? 'Try adjusting your filters'
-                  : 'Logs will appear as the application runs'}
-              </p>
+            <Select value={level} onValueChange={handleLevelChange}>
+              <SelectTrigger className="w-[140px]">
+                <SelectValue placeholder="Filter level" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Levels</SelectItem>
+                <SelectItem value="error">Error</SelectItem>
+                <SelectItem value="warn">Warning</SelectItem>
+                <SelectItem value="info">Info</SelectItem>
+                <SelectItem value="debug">Debug</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void fetchLogs(meta.page)}
+                disabled={isLoading}
+              >
+                <RefreshCw className={cn('mr-2 h-4 w-4', isLoading && 'animate-spin')} />
+                Refresh
+              </Button>
+              <Button
+                variant={autoRefresh ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setAutoRefresh(!autoRefresh)}
+              >
+                {autoRefresh ? 'Stop' : 'Auto-refresh'}
+              </Button>
             </div>
-          ) : (
-            <Accordion type="multiple" className="w-full">
-              {logs.map((entry) => (
-                <LogEntryItem key={entry.id} entry={entry} />
-              ))}
-            </Accordion>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Pagination */}
-      {logs.length > 0 && (
-        <div className="flex items-center justify-between">
-          <p className="text-muted-foreground text-sm">
-            Showing {(meta.page - 1) * meta.limit + 1} to{' '}
-            {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} logs
-          </p>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handlePageChange(meta.page - 1)}
-              disabled={meta.page <= 1 || isLoading}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Previous
-            </Button>
-            <span className="text-sm">
-              Page {meta.page} of {meta.totalPages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handlePageChange(meta.page + 1)}
-              disabled={meta.page >= meta.totalPages || isLoading}
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
           </div>
-        </div>
-      )}
+        }
+        footer={
+          logs.length > 0 ? (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <p className="text-muted-foreground text-sm">
+                Showing {(meta.page - 1) * meta.limit + 1} to{' '}
+                {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} logs
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(meta.page - 1)}
+                  disabled={meta.page <= 1 || isLoading}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Previous
+                </Button>
+                <span className="text-sm">
+                  Page {meta.page} of {meta.totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(meta.page + 1)}
+                  disabled={meta.page >= meta.totalPages || isLoading}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        {isLoading && logs.length === 0 ? (
+          <div className="flex h-48 items-center justify-center">
+            <RefreshCw className="text-muted-foreground h-6 w-6 animate-spin" />
+          </div>
+        ) : logs.length === 0 ? (
+          <div className="flex h-48 flex-col items-center justify-center text-center">
+            <ScrollText className="text-muted-foreground mb-2 h-8 w-8" aria-hidden />
+            <p className="text-muted-foreground text-sm">No logs found</p>
+            <p className="text-muted-foreground text-xs">
+              {search || level !== 'all'
+                ? 'Try adjusting your filters'
+                : 'Logs will appear as the application runs'}
+            </p>
+          </div>
+        ) : (
+          <Accordion type="multiple" className="w-full">
+            {logs.map((entry) => (
+              <LogEntryItem key={entry.id} entry={entry} />
+            ))}
+          </Accordion>
+        )}
+      </TableCard>
 
       {/* Auto-refresh status */}
       {autoRefresh && (
