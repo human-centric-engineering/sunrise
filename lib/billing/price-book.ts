@@ -23,6 +23,10 @@
  * Versions are install-wide (global config) and need no org scope; terms are
  * org-owned and every read and write of them runs as the org (`runAsOrg`).
  *
+ * Tenancy posture: global-config — the parsed-version cache holds published
+ * `PriceBookVersion` rows (no `orgId`, never changed once published), so one
+ * process-wide copy is the whole truth; an org's terms are never cached.
+ *
  * @see lib/billing/pricing-rules.ts — what a cost row is charged under these
  * @see lib/validations/price-book.ts — the content's shape
  */

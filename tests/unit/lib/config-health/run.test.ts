@@ -132,6 +132,8 @@ describe('runConfigHealthChecks', () => {
       'billing_provider',
       'billing_single_tenant',
       'billing_fallback_plan',
+      'ai_charging_price_book',
+      'ai_charging_pinned_tier',
       'db_pooler',
     ]);
   });
@@ -148,6 +150,8 @@ describe('runConfigHealthChecks', () => {
       'billing_provider',
       'billing_single_tenant',
       'billing_fallback_plan',
+      'ai_charging_price_book',
+      'ai_charging_pinned_tier',
       'db_pooler',
       'CRON_SECRET',
     ]);
