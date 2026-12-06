@@ -1,0 +1,1142 @@
+# Prepaid balances and pricing for AI use
+
+An app on Sunrise that resells AI can cap an org's monthly spend (§110) and
+sell it a subscription ([`billing.md`](./billing.md), §139). It cannot charge
+for the AI itself: there is no markup, no price per token and no prepaid
+balance. This spec adds that. An app chooses **how orgs pay for AI use** and
+**how a call is priced**; the platform keeps the ledger, the balance, the
+price lists, the checkout and the saved-card charge.
+
+This is the binding spec for §144 (`f-prepaid-ai-credits`). Its tasks point
+here rather than restate it. It was written from the tree at v0.24.0 and from
+Stripe's documentation, without a Stripe account.
+
+**Off by default.** With nothing registered, no table here is written, no
+gate reads a balance, and every AI call behaves exactly as it does today
+([At rest](#at-rest)).
+
+## Status
+
+Each section describes the design whether or not its task has merged.
+
+| Part                                                                  | Task   | State     |
+| --------------------------------------------------------------------- | ------ | --------- |
+| This spec                                                             | t-1214 | **Built** |
+| Price lists, pricing rules, an org's pricing terms                    | t-1215 | Not built |
+| The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | Not built |
+| Buying a pack; refunds and disputes                                   | t-1217 | Not built |
+| Automatic top-up                                                      | t-1218 | Not built |
+| The org billing page and the staff org page; the price list page      | t-1219 | Not built |
+| Billing AI use after the period                                       | t-1221 | Not built |
+| The ledger as a CSV                                                   | t-1222 | Not built |
+
+## Owner rulings this spec is built on
+
+| Ruling                                                                                                                | When       |
+| --------------------------------------------------------------------------------------------------------------------- | ---------- |
+| The balance is built in Sunrise: the mechanism is the platform's, the product is the app's (billing decision D1)      | 2026-12-06 |
+| Credits are one option. An app may prepay in its own unit, prepay in money, or bill afterwards in money               | 2026-12-06 |
+| Provider-agnostic throughout: Stripe is the first adapter and nothing stored or decided names it                      | 2026-12-06 |
+| The org never sees vendor cost or markup                                                                              | 2026-12-06 |
+| Price lists are rows platform staff publish from an admin page, not constants in code                                 | 2026-12-06 |
+| A prepaid balance and §110's monthly spend limit both apply; work stops at whichever is reached first                 | 2026-12-06 |
+| A model with no token rate is charged at vendor cost plus a fallback markup; with no fallback set the call is refused | 2026-12-06 |
+| A lost dispute on value already spent takes the balance negative, and new work stops                                  | 2026-12-06 |
+| Reporting by financial period is deferred; until then staff export the ledger as a CSV                                | 2026-12-06 |
+
+## What the tree has, and has not
+
+Checked against `main` at `ee97a594d`:
+
+- **Billing has no notion of currency.** No model, type or function in
+  `lib/billing/` names one, and a plan has one `priceLookupKey`. An org's
+  billing currency is new here ([Currency](#currency)).
+- **Checkout is subscriptions only.** `createCheckout` in
+  `lib/billing/providers/stripe.ts` sends `mode: 'subscription'`, and
+  `BillingProvider` (`lib/billing/provider.ts`) has no one-off payment, no
+  saved payment method and no charge without the customer present.
+- **`BillingEvent` has four kinds**, none about a payment, a refund or a
+  dispute, and no payment reference.
+- **Every AI cost row is written by `logCost`**
+  (`lib/orchestration/llm/cost-tracker.ts`). Seventeen call sites call it
+  `void logCost(...)` and one awaits it. It never throws: a failed write is
+  logged and answered `null`. It is kept alive past the response
+  (`keepRunningAfterResponse`).
+- **`AiCostLog` amounts are floats in US dollars** (`totalCostUsd`). A row
+  holds its token counts, `isLocal`, `ownKey` (§137) and, when nobody could
+  price it, `metadata.pricing: 'unknown'` with a cost of zero.
+- **`assertWithinSpendCaps`** (`lib/orchestration/llm/spend-caps.ts`) runs
+  before every vendor call, from the provider manager. It refuses a paid call
+  on the platform's key when the global or the org's cap is reached, never a
+  local call, and a call on the org's own key only for the agent's cap.
+- **Billing serialises per org** with `lockOrgBilling()`
+  (`lib/billing/subscriptions.ts`): an advisory transaction lock on
+  `billing:<orgId>`, then the org row `FOR NO KEY UPDATE`. Checkout and the
+  webhook hold it across a provider round trip.
+- **Usage is reported once per period** through `reportUsage`, for a plan's
+  `soft_cap` metered items only, as a whole number (`BillingUsageReport.used`
+  is an `Int`). The platform's own AI meter, `ai_spend_cents`, counts vendor
+  cost in US cents; any markup on it is one price at the provider for every
+  org.
+- **There is no dev provider in core.** The billing smoke scripts register
+  one under the key `smoke` (`scripts/smoke/billing-webhook.ts`).
+- **A cost row outlives its org and its user** (`onDelete: SetNull` on both):
+  it is a billing record. Every other billing table cascades with the org.
+
+## The three ways to charge
+
+An app chooses one, in `initAppBilling()` (`lib/app/billing.ts`), with
+`setAiCharging()`. It chooses for the install, not per org.
+
+| Way             | The org holds                                  | A paid call                                       | Needs from the provider                    |
+| --------------- | ---------------------------------------------- | ------------------------------------------------- | ------------------------------------------ |
+| `prepaid_unit`  | A balance in the app's own unit (credits, say) | Draws the balance down by its price in that unit  | One-off checkout, to sell packs            |
+| `prepaid_money` | A balance in its billing currency              | Draws the balance down by its price in that money | One-off checkout, to sell packs            |
+| `postpaid`      | No balance                                     | Is priced, recorded, and invoiced with the period | A subscription with a metered price (§139) |
+
+```ts
+setAiCharging({
+  way: 'prepaid_unit',
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' }, // prepaid_unit only
+  currencies: ['gbp', 'usd'], // what an org may be billed in; the first is the default
+  rule: 'cost_plus_markup', // or 'per_native_token', or the key of a rule the app registers
+  reserveMicros: 0n, // new work is refused below this; see The reserve check
+  ownKeyFee: false, // whether calls on the org's own key (§137) are charged a fee
+  refundRule: 'claw_back', // or 'lot_only'; see Refunds and disputes
+  topUpMaximumIncludesTax: true, // see Automatic top-up
+  exempt: ({ orgId }) => orgId === INSTALL_ORG_ID, // orgs never charged; this is the default
+});
+```
+
+**What is in code and what is a row.** The way, the unit's name, which rule
+prices a call, and the rule functions are code: they change what the system
+does, so they ship with a deploy. Every number an org is charged by is a row
+in a price list that staff publish ([The price book](#the-price-book)).
+
+**Prepaid needs no provider.** Like a plan given away, a balance fed only by
+grants, plan allowances and purchases recorded by hand works with
+`BILLING_PROVIDER` unset. Packs and automatic top-up need one.
+
+**Every org is charged once a way is chosen**, except those `exempt` answers
+true for. The default exempts the install org, whose AI use is the
+operator's own. Under a prepaid way an org with no balance is refused paid AI
+calls; staff grant one, a plan includes an allowance, or the org buys a pack.
+
+### At rest
+
+`setAiCharging()` not called is the shipped state. Then:
+
+- `logCost` writes its row and does nothing more;
+- `spendCapRefusal` reads no balance;
+- no ledger entry, lot or account exists, and no job here does any work;
+- the meter `ai_charge_minor` is not offered, so a plan naming it fails as it
+  registers;
+- every route here answers `ai_charging_off`.
+
+A test proves each of these (`platform.seam-design`), and the ships-empty
+test has a row for the new seam value. The registration is in the billing
+init gate's snapshot, so an `initAppBilling()` that throws after calling
+`setAiCharging()` leaves nothing chosen.
+
+## Amounts
+
+No amount here is a float.
+
+- **Money** is a whole number of the currency's minor units (pence, cents;
+  yen has none), with its ISO 4217 code in lower case beside it.
+- **A balance, a charge and a lot** are whole numbers of **micros**:
+  millionths of the balance's unit. For `prepaid_unit` that is a millionth
+  of a credit. For money it is a millionth of the currency's major unit
+  (1 GBP is 1,000,000 micros), whatever the currency's minor unit is. One AI
+  call can cost a fraction of a penny, and a millionth leaves room for it.
+- **Stored as `BigInt`** (Postgres `bigint`), and sent over the API as
+  decimal strings. A JSON number loses precision past 2^53.
+- **Rates are whole numbers too**: a markup in basis points (2,500 is 25%),
+  a conversion in micros per US dollar, a token rate in micros per million
+  tokens.
+
+**The one float crosses once.** A cost row's `totalCostUsd` is turned into
+whole micro-dollars (`Math.round(totalCostUsd × 1,000,000)`) at the top of
+the pricing function. Everything after is integer arithmetic on `BigInt`.
+
+**Rounding.**
+
+| Where             | Rule                                                                              |
+| ----------------- | --------------------------------------------------------------------------------- |
+| A charge          | Computed exactly as a fraction, rounded half up to a whole micro, once per call   |
+| A purchase        | No rounding: a pack is a whole number of micros for a whole number of minor units |
+| A postpaid period | Charges summed in micros, rounded half up to whole minor units once per period    |
+| Showing a balance | Rounded down for display only; the stored figure is never rounded                 |
+
+So a call's rounding error is at most half a micro, and a period's at most
+half a minor unit, and neither builds up.
+
+### Currency
+
+An org has one **billing currency**, held on its account
+([`OrgBillingAccount`](#the-models)). It is the first of the app's
+`currencies` when the account is opened; staff may change it while the
+account holds no lot with a money value and no payment. After that it is
+fixed: a balance in pounds cannot become one in dollars.
+
+- Under `prepaid_money` it is what the balance is held in.
+- Under `prepaid_unit` it is what packs are priced in, and the currency of
+  each lot's money value.
+- Under `postpaid` it must be the currency of the org's subscription. The
+  adapter reports that (`ProviderSubscription.currency`, an addition), the
+  webhook writes it to the account, and a mismatch after a charge exists is
+  logged and shown in config health, not silently converted.
+
+Vendor cost is in US dollars. Turning it into the balance's unit is a rate
+in the price list ([Cost plus markup](#cost-plus-markup)), fixed for that
+version, so a currency review is a new version.
+
+## Pricing rules
+
+One function answers what a cost row is charged:
+
+```ts
+priceAiCall({ orgId, at, cost }): Promise<AiCharge>
+
+interface AiCharge {
+  chargeMicros: bigint; // 0n for a call that is not charged
+  notCharged: null | 'local' | 'own_key' | 'exempt' | 'refused_unpriced';
+  ruleKey: string; // 'cost_plus_markup', 'per_native_token', or the app's
+  priceBookVersionId: string;
+  tierKey: string | null;
+  markupBps: number | null; // the markup applied, when one was
+  usedFallback: boolean; // per_native_token only: the model had no rate
+}
+```
+
+`cost` is the cost row's own fields: model, provider, the token counts,
+`totalCostUsd`, `isLocal`, `ownKey`, `operation` and its metadata. `at` is
+the cost row's `createdAt`, so a charge made late is priced as of the call.
+
+A rule is a pure function from that and the org's terms to a charge. It
+reads nothing else, so the same inputs always give the same charge, which is
+what lets a charge be explained later from its recorded version and terms.
+
+**Never charged, under any rule:**
+
+- a local call (`isLocal`): it cost nothing;
+- a call for an exempt org;
+- a call on the org's own key (`ownKey`), unless the app set `ownKeyFee`.
+  With it set, the charge is the vendor cost times the org's own-key fee
+  rate (basis points, from the price list or the org's override), converted
+  as cost plus markup converts. It is a fee for the platform, not a resale
+  of the AI, and the ledger entry says so (`ownKey: true`).
+
+### Cost plus markup
+
+```
+charge = costMicroUsd × (10,000 + markupBps) × microsPerUsd ÷ (10,000 × 1,000,000)
+```
+
+- `markupBps` is the org's: its override if it has one in force at `at`,
+  else its tier's, else the price list's default tier's.
+- `microsPerUsd` is the price list's rate for the balance's unit: for
+  `prepaid_unit`, how many micros of the unit one US dollar of charge buys
+  (ConQuest: a credit worth one US cent is 100,000,000); for money, the
+  exchange rate into the org's currency, per currency.
+- A cost row nobody could price (`metadata.pricing: 'unknown'`, cost zero)
+  is charged zero. Config health already says the model has no price (#813).
+
+### Per native token
+
+A rate per model, in micros of the balance's unit per million tokens, for
+input, output, cache reads and cache writes:
+
+```
+charge = (uncached × input + cacheRead × cacheReadRate + cacheWrite × cacheWriteRate
+          + outputTokens × output) ÷ 1,000,000
+```
+
+- Cache rates left out of the price list are the input rate.
+- **What has no token rate is charged at cost plus the fallback markup**
+  (owner ruling): a model the version has no rate for, and the parts of any
+  call that are not tokens (the vendor's own web searches and code runs,
+  transcription minutes, image and PDF attachments). `usedFallback` is true
+  on the charge.
+- **With no fallback markup in the version, a call on a model with no rate
+  is refused before it is made** ([The reserve check](#the-reserve-check)
+  runs the same lookup), and a call that slipped through (a rate removed by
+  a new version mid-call) is recorded with `notCharged: 'refused_unpriced'`
+  and charged nothing.
+- Config health lists each model in use by a per-token org that the current
+  version has no rate for.
+- The published rate applies whatever tier served the call. A `flex` or
+  `priority` call (`LlmUsage.serviceTier`) costs the platform less or more;
+  the org's price does not move.
+
+### A rule of the app's own
+
+```ts
+registerPricingRule({
+  key: 'per_document',
+  price: ({ cost, terms, version }) => ({ chargeMicros: 250_000n }),
+});
+```
+
+Called from `initAppBilling()`, in the same init gate. The function gets the
+cost row's fields, the org's terms and the version's content, and answers a
+charge in micros. A throw, a negative, or anything that is not a `bigint` is
+logged and the call is charged by cost plus markup under the org's terms
+instead, so a broken rule neither gives AI away nor stops the org working.
+The entry records the rule that actually priced it.
+
+## The price book
+
+Everything priced is published as a **version**: a document staff draft, date
+and publish, and that never changes afterwards.
+
+### What a version holds
+
+`PriceBookVersion.content`, validated by one Zod schema
+(`lib/validations/price-book.ts`):
+
+| Field               | Meaning                                                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `microsPerUsd`      | Per currency (and `unit`, under `prepaid_unit`): what one US dollar of charge is in the balance's unit                                                                                                                                                       |
+| `tiers`             | Each a key, a label and a markup in basis points                                                                                                                                                                                                             |
+| `defaultTier`       | The tier an org with no term of its own is on                                                                                                                                                                                                                |
+| `fallbackMarkupBps` | Per native token only: the markup for what has no rate; `null` to refuse instead                                                                                                                                                                             |
+| `ownKeyFeeBps`      | The own-key fee rate, when the app charges one                                                                                                                                                                                                               |
+| `tokenRates`        | Per model, per currency or `unit`: input, output, and optionally cache read and cache write                                                                                                                                                                  |
+| `packs`             | Each a key, a label, and per currency: the balance it adds (micros), its price (minor units), whether that price includes tax, and when tax is charged (`purchase` or `spend`); its lookup key at the provider; and how many days until it expires, or never |
+| `planAllowances`    | Per plan key: the balance each period includes, per currency or `unit`                                                                                                                                                                                       |
+| `unitValue`         | `prepaid_unit` only: the unit's value per currency in micros of money, for display and for valuing a grant                                                                                                                                                   |
+
+The schema is checked against the app's registration as a version is
+published: a plan key no plan has, a currency the app does not list, a tier
+named as default that is not in `tiers`, token rates under cost plus markup
+with no rule to read them, or a pack with no lookup key is refused, naming
+the field.
+
+### Versions
+
+| Rule                                                                                 | Why                                                                                            |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| A version is `DRAFT` or `PUBLISHED`                                                  | A draft can be edited and deleted; nothing reads it                                            |
+| One draft at a time                                                                  | Two drafts would each be based on the same version and the second publish would undo the first |
+| A draft starts as a copy of the latest version                                       | A price change is an edit to what exists, not a retyping                                       |
+| Publishing sets its number, who, when, a note                                        | The number is the next whole number, so versions read in order                                 |
+| `effectiveFrom` is at or after the publish time, and after every published version's | Backdating would re-answer "what was the price on that date" for dates already charged         |
+| A published version is never changed or deleted                                      | See below                                                                                      |
+| A version may be published with a future date                                        | So a price change can be read, and announced, before it applies                                |
+
+**The current version at a date** is the published one with the latest
+`effectiveFrom` at or before it. With none published, charging is switched
+on but nothing can be priced: prepaid orgs are refused paid calls, config
+health says why, and no charge is invented.
+
+**Immutability is enforced by the database**, since a mistyped price can now
+go live with no code review (the cost the owner accepted). A trigger on
+`price_book_version` raises on any `UPDATE` or `DELETE` of a row whose
+status is `PUBLISHED`, and on an `UPDATE` that moves a row out of
+`PUBLISHED`. The migration creates it, and a test proves an update through
+Prisma and one through raw SQL are both refused. The only change to a
+published row the trigger lets through is setting `publishedById` to null,
+which a user's erasure does.
+
+**Each version has its own lookup keys at the provider.** A pack's
+`priceLookupKey` is unique across versions (`credits_500_v3`), so a
+superseded price is archived at the provider, never edited. One lookup key
+carries every currency: at Stripe, a price with `currency_options`, and the
+checkout names the org's currency.
+
+**Publishing is a platform-admin act**, audited (`logAdminAction`) with the
+version, its effective date and note. So are creating and deleting a draft.
+
+### An org's terms
+
+An org is on the current version unless staff pin it. Its terms are dated
+rows (`OrgPricingTerm`), never edited: a change is a new row.
+
+| Term              | Value                                           |
+| ----------------- | ----------------------------------------------- |
+| `version_pin`     | A version id, or null to follow the current one |
+| `tier`            | A tier key of the version the org is on         |
+| `markup_override` | Basis points, or null to use the tier's         |
+| `own_key_fee`     | Basis points, or null to use the version's      |
+
+Each row has the date it takes effect (not before now), a reason, and is
+written by a platform admin, audited. The term in force at a date is the
+latest row of its kind at or before it. So the platform answers an org's
+version, tier, rates and the charge for a cost row **for any date**, from
+immutable versions and append-only terms.
+
+**Pinning is grandfathering.** A pinned org keeps its version's prices when
+a new one is published, until staff move it. A tier key a pinned org holds
+that its version does not have reads as the default tier, and config health
+says so.
+
+Versions are install-wide, not org-owned: one price list for the operator.
+The models declare that in the tenancy classification, and reads of a
+version need no org scope.
+
+## The ledger, lots and the balance
+
+### The models
+
+All in `prisma/schema/platform.prisma`. None is under a reserved tier.
+
+| Model                | One per                        | Holds                                                                                                                                                      |
+| -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                           |
+| `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                       |
+| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), the top-up settings and state                                               |
+| `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference) |
+| `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, the cost row or activity it is for, the pricing it used, `occurredAt`                          |
+| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, amounts paid, tax and refunded, dispute state, whether a top-up                                   |
+| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and the settings agreed to, when it ended                                                                                |
+
+A ledger entry's `kind`:
+
+| Kind                | Sign | Made by                                             |
+| ------------------- | ---- | --------------------------------------------------- |
+| `PURCHASE`          | +    | A paid pack                                         |
+| `OFFLINE_PURCHASE`  | +    | Staff recording a payment made outside the provider |
+| `ALLOWANCE`         | +    | A plan's allowance for a period                     |
+| `GRANT`             | +    | Staff giving balance away, with a reason            |
+| `USAGE`             | −    | A paid AI call                                      |
+| `ACTIVITY`          | −    | The app debiting something else it sells            |
+| `ADJUSTMENT`        | ±    | Staff correcting, with a reason                     |
+| `EXPIRY`            | −    | A lot lapsing                                       |
+| `REFUND`            | −    | The provider refunding a payment                    |
+| `DISPUTE`           | −    | A dispute lost                                      |
+| `SHORTFALL_SETTLED` | 0    | A new lot absorbing an earlier negative balance     |
+
+**Billing records hold no `userId`**, as §139's do: the admin audit log says
+who granted, adjusted or recorded. The two exceptions are attribution a
+record is for: who agreed to automatic charges (`TopUpConsent.userId`) and
+who published a version (`PriceBookVersion.publishedById`). Both are
+`onDelete: SetNull` and both are in `SUBJECT_DATA_SOURCES`.
+
+### One entry per paid call
+
+Each paid call that is charged gets its own `USAGE` entry, pointing at its
+cost row.
+
+- **Why not a daily total.** A total cannot say which lot each call drew
+  from, which version priced it, or be made exactly once per cost row without
+  a second table that is the per-call row under another name.
+- **What it costs.** As many entries as cost rows, kept for the retention
+  period. `AiCostLog` already holds a row per call with more columns. An
+  entry holds scalars only: the version id, the rule key, the tier key, the
+  markup, and whether the fallback was used. The rates themselves are in the
+  version, which cannot change, so "each debit records its rule, rates and
+  version" holds without copying rates onto every row.
+- **A call that draws from two lots is two entries**, numbered by `part`,
+  each naming one lot. So no entry spans lots and there is no allocation
+  table. `@@unique([costLogId, part])`, and part 0 always exists, which is
+  the exactly-once key.
+
+**Entries are append-only.** A trigger on `billing_ledger_entry` raises on
+`UPDATE` and `DELETE`, except setting `orgId` to null (an org's erasure). A
+correction is a new `ADJUSTMENT` entry.
+
+### Lots
+
+Every amount that comes in is a lot: what it added, what is left of it, what
+was paid for it, and when it lapses.
+
+| Lot from            | Money value                                 | Expires                                |
+| ------------------- | ------------------------------------------- | -------------------------------------- |
+| A pack              | What the provider says was paid, before tax | The pack's days from payment, or never |
+| An offline purchase | The amount staff record                     | As staff set, or never                 |
+| A plan's allowance  | Zero                                        | The end of the period it is for        |
+| A grant             | Zero                                        | As staff set, or never                 |
+
+**Under `prepaid_money` a lot is the same shape.** Its `amountMicros` is
+money and its `moneyValueMinor` is the same money in minor units for a
+purchase, and zero for a grant: £10 granted is £10 of balance that nobody
+paid for.
+
+**A debit draws from lots in this order:** allowance lots first; then the
+lot that expires soonest; a lot that never expires last; the older lot on a
+tie. Only lots not yet expired at the entry's `occurredAt` are drawn from.
+Allowance first because it lapses at the period's end whatever happens, so
+spending it first is always in the org's favour.
+
+**What the accountant reads from them** (the CSV's guide, t-1222, works these
+through):
+
+- **Value used** in a period: for each `USAGE` and `ACTIVITY` entry in it,
+  `amountMicros × lot.moneyValueMinor ÷ lot.amountMicros`.
+- **Value lapsed**: the same, over `EXPIRY` entries.
+- **Value still owed** at a date: for each lot, `remainingMicros` as of that
+  date valued the same way, where what remained is the lot's amount less
+  every entry against it up to then.
+
+### The live balance
+
+`OrgBillingAccount.balanceMicros` is a counter, changed in the same
+transaction as each entry, so a check never sums the ledger. The entry's
+`balanceAfterMicros` is the counter after it.
+
+**The account row is the lock.** Every writer of a balance opens a
+transaction as the org (`runAsOrg`) and first takes
+`SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Then it
+reads the lots it needs, writes its entries, updates the lots' remainders
+and the counter, and commits.
+
+- **Not the billing advisory lock**, which was the hypothesis. Checkout and
+  the webhook hold `billing:<orgId>` across a provider round trip, sometimes
+  three. A debit behind that would wait seconds on every call the org makes
+  while a checkout is open. A debit takes the account row only, and holds it
+  for a few statements.
+- **A payment's webhook takes both**, in a fixed order: the billing lock
+  (it writes the event ledger, as every delivery does), the provider fetch,
+  and only then the account row, so the row is never held across the fetch.
+  A debit takes one lock, so no cycle exists.
+- **Lots are read after the account row is held**, never before: a
+  `FOR UPDATE` that filters before it waits would otherwise act on
+  remainders another debit has just changed.
+
+**Invariants**, each asserted by a test that races two debits and a grant:
+
+1. `balanceMicros` equals the sum of the org's entries' `amountMicros`.
+2. While it is zero or more, it equals the sum of its lots' `remainingMicros`.
+3. While it is negative, every lot's remainder is zero, and the negative
+   amount is the **shortfall**.
+
+**The shortfall.** Work already running is never stopped, so a balance can
+go below zero ([The reserve check](#the-reserve-check)). A debit with no lot
+left to draw from is an entry with no lot. When the next lot arrives, it
+absorbs the shortfall first: its `remainingMicros` starts at its amount less
+the shortfall, and a `SHORTFALL_SETTLED` entry of amount zero records how
+much of which lot went to it, so value used can still be read lot by lot.
+
+### Where a debit happens
+
+In `logCost`'s write path, as a **second transaction after the cost row is
+committed**, with a sweep behind it.
+
+1. `writeCostLog` creates the cost row as it does today. Nothing about that
+   write changes, and a failed debit never loses a cost row.
+2. If a way is chosen and the row has an org that is not exempt, it calls
+   `chargeCostRow(row)`: price it, then under a prepaid way debit it, under
+   postpaid record it. A failure is logged and swallowed, as the cost write's
+   own failures are.
+3. **The sweep makes it durable.** A per-org maintenance job
+   (`aiChargeSweep`, every tick) finds the org's cost rows created after
+   `chargedThrough` and more than a minute old that have no part-0 entry,
+   charges each, and moves `chargedThrough` forward past the rows it has
+   settled. So a process that died between the two transactions, or a debit
+   that failed, is charged within a tick or two.
+
+**Exactly once per cost row** is the unique key on `(costLogId, part)`: the
+inline debit and the sweep can both try, and the second is a no-op.
+`chargeCostRow` inserts part 0 with `ON CONFLICT DO NOTHING` semantics
+(`createMany` with `skipDuplicates`, as the webhook's ledger does) and stops
+when nothing was inserted.
+
+**Why not one transaction with the cost row.** It was the simpler shape, and
+rejected: a debit that failed would roll the cost row back with it, and a
+cost row lost is spend the caps and the cost reports never see. `logCost`
+exists to be forgiving for that reason.
+
+**Why in `logCost` and not at each caller.** It is the one place every cost
+row is written, so chat, workflows, evaluations, knowledge ingestion and an
+app's own calls are all charged, and a new caller cannot forget to.
+
+**Labelling a debit.** `LogCostParams` gains an optional `activity`: a short
+key the app chooses (`report_draft`). It is stored in the cost row's
+metadata and copied to the entry's `activityKey`, and is what the org's
+billing page groups by. Left out, the entry shows the cost row's
+`operation`.
+
+**Zero charges.** A call that is not charged (local, own key with no fee,
+exempt) gets no entry. A charged call whose charge rounds to zero gets an
+entry of zero, so the sweep can tell it was settled.
+
+### The general debit
+
+For anything else the app sells from the same balance:
+
+```ts
+debitBalance(orgId, {
+  activity: 'export_pdf',
+  amountMicros: 2_000_000n,
+  idempotencyKey: exportId, // unique per org and activity
+  reason: 'PDF export', // shown to the org
+});
+// → { status: 'debited', entryId, balanceAfterMicros }
+//   | { status: 'already_debited', entryId }
+//   | { status: 'refused', why: 'below_reserve' | 'no_balance' }
+```
+
+It runs the same transaction as a usage debit, under the same lock, and
+draws from lots in the same order. Unlike a usage debit it **checks the
+reserve inside the lock and can refuse**, because the app calls it before
+doing the work, not after. `refundDebit(orgId, { entryId })` writes the
+opposite entry for work the app then could not do. Prepaid ways only: under
+`postpaid` both throw, since there is no balance to draw.
+
+### The reserve check
+
+Under a prepaid way, **new work is refused when the org's balance is at or
+below zero, or below the app's `reserveMicros`**. Work already running
+finishes.
+
+The existing gate runs before every vendor call, including the tenth call of
+a workflow that started an hour ago. Refusing there would stop running work,
+which the feature rules out. So the gate needs to know whether a call
+belongs to work already admitted:
+
+- **`withAdmittedWork(fn)`** marks everything `fn` does as admitted
+  (async-local, on `globalThis` for the reason `paidCallHold` is). The chat
+  handler wraps a turn in it after the turn's own check passes; the workflow
+  engine wraps an execution's steps, including one resumed by the
+  maintenance tick or after an approval, since an execution that exists was
+  admitted when it started.
+- **`spendCapRefusal` gains a fourth cap, `balance`.** For a paid call on
+  the platform's key by an org that is charged, outside admitted work, it
+  reads the balance and refuses below the reserve. Inside admitted work it
+  does not read it.
+- **`mayStartWork(orgId)`** answers the same question for an app, and for
+  the places that start work: a chat turn (beside `checkBudget`), a workflow
+  execution, an evaluation run, a scheduled or webhook-triggered run. Each
+  refuses to start, with the `balance` code, before wrapping the work.
+- **A call nobody wrapped is new work.** Knowledge ingestion, an embedding,
+  a one-off completion: each is gated at its own call. That is the safe
+  default: a new call site is held to the balance until someone decides it
+  is part of something already running.
+
+**Both limits apply** (owner ruling). The order in `spendCapRefusal` is the
+global cap, the org's cap, the balance, then a chat turn's hold. The first
+reached is the one named, so an org admin with credits left who is stopped
+by the monthly limit is told it was the limit. `SPEND_CAP_CODES`, the
+operator message and the user-facing error registry each gain a `balance`
+entry.
+
+**Own-key calls** are held to the balance only when the app charges an
+own-key fee. With no fee the vendor bills the org and the platform is owed
+nothing.
+
+**Under per native token with no fallback markup**, the same gate refuses a
+call on a model the org's version has no rate for, inside admitted work too:
+there is no price to charge it at.
+
+**The gate's read is cached**, as the caps' totals are: the balance per org
+for `SPEND_TOTAL_TTL_MS`, reduced in-process by each debit this process
+makes. Another process's debits are seen when the entry expires. That bounds
+how far past the reserve a busy org can start work to what it spends in ten
+seconds, and errs towards refusing early, never late.
+
+**Not under `postpaid`.** There is no balance; §110's caps are what hold a
+postpaid org.
+
+### Beside the monthly budget
+
+§110's `quotas.monthlyBudgetUsd` is unchanged and still counts vendor cost
+in US dollars on the platform's keys. A plan's `aiBudgetUsd` still writes
+it. The balance is a second, independent limit in the app's unit. An app
+that wants only the balance leaves the budget unset.
+
+### Expiry
+
+A per-org maintenance job (`balanceExpiry`, hourly) takes the account row,
+and for each lot past its `expiresAt` with something left writes an `EXPIRY`
+entry for the remainder, zeroes the lot and lowers the counter.
+
+**A plan's allowance** is a lot made when a period starts:
+
+- for a subscription at the provider, when the webhook's sync sees the
+  period move on (where `closeSyncedPeriod` already acts), for the new
+  period, expiring at its end;
+- for a plan assigned by hand, by the same job at the start of each UTC
+  month, expiring at the month's end.
+
+Unique on (org, plan, period start), so a replayed webhook or a second
+instance makes one. The amount is the allowance in the version the org is on
+when the period starts. An org that changes plan mid-period keeps the lot it
+has and gets the new plan's at the next period.
+
+### Grants, adjustments and offline purchases
+
+Platform admin only, each with a reason, each audited:
+
+| Act                 | Makes                                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| A grant             | A lot with no money value, and a `GRANT` entry                                            |
+| An offline purchase | A lot with the amount, currency and reference staff give, and an `OFFLINE_PURCHASE` entry |
+| An adjustment up    | A lot with no money value, and an `ADJUSTMENT` entry                                      |
+| An adjustment down  | `ADJUSTMENT` entries drawing from lots in debit order                                     |
+
+An offline purchase's currency must be the org's billing currency. Its
+reference (an invoice number, a bank transfer's) is free text of the
+operator's, shown in the CSV so the accountant can match it.
+
+## Postpaid
+
+An app that chose `postpaid` sells no balance. Each paid call is priced by
+the same function and recorded as a `USAGE` entry on the same ledger, with
+no lot and no change to a balance. The period's total reaches the provider
+through §139's usage report.
+
+- **A second platform meter, `ai_charge_minor`**: the org's charges in the
+  period, in minor units of its currency. It is offered only when the app
+  chose `postpaid`; a plan naming it otherwise fails as it registers, as a
+  plan naming an unregistered meter does. `countUsage` sums the org's
+  `USAGE` entries with `occurredAt` in the period, in micros, and rounds to
+  minor units once.
+- **A plan bills it as a metered item**, the way it bills any other:
+  `ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' }`.
+  An allowance above zero is AI included in the plan, in minor units. The
+  provider's price is one minor unit per unit reported, in each currency.
+- **§139's report needs two additions and no redesign**: this meter's key
+  beside `ai_spend_cents` where `countUsage`, `checkMeteredItems` and the
+  usage notices special-case the platform's meter; and the currency on
+  `ProviderSubscription`. The rest (count once, record before sending, the
+  last period, the `last` aggregation) applies as written.
+- **Tokens with the provider pricing them was rejected.** It would put the
+  price list at the provider, where per-org tiers, dated versions and the
+  fallback rule cannot live, and a meter per model.
+- **`ai_spend_cents` stays** for an app that bills vendor cost at one markup
+  for every org. A plan must not bill both meters: it is refused as it
+  registers.
+- **Each period's figure can be explained**: the entries it summed carry
+  their versions and terms. t-1221's CSV lists, per org and period, what was
+  reported and the entries behind it.
+- **An org with no subscription is not billed.** Its entries are still
+  recorded, config health lists it, and nothing is sent.
+
+## The provider interface
+
+Additions to `BillingProvider`, all optional, so an adapter a fork already
+has keeps compiling and simply cannot do them (`platform.downstream`).
+
+```ts
+interface BillingCapabilities {
+  oneOffCheckout: boolean; // sell a pack
+  chargeWithoutCustomer: boolean; // automatic top-up
+  refundEvents: boolean; // tells the platform of refunds and disputes
+}
+
+interface BillingProvider {
+  // … §139's methods, unchanged …
+
+  /** What it can do beyond subscriptions. Left out: none of it. */
+  readonly capabilities?: BillingCapabilities;
+
+  /** A hosted checkout for one pack, paid once. */
+  createPackCheckout?(input: {
+    orgId: string;
+    orgName: string;
+    customerRef: string | null;
+    purchaseId: string; // the platform's BillingPayment id: written to the payment's metadata
+    priceLookupKey: string;
+    currency: string;
+    savePaymentMethod: boolean; // so a later charge can be made without the customer
+    tax: TaxInstruction; // §145, t-1210
+    successUrl: string;
+    cancelUrl: string;
+  }): Promise<{ url: string; customerRef: string }>;
+
+  /**
+   * Charge this customer for this pack, without them present. Idempotent on
+   * purchaseId: a repeat answers what the first did.
+   */
+  chargeForPack?(input: {
+    orgId: string;
+    customerRef: string;
+    subscriptionRef: string | null; // a merchant of record charges it to the subscription
+    purchaseId: string;
+    priceLookupKey: string;
+    currency: string;
+    tax: TaxInstruction;
+  }): Promise<
+    | { status: 'paid' | 'pending'; paymentRef: string }
+    | { status: 'needs_customer'; paymentRef: string; actionUrl: string }
+    | { status: 'declined'; paymentRef: string | null; reason: string }
+    | { status: 'no_payment_method' }
+  >;
+
+  /** The payment as the provider holds it now; null if it does not exist. */
+  fetchPayment?(paymentRef: string): Promise<ProviderPayment | null>;
+}
+
+interface ProviderPayment {
+  ref: string;
+  customerRef: string;
+  orgId: string | null; // from metadata, as a subscription's is
+  purchaseId: string | null; // from metadata
+  status: 'pending' | 'paid' | 'failed';
+  currency: string;
+  amountMinor: bigint; // paid, before tax
+  taxMinor: bigint;
+  refundedMinor: bigint; // of amountMinor
+  dispute: 'none' | 'open' | 'lost' | 'won';
+  invoiceRef: string | null;
+}
+```
+
+`BillingEvent` gains a kind, `payment_changed`, and an optional
+`paymentRef`. A paid checkout, a failed one, a refund and each step of a
+dispute are all that one kind: **the event says a payment changed, and the
+platform fetches it**, which is §139's rule for subscriptions carried over.
+`ProviderSubscription` gains `currency`.
+
+**How the platform refuses what an adapter cannot do.** Each route and
+setting asks the capability first and answers `provider_cannot` with a
+sentence saying what the active provider lacks. Config health lists it once:
+the app sells packs and the provider has no one-off checkout, say. Nothing
+is half-enabled.
+
+**Why "charge this customer for this pack".** Stripe does it as a payment
+made off-session against a saved card. A merchant of record (Paddle) does it
+as a one-off charge added to the customer's subscription. The method names
+neither: it takes the customer, the pack's price and an idempotency id, and
+answers whether it was paid, needs the customer, or was declined. An adapter
+that can only do it for a customer with a subscription says
+`no_payment_method` for one without.
+
+### Stripe's mapping
+
+| Platform             | Stripe                                                                                                                                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createPackCheckout` | A Checkout Session, `mode: 'payment'`, the price by lookup key, `currency`, `invoice_creation.enabled`, and `payment_intent_data.setup_future_usage: 'off_session'` when saving                                                          |
+| `chargeForPack`      | A PaymentIntent with `off_session: true`, `confirm: true`, the customer's saved card, the pack price's amount in the currency, and `purchaseId` as the idempotency key                                                                   |
+| `needs_customer`     | The card error `authentication_required`: the bank wants the cardholder. `actionUrl` is a new Checkout Session for the same pack and `purchaseId`                                                                                        |
+| `declined`           | Any other card error                                                                                                                                                                                                                     |
+| `fetchPayment`       | The PaymentIntent, its latest charge (refunded amount, dispute) and its invoice                                                                                                                                                          |
+| `payment_changed`    | `checkout.session.completed` and `.async_payment_succeeded` / `.async_payment_failed` in payment mode, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` |
+
+The operator adds those events to the webhook endpoint, and gives each
+pack's price its lookup key and every currency it is sold in
+(`billing.md`'s setup steps gain these in t-1217).
+
+**Not verified.** Tax on an off-session charge: a bare PaymentIntent
+carries no automatic tax calculation, so t-1218 either charges through an
+invoice (an invoice item for the pack's price, finalised and paid
+automatically), which does, or t-1210's tax instruction says how. t-1218
+settles it against `stripe-mock` and Stripe's documentation, and records the
+call.
+
+**The smoke provider** (`scripts/smoke/`) gains the three methods, holding
+payments in memory, so the smoke scripts and the unit tests' fake adapter
+exercise the platform's half with no vendor.
+
+## Buying a pack
+
+`POST /api/v1/orgs/[id]/billing/packs/checkout`, an org OWNER only, as a
+subscription checkout is.
+
+1. Under the billing lock: refuse if the org has an open pack checkout
+   (one `BillingPayment` in `PENDING` that is not a top-up, at most thirty
+   minutes old), as subscriptions refuse a second.
+2. Insert the `BillingPayment` (`PENDING`), with the pack, the version it
+   was read from, the currency and the price expected.
+3. Call `createPackCheckout` with the payment's id as `purchaseId`, and send
+   the owner to the URL.
+
+**The webhook adds the lot.** On `payment_changed`, after the event ledger
+insert and the fetch (§139's steps 1 to 4), `reconcilePayment` runs under
+the account row:
+
+- **Find the payment** by `purchaseId` from the provider's metadata, else by
+  its payment reference.
+- **If the provider says paid and the payment has no lot**: make the lot
+  (amount from the pack in the payment's own version, money value the
+  provider's `amountMinor`, expiry from the pack) and its `PURCHASE` entry;
+  record the tax and the invoice reference. One lot per payment is a unique
+  key, so a replay or a second event makes none.
+- **Then bring refunds and the dispute up to date**
+  ([below](#refunds-and-disputes)).
+- A paid amount that differs from the version's price is logged and the lot
+  still made from what was paid: the provider's state wins, and the mismatch
+  is an operator's setup error to fix.
+
+Reconciling is idempotent on the provider's state, so replayed and
+reordered events converge: a refund's event arriving before the payment's
+finds a paid, refunded payment and applies both.
+
+## Refunds and disputes
+
+Refunds are made at the provider, by the operator. The platform reacts; it
+has no refund button in this feature.
+
+- **A refund** takes back the share of the lot the refund is of the payment:
+  `lot.amountMicros × refundedMinor ÷ amountMinor`, less what earlier
+  refunds of the same payment took. It is a `REFUND` entry against that lot.
+- **When the lot has less left than that**, the app's `refundRule` decides:
+  - `claw_back` (the default): the rest is drawn from the org's other lots
+    in debit order, and past them the balance goes negative.
+  - `lot_only`: only what the lot has left is taken, and the app has given
+    the rest away.
+- **A dispute opened** changes nothing: most are answered.
+- **A dispute lost** takes back the whole lot's amount as `DISPUTE`
+  entries, always by `claw_back` whatever the app's rule (owner ruling): the
+  money is gone. A balance left negative stops new work, as any does.
+- **A dispute won** changes nothing.
+- A dispute lost on a payment already fully refunded takes nothing more.
+
+`BillingPayment` holds how many micros have been reversed for refunds and
+whether the dispute has been applied, so each is applied once however the
+events arrive.
+
+## Automatic top-up
+
+Off unless an org's OWNER turns it on, and refused (`provider_cannot`) under
+a provider that cannot charge without the customer.
+
+**The settings**: a threshold (micros), a pack, and a maximum to be charged
+in a calendar month (UTC), in minor units. Whether the maximum counts tax is
+the app's `topUpMaximumIncludesTax`.
+
+### Consent
+
+Card networks require the cardholder's agreement before a merchant charges a
+saved card on its own initiative, and a record of what was agreed. Turning
+top-up on, and any change to its three settings, shows:
+
+- the pack and its price, and that the price can change with notice;
+- the threshold that triggers a charge;
+- the most that can be charged in a month, and whether that includes tax;
+- that charges are made without the owner present, to the card saved at
+  their last purchase;
+- how to turn it off, and that turning it off is immediate.
+
+Agreeing writes a `TopUpConsent`: who, when, the exact text shown (with the
+locale), the settings, and the version the price was read from. The earlier
+consent, if any, is ended. Turning top-up off ends the consent at once and
+asks for nothing. A charge already sent is not recalled.
+
+It needs a saved payment method: if the provider has none, the owner is sent
+through a pack checkout with `savePaymentMethod` first.
+
+### The charge
+
+1. **A debit that leaves the balance below the threshold marks the account**
+   (`topUpDueAt`), in its own transaction. It charges nothing itself.
+2. **A per-org maintenance job** (`balanceTopUps`, every tick) takes each
+   marked account under the billing lock and:
+   - stops if a top-up is already in flight (a top-up `BillingPayment` in
+     `PENDING` or `NEEDS_CUSTOMER`): **never two at once**, by a partial
+     unique index as well as the check;
+   - stops if the balance is back above the threshold;
+   - stops, and notifies once, if this pack would take the month's top-ups
+     (paid and in flight, with tax as the app set) past the maximum;
+   - inserts the `BillingPayment`, calls `chargeForPack`, and records the
+     answer.
+3. **The lot arrives by the webhook**, as a pack's does. `paid` straight
+   from the call is not trusted to credit: the event, and the fetch, are.
+   A tick that finds a top-up `PENDING` for more than five minutes fetches
+   it itself and reconciles, so a lost webhook does not strand it.
+
+### When a charge does not go through
+
+- **`needs_customer`**: the org's OWNERs are emailed
+  (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
+  `NEEDS_CUSTOMER` for 24 hours, then fails. No balance changes. Reminders
+  are not sent.
+- **`declined`** or **`no_payment_method`**: the top-up fails, top-up is
+  **paused** on the account, and the OWNERs are emailed with a link to buy a
+  pack. **No automatic retry**: repeating a charge a bank has declined risks
+  the operator's standing with the card networks, and the next debit would
+  otherwise retry it every tick. A pack bought through checkout, which saves
+  the card again, resumes top-up.
+- Either way the org's limits hold: with a balance below the reserve, new
+  work is refused until it is topped up.
+
+## Tax
+
+§145 owns tax (t-1209, t-1210): the provider calculates it, and Sunrise
+switches it on and passes a neutral `TaxInstruction` at checkout. This
+feature adds two things, and **does not assume tax is charged at purchase**.
+
+In the UK and EU a prepaid balance may count as a voucher that can be spent
+on things taxed differently, in which case tax is due when it is spent, not
+when it is bought. Which applies to an app is the accountant's answer. So
+each pack says when its tax is charged:
+
+| `taxAt`    | At checkout and top-up                                               | Afterwards                                                                                  |
+| ---------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `purchase` | The tax instruction is passed; the provider adds and records tax     | Nothing: the lot's money value is what was paid before tax                                  |
+| `spend`    | The instruction says no tax; the full price is the lot's money value | Tax is owed on value used each period, which the accountant works out from the CSV (t-1222) |
+
+Each price also says whether it includes tax (`inclusive`) or tax is added
+(`exclusive`); the adapter passes that as the provider's price behaviour,
+and the operator sets the provider's price to match.
+
+The platform never calculates tax. Under `spend`, it reports value used and
+the accountant applies the rate; a report line that does it is Financial
+period reporting's, deferred.
+
+## Who may do what
+
+| Who                | May                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                          |
+| An org ADMIN       | See the balance and entries                                                                                   |
+| A MEMBER           | Nothing here                                                                                                  |
+| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; export the ledger |
+| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                          |
+
+Staff acts take `mayChangeOrgCommercialSettings()`, as assigning a plan
+does. **The org never sees vendor cost or markup** (owner ruling): no
+org-facing route returns `totalCostUsd`, a markup, a tier's rate or
+`microsPerUsd`. A per-token app may show its token rates, which are its
+published prices.
+
+## Privacy, export and erasure
+
+- **Every model here is in the org export and erasure manifests**
+  (`lib/privacy/org-sources.ts`), and the two with a `User` relation in
+  `SUBJECT_DATA_SOURCES` and with `onDelete: SetNull`.
+- **Financial records are kept, not deleted.** `BillingLedgerEntry`,
+  `BillingLot`, `BillingPayment` and `TopUpConsent` are `onDelete: SetNull`
+  on the org, as `AiCostLog` is: erasing an org detaches them. Their erasure
+  disposition is `retain`, with the reason. They hold no person's details:
+  amounts, dates, kinds, the provider's references, and free-text reasons
+  and references staff wrote.
+- **What erasure removes**: an erased person's `userId` from their consent
+  (the record of what was agreed stays), and from a version they published;
+  the org's account, its terms and its top-up settings, which cascade; and
+  free text is scrubbed where it could name someone: a consent's stored
+  terms text is the platform's own wording and stays, while a grant's or an
+  adjustment's `reason` and an offline purchase's `reference` are kept as
+  the accounting record they are.
+- **Kept for the retention period, then deleted.** A detached record is
+  deleted once it is older than `FINANCIAL_RECORD_RETENTION_YEARS` (default
+  7: six years from the end of the financial year it falls in, which UK
+  company and tax law ask for, rounded up). The `retention` job does it. A
+  live org's records are not pruned: its balance is the sum of its ledger.
+- **The provider's own records** (the customer, invoices, payments, the
+  card) stay with the provider. The export includes each payment's and
+  invoice's reference so the org can ask for them.
+- **Erasing an org with a positive balance** does not refund it: that is a
+  commercial act for the operator, made at the provider. The erasure's audit
+  row records the balance and the value of its unspent lots at that moment.
+  It turns top-up off and fails any top-up in flight before it cancels the
+  org's subscriptions.
+
+## Worked example: ConQuest
+
+Credits, cost plus markup.
+
+```ts
+setAiCharging({
+  way: 'prepaid_unit',
+  unit: { key: 'credits', singular: 'credit', plural: 'ConQuest Credits' },
+  currencies: ['gbp', 'usd'],
+  rule: 'cost_plus_markup',
+  reserveMicros: 5_000_000n, // 5 credits
+  topUpMaximumIncludesTax: true,
+});
+```
+
+Version 1, published by staff: a credit is one US cent of charge, so
+`microsPerUsd.unit` is 100,000,000. Tiers `standard` at 3,000 basis points
+and `partner` at 1,500; `standard` is the default. A pack `credits_1000`
+adds 1,000,000,000 micros for £9.00 or $11.00, tax exclusive, taxed at
+purchase, never expiring. The `pro` plan includes 500 credits a period.
+
+An org on `pro`, tier `standard`, starts a period with a 500-credit
+allowance lot (no money value, lapsing at the period's end) and buys the
+pack: a second lot of 1,000 credits worth 900 pence.
+
+A chat turn costs the platform $0.0421:
+
+```
+costMicroUsd = 42,100
+charge = 42,100 × 13,000 × 100,000,000 ÷ (10,000 × 1,000,000) = 5,473,000 micros = 5.473 credits
+```
+
+It is drawn from the allowance lot first. The entry records version 1, rule
+`cost_plus_markup`, tier `standard`, 3,000 basis points. The org's page
+shows 1,494.527 credits. It shows no dollar figure.
+
+Once the allowance is spent, a call of the same size draws 5.473 credits
+from the bought lot: value used, 5.473 ÷ 1,000 × 900 pence, or 4.9257 pence.
+At the period's end whatever is left of the allowance lapses, at no value.
+
+With the balance at 4 credits a new chat turn is refused: below the reserve
+of 5. A workflow already running finishes, taking the balance to −2.1
+credits. A top-up of 1,000 credits then leaves 997.9: the new lot starts
+with 997.9 remaining, and a `SHORTFALL_SETTLED` entry says 2.1 of it went to
+the earlier calls.
+
+## Worked example: a money balance, per token
+
+```ts
+setAiCharging({
+  way: 'prepaid_money',
+  currencies: ['gbp'],
+  rule: 'per_native_token',
+});
+```
+
+Version 1: for `claude-sonnet-5-5` in `gbp`, input 2,800,000 micros per
+million tokens (£2.80), output 14,000,000 (£14.00), cache reads 280,000;
+`fallbackMarkupBps` 2,000 and `microsPerUsd.gbp` 790,000 (one US dollar is
+79 pence). A pack `balance_50` adds 50,000,000 micros for £50.00.
+
+An org buys it: one lot of 50,000,000 micros worth 5,000 pence. A call with
+12,000 uncached input tokens, 30,000 cache-read tokens and 1,500 output
+tokens:
+
+```
+charge = (12,000 × 2,800,000 + 30,000 × 280,000 + 1,500 × 14,000,000) ÷ 1,000,000
+       = 33,600 + 8,400 + 21,000 = 63,000 micros = 6.3 pence
+```
+
+The page shows £49.94 (49.937, rounded down). The entry records version 1,
+rule `per_native_token`, no fallback.
+
+The same org then uses a model added to the catalogue yesterday, with no
+rate, on a call costing the platform $0.0100:
+
+```
+charge = 10,000 × 12,000 × 790,000 ÷ (10,000 × 1,000,000) = 9,480 micros = 0.948 pence
+```
+
+The entry says the fallback was used, and config health lists the model
+until staff publish a version that rates it.
+
+The same app as **postpaid** changes one line (`way: 'postpaid'`), sells no
+packs, and gives its plan
+`ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' }`.
+The two calls above are two entries of 63,000 and 9,480 micros and no
+balance moves. At the period's end the org's entries sum, say, to
+18,734,480 micros, reported as 1,873 (pence) on the `ai_charges` meter, and
+invoiced with the subscription.
+
+## Calls made in this spec
+
+Each is recorded on t-1214 for the owner to change.
+
+| Call                                                                                   | The alternative                                                  |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| An org follows the current version unless staff pin it                                 | Every org stays on the version it started on until staff move it |
+| Once a way is chosen every org is charged, bar the install org and any the app exempts | An org is charged only once staff open an account for it         |
+| A declined top-up is not retried; top-up pauses until the owner buys a pack            | Retry on a schedule (a day, three days) before pausing           |
+| A top-up waiting on the cardholder fails after 24 hours                                | Wait indefinitely, or a week                                     |
+| Detached financial records are deleted after 7 years                                   | 6 years exactly, or never                                        |
+| The consent shows five things and stores the exact text                                | Store only a terms version number                                |
+| A registered rule that throws falls back to cost plus markup                           | Refuse the call, or charge nothing                               |
+| Own-key calls are held to the balance only when the app charges an own-key fee         | Always, or never                                                 |
+| A dispute that is opened changes nothing until it is lost                              | Freeze the lot while it is open                                  |
+
+## Not decided here
+
+- **The price list page's design.** Staff publish from an admin page (owner
+  ruling), and a page is built from an agreed drawing. Until it is, t-1215's
+  routes are the way to draft and publish.
+- **Closing financial periods, and report lines by period**: Financial
+  period reporting, deferred. It adds a guard to the ledger so an entry
+  cannot be dated into a closed period.
+- **Refunding from the platform**, and refunding an erased org's balance.
+- **Changing an org's billing currency** once it has a money-valued lot.
+- **Pruning a live org's old entries**, which needs a balance checkpoint.
+- **Moving a balance between orgs**, and a balance shared by several.
+
+## Related
+
+- [`billing.md`](./billing.md): plans, the adapter, the webhook's rule, usage reporting
+- [`../tenancy/entitlements.md`](../tenancy/entitlements.md): meters and the AI budget
+- [`../orchestration/resilience.md`](../orchestration/resilience.md): the spend caps and what a refusal looks like
+- [`../privacy/org-export.md`](../privacy/org-export.md): the org manifests
+- [`../privacy/data-erasure.md`](../privacy/data-erasure.md): why a billing record is retained
