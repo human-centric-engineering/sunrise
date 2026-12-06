@@ -60,6 +60,7 @@ import {
   resetAppDriftProbes,
   tableConstraintExists,
   tenancyDriftProbes,
+  triggerExists,
   type DriftObject,
 } from '@/lib/db/drift-probes';
 
@@ -119,6 +120,41 @@ describe('indexExists', () => {
     expect(result.ok).toBe(false);
     expect(result.note).toContain('definition missing');
     expect(result.note).toContain(global);
+  });
+});
+
+describe('triggerExists', () => {
+  const check = () =>
+    triggerExists(
+      'price_book_version',
+      'price_book_version_immutable',
+      'price_book_version_immutable'
+    )();
+
+  it('looks the trigger up on the table in the current schema, and passes when it is enabled and calls the function', async () => {
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'price_book_version_immutable' }]);
+    expect(await check()).toEqual({ ok: true });
+    expect(lastSql()).toContain('pg_trigger');
+    expect(lastSql()).toContain('current_schema()');
+    expect(lastValues()).toEqual(['price_book_version', 'price_book_version_immutable']);
+  });
+
+  it('fails when the trigger is missing', async () => {
+    queryRaw.mockResolvedValue([]);
+    expect(await check()).toEqual({ ok: false });
+  });
+
+  it('fails, and says so, when the trigger exists but is disabled', async () => {
+    queryRaw.mockResolvedValue([{ enabled: 'D', fn: 'price_book_version_immutable' }]);
+    expect(await check()).toEqual({ ok: false, note: 'trigger exists but is disabled' });
+  });
+
+  it('fails, naming it, when the trigger calls another function', async () => {
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'allow_everything' }]);
+    expect(await check()).toEqual({
+      ok: false,
+      note: 'trigger calls allow_everything, not price_book_version_immutable',
+    });
   });
 });
 
