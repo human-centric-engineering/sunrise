@@ -16,6 +16,40 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **Charging for AI use: the seam** (§144 t-1215). `setAiCharging()` chooses,
+  from `initAppBilling()` in `lib/app/billing.ts`, how orgs pay for AI use
+  (`prepaid_unit`, `prepaid_money` or `postpaid`), the currencies they may be
+  billed in, the pricing rule and the exempt orgs; `registerPricingRule()`
+  adds a rule of the app's own. Both are in the billing init gate's snapshot,
+  so an init that throws leaves nothing chosen; read them with `aiCharging()`
+  and `pricingRuleOf()` (`lib/billing/plans.ts`). Not called, nothing changes.
+  The ships-empty test's `lib/app/billing.ts` row now also pins
+  `aiCharging()` to `null` and no pricing rule: a fork that charges pins its
+  own values there. See `.context/billing/prepaid-balances.md`.
+- **Pricing a cost row** (§144 t-1215): `priceAiCall({ orgId, at, cost,
+  currency? })` in `lib/billing/pricing-rules.ts` answers what an AI cost row
+  is charged, in micros, under cost plus markup, per native token (with the
+  fallback markup and the refusal) or the app's rule, with integer arithmetic
+  only. `resolveOrgPricing(orgId, at)` in `lib/billing/price-book.ts` answers
+  an org's version, tier, markup and own-key fee rate at any date. Nothing is
+  debited yet (t-1216).
+- **Price book and pricing terms routes** (§144 t-1215), platform admin only:
+  `GET/POST /api/v1/admin/billing/price-book`,
+  `GET/PATCH/DELETE /api/v1/admin/billing/price-book/[id]`,
+  `POST /api/v1/admin/billing/price-book/[id]/publish`, and
+  `GET/POST /api/v1/admin/orgs/[id]/pricing-terms`. Each write is audited and
+  refused from a customer's org; every route answers `409 ai_charging_off`
+  until the app chooses a way to charge.
+- **Models `PriceBookVersion` and `OrgPricingTerm`** (§144 t-1215, migration
+  `20261207090000_price_book`). A version is install-wide (global config); a
+  database trigger refuses any change to a published one bar erasure clearing
+  `publishedById`, and a partial unique index allows one draft (drift probes
+  A15, A16). A term is org-owned and append-only. `PriceBookVersion` adds a
+  `User` back-relation (`priceBookVersionsPublished`) and `OrgPricingTerm` an
+  `Org` one (`pricingTerms`).
+
 ## [0.24.0] — 2026-12-05
 
 > **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new
