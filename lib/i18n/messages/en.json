@@ -1138,7 +1138,10 @@
       "unnamed": "Unnamed",
       "actions": "Actions",
       "cancel": "Cancel",
-      "close": "Close"
+      "close": "Close",
+      "moreActions": "More actions",
+      "aboutPage": "About this page: {title}",
+      "aboutSetting": "About {label}"
     },
     "nav": {
       "management": "Management",
