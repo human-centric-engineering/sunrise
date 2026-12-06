@@ -124,6 +124,14 @@ export const API = {
     orgMeters: (id: string): string => `/api/v1/admin/orgs/${id}/meters`,
     /** An org's billing plan, assigned by hand (§139) */
     orgPlan: (id: string): string => `/api/v1/admin/orgs/${id}/plan`,
+    /** An org's pricing terms for AI use (§144) */
+    orgPricingTerms: (id: string): string => `/api/v1/admin/orgs/${id}/pricing-terms`,
+    /** The price book's versions for AI charging: list, start the draft (POST) (§144) */
+    PRICE_BOOK: '/api/v1/admin/billing/price-book',
+    /** One price book version: read, edit or delete the draft */
+    priceBookVersion: (id: string): string => `/api/v1/admin/billing/price-book/${id}`,
+    /** Publish the price book draft */
+    priceBookPublish: (id: string): string => `/api/v1/admin/billing/price-book/${id}/publish`,
     /** Every org's subdomains in one status; the review queue by default (§140) */
     SUBDOMAINS: '/api/v1/admin/subdomains',
     /** Approve a name awaiting review */

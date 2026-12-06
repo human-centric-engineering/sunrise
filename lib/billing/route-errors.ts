@@ -1,10 +1,12 @@
 /**
  * The HTTP answer for a refused checkout or portal (§139 t-1094), shared by
- * the two routes so a client branches on one set of reasons.
+ * the two routes so a client branches on one set of reasons; and for a
+ * refused price book or pricing terms operation (§144 t-1215).
  */
 
 import { errorResponse } from '@/lib/api/responses';
 import type { BillingCheckoutError, BillingCheckoutErrorCode } from '@/lib/billing/checkout';
+import type { PriceBookError, PriceBookErrorCode } from '@/lib/billing/price-book';
 
 const ANSWER: Record<BillingCheckoutErrorCode, { code: string; status: number }> = {
   BILLING_OFF: { code: 'CONFLICT', status: 409 },
@@ -25,6 +27,42 @@ export function billingErrorResponse(error: BillingCheckoutError): Response {
       status,
       details: { errors: [{ path: 'planKey', message: error.message }] },
     });
+  }
+  return errorResponse(error.message, {
+    code,
+    status,
+    details: { reason: error.code.toLowerCase() },
+  });
+}
+
+const PRICE_BOOK_ANSWER: Record<PriceBookErrorCode, { code: string; status: number }> = {
+  AI_CHARGING_OFF: { code: 'CONFLICT', status: 409 },
+  NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  DRAFT_EXISTS: { code: 'CONFLICT', status: 409 },
+  NOT_A_DRAFT: { code: 'CONFLICT', status: 409 },
+  CONFLICT: { code: 'CONFLICT', status: 409 },
+  INVALID: { code: 'VALIDATION_ERROR', status: 400 },
+};
+
+/**
+ * The HTTP answer for a refused price book or pricing terms operation (§144
+ * t-1215), shared by those routes. A refusal that is about the request names
+ * its fields; any other says why in `details.reason` (`ai_charging_off`,
+ * `draft_exists`, `not_a_draft`, `conflict`).
+ */
+export function priceBookErrorResponse(error: PriceBookError): Response {
+  const { code, status } = PRICE_BOOK_ANSWER[error.code];
+  if (error.code === 'INVALID') {
+    // A VALIDATION_ERROR's details are fields (lib/api/errors.ts).
+    return errorResponse(error.message, {
+      code,
+      status,
+      details: { errors: error.issues.map((issue) => ({ ...issue })) },
+    });
+  }
+  if (error.code === 'NOT_FOUND' || error.code === 'ORG_NOT_FOUND') {
+    return errorResponse(error.message, { code, status });
   }
   return errorResponse(error.message, {
     code,
