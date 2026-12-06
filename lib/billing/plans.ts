@@ -31,6 +31,11 @@
 
 import { initAppBilling } from '@/lib/app/billing';
 import {
+  aiChargingSlot,
+  type AiCharging,
+  type RegisteredPricingRule,
+} from '@/lib/billing/ai-charging';
+import {
   checkMeteredItems,
   meteredItemLimits,
   usageNoticeHandlerSlot,
@@ -311,24 +316,31 @@ const appInit = createAppInitGate({
   label: 'billing: initAppBilling',
   // Half an app's plans registered would let staff assign some and not
   // others, and a lapsed org could fall back to a plan that is not there.
-  subject: 'app billing plans and payment providers',
+  subject: 'app billing plans, payment providers and AI charging',
   init: initAppBilling,
   // The providers an app registers (t-1094) are in the snapshot too: one left
   // behind by an init that threw would be selectable by BILLING_PROVIDER while
   // the log said nothing registered.
   // So is the usage-notice handler (t-1097): one set by an init that threw
   // would take over the owners' emails while the log said nothing registered.
+  // So are the way to charge for AI use and the pricing rules (§144 t-1215):
+  // a way chosen by an init that threw would start charging every org while
+  // the log said nothing registered.
   snapshot: () => ({
     plans: new Map(plans),
     fallbackKey,
     providers: new Map(billingProviderRegistry()),
     noticeHandler: usageNoticeHandlerSlot().handler,
+    aiCharging: aiChargingSlot().charging,
+    pricingRules: new Map(aiChargingSlot().rules),
   }),
   restore: (before) => {
     restoreMap(plans, before.plans);
     fallbackKey = before.fallbackKey;
     restoreMap(billingProviderRegistry(), before.providers);
     usageNoticeHandlerSlot().handler = before.noticeHandler;
+    aiChargingSlot().charging = before.aiCharging;
+    restoreMap(aiChargingSlot().rules, before.pricingRules);
   },
 });
 
@@ -362,6 +374,29 @@ export function appUsageNoticeHandler(): ReturnType<typeof usageNoticeHandlerSlo
   return usageNoticeHandlerSlot().handler;
 }
 
+/**
+ * How the app charges for AI use (`setAiCharging()`, §144 t-1215), or `null`
+ * when it chose no way, which is the shipped state: then nothing prices,
+ * debits or refuses anything. Runs the app's init first. Also `null` when
+ * the init threw, since the gate rolled the choice back.
+ */
+export function aiCharging(): AiCharging | null {
+  appInit.ensure();
+  return aiChargingSlot().charging;
+}
+
+/** A pricing rule the app registered (`registerPricingRule()`), by key; `undefined` for none. */
+export function pricingRuleOf(key: string): RegisteredPricingRule | undefined {
+  appInit.ensure();
+  return aiChargingSlot().rules.get(key);
+}
+
+/** Every pricing rule the app registered, in registration order. Empty on vanilla Sunrise. */
+export function registeredPricingRules(): readonly RegisteredPricingRule[] {
+  appInit.ensure();
+  return [...aiChargingSlot().rules.values()];
+}
+
 /** The app's fallback plan, or `null` when it names none. */
 export function fallbackPlan(): RegisteredPlan | null {
   appInit.ensure();
@@ -392,5 +427,7 @@ export function __resetBillingPlansForTests(): void {
   fallbackKey = null;
   billingProviderRegistry().clear();
   usageNoticeHandlerSlot().handler = null;
+  aiChargingSlot().charging = null;
+  aiChargingSlot().rules.clear();
   appInit.reset();
 }
