@@ -30,8 +30,11 @@ import {
   BillingSignatureError,
   STRIPE_PROVIDER_KEY,
   STRIPE_TAX_CAPABILITY,
+  STRIPE_ONE_OFF_CHECKOUT,
   type BillingEvent,
   type BillingProvider,
+  type PackCheckoutInput,
+  type ProviderPayment,
   type ProviderSubscription,
 } from '@/lib/billing/provider';
 import type { TaxInstruction } from '@/lib/billing/tax';
@@ -41,6 +44,9 @@ export const STRIPE_API_VERSION = '2026-10-28.endive';
 
 /** The metadata key that names the org on a customer, session and subscription. */
 export const STRIPE_ORG_METADATA_KEY = 'sunrise_org_id';
+
+/** The metadata key that names the platform's `BillingPayment` on a pack's session and payment. */
+export const STRIPE_PURCHASE_METADATA_KEY = 'sunrise_purchase_id';
 
 /** What an org id must look like to go into a customer search query. */
 const SEARCHABLE_ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -128,7 +134,34 @@ export const STRIPE_WEBHOOK_EVENTS = [
   'customer.subscription.resumed',
   'checkout.session.completed',
   'invoice.payment_failed',
+  // A pack's payment (§144 t-1217): paid, failed, refunded, disputed.
+  'checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed',
+  'payment_intent.succeeded',
+  'payment_intent.payment_failed',
+  'charge.refunded',
+  'charge.dispute.created',
+  'charge.dispute.closed',
 ] as const;
+
+/** A `payment_changed` event, or `ignored` when it names no payment to fetch. */
+function paymentChanged(
+  base: { id: string; providerType: string },
+  customer: StripeId,
+  paymentIntent: StripeId
+): BillingEvent {
+  const paymentRef = refOf(paymentIntent);
+  if (paymentRef === null) {
+    return { ...base, kind: 'ignored', customerRef: null, subscriptionRef: null };
+  }
+  return {
+    ...base,
+    kind: 'payment_changed',
+    customerRef: refOf(customer),
+    subscriptionRef: null,
+    paymentRef,
+  };
+}
 
 /** What a verified Stripe event says changed. */
 export function toBillingEvent(event: Stripe.Event): BillingEvent {
@@ -149,7 +182,10 @@ export function toBillingEvent(event: Stripe.Event): BillingEvent {
     }
     case 'checkout.session.completed': {
       const session = event.data.object;
-      // A one-off payment checkout is not one the platform made.
+      // A pack's checkout is paid once: the payment changed (§144 t-1217).
+      if (session.mode === 'payment') {
+        return paymentChanged(base, session.customer, session.payment_intent);
+      }
       if (session.mode !== 'subscription') {
         return { ...base, kind: 'ignored', customerRef: null, subscriptionRef: null };
       }
@@ -169,9 +205,167 @@ export function toBillingEvent(event: Stripe.Event): BillingEvent {
         subscriptionRef: refOf(invoice.parent?.subscription_details?.subscription),
       };
     }
+    case 'checkout.session.async_payment_succeeded':
+    case 'checkout.session.async_payment_failed': {
+      const session = event.data.object;
+      if (session.mode !== 'payment') {
+        return { ...base, kind: 'ignored', customerRef: null, subscriptionRef: null };
+      }
+      return paymentChanged(base, session.customer, session.payment_intent);
+    }
+    case 'payment_intent.succeeded':
+    case 'payment_intent.payment_failed': {
+      const intent = event.data.object;
+      return paymentChanged(base, intent.customer, intent.id);
+    }
+    case 'charge.refunded': {
+      const charge = event.data.object;
+      return paymentChanged(base, charge.customer, charge.payment_intent);
+    }
+    case 'charge.dispute.created':
+    case 'charge.dispute.closed': {
+      // A dispute names no customer: the webhook finds the org from the
+      // payment's metadata.
+      const dispute = event.data.object;
+      return paymentChanged(base, null, dispute.payment_intent);
+    }
     default:
       return { ...base, kind: 'ignored', customerRef: null, subscriptionRef: null };
   }
+}
+
+/** `numerator ÷ denominator`, both zero or more, rounded half up. */
+function divideHalfUp(numerator: bigint, denominator: bigint): bigint {
+  return (2n * numerator + denominator) / (2n * denominator);
+}
+
+/**
+ * Stripe's refunded amount includes the tax refunded; the platform counts a
+ * refund before tax (`billing.md`, "What a payment record keeps"):
+ * `refunded × amount ÷ (amount + tax)`, rounded half up, and never more
+ * than `amount`.
+ */
+export function refundedBeforeTax(refunded: bigint, amount: bigint, tax: bigint): bigint {
+  const gross = amount + tax;
+  if (refunded <= 0n || gross <= 0n) return 0n;
+  if (refunded >= gross) return amount;
+  return divideHalfUp(refunded * amount, gross);
+}
+
+/** Stripe's dispute statuses, as the platform reads them; the worst wins. */
+function disputeOf(
+  disputes: readonly Pick<Stripe.Dispute, 'status'>[]
+): ProviderPayment['dispute'] {
+  const statuses = disputes.map((d) => d.status);
+  if (statuses.includes('lost')) return 'lost';
+  const settled = new Set<string>(['won', 'warning_closed', 'prevented']);
+  if (statuses.some((status) => !settled.has(status))) return 'open';
+  return statuses.length > 0 ? 'won' : 'none';
+}
+
+function metadataValue(
+  key: string,
+  ...sources: (Stripe.Metadata | null | undefined)[]
+): string | null {
+  for (const source of sources) {
+    const value = source?.[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+  return null;
+}
+
+/** What {@link toProviderPayment} reads: the payment, and what Stripe holds beside it. */
+export interface StripePaymentParts {
+  intent: Stripe.PaymentIntent;
+  session: Stripe.Checkout.Session | null;
+  invoice: Stripe.Invoice | null;
+  disputes: readonly Pick<Stripe.Dispute, 'status'>[];
+}
+
+/**
+ * A Stripe payment in the neutral shape (the spec's mapping table). Amounts
+ * come from the invoice when there is one (`total_excluding_tax`, and the
+ * sum of `total_taxes`), else from the Checkout Session's totals, else from
+ * the PaymentIntent with no tax. The refunded amount is the latest charge's,
+ * before tax. A failed async payment, a cancelled intent, or an expired
+ * session that was never paid reads as `failed`.
+ */
+export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
+  const { intent, session, invoice } = parts;
+  let amount: bigint;
+  let tax: bigint;
+  if (invoice !== null && invoice.total_excluding_tax !== null) {
+    amount = BigInt(invoice.total_excluding_tax);
+    tax = (invoice.total_taxes ?? []).reduce((sum, t) => sum + BigInt(t.amount), 0n);
+  } else if (session !== null && session.amount_total !== null) {
+    tax = BigInt(session.total_details?.amount_tax ?? 0);
+    amount = BigInt(session.amount_total) - tax;
+  } else {
+    amount = BigInt(intent.amount_received > 0 ? intent.amount_received : intent.amount);
+    tax = 0n;
+  }
+  const charge =
+    typeof intent.latest_charge === 'object' && intent.latest_charge !== null
+      ? intent.latest_charge
+      : null;
+  const refunded = BigInt(charge?.amount_refunded ?? 0);
+
+  let status: ProviderPayment['status'] = 'pending';
+  if (intent.status === 'succeeded') status = 'paid';
+  else if (
+    intent.status === 'canceled' ||
+    (intent.status === 'requires_payment_method' && intent.last_payment_error !== null) ||
+    session?.status === 'expired'
+  ) {
+    status = 'failed';
+  }
+
+  return {
+    ref: intent.id,
+    customerRef: refOf(intent.customer) ?? refOf(session?.customer) ?? '',
+    orgId: metadataValue(STRIPE_ORG_METADATA_KEY, intent.metadata, session?.metadata),
+    purchaseId: metadataValue(STRIPE_PURCHASE_METADATA_KEY, intent.metadata, session?.metadata),
+    status,
+    currency: intent.currency.toLowerCase(),
+    amountMinor: amount,
+    taxMinor: tax,
+    refundedMinor: refundedBeforeTax(refunded, amount, tax),
+    dispute: disputeOf(parts.disputes),
+    invoiceRef: invoice?.id ?? null,
+  };
+}
+
+/**
+ * The Checkout Session a pack is bought through (the spec's mapping table):
+ * payment mode, the price by its id, the currency, an invoice, the org and
+ * the purchase in the metadata of the session, the payment and the invoice,
+ * the card saved for later only when asked, and the tax instruction.
+ */
+export function stripePackSessionParams(
+  input: PackCheckoutInput,
+  priceId: string,
+  customerRef: string
+): Stripe.Checkout.SessionCreateParams {
+  const metadata = {
+    [STRIPE_ORG_METADATA_KEY]: input.orgId,
+    [STRIPE_PURCHASE_METADATA_KEY]: input.purchaseId,
+  };
+  return {
+    mode: 'payment',
+    customer: customerRef,
+    client_reference_id: input.orgId,
+    line_items: [{ price: priceId, quantity: 1 }],
+    currency: input.currency,
+    success_url: input.successUrl,
+    cancel_url: input.cancelUrl,
+    metadata,
+    payment_intent_data: {
+      metadata,
+      ...(input.savePaymentMethod ? { setup_future_usage: 'off_session' as const } : {}),
+    },
+    invoice_creation: { enabled: true, invoice_data: { metadata } },
+    ...stripeTaxParams(input.tax),
+  };
 }
 
 /** The Checkout Session parameters that carry a tax instruction. */
@@ -238,6 +432,34 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
     }
   }
 
+  /**
+   * The org's customer: the stored one while Stripe still has it, else a new
+   * one with the org in its metadata. A stored customer deleted at Stripe is
+   * replaced, rather than every checkout failing on it; the caller stores
+   * the new reference.
+   */
+  async function ensureCustomer(input: {
+    orgId: string;
+    orgName: string;
+    customerRef: string | null;
+  }): Promise<{ customerRef: string; stored: boolean }> {
+    const stored = input.customerRef === null ? false : await customerExists(input.customerRef);
+    if (stored && input.customerRef !== null) return { customerRef: input.customerRef, stored };
+    const created = await stripe.customers.create({
+      name: input.orgName,
+      metadata: { [STRIPE_ORG_METADATA_KEY]: input.orgId },
+    });
+    return { customerRef: created.id, stored: false };
+  }
+
+  /** The active price with the lookup key, or {@link BillingPriceMissingError}. */
+  async function priceByLookupKey(lookupKey: string): Promise<Stripe.Price> {
+    const prices = await stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
+    const price = prices.data[0];
+    if (!price) throw new BillingPriceMissingError(lookupKey);
+    return price;
+  }
+
   async function expireOpenCheckouts(customerRef: string): Promise<void> {
     try {
       for await (const open of stripe.checkout.sessions.list({
@@ -260,25 +482,17 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
 
   return {
     key: STRIPE_PROVIDER_KEY,
-    capabilities: { tax: STRIPE_TAX_CAPABILITY },
+    capabilities: {
+      tax: STRIPE_TAX_CAPABILITY,
+      oneOffCheckout: STRIPE_ONE_OFF_CHECKOUT,
+      refundEvents: true,
+    },
 
     async createCheckout(input) {
-      const prices = await stripe.prices.list({
-        lookup_keys: [input.priceLookupKey],
-        active: true,
-        limit: 1,
-      });
-      const price = prices.data[0];
-      if (!price) throw new BillingPriceMissingError(input.priceLookupKey);
+      const price = await priceByLookupKey(input.priceLookupKey);
 
       const metadata = { [STRIPE_ORG_METADATA_KEY]: input.orgId };
-      // A stored customer deleted at Stripe is replaced, rather than every
-      // checkout failing on it; the caller stores the new reference.
-      const stored = input.customerRef === null ? false : await customerExists(input.customerRef);
-      const customerRef =
-        stored && input.customerRef !== null
-          ? input.customerRef
-          : (await stripe.customers.create({ name: input.orgName, metadata })).id;
+      const { customerRef, stored } = await ensureCustomer(input);
 
       // One open checkout per customer: a page left open in another tab and
       // paid after this one would start a second subscription.
@@ -381,6 +595,47 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
           value: String(Math.trunc(input.quantity)),
         },
       });
+    },
+
+    async createPackCheckout(input) {
+      const price = await priceByLookupKey(input.priceLookupKey);
+      const { customerRef } = await ensureCustomer(input);
+      // The customer's other open pages are left alone: a subscription
+      // checkout may be open in another tab (t-1217's call).
+      const session = await stripe.checkout.sessions.create(
+        stripePackSessionParams(input, price.id, customerRef)
+      );
+      if (!session.url) throw new Error('Stripe returned a checkout session with no URL');
+      return { url: session.url, customerRef };
+    },
+
+    async fetchPayment(paymentRef) {
+      let intent: Stripe.PaymentIntent;
+      try {
+        intent = await stripe.paymentIntents.retrieve(paymentRef, { expand: ['latest_charge'] });
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+      // A PaymentIntent carries no invoice at this API version: a pack's is on
+      // its Checkout Session, and an invoice-charged payment's (t-1218) is
+      // listed by the payment.
+      const sessions = await stripe.checkout.sessions.list({
+        payment_intent: paymentRef,
+        limit: 1,
+      });
+      const session = sessions.data[0] ?? null;
+      let invoiceRef = refOf(session?.invoice);
+      if (invoiceRef === null) {
+        const payments = await stripe.invoicePayments.list({
+          payment: { type: 'payment_intent', payment_intent: paymentRef },
+          limit: 1,
+        });
+        invoiceRef = refOf(payments.data[0]?.invoice);
+      }
+      const invoice = invoiceRef === null ? null : await stripe.invoices.retrieve(invoiceRef);
+      const disputes = await stripe.disputes.list({ payment_intent: paymentRef, limit: 10 });
+      return toProviderPayment({ intent, session, invoice, disputes: disputes.data });
     },
 
     async cancelSubscription(subscriptionRef) {

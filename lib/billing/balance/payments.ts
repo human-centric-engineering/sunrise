@@ -1,0 +1,404 @@
+/**
+ * A pack's payment reaching the balance (§144 t-1217,
+ * `.context/billing/prepaid-balances.md#buying-a-pack` and
+ * `#refunds-and-disputes`).
+ *
+ * The billing webhook fetches the payment from the provider and hands it to
+ * {@link reconcilePayment}, inside its own transaction (the billing lock and
+ * the event ledger row are already held), which takes the org's account row
+ * and brings the platform's record up to the provider's state:
+ *
+ * 1. **The lot, once.** A payment the provider says is paid and that has no
+ *    lot gets one: its amount from the pack in the payment's own price list
+ *    version, its money value what the provider says was paid before tax,
+ *    its expiry the pack's days from now. `BillingLot.paymentId` is unique,
+ *    so a replay or a second event makes none.
+ * 2. **Refunds**, as a share of the lot: `lot × refunded ÷ paid`, rounded
+ *    half up, less what earlier refunds of the payment accounted for. The
+ *    share is taken from the lot; what the lot no longer has is drawn from
+ *    the org's other lots under `claw_back`, and given away under `lot_only`.
+ * 3. **A lost dispute**, once: the lot's amount less the refunds' share,
+ *    always by `claw_back`.
+ *
+ * Reconciling is idempotent on the provider's state, so replayed and
+ * reordered events converge: a refund's event arriving before the payment's
+ * finds a paid, refunded payment and applies both.
+ *
+ * The arithmetic is pure ({@link refundShareMicros}, {@link planReversal}),
+ * so it is tested without a database.
+ */
+
+import type { BillingPaymentDispute, BillingPaymentStatus, Prisma } from '@prisma/client';
+
+import type { RefundRule } from '@/lib/billing/ai-charging';
+import { Movement, withAccountLockIn, type LockedLedger } from '@/lib/billing/balance/ledger';
+import { aiCharging } from '@/lib/billing/plans';
+import { publishedPriceBookVersion } from '@/lib/billing/price-book';
+import type { ProviderPayment } from '@/lib/billing/provider';
+import { logger } from '@/lib/logging';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The share of a lot that `refundedMinor` of `amountMinor` is, in micros,
+ * rounded half up; the whole lot once the payment is refunded in full, so
+ * the shares of a fully refunded payment sum to the lot exactly.
+ */
+export function refundShareMicros(
+  lotMicros: bigint,
+  refundedMinor: bigint,
+  amountMinor: bigint
+): bigint {
+  if (amountMinor <= 0n || refundedMinor <= 0n) return 0n;
+  if (refundedMinor >= amountMinor) return lotMicros;
+  const numerator = lotMicros * refundedMinor;
+  return (2n * numerator + amountMinor) / (2n * amountMinor);
+}
+
+/** What a payment's refunds and dispute have taken so far. */
+export interface ReversalState {
+  /** The lot's amount, in micros. */
+  lotMicros: bigint;
+  /** The lot's share the refunds so far account for. */
+  refundedMicros: bigint;
+  /** What a lost dispute took; `null` until one was applied. */
+  disputeMicros: bigint | null;
+}
+
+/** What to reverse now: the refunds' new share, and a lost dispute's amount. */
+export interface ReversalPlan {
+  /** The refunds' share not yet accounted for: taken from the lot, then by the rule. */
+  refundMicros: bigint;
+  /** A lost dispute not yet applied: the lot less every refund's share. Zero otherwise. */
+  disputeMicros: bigint;
+  /** Whether this plan applies the dispute (even one that takes nothing). */
+  appliesDispute: boolean;
+}
+
+/**
+ * What a payment's refunds and dispute take back now, given what has been
+ * taken before. Once a lost dispute is applied, the lot is accounted for in
+ * full, so a later refund takes nothing more.
+ */
+export function planReversal(
+  state: ReversalState,
+  provider: { refundedMinor: bigint; amountMinor: bigint; dispute: ProviderPayment['dispute'] }
+): ReversalPlan {
+  const target = refundShareMicros(state.lotMicros, provider.refundedMinor, provider.amountMinor);
+  const disputeApplied = state.disputeMicros !== null;
+  const refundMicros =
+    !disputeApplied && target > state.refundedMicros ? target - state.refundedMicros : 0n;
+  if (disputeApplied || provider.dispute !== 'lost') {
+    return { refundMicros, disputeMicros: 0n, appliesDispute: false };
+  }
+  const left = state.lotMicros - state.refundedMicros - refundMicros;
+  return { refundMicros, disputeMicros: left > 0n ? left : 0n, appliesDispute: true };
+}
+
+/** What one reconcile did, for the webhook's ledger row and audit. */
+export interface PaymentReconciled {
+  /**
+   * `applied`: the record or the balance changed. `unchanged`: it already
+   * matched. `not_applied`: refused, with a warning saying why.
+   * `no_payment`: the provider's payment is not one the platform started
+   * (a subscription's invoice, say).
+   */
+  outcome: 'applied' | 'unchanged' | 'not_applied' | 'no_payment';
+  paymentId: string | null;
+  status: BillingPaymentStatus | null;
+  /** The lot made by this reconcile, if any. */
+  lotId: string | null;
+  /** What this reconcile took back for refunds and a dispute, in micros (zero or more). */
+  reversedMicros: bigint;
+  /** What the committed transaction moved the balance by, for the gate's cache. */
+  movedMicros: bigint;
+}
+
+const DISPUTE: Record<ProviderPayment['dispute'], BillingPaymentDispute> = {
+  none: 'NONE',
+  open: 'OPEN',
+  won: 'WON',
+  lost: 'LOST',
+};
+
+const PAYMENT_SELECT = {
+  id: true,
+  orgId: true,
+  provider: true,
+  paymentRef: true,
+  invoiceRef: true,
+  packKey: true,
+  priceBookVersionId: true,
+  status: true,
+  currency: true,
+  expectedMinor: true,
+  taxInclusive: true,
+  amountMinor: true,
+  taxMinor: true,
+  refundedMinor: true,
+  refundedMicros: true,
+  dispute: true,
+  disputeMicros: true,
+  paidAt: true,
+  lot: { select: { id: true, amountMicros: true } },
+} as const;
+
+type PaymentRow = Prisma.BillingPaymentGetPayload<{ select: typeof PAYMENT_SELECT }>;
+
+function nothing(outcome: PaymentReconciled['outcome']): PaymentReconciled {
+  return {
+    outcome,
+    paymentId: null,
+    status: null,
+    lotId: null,
+    reversedMicros: 0n,
+    movedMicros: 0n,
+  };
+}
+
+/** The platform's record of the payment: by `purchaseId`, else by its reference. */
+async function findPayment(
+  tx: Prisma.TransactionClient,
+  providerKey: string,
+  payment: ProviderPayment
+): Promise<PaymentRow | null> {
+  if (payment.purchaseId !== null) {
+    const row = await tx.billingPayment.findUnique({
+      where: { id: payment.purchaseId },
+      select: PAYMENT_SELECT,
+    });
+    if (row && row.provider === providerKey) return row;
+  }
+  return tx.billingPayment.findUnique({
+    where: { provider_paymentRef: { provider: providerKey, paymentRef: payment.ref } },
+    select: PAYMENT_SELECT,
+  });
+}
+
+/** The pack's amount and expiry in the payment's own version. */
+async function packOf(row: PaymentRow): Promise<{ micros: bigint; days: number | null }> {
+  const version = await publishedPriceBookVersion(row.priceBookVersionId);
+  const pack = version?.content.packs.find((p) => p.key === row.packKey);
+  const price = pack?.prices[row.currency];
+  if (!pack || !price) {
+    // A published version never changes, so the checkout's pack is still there.
+    throw new Error(
+      `Payment ${row.id} names pack "${row.packKey}" in ${row.currency}, which price list version ${row.priceBookVersionId} does not hold`
+    );
+  }
+  return { micros: price.micros, days: pack.expiresAfterDays };
+}
+
+/** Take `amount` back for a payment: from its lot first, then by `rule`. */
+async function takeBack(
+  ledger: LockedLedger,
+  lotId: string,
+  kind: 'REFUND' | 'DISPUTE',
+  amount: bigint,
+  rule: RefundRule,
+  reason: string
+): Promise<void> {
+  if (amount <= 0n) return;
+  const { takenMicros } = await ledger.takeFromLot(lotId, kind, amount, new Movement(), {
+    reason,
+  });
+  const rest = amount - takenMicros;
+  // Past the lot: drawn from the org's other lots in debit order, and past
+  // them the balance goes negative; or, under lot_only, given away.
+  if (rest > 0n && rule === 'claw_back') await ledger.draw(kind, rest, { reason });
+}
+
+/**
+ * Bring the platform's record of one payment, and the org's balance, up to
+ * the provider's state. Runs inside the webhook's transaction, as the org,
+ * after the fetch; it takes the org's account row itself.
+ */
+export async function reconcilePayment(
+  tx: Prisma.TransactionClient,
+  input: { orgId: string; providerKey: string; payment: ProviderPayment; now?: Date }
+): Promise<PaymentReconciled> {
+  const { orgId, providerKey, payment } = input;
+  const now = input.now ?? new Date();
+  const fields = { provider: providerKey, orgId, paymentRef: payment.ref };
+
+  if (payment.orgId !== null && payment.orgId !== orgId) {
+    logger.warn('billing: payment not applied: its metadata names another organisation', {
+      ...fields,
+      namedOrgId: payment.orgId,
+    });
+    return nothing('not_applied');
+  }
+  const row = await findPayment(tx, providerKey, payment);
+  if (!row) {
+    // A subscription's invoice, or a payment made in the provider's dashboard.
+    logger.info('billing: payment event for a payment the platform did not start', fields);
+    return nothing('no_payment');
+  }
+  if (row.orgId !== orgId) {
+    logger.warn('billing: payment not applied: it belongs to another organisation', {
+      ...fields,
+      paymentId: row.id,
+    });
+    return nothing('not_applied');
+  }
+
+  const rule: RefundRule = aiCharging()?.refundRule ?? 'claw_back';
+  const reason = `payment ${payment.ref}`;
+  const amountMinor = payment.amountMinor;
+  const refundedMinor = payment.refundedMinor < amountMinor ? payment.refundedMinor : amountMinor;
+
+  const { result, movedMicros } = await withAccountLockIn(
+    tx,
+    orgId,
+    async (ledger) => {
+      let lot = row.lot;
+      let madeLotId: string | null = null;
+      if (lot === null && payment.status === 'paid') {
+        const pack = await packOf(row);
+        const paid = row.taxInclusive ? amountMinor + payment.taxMinor : amountMinor;
+        if (paid !== row.expectedMinor) {
+          // The provider's state wins: the mismatch is an operator's setup
+          // error to fix (a price that differs from the price list).
+          logger.error('billing: a pack was paid at a price other than the price list’s', {
+            ...fields,
+            paymentId: row.id,
+            expectedMinor: row.expectedMinor.toString(),
+            paidMinor: paid.toString(),
+            taxInclusive: row.taxInclusive,
+          });
+        }
+        if (payment.currency !== row.currency) {
+          logger.error('billing: a pack was paid in a currency other than the one sold', {
+            ...fields,
+            paymentId: row.id,
+            sold: row.currency,
+            paid: payment.currency,
+          });
+        }
+        const held = ledger.account.currency;
+        if (held === null) {
+          // The first thing to fix the currency (prepaid-balances.md#currency).
+          await tx.orgBillingAccount.update({ where: { orgId }, data: { currency: row.currency } });
+        } else if (held !== row.currency) {
+          logger.error('billing: a pack was sold in a currency other than the account’s', {
+            ...fields,
+            paymentId: row.id,
+            account: held,
+            sold: row.currency,
+          });
+        }
+        const credited = await ledger.credit(
+          'PURCHASE',
+          'PURCHASE',
+          pack.micros,
+          {
+            moneyValueMinor: amountMinor,
+            currency: payment.currency,
+            expiresAt: pack.days === null ? null : new Date(now.getTime() + pack.days * DAY_MS),
+            priceBookVersionId: row.priceBookVersionId,
+            paymentId: row.id,
+          },
+          { reason }
+        );
+        madeLotId = credited.lotId;
+        lot = { id: credited.lotId, amountMicros: pack.micros };
+      }
+
+      let refundedMicros = row.refundedMicros;
+      let disputeMicros = row.disputeMicros;
+      let reversed = 0n;
+      if (lot !== null) {
+        const plan = planReversal(
+          { lotMicros: lot.amountMicros, refundedMicros, disputeMicros },
+          { refundedMinor, amountMinor, dispute: payment.dispute }
+        );
+        await takeBack(ledger, lot.id, 'REFUND', plan.refundMicros, rule, reason);
+        refundedMicros += plan.refundMicros;
+        if (plan.appliesDispute) {
+          // A lost dispute is always clawed back, whatever the app's rule
+          // (owner ruling): the money is gone.
+          await takeBack(ledger, lot.id, 'DISPUTE', plan.disputeMicros, 'claw_back', reason);
+          disputeMicros = plan.disputeMicros;
+        }
+        reversed = plan.refundMicros + plan.disputeMicros;
+      }
+
+      const status = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      if (lot !== null && payment.status === 'failed') {
+        logger.warn('billing: the provider reports a paid pack’s payment as failed; kept', {
+          ...fields,
+          paymentId: row.id,
+        });
+      }
+      const data = {
+        paymentRef: payment.ref,
+        status,
+        dispute: DISPUTE[payment.dispute],
+        refundedMicros,
+        disputeMicros,
+        ...(lot !== null
+          ? {
+              amountMinor,
+              taxMinor: payment.taxMinor,
+              refundedMinor,
+              invoiceRef: payment.invoiceRef,
+            }
+          : {}),
+      };
+      const changed =
+        madeLotId !== null ||
+        reversed > 0n ||
+        row.paymentRef !== data.paymentRef ||
+        row.status !== data.status ||
+        row.dispute !== data.dispute ||
+        row.refundedMicros !== data.refundedMicros ||
+        row.disputeMicros !== data.disputeMicros ||
+        (lot !== null &&
+          (row.amountMinor !== amountMinor ||
+            row.taxMinor !== payment.taxMinor ||
+            row.refundedMinor !== refundedMinor ||
+            row.invoiceRef !== payment.invoiceRef));
+      if (changed) {
+        await tx.billingPayment.update({
+          where: { id: row.id },
+          data: {
+            ...data,
+            ...(disputeMicros !== null && row.disputeMicros === null
+              ? { disputeAppliedAt: now }
+              : {}),
+            ...(madeLotId !== null && row.paidAt === null ? { paidAt: now } : {}),
+          },
+        });
+      }
+      return {
+        outcome: changed ? ('applied' as const) : ('unchanged' as const),
+        paymentId: row.id,
+        status,
+        lotId: madeLotId,
+        reversedMicros: reversed,
+      };
+    },
+    now
+  );
+  return { ...result, movedMicros };
+}
+
+/**
+ * Where the payment stands after this reconcile. Once it has its lot it is
+ * `PAID`, or `REFUNDED` when refunded in full. Before then it follows the
+ * provider: `failed` fails it, and `pending` lifts one the platform failed
+ * as abandoned back to `PENDING`. A top-up waiting for its cardholder
+ * (`NEEDS_CUSTOMER`) moves only once it is paid (t-1218).
+ */
+export function nextStatus(
+  current: BillingPaymentStatus,
+  hasLot: boolean,
+  payment: Pick<ProviderPayment, 'status' | 'amountMinor'>,
+  refundedMinor: bigint
+): BillingPaymentStatus {
+  if (hasLot) {
+    return payment.amountMinor > 0n && refundedMinor >= payment.amountMinor ? 'REFUNDED' : 'PAID';
+  }
+  if (current === 'NEEDS_CUSTOMER') return current;
+  return payment.status === 'failed' ? 'FAILED' : 'PENDING';
+}
