@@ -174,7 +174,7 @@ beforeEach(() => {
       )
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, limit);
-  }) as typeof state.db.client.$queryRaw;
+  }) as unknown as typeof state.db.client.$queryRaw;
 });
 
 describe('chargeCostRow', () => {
