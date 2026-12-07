@@ -12,8 +12,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AI_CHARGE_METER_KEY,
   AI_SPEND_METER_KEY,
   allowanceState,
+  isPlatformAiMeter,
   excessOver,
   meteredItemLimits,
   setUsageNoticeHandler,
@@ -47,6 +49,26 @@ describe('meteredItemLimits', () => {
     expect(
       meteredItemLimits({ [AI_SPEND_METER_KEY]: item({ meterKey: AI_SPEND_METER_KEY }) })
     ).toEqual({});
+  });
+
+  it('writes nothing for AI charges billed after the period (§144 t-1221)', () => {
+    expect(
+      meteredItemLimits({
+        [AI_CHARGE_METER_KEY]: item({
+          meterKey: AI_CHARGE_METER_KEY,
+          overage: 'soft_cap',
+          providerMeter: 'ai_charges',
+        }),
+      })
+    ).toEqual({});
+  });
+});
+
+describe('isPlatformAiMeter', () => {
+  it('is the two AI meters only', () => {
+    expect(isPlatformAiMeter('ai_spend_cents')).toBe(true);
+    expect(isPlatformAiMeter('ai_charge_minor')).toBe(true);
+    expect(isPlatformAiMeter('convos')).toBe(false);
   });
 });
 
