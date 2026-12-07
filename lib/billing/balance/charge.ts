@@ -29,7 +29,11 @@ import { Prisma, type AiCostLog } from '@prisma/client';
 
 import type { AiCharging, AiCostRow } from '@/lib/billing/ai-charging';
 import { isExemptOrg } from '@/lib/billing/balance/gate';
-import { AccountOrgMissingError, withAccountLock } from '@/lib/billing/balance/ledger';
+import {
+  AccountOrgMissingError,
+  SWEEP_SLACK_MS,
+  withAccountLock,
+} from '@/lib/billing/balance/ledger';
 import { aiCharging } from '@/lib/billing/plans';
 import { AiPricingError, priceAiCall, type AiCharge } from '@/lib/billing/pricing-rules';
 import { prisma } from '@/lib/db/client';
@@ -240,22 +244,32 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
   const orgId = orgIdForCall();
   if (!charging || orgId === null || isExemptOrg(charging, orgId)) return EMPTY;
 
+  // What the run read of the record, so a run that succeeds writes only when
+  // there is something to clear.
+  const seen: SweepSeen = { failingSince: null };
   let result: ChargeSweepResult;
   try {
-    result = await sweepOrg(charging, orgId, now);
+    result = await sweepOrg(charging, orgId, now, seen);
   } catch (error) {
     await recordSweepOutcome(orgId, false, now);
     throw error;
   }
-  await recordSweepOutcome(orgId, result.failed === 0, now);
+  if (result.failed > 0) await recordSweepOutcome(orgId, false, now);
+  else if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now);
   return result;
+}
+
+/** What one run read of the account's failure record. */
+interface SweepSeen {
+  failingSince: Date | null;
 }
 
 /**
  * Record whether an org's sweep run succeeded: a failure sets
- * `chargeSweepFailingSince` when it is not set, a success clears it. Never
- * throws: a record that cannot be written is logged, and the sweep's own
- * answer (or error) stands.
+ * `chargeSweepFailingSince` when it is not set, a success clears it. A
+ * failure for an org with no account yet (the run failed opening it) opens
+ * one with the record set, so it is not lost. Never throws: a record that
+ * cannot be written is logged, and the sweep's own answer (or error) stands.
  */
 async function recordSweepOutcome(orgId: string, succeeded: boolean, now: Date): Promise<void> {
   try {
@@ -264,10 +278,23 @@ async function recordSweepOutcome(orgId: string, succeeded: boolean, now: Date):
         where: { orgId, chargeSweepFailingSince: { not: null } },
         data: { chargeSweepFailingSince: null },
       });
-    } else {
-      await prisma.orgBillingAccount.updateMany({
-        where: { orgId, chargeSweepFailingSince: null },
-        data: { chargeSweepFailingSince: now },
+      return;
+    }
+    const { count } = await prisma.orgBillingAccount.updateMany({
+      where: { orgId, chargeSweepFailingSince: null },
+      data: { chargeSweepFailingSince: now },
+    });
+    if (count === 0) {
+      // Already set, or no account: opened as the ledger opens one, watermark
+      // an hour back. An existing row is left as it is.
+      await prisma.orgBillingAccount.upsert({
+        where: { orgId },
+        create: {
+          orgId,
+          chargedThrough: new Date(now.getTime() - SWEEP_SLACK_MS),
+          chargeSweepFailingSince: now,
+        },
+        update: {},
       });
     }
   } catch (error) {
@@ -290,8 +317,9 @@ export interface FailingChargeSweep {
 
 /**
  * Orgs whose AI charge sweep has been failing for 24 hours or more, by id
- * and name only, oldest failure first, at most 100. Exempt orgs are left out
- * (the sweep no longer visits them, so their record would never clear).
+ * and name only, oldest failure first, at most 100. Exempt and suspended orgs
+ * are left out (the sweep no longer visits them, so their record would never
+ * clear).
  * Empty when the app chose no way to charge.
  */
 export async function failingChargeSweeps(now: Date = new Date()): Promise<FailingChargeSweep[]> {
@@ -300,7 +328,8 @@ export async function failingChargeSweeps(now: Date = new Date()): Promise<Faili
   const before = new Date(now.getTime() - SWEEP_FAILING_ALERT_MS);
   const read = () =>
     prisma.orgBillingAccount.findMany({
-      where: { chargeSweepFailingSince: { lte: before } },
+      // An org the job no longer visits (suspended) would never clear.
+      where: { chargeSweepFailingSince: { lte: before }, org: { status: 'ACTIVE' } },
       orderBy: [{ chargeSweepFailingSince: 'asc' }, { orgId: 'asc' }],
       select: { orgId: true, org: { select: { name: true } } },
     });
@@ -317,12 +346,14 @@ export async function failingChargeSweeps(now: Date = new Date()): Promise<Faili
 async function sweepOrg(
   charging: AiCharging,
   orgId: string,
-  now: Date
+  now: Date,
+  seen: SweepSeen
 ): Promise<ChargeSweepResult> {
   const account = await prisma.orgBillingAccount.findUnique({
     where: { orgId },
-    select: { chargedThrough: true },
+    select: { chargedThrough: true, chargeSweepFailingSince: true },
   });
+  seen.failingSince = account?.chargeSweepFailingSince ?? null;
   // No account yet: open one, whose watermark starts an hour back, so a row
   // whose inline charge failed before the account existed is still swept.
   const watermark =

@@ -321,7 +321,11 @@ function cachedRatedModels(charging: AiCharging, orgId: string): Promise<RatedMo
   return entry.value;
 }
 
-/** Drop the cached pricing the unrated-model check reads (tests, and a new version or term). */
+/**
+ * Drop the cached pricing the unrated-model check reads (tests). Nothing else
+ * calls it: a new version or term is seen within {@link BALANCE_TTL_MS}, in
+ * every process alike.
+ */
 export function forgetRatedModels(orgId?: string): void {
   if (orgId === undefined) ratedEntries.clear();
   else ratedEntries.delete(orgId);

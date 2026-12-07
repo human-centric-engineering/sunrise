@@ -519,6 +519,40 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
     expect(failingSince()).toEqual(NOW);
   });
 
+  it('records a failure for an org with no account yet by opening one, an hour back', async () => {
+    db().client.orgBillingAccount.findUnique = async () => {
+      throw new Error('read failed');
+    };
+
+    await expect(aiChargeSweep(NOW)).rejects.toThrow('read failed');
+
+    const account = db().accounts.get(ORG);
+    expect(account?.chargeSweepFailingSince).toEqual(NOW);
+    expect(account?.chargedThrough.getTime()).toBe(NOW.getTime() - SWEEP_TRAIL_MS);
+  });
+
+  it('leaves an earlier failure time as it is when the record is already set', async () => {
+    await openAccount(NOW);
+    const earlier = new Date(NOW.getTime() - 3_600_000);
+    db().accounts.get(ORG)!.chargeSweepFailingSince = earlier;
+    db().client.$queryRaw = async () => {
+      throw new Error('query failed');
+    };
+
+    await expect(aiChargeSweep(NOW)).rejects.toThrow('query failed');
+    expect(failingSince()).toEqual(earlier);
+  });
+
+  it('writes nothing on a run that succeeds with no failure to clear', async () => {
+    await openAccount(NOW);
+    const updateMany = vi.spyOn(db().client.orgBillingAccount, 'updateMany');
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 0 });
+    expect(updateMany.mock.calls.some(([args]) => 'chargeSweepFailingSince' in args.data)).toBe(
+      false
+    );
+  });
+
   it('does not count rows waiting for a price book as a failure', async () => {
     state.pricing = null;
     state.costRows.push(costRow());
@@ -539,6 +573,7 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
 
   it('logs and swallows a record that cannot be written: the run’s answer stands', async () => {
     await openAccount(NOW);
+    db().accounts.get(ORG)!.chargeSweepFailingSince = NOW;
     db().client.orgBillingAccount.updateMany = async () => {
       throw new Error('write failed');
     };
@@ -588,6 +623,12 @@ describe('failingChargeSweeps (t-1224)', () => {
       { orgId: 'org_a', orgName: 'Alpha' },
       { orgId: 'org_b', orgName: 'Beta' },
     ]);
+    // A suspended org is never visited by the job, so it would never clear.
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ org: { status: 'ACTIVE' } }),
+      })
+    );
     expect(SWEEP_FAILING_ALERT_MS).toBe(24 * 60 * 60 * 1000);
   });
 

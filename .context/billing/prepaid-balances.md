@@ -713,7 +713,9 @@ never stalls an org's sweep.
   clears it. Rows waiting for a price book are not a failure. The write is
   its own statement after the run, never inside a charge's transaction, so
   a failing charge cannot take the record with it; a write that fails is
-  logged. The check names nothing but each org's id and name
+  logged; a failure before the org has an account opens one with the record
+  set. The check leaves out exempt and suspended orgs, which the sweep does
+  not visit, and names nothing but each org's id and name
   (`failingChargeSweeps()`), and no amount.
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the

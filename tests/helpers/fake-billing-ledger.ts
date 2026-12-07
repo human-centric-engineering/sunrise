@@ -196,6 +196,30 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
         Object.assign(account, data);
         return { ...account };
       },
+      upsert: async ({
+        where,
+        create,
+        update,
+      }: {
+        where: { orgId: string };
+        create: Partial<FakeAccount> & { orgId: string; chargedThrough: Date };
+        update: Partial<FakeAccount>;
+      }) => {
+        const existing = accounts.get(where.orgId);
+        if (existing) {
+          Object.assign(existing, update);
+          return { ...existing };
+        }
+        const account: FakeAccount = {
+          id: `acct_${where.orgId}`,
+          currency: null,
+          balanceMicros: 0n,
+          chargeSweepFailingSince: null,
+          ...create,
+        };
+        accounts.set(where.orgId, account);
+        return { ...account };
+      },
       updateMany: async ({ where, data }: { where: Where; data: Partial<FakeAccount> }) => {
         let count = 0;
         for (const account of accounts.values()) {
