@@ -18,6 +18,15 @@ release process.
 
 ### Added
 
+- **The prepaid ledger as a CSV** (§144 t-1222):
+  `GET /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]`, platform
+  admin only and audited (`billing.ledger.export`), streams every ledger
+  entry in a UTC range, for every org or one, with the lot each drew from or
+  made (its amount, money value, currency, expiry and reference), how a call
+  was priced, and a `unit` column. Text cells are made safe for a
+  spreadsheet; amounts stay numbers. The spec's "Reading the ledger export"
+  shows how to read amount owed, value used and value lapsed from it.
+
 - **Charging for AI use: the seam** (§144 t-1215). `setAiCharging()` chooses,
   from `initAppBilling()` in `lib/app/billing.ts`, how orgs pay for AI use
   (`prepaid_unit`, `prepaid_money` or `postpaid`), the currencies they may be

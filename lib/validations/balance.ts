@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { MAX_MOVEMENT_MICROS } from '@/lib/billing/balance/debit';
 import { CURRENCY_CODE_PATTERN, isCurrencyCode } from '@/lib/billing/currency';
+import { orgIdSchema } from '@/lib/validations/tenancy';
 
 /** A whole number as a decimal string, at most 18 digits so it fits a Postgres `bigint`. */
 const AMOUNT_PATTERN = /^(0|[1-9]\d{0,17})$/;
@@ -74,3 +75,32 @@ export const balancePageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().min(1).max(64).optional(),
 });
+
+/**
+ * An instant for an export's range: a date (`2026-12-01`, midnight UTC) or a
+ * date and time with its zone. A bare local time is refused, since the file
+ * is in UTC and a guess at the zone would move the range.
+ */
+const exportInstant = z
+  .string()
+  .regex(
+    /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/,
+    'Must be a date (2026-12-01) or a date and time with its zone (2026-12-01T00:00:00Z)'
+  )
+  .transform((value) => new Date(value))
+  .refine((date) => !Number.isNaN(date.getTime()), 'Not a date');
+
+/**
+ * `GET /api/v1/admin/billing/ledger/export` and `…/ai-charges/export`: the
+ * range, `from` inclusive and `to` exclusive, and one org or every org.
+ */
+export const billingExportQuerySchema = z
+  .object({
+    from: exportInstant,
+    to: exportInstant,
+    orgId: orgIdSchema.optional(),
+  })
+  .refine((query) => query.to.getTime() > query.from.getTime(), {
+    message: 'Must be after from',
+    path: ['to'],
+  });

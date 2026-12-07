@@ -466,6 +466,27 @@ changed), `…draft_delete`, `…publish` (number, date, note).
 An org's own terms (its pin, tier and overrides) are
 [`/api/v1/admin/orgs/[id]/pricing-terms`](./org-endpoints.md#an-orgs-pricing-terms-for-ai-use).
 
+## Billing exports (AI charging)
+
+```
+GET    /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]
+```
+
+**The ledger** (§144 t-1222): every prepaid ledger entry whose
+`occurredAt` is in `[from, to)`, for every org (an erased org's included,
+its id and name blank) or the one `orgId` names, as a streamed CSV, one row
+per entry with the lot it drew from or made. `from` and `to` are a date
+(midnight UTC) or a date and time with its zone; a time with no zone is
+`400`. The columns and how an accountant reads amount owed, value used and
+value lapsed from them are in
+[Reading the ledger export](../billing/prepaid-balances.md#reading-the-ledger-export).
+
+Platform admins only; `409 CONFLICT`, `details.reason: ai_charging_off`
+until the app calls `setAiCharging()`. Each download is audited
+(`billing.ledger.export`: who, the range, all orgs or which) and has its own
+export sub-cap (`export:ledger:user:<id>`). A failure part-way breaks the
+download off rather than ending it short.
+
 ## Common Error Responses
 
 All admin endpoints return these errors for authentication/authorization failures:
