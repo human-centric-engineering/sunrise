@@ -275,7 +275,9 @@ describe('aiChargesSettledThrough: a period waits for its charges', () => {
     const query = Prisma.sql(strings, ...values);
     expect(query.sql).toContain('"ai_cost_log"');
     expect(query.sql).toContain('NOT EXISTS');
-    expect(query.values).toEqual([ORG, watermark, END, false]);
+    expect(query.values).toEqual([ORG, watermark, END]);
+    // An own-key row cannot hold the period: with no fee rate the sweep settles it with no entry.
+    expect(query.sql).toContain('c."ownKey" = false');
   });
 
   it('waits while a chargeable row in the period has no charge', async () => {
@@ -286,13 +288,14 @@ describe('aiChargesSettledThrough: a period waits for its charges', () => {
     expect(await aiChargesSettledThrough(ORG, WINDOW, LATER)).toBe(false);
   });
 
-  it('reads from the period’s start, or a day before its end, for an org with no account yet', async () => {
+  it('reads from the period’s start, or a day before now, for an org with no account yet', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
     waitingRows(0);
-    expect(await aiChargesSettledThrough(ORG, WINDOW, LATER)).toBe(true);
+    const late = new Date(END.getTime() + 30 * 60_000);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, late)).toBe(true);
     const values = (mockPrisma.$queryRaw.mock.calls[0] as unknown[]).slice(1);
-    // A month-long period: the sweep never charges rows over a day old.
-    expect(values[1]).toEqual(new Date(END.getTime() - 24 * 60 * 60_000));
+    // A month-long period: the sweep never charges a row over a day old, as of now.
+    expect(values[1]).toEqual(new Date(late.getTime() - 24 * 60 * 60_000));
   });
 
   it('never waits for an exempt org, or when the app does not bill after the period', async () => {

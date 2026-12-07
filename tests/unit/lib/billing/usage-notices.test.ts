@@ -541,7 +541,7 @@ describe('AI use billed after the period (§144 t-1221)', () => {
     expect(items[2]).toMatchObject({ used: 1873, allowance: 2000 });
   });
 
-  it('shows the other items when the org’s currency cannot be read, and only that item as not counted', async () => {
+  it('shows the app’s first currency when the org’s cannot be read, and still counts the item', async () => {
     plans.list = [
       {
         key: 'pro',
@@ -555,12 +555,13 @@ describe('AI use billed after the period (§144 t-1221)', () => {
     mockPostpaidCurrency.mockRejectedValue(new Error('database gone'));
     onPlan();
     counts.set(`${ORG}:leads`, 9);
+    counts.set(`${ORG}:ai_charge_minor`, 1873);
 
     const items = await loadPlanAllowances(ORG, NOW);
 
-    expect(items.map((i) => [i.key, i.used])).toEqual([
-      ['leads', 9],
-      ['ai_charge_minor', null],
+    expect(items.map((i) => [i.key, i.used, i.currency])).toEqual([
+      ['leads', 9, null],
+      ['ai_charge_minor', 1873, 'gbp'],
     ]);
   });
 

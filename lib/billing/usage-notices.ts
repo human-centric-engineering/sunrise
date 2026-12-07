@@ -216,8 +216,14 @@ export async function loadPlanAllowances(
       // Only AI use billed after the period is money in the org's currency.
       // Read within the item, so a failure costs this row only.
       const charging = item.meterKey === AI_CHARGE_METER_KEY ? aiCharging() : null;
+      if (charging) {
+        // A failed read shows the app's first, which is what the count reads
+        // while the org has none: never minor units with no currency.
+        base.currency = await postpaidCurrency(orgId, charging).catch(
+          () => charging.currencies[0] ?? null
+        );
+      }
       try {
-        if (charging) base.currency = await postpaidCurrency(orgId, charging);
         const window = await allowanceWindow(record, item, now);
         const used = await countUsage(orgId, item.meterKey, window);
         return { ...base, used, state: allowanceState(item, used), window };

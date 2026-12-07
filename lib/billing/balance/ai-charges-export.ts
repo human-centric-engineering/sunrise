@@ -26,6 +26,7 @@ import { Prisma, type BillingUsageReportStatus } from '@prisma/client';
 import type { CsvColumn } from '@/lib/billing/balance/csv';
 import { chargedWithin } from '@/lib/billing/balance/postpaid';
 import { AI_CHARGE_METER_KEY } from '@/lib/billing/overage';
+import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
 import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 
@@ -265,7 +266,8 @@ async function reportContext(
     return {
       chargesMicros: total === null ? 0n : BigInt(total),
       orgName: org?.name ?? null,
-      currency: account?.currency ?? null,
+      // As the count reads it: the app's first while the account has none.
+      currency: account?.currency ?? aiCharging()?.currencies[0] ?? null,
     };
   });
 }

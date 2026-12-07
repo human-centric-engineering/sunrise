@@ -196,8 +196,10 @@ export async function aiChargesSettledThrough(
   if (account && account.chargedThrough.getTime() >= end.getTime()) return true;
   if (now.getTime() < end.getTime() + INLINE_CHARGE_WINDOW_MS) return false;
   // Rows before the watermark are settled; rows past the sweep's look-back
-  // are never charged, so they cannot hold the period.
-  const starts = [period.from.getTime(), end.getTime() - SWEEP_LOOKBACK_MS];
+  // (a day before now, as the sweep reads it) are never charged, so they
+  // cannot hold the period. Nor can an own-key row: with no fee rate it is
+  // settled with no entry, and a fee charged late is billed next period.
+  const starts = [period.from.getTime(), now.getTime() - SWEEP_LOOKBACK_MS];
   if (account) starts.push(account.chargedThrough.getTime());
   const from = new Date(Math.max(...starts));
   const waiting = await runAsOrg(
@@ -209,7 +211,7 @@ export async function aiChargesSettledThrough(
         AND c."createdAt" >= ${from}
         AND c."createdAt" < ${end}
         AND c."isLocal" = false
-        AND (${charging.ownKeyFee} OR c."ownKey" = false)
+        AND c."ownKey" = false
         AND NOT EXISTS (
           SELECT 1 FROM "billing_ledger_entry" e WHERE e."costLogId" = c."id" AND e."part" = 0
         )
@@ -310,9 +312,13 @@ export async function postpaidOrgsNotBilled(
             AND s."subscriptionRef" IS NOT NULL
         )
       ORDER BY e."orgId"
-      LIMIT 100`
+      `
   );
-  return rows.map((row) => row.orgId).filter((orgId) => !isExemptOrg(charging, orgId));
+  // Exempt orgs are left out before the list is cut, so they cannot crowd it out.
+  return rows
+    .map((row) => row.orgId)
+    .filter((orgId) => !isExemptOrg(charging, orgId))
+    .slice(0, 100);
 }
 
 /**
