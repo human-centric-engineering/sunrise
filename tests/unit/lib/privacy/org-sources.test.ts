@@ -486,6 +486,8 @@ describe('org-data source manifest', () => {
       // Not a credential: a markup or fee rate, which the org never sees
       // (§144 owner ruling). Withheld the same way, by name.
       OrgPricingTerm: 'bps',
+      // Likewise the markup a charge was priced at (§144 t-1216).
+      BillingLedgerEntry: 'markupBps',
     };
     const MAPPED_SOURCES = new Set(['AiEventHook']);
     const lowerFirst = (name: string) => name[0].toLowerCase() + name.slice(1);

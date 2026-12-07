@@ -53,6 +53,11 @@ vi.mock('@/lib/storage/client', () => ({ getStorageClient: storage.getStorageCli
 const billing = vi.hoisted(() => ({ cancelOrgSubscriptionsAtProvider: vi.fn() }));
 vi.mock('@/lib/billing/erase', () => billing);
 
+// The balance the audit row records (§144 t-1216); its own reads are tested
+// in tests/unit/lib/billing/balance/erasure.test.ts.
+const balance = vi.hoisted(() => ({ balanceAtErasure: vi.fn() }));
+vi.mock('@/lib/billing/balance/erasure', () => balance);
+
 // The host cache (§140 t-1138): an erased org's names are dropped after the commit.
 const hostCache = vi.hoisted(() => ({ forgetSubdomainHost: vi.fn() }));
 vi.mock('@/lib/tenancy/host-routing', () => hostCache);
@@ -77,6 +82,7 @@ beforeEach(() => {
   db.org.findUnique.mockResolvedValue({ id: ORG });
   db.user.findUnique.mockResolvedValue({ id: ADMIN });
   billing.cancelOrgSubscriptionsAtProvider.mockResolvedValue(null);
+  balance.balanceAtErasure.mockResolvedValue(null);
   db.orgSubdomain.findMany.mockResolvedValue([]);
   tx.orgSubdomainHold.updateMany.mockResolvedValue({ count: 0 });
   tx.orgSubdomainHold.upsert.mockResolvedValue({});
@@ -115,6 +121,27 @@ describe('eraseOrg', () => {
       // failing the insert.
       expect(tx.aiAdminAuditLog.create.mock.invocationCallOrder[0]).toBeLessThan(
         tx.org.delete.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('records what the org’s prepaid balance held, which the erasure does not refund (§144 t-1216)', async () => {
+      const held = {
+        balanceMicros: '1250000',
+        unspentLots: 2,
+        unspentValueMinor: { gbp: '450' },
+      };
+      balance.balanceAtErasure.mockResolvedValue(held);
+
+      await eraseOrg({ orgId: ORG, actor: USER_ACTOR });
+
+      expect(balance.balanceAtErasure).toHaveBeenCalledWith(ORG);
+      const { data } = tx.aiAdminAuditLog.create.mock.calls[0][0] as {
+        data: { metadata: Record<string, unknown> };
+      };
+      expect(data.metadata.balance).toEqual(held);
+      // Read before the transaction opens, as the org, not inside the admin's scope.
+      expect(balance.balanceAtErasure.mock.invocationCallOrder[0]).toBeLessThan(
+        db.$transaction.mock.invocationCallOrder[0]
       );
     });
 
