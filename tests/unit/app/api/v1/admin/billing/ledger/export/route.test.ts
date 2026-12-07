@@ -76,8 +76,7 @@ const get = (query: string) =>
   GET(
     new Request(
       `http://localhost/api/v1/admin/billing/ledger/export${query}`
-    ) as unknown as NextRequest,
-    { params: Promise.resolve({}) }
+    ) as unknown as NextRequest
   );
 
 const ROW = {
