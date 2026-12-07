@@ -13,8 +13,14 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const mockLogger = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+}));
 vi.mock('@/lib/logging', () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  logger: mockLogger,
 }));
 vi.mock('@/lib/api/server-fetch', () => ({ getPublicUrl: () => 'https://app.test/' }));
 vi.mock('@/lib/billing/upgrade-url', () => ({ ORG_BILLING_PAGE_PATH: '/admin/billing' }));
@@ -139,6 +145,10 @@ beforeEach(() => {
   setCharging(['usd', 'eur']);
   setPricing();
   mockLock.mockResolvedValue(true);
+  // A test may replace it; every other test gets a transaction that runs.
+  mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn(mockPrisma)
+  );
   mockPrisma.org.findUnique.mockResolvedValue({ name: 'Acme' });
   mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
   mockPrisma.orgBillingSubscription.findUnique.mockResolvedValue(null);
@@ -389,7 +399,7 @@ describe('open checkout and abandoned payments', () => {
     }
   });
 
-  it('fails older PENDING payments the provider never named, with that exact filter', async () => {
+  it('fails older PENDING pack payments, whose page has expired, with that exact filter', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-07T12:00:00.000Z'));
@@ -401,7 +411,6 @@ describe('open checkout and abandoned payments', () => {
           orgId: ORG,
           status: 'PENDING',
           topUp: false,
-          paymentRef: null,
           createdAt: { lte: new Date('2026-12-07T11:28:00.000Z') },
         },
         data: { status: 'FAILED' },
@@ -432,10 +441,58 @@ describe('the payment and the provider call', () => {
       },
       select: { id: true },
     });
-    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    // One to reserve the payment, one to link the customer.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
     expect(mockPrisma.$transaction.mock.calls[0]?.[1]).toMatchObject({
       isolationLevel: 'ReadCommitted',
     });
+  });
+
+  it('commits the payment before the provider is called, so a page handed out always has its row (review round 2)', async () => {
+    const committed: string[] = [];
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const result = await fn(mockPrisma);
+      committed.push('commit');
+      return result;
+    });
+    createPackCheckout.mockImplementation(async () => {
+      committed.push('provider');
+      return { url: 'https://checkout.test/p', customerRef: 'cus_new' };
+    });
+
+    await startPackCheckout(ORG, 'starter');
+
+    expect(committed.slice(0, 2)).toEqual(['commit', 'provider']);
+  });
+
+  it('fails the payment when the provider throws, so it does not block the next checkout', async () => {
+    createPackCheckout.mockRejectedValue(new Error('provider down'));
+
+    await expect(startPackCheckout(ORG, 'starter')).rejects.toThrow('provider down');
+
+    expect(mockPrisma.billingPayment.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'pay_1', status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
+    // Only the reserving transaction ran: no customer is linked.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('still hands out the page when linking the customer fails, and logs it', async () => {
+    let calls = 0;
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+      calls += 1;
+      if (calls === 2) throw new Error('link failed');
+      return fn(mockPrisma);
+    });
+
+    const result = await startPackCheckout(ORG, 'starter');
+
+    expect(result.url).toBe('https://checkout.test/p');
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.stringContaining('could not be linked'),
+      expect.objectContaining({ error: 'link failed' })
+    );
   });
 
   it('asks the provider for the checkout with the payment’s id as the purchase and no saved card', async () => {

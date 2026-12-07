@@ -158,8 +158,10 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
     the pack lists** (`currency_options` on the price), each matching the
     pack's `priceMinor` in that currency, and the tax behaviour matching
     the price's `taxInclusive` (`inclusive` or `exclusive`). Each price list
-    version's packs need lookup keys of their own: a superseded price is
-    archived, never edited. A paid amount that differs from the price list
+    version's packs need lookup keys of their own: a price is never edited.
+    **Keep a superseded version's pack prices active while any org is
+    pinned to that version**: a pinned org buys its version's packs, and a
+    checkout for an archived price is refused (`price_missing`). A paid amount that differs from the price list
     is credited as the price list says and logged as an error.
 11. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
     overview says if either key is missing, if the install is not at `multi`,

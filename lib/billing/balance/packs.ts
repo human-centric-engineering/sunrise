@@ -8,18 +8,21 @@
  * can the provider take a one-off payment (`provider_cannot` otherwise, with
  * a sentence); does the price list hold the pack in the org's currency; and
  * what is the tax instruction (`tax_unsupported` when the provider cannot
- * honour it). Then, under the org's billing lock, the three steps:
+ * honour it). Then the three steps:
  *
- * 1. refuse if the org has an open pack checkout (a `PENDING` payment that is
- *    not a top-up, opened in the last {@link OPEN_PACK_CHECKOUT_MS}). An older one that the
- *    provider never named a payment for is failed as abandoned; the webhook
- *    lifts it back if the provider later reports it paid;
- * 2. insert the `BillingPayment` (`PENDING`), with the pack, the version it
- *    was read from, the currency and the price expected;
- * 3. call `createPackCheckout` with the payment's id as `purchaseId`.
+ * 1. under the org's billing lock, refuse if the org has an open pack
+ *    checkout (a `PENDING` payment that is not a top-up, opened in the last
+ *    {@link OPEN_PACK_CHECKOUT_MS}). An older one is failed as abandoned (its
+ *    page has expired); the webhook lifts it back if the provider later
+ *    reports it paid;
+ * 2. in the same transaction, insert the `BillingPayment` (`PENDING`), with
+ *    the pack, the version it was read from, the currency and the price
+ *    expected, and commit;
+ * 3. call `createPackCheckout` with the payment's id as `purchaseId`, outside
+ *    the lock (review round 2: a page handed out always has its row). A
+ *    throw from the provider fails the row; then the customer is linked.
  *
- * A throw from the provider rolls the payment back with the lock. The lot
- * arrives by the webhook ({@link reconcilePayment}), never here.
+ * The lot arrives by the webhook (`reconcilePayment`), never here.
  *
  * Who may call it is the route's business: an org OWNER, acting in the org.
  */
@@ -252,7 +255,11 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
     );
   }
 
-  return runAsOrg(orgId, () =>
+  // Steps 1 and 2 commit before the provider is called (review round 2): a
+  // page handed out always has its payment row, so the webhook can credit it
+  // however the rest of this request goes, and the committed PENDING row is
+  // what refuses a second checkout meanwhile.
+  const reserved = await runAsOrg(orgId, () =>
     prisma.$transaction(async (tx) => {
       if (!(await lockOrgBilling(tx, orgId))) {
         throw new PackCheckoutError('ORG_NOT_FOUND', 'Organisation not found');
@@ -268,26 +275,18 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
           'A pack checkout for this organisation is already open. Finish paying for it, or try again in about half an hour.'
         );
       }
-      // Abandoned: older, and the provider never named a payment for it. The
-      // webhook lifts one back if the provider later reports it paid.
+      // Abandoned: older than the guard, so its page has expired at the
+      // provider. The webhook lifts one back if the provider later reports it
+      // paid (an async payment still settling, say).
       await tx.billingPayment.updateMany({
-        where: {
-          orgId,
-          status: 'PENDING',
-          topUp: false,
-          paymentRef: null,
-          createdAt: { lte: openSince },
-        },
+        where: { orgId, status: 'PENDING', topUp: false, createdAt: { lte: openSince } },
         data: { status: 'FAILED' },
       });
 
       const record = await tx.orgBillingSubscription.findUnique({
         where: { orgId },
-        select: { provider: true, customerRef: true, subscriptionRef: true },
+        select: { provider: true, customerRef: true },
       });
-      const sameProvider = record?.provider === provider.key;
-      const customerRef = sameProvider ? record.customerRef : null;
-
       const payment = await tx.billingPayment.create({
         data: {
           orgId,
@@ -300,72 +299,116 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
         },
         select: { id: true },
       });
+      return {
+        paymentId: payment.id,
+        customerRef: record?.provider === provider.key ? record.customerRef : null,
+      };
+    }, CHECKOUT_TRANSACTION)
+  );
 
-      let checkout: { url: string; customerRef: string };
-      try {
-        checkout = await seller.createPackCheckout({
+  // Step 3, outside the lock: no transaction waits on the provider.
+  let checkout: { url: string; customerRef: string };
+  try {
+    checkout = await seller.createPackCheckout({
+      orgId,
+      orgName: org.name,
+      customerRef: reserved.customerRef,
+      purchaseId: reserved.paymentId,
+      priceLookupKey: pack.priceLookupKey,
+      currency,
+      expiresAt: new Date(Date.now() + PACK_PAGE_MS),
+      // Saving the card for charges without the owner is t-1218's, with
+      // the consent it records.
+      savePaymentMethod: false,
+      ...(tax ? { tax } : {}),
+      successUrl: billingPage('?pack=success'),
+      cancelUrl: billingPage('?pack=cancelled'),
+    });
+  } catch (error) {
+    // No page was handed out, so nothing can be paid: the row must not block.
+    await runAsOrg(orgId, () =>
+      prisma.billingPayment.updateMany({
+        where: { id: reserved.paymentId, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      })
+    );
+    if (error instanceof BillingPriceMissingError) {
+      logger.error('billing: the pack’s price is not set up at the provider', {
+        provider: provider.key,
+        packKey,
+        priceLookupKey: pack.priceLookupKey,
+        currency,
+      });
+      throw new PackCheckoutError(
+        'PRICE_MISSING',
+        `The ${pack.label} pack cannot be bought yet: its price is not set up at the payment provider. Ask platform staff to set it up.`
+      );
+    }
+    throw error;
+  }
+
+  try {
+    await linkCustomer(orgId, provider.key, checkout.customerRef);
+  } catch (error) {
+    // The page is out and its payment row committed: the webhook finds the
+    // org from the payment's metadata, so the owner still gets the page.
+    logger.error('billing: a pack checkout’s customer could not be linked to the org', {
+      orgId,
+      provider: provider.key,
+      customerRef: checkout.customerRef,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return {
+    url: checkout.url,
+    paymentId: reserved.paymentId,
+    currency,
+    priceMinor: price.priceMinor,
+  };
+}
+
+/**
+ * Link the customer a pack checkout used to the org, under the billing
+ * lock, so the webhook finds the org by it, as a subscription checkout does.
+ * A record at another provider that still holds a subscription is left
+ * alone: the webhook finds the org from the payment's metadata instead. A new
+ * customer holds none of the old one's subscription, so its fields are
+ * cleared.
+ */
+async function linkCustomer(orgId: string, providerKey: string, customerRef: string) {
+  await runAsOrg(orgId, () =>
+    prisma.$transaction(async (tx) => {
+      if (!(await lockOrgBilling(tx, orgId))) return;
+      const record = await tx.orgBillingSubscription.findUnique({
+        where: { orgId },
+        select: { provider: true, customerRef: true, subscriptionRef: true },
+      });
+      if (record?.provider && record.provider !== providerKey && record.subscriptionRef !== null) {
+        return;
+      }
+      if (record?.provider === providerKey && record.customerRef === customerRef) return;
+      if (record?.customerRef) {
+        logger.warn('billing: the organisation’s customer reference is replaced', {
           orgId,
-          orgName: org.name,
-          customerRef,
-          purchaseId: payment.id,
-          priceLookupKey: pack.priceLookupKey,
-          currency,
-          expiresAt: new Date(Date.now() + PACK_PAGE_MS),
-          // Saving the card for charges without the owner is t-1218's, with
-          // the consent it records.
-          savePaymentMethod: false,
-          ...(tax ? { tax } : {}),
-          successUrl: billingPage('?pack=success'),
-          cancelUrl: billingPage('?pack=cancelled'),
-        });
-      } catch (error) {
-        if (error instanceof BillingPriceMissingError) {
-          logger.error('billing: the pack’s price is not set up at the provider', {
-            provider: provider.key,
-            packKey,
-            priceLookupKey: pack.priceLookupKey,
-            currency,
-          });
-          throw new PackCheckoutError(
-            'PRICE_MISSING',
-            `The ${pack.label} pack cannot be bought yet: its price is not set up at the payment provider. Ask platform staff to set it up.`
-          );
-        }
-        throw error;
-      }
-
-      // Link the customer so the webhook finds the org by it, as a
-      // subscription checkout does. A record at another provider that still
-      // holds a subscription is left alone: the webhook finds the org from
-      // the payment's metadata instead.
-      const otherProviderSubscribed =
-        record?.provider && !sameProvider && record.subscriptionRef !== null;
-      if (!otherProviderSubscribed && record?.customerRef !== checkout.customerRef) {
-        const link = {
-          provider: provider.key,
-          customerRef: checkout.customerRef,
-          subscriptionRef: null,
-          providerStatus: null,
-          providerLive: false,
-          cancelAtPeriodEnd: false,
-          periodStart: null,
-          periodEnd: null,
-        };
-        if (record?.customerRef) {
-          logger.warn('billing: the organisation’s customer reference is replaced', {
-            orgId,
-            from: { provider: record.provider, customerRef: record.customerRef },
-            to: { provider: provider.key, customerRef: checkout.customerRef },
-          });
-        }
-        // A new customer holds none of the old one's subscription.
-        await tx.orgBillingSubscription.upsert({
-          where: { orgId },
-          create: { orgId, ...link },
-          update: link,
+          from: { provider: record.provider, customerRef: record.customerRef },
+          to: { provider: providerKey, customerRef },
         });
       }
-      return { url: checkout.url, paymentId: payment.id, currency, priceMinor: price.priceMinor };
+      const link = {
+        provider: providerKey,
+        customerRef,
+        subscriptionRef: null,
+        providerStatus: null,
+        providerLive: false,
+        cancelAtPeriodEnd: false,
+        periodStart: null,
+        periodEnd: null,
+      };
+      await tx.orgBillingSubscription.upsert({
+        where: { orgId },
+        create: { orgId, ...link },
+        update: link,
+      });
     }, CHECKOUT_TRANSACTION)
   );
 }
