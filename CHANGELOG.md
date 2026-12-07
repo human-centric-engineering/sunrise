@@ -123,6 +123,21 @@ release process.
   the gate's fourth cap, after the global and org caps and before a chat
   turn's hold. It refuses new work below the reserve; admitted work finishes.
   In the user-facing error registry as "Balance Too Low".
+- **Spend-cap code `model_unrated`** (§144 t-1224): `SPEND_CAP_CODES.unrated`.
+  Under per native token with no fallback markup, a call on the platform's
+  key on a model the org's price list version has no rate for is refused
+  before the vendor call, inside admitted work too, after the monthly caps
+  and before the balance. `spendCapRefusal()` and `assertWithinSpendCaps()`
+  take an optional `model`, which the provider manager passes for every
+  gated method that names one; a call with none is not checked. Own-key and
+  local calls, a fallback markup, other rules and postpaid are unaffected.
+  In the user-facing error registry as "Model Not Priced".
+- **Config-health check `ai_charging_sweep_failing`** (§144 t-1224, critical):
+  an org whose AI charge sweep has failed for 24 hours or more, read from
+  `OrgBillingAccount.chargeSweepFailingSince` (migration
+  `20261207140000_charge_sweep_failure`), set on the first failed run and
+  cleared by the next that succeeds; `failingChargeSweeps()` in
+  `lib/billing/balance/charge.ts` lists them by id and name.
 - **Balance routes** (§144 t-1216): `GET /api/v1/admin/orgs/[id]/balance` and
   `POST …/balance/grants`, `…/balance/adjustments` and
   `…/balance/offline-purchases` (platform admin only, from the install org,
