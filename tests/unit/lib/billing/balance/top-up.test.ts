@@ -291,16 +291,23 @@ describe('wouldPassMaximum', () => {
 });
 
 describe('termsDigest', () => {
-  it('is the 64-hex SHA-256, stable for the same locale and text', () => {
-    const digest = termsDigest('en', 'text');
+  it('is the 64-hex SHA-256, stable for the same locale, text and settings', () => {
+    const digest = termsDigest('en', 'text', SETTINGS);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(termsDigest('en', 'text')).toBe(digest);
+    expect(termsDigest('en', 'text', SETTINGS)).toBe(digest);
   });
 
   it('changes with the locale or the text', () => {
-    const base = termsDigest('en', 'text');
-    expect(termsDigest('fr', 'text')).not.toBe(base);
-    expect(termsDigest('en', 'text2')).not.toBe(base);
+    const base = termsDigest('en', 'text', SETTINGS);
+    expect(termsDigest('fr', 'text', SETTINGS)).not.toBe(base);
+    expect(termsDigest('en', 'text2', SETTINGS)).not.toBe(base);
+  });
+
+  it('changes with each exact setting, even where the text rounds it (review round 1)', () => {
+    const base = termsDigest('en', 'text', SETTINGS);
+    expect(termsDigest('en', 'text', { ...SETTINGS, thresholdMicros: 5_000_001n })).not.toBe(base);
+    expect(termsDigest('en', 'text', { ...SETTINGS, packKey: 'other' })).not.toBe(base);
+    expect(termsDigest('en', 'text', { ...SETTINGS, monthlyMaximumMinor: 5001n })).not.toBe(base);
   });
 });
 
@@ -356,7 +363,7 @@ describe('topUpTerms', () => {
       maximumIncludesTax: true,
       priceBookVersionId: 'ver_1',
     });
-    expect(terms.digest).toBe(termsDigest('en', terms.text));
+    expect(terms.digest).toBe(termsDigest('en', terms.text, SETTINGS));
   });
 
   it('says "including tax" when the maximum includes tax, and "before tax" when it does not', async () => {
@@ -399,7 +406,7 @@ describe('topUpTerms', () => {
     const en = await topUpTerms(ORG, SETTINGS, 'en', NOW);
     const fr = await topUpTerms(ORG, SETTINGS, 'fr', NOW);
     expect(fr.locale).toBe('fr');
-    expect(fr.digest).toBe(termsDigest('fr', fr.text));
+    expect(fr.digest).toBe(termsDigest('fr', fr.text, SETTINGS));
     expect(fr.digest).not.toBe(en.digest);
   });
 

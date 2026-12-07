@@ -39,6 +39,7 @@
  * @see .context/privacy/data-export.md — the guide
  */
 
+import { toWire } from '@/lib/billing/balance/wire';
 import { prisma } from '@/lib/db/client';
 import { contactSubmissionsOf } from '@/lib/privacy/contact-submissions';
 import { waitlistEntriesOf } from '@/lib/waitlist/subject';
@@ -527,12 +528,16 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     disposition: 'export',
     description:
       "Agreements the subject gave, as an organisation's owner, to automatic top-up of its prepaid balance: the exact terms shown, the settings agreed to, and when each ended.",
-    fetch: ({ userId }) =>
-      prisma.topUpConsent.findMany({
-        where: { userId },
-        include: { org: { select: { id: true, slug: true, name: true } } },
-        orderBy: { agreedAt: 'asc' },
-      }),
+    // Amounts are `bigint`: as decimal strings, so the bundle serialises
+    // (review round 1).
+    fetch: async ({ userId }) =>
+      toWire(
+        await prisma.topUpConsent.findMany({
+          where: { userId },
+          include: { org: { select: { id: true, slug: true, name: true } } },
+          orderBy: { agreedAt: 'asc' },
+        })
+      ),
   },
   {
     // `SetNull`: the key is the org's, not the person's (§137 t-1044). What

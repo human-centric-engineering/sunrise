@@ -245,6 +245,19 @@ export async function reconcilePayment(
     return nothing('not_applied');
   }
 
+  if (
+    row.topUp &&
+    row.lot === null &&
+    row.status === 'PENDING' &&
+    row.paymentRef === null &&
+    payment.status !== 'paid'
+  ) {
+    // A top-up whose charge the job has not yet recorded an answer for: the
+    // job records it (the pause, the emails), so an event that beats it
+    // changes nothing here (t-1218 review round 1). A paid one is credited.
+    return { ...nothing('unchanged'), paymentId: row.id, status: row.status };
+  }
+
   const rule: RefundRule = aiCharging()?.refundRule ?? 'claw_back';
   const reason = `payment ${payment.ref}`;
   const amountMinor = payment.amountMinor;
@@ -327,6 +340,14 @@ export async function reconcilePayment(
       }
 
       const status = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      if (row.topUp && lot === null && status === 'FAILED' && row.status !== 'FAILED') {
+        // A top-up the provider failed after the job recorded its answer:
+        // top-up pauses, as after a decline, and is not retried (t-1218).
+        await tx.orgBillingAccount.updateMany({
+          where: { orgId, topUpEnabled: true, topUpPausedAt: null },
+          data: { topUpPausedAt: now, topUpDueAt: null },
+        });
+      }
       if (lot !== null && payment.status === 'failed') {
         logger.warn('billing: the provider reports a paid pack’s payment as failed; kept', {
           ...fields,

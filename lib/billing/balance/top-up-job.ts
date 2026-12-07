@@ -132,6 +132,7 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
       topUpPausedAt: true,
       topUpDueAt: true,
       topUpThresholdMicros: true,
+      topUpMaximumNotifiedAt: true,
       balanceMicros: true,
     },
   });
@@ -155,7 +156,13 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
     return result;
   }
   // Marked by a debit, or below the threshold with no mark (a mark lost).
-  if (account.topUpDueAt === null && account.balanceMicros >= threshold) return result;
+  // An unmarked account the monthly maximum already stopped this month waits
+  // for the next debit's mark rather than reserving again every tick.
+  if (account.topUpDueAt === null) {
+    const notified = account.topUpMaximumNotifiedAt;
+    if (account.balanceMicros >= threshold) return result;
+    if (notified !== null && notified.getTime() >= utcMonthOf(now).from.getTime()) return result;
+  }
   if ((await readSpendableBalance(orgId, now)) >= threshold) {
     await clearMark(orgId);
     return result;
@@ -205,6 +212,16 @@ async function follow(
     where: { id: payment.id, status: { in: [...TOP_UP_IN_FLIGHT] }, lot: null },
     data: { status: 'FAILED' },
   });
+  if (failed.count > 0 && payment.status === 'NEEDS_CUSTOMER') {
+    // The cardholder did not confirm in 24 hours: top-up pauses, as after a
+    // decline, so the same card is not charged again the next tick and the
+    // owners are not emailed a fresh link each day (review round 1). A pack
+    // bought through checkout resumes it.
+    await prisma.orgBillingAccount.updateMany({
+      where: { orgId, topUpEnabled: true, topUpPausedAt: null },
+      data: { topUpPausedAt: now, topUpDueAt: null },
+    });
+  }
   if (failed.count > 0) {
     result.failed += 1;
     logger.warn('billing: a top-up still in flight after 24 hours is failed', {
@@ -309,6 +326,23 @@ async function reserve(
       });
       return none;
     }
+    // A tax the provider cannot honour charges nothing, and writes no
+    // payment: config health's billing_tax_unsupported says why (review round 1).
+    try {
+      packTaxInstruction({
+        mode: billingTaxMode(),
+        providerKey: provider.key,
+        capability: provider.capabilities?.tax,
+        taxAt: price.taxAt,
+      });
+    } catch (error) {
+      if (!(error instanceof BillingTaxUnsupportedError)) throw error;
+      logger.error('billing: a top-up cannot be charged with the tax the app chose; none charged', {
+        orgId,
+        packKey: pack.key,
+      });
+      return none;
+    }
 
     // Step 3: the month's maximum, with tax as the app chose.
     const month = await monthTopUpsMinor(tx, orgId, now, includesTax);
@@ -404,6 +438,13 @@ async function charge(
   now: Date,
   result: TopUpRunResult
 ): Promise<void> {
+  // Still ours to charge: org erasure (or anything else) may have failed it
+  // since it was reserved (review round 1).
+  const current = await prisma.billingPayment.findUnique({
+    where: { id: payment.id },
+    select: { status: true },
+  });
+  if (current?.status !== 'PENDING') return;
   const input = await chargeInput(provider, orgId, payment);
   let answer: ChargeForPackAnswer;
   if (input === 'tax_unsupported') return;

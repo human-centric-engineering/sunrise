@@ -65,11 +65,6 @@ export interface ProviderCancellation {
 export async function cancelOrgSubscriptionsAtProvider(
   orgId: string
 ): Promise<ProviderCancellation | null> {
-  // Automatic top-up stops first, so nothing is charged while the rest is
-  // cancelled (§144 t-1218).
-  if (await stopTopUpForErasure(orgId)) {
-    logger.info('billing: automatic top-up stopped for org erasure', { orgId });
-  }
   const record = await runAsOrg(orgId, () =>
     prisma.orgBillingSubscription.findUnique({
       where: { orgId },
@@ -90,12 +85,19 @@ export async function cancelOrgSubscriptionsAtProvider(
     record.subscriptionRef !== null &&
     (record.status !== 'ENDED' || record.providerLive);
 
-  if (!provider || (record?.provider && record.provider !== provider.key)) {
-    if (holdsLive) {
-      throw new BillingErasureError(
-        `This organisation has a subscription at ${record.provider ?? 'a payment provider'} that has not ended, and that provider is not switched on here, so it cannot be cancelled. Switch billing back on (BILLING_PROVIDER and its keys) and erase the organisation again, so its subscription is cancelled first.`
-      );
-    }
+  const elsewhere = !provider || (record?.provider && record.provider !== provider.key);
+  if (elsewhere && holdsLive) {
+    throw new BillingErasureError(
+      `This organisation has a subscription at ${record.provider ?? 'a payment provider'} that has not ended, and that provider is not switched on here, so it cannot be cancelled. Switch billing back on (BILLING_PROVIDER and its keys) and erase the organisation again, so its subscription is cancelled first.`
+    );
+  }
+  // Automatic top-up stops before anything is cancelled, so nothing is
+  // charged meanwhile (§144 t-1218); and only once the erasure is not
+  // refused, so a refused one leaves top-up as it was (review round 1).
+  if (await stopTopUpForErasure(orgId)) {
+    logger.info('billing: automatic top-up stopped for org erasure', { orgId });
+  }
+  if (elsewhere) {
     if (record?.customerRef) {
       logger.warn(
         'billing: erasing an org with a customer at a provider that is not switched on; its subscriptions were not checked',

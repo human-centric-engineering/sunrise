@@ -323,6 +323,39 @@ describe('GET: the owner reads where top-up stands', () => {
     expect(mockTopUpTerms).not.toHaveBeenCalled();
   });
 
+  it('still answers the view when the settings in force no longer fit the price list (review round 1)', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(view({ state: 'on', settings: ON_SETTINGS }));
+    mockTopUpTerms.mockRejectedValue(
+      new TopUpError(
+        'INVALID',
+        'The monthly maximum must be at least the price',
+        'monthlyMaximumMinor'
+      )
+    );
+
+    const res = await get();
+
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.data?.state).toBe('on');
+    expect(body.data?.terms).toBeNull();
+    expect(body.data?.termsUnavailable).toEqual({
+      reason: 'invalid',
+      message: 'The monthly maximum must be at least the price',
+    });
+  });
+
+  it('rethrows an unexpected error from the settings in force as a 500', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(view({ state: 'on', settings: ON_SETTINGS }));
+    mockTopUpTerms.mockRejectedValue(new Error('db down'));
+
+    const res = await get();
+
+    expect(res.status).toBe(500);
+  });
+
   it('maps a refusal from rendering the terms (an unknown pack) to 400 on packKey', async () => {
     actingAs(ORG_OWNER_ROLE);
     mockTopUpTerms.mockRejectedValue(

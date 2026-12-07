@@ -715,4 +715,45 @@ describe('reconcilePayment and automatic top-up (§144 t-1218)', () => {
     expect(balance()).toBe(LOT);
     expectInvariants();
   });
+
+  it('leaves a top-up whose answer the job has not recorded to the job: a failure event changes nothing (review round 1)', async () => {
+    const account = pausedAccount(null);
+    const row = addPayment({ topUp: true, status: 'PENDING', paymentRef: null });
+
+    const result = await reconcile(provider(row, { status: 'failed' }));
+
+    expect(result).toMatchObject({ outcome: 'unchanged', paymentId: row.id, status: 'PENDING' });
+    expect(row.status).toBe('PENDING');
+    expect(row.paymentRef).toBeNull();
+    expect(account.topUpPausedAt).toBeNull();
+  });
+
+  it('still credits a top-up paid before the job recorded its answer', async () => {
+    const row = addPayment({ topUp: true, status: 'PENDING', paymentRef: null });
+
+    await reconcile(provider(row));
+
+    expect(row.status).toBe('PAID');
+    expect(balance()).toBe(LOT);
+  });
+
+  it('pauses top-up when the provider fails a top-up the job recorded as pending (review round 1)', async () => {
+    const account = pausedAccount(null);
+    const row = addPayment({ topUp: true, status: 'PENDING', paymentRef: 'pi_1' });
+
+    await reconcile(provider(row, { status: 'failed' }));
+
+    expect(row.status).toBe('FAILED');
+    expect(account.topUpPausedAt).toEqual(NOW);
+  });
+
+  it('does not pause when a pack (not a top-up) fails', async () => {
+    const account = pausedAccount(null);
+    const row = addPayment({ status: 'PENDING', paymentRef: 'pi_1' });
+
+    await reconcile(provider(row, { status: 'failed' }));
+
+    expect(row.status).toBe('FAILED');
+    expect(account.topUpPausedAt).toBeNull();
+  });
 });

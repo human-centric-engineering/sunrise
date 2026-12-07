@@ -132,8 +132,25 @@ async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null)
           monthlyMaximumMinor: view.settings.monthlyMaximumMinor,
         }
       : null);
-  const terms = shown && view.available ? await topUpTerms(orgId, shown, await getLocale()) : null;
-  return { ...view, terms };
+  if (!shown || !view.available) return { ...view, terms: null, termsUnavailable: null };
+  try {
+    return {
+      ...view,
+      terms: await topUpTerms(orgId, shown, await getLocale()),
+      termsUnavailable: null,
+    };
+  } catch (error) {
+    // Settings in force that the current price list no longer fits (a pack
+    // withdrawn, a price above the maximum) still show the view, so the
+    // owner can see and change them (review round 1). Asked-for settings
+    // are refused as usual.
+    if (settings !== null || !(error instanceof TopUpError)) throw error;
+    return {
+      ...view,
+      terms: null,
+      termsUnavailable: { reason: error.code.toLowerCase(), message: error.message },
+    };
+  }
 }
 
 export const GET = withAuth<{ id: string }>(async (request, session, { params }) => {

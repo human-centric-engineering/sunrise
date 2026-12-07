@@ -133,7 +133,8 @@ open, or differs from it, the call is recorded on t-1218: Stripe charges a
 top-up through an invoice, so tax is calculated, and `actionUrl` is that
 invoice's own page rather than a new Checkout Session; the terms are
 rendered by the API from the catalogue (`admin.billing.topUp.terms`) in the
-viewer's language and agreed to by their SHA-256 digest, so the text stored
+viewer's language and agreed to by their SHA-256 digest (over the locale,
+the exact settings and the text), so the text stored
 is the text shown, and a price that changed meanwhile is refused
 (`terms_changed`); turning top-up on with no card saved turns it on paused
 (`cardNeeded`), and the owner buys a pack through the pack checkout, which
@@ -1230,7 +1231,9 @@ it is logged, not raised), and never one with no open consent.
 
 - **`needs_customer`**: the org's OWNERs are emailed
   (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
-  `NEEDS_CUSTOMER` for 24 hours, then fails. No balance changes. Reminders
+  `NEEDS_CUSTOMER` for 24 hours, then fails, and top-up **pauses** as after
+  a decline (t-1218 review round 1), so the card is not charged again the
+  next tick and no fresh link is sent each day. No balance changes. Reminders
   are not sent. **While it waits, a failure reported for the first attempt
   does not fail it**: the link is a second payment at the provider for the
   same `purchaseId`, so an event is matched on its payment reference as well
@@ -1244,6 +1247,14 @@ it is logged, not raised), and never one with no open consent.
   the card again, resumes top-up: the webhook lifts the pause when a pack
   whose checkout saved the card is paid and the pause began before that
   checkout did. Changing the settings does not lift it.
+- **The answer is the job's to record.** An event for a top-up whose answer
+  the job has not yet recorded (still `PENDING`, no payment reference)
+  changes nothing unless it reports the payment paid; the job then records
+  the decline or the cardholder's link, with the pause and the email. A
+  top-up the provider fails after the job recorded `pending` pauses top-up
+  in the reconcile (no email).
+- **A tax the provider cannot honour** writes no payment and charges
+  nothing; config health's `billing_tax_unsupported` says why.
 - **A price missing at the provider** fails the top-up and pauses top-up
   with no email: it is the operator's setup, logged as an error, and the
   owner cannot fix it by buying a pack that cannot be sold either.

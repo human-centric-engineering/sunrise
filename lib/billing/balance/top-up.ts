@@ -233,7 +233,7 @@ export interface TopUpTerms {
   /** The exact text shown, paragraphs separated by a blank line. */
   text: string;
   locale: string;
-  /** SHA-256 of the locale and the text: what the owner sends back to agree. */
+  /** SHA-256 of the locale, the settings and the text: what the owner sends back to agree. */
   digest: string;
   packKey: string;
   packLabel: string;
@@ -244,9 +244,14 @@ export interface TopUpTerms {
   priceBookVersionId: string;
 }
 
-/** The SHA-256 of a text in a locale: the terms' digest. */
-export function termsDigest(locale: string, text: string): string {
-  return createHash('sha256').update(`${locale}\n${text}`).digest('hex');
+/**
+ * The terms' digest: SHA-256 of the locale, the text and the exact settings,
+ * so a threshold the text rounds (a count of units to two places) cannot be
+ * agreed to under another one's text (review round 1).
+ */
+export function termsDigest(locale: string, text: string, settings: TopUpSettingsInput): string {
+  const exact = `${settings.thresholdMicros}|${settings.packKey}|${settings.monthlyMaximumMinor}`;
+  return createHash('sha256').update(`${locale}\n${exact}\n${text}`).digest('hex');
 }
 
 /** A minor-unit amount as money in `locale`. */
@@ -319,7 +324,7 @@ export async function topUpTerms(
   return {
     text,
     locale,
-    digest: termsDigest(locale, text),
+    digest: termsDigest(locale, text, settings),
     packKey: priced.packKey,
     packLabel: priced.packLabel,
     currency: priced.currency,

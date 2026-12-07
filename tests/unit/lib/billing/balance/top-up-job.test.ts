@@ -108,6 +108,7 @@ const mockPrisma = vi.hoisted(() => {
     topUpConsent: { findFirst: vi.fn() },
     billingPayment: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       findMany: vi.fn(),
       create: vi.fn(),
       updateMany: vi.fn(),
@@ -189,6 +190,7 @@ function reset(): void {
     topUpPausedAt: null,
     topUpDueAt: new Date('2026-12-15T11:00:00.000Z'),
     topUpThresholdMicros: 5_000_000n,
+    topUpMaximumNotifiedAt: null,
     balanceMicros: 1_000_000n,
   };
   st.txAccount = {
@@ -250,6 +252,7 @@ beforeEach(() => {
   mockPrisma.billingPayment.findMany.mockImplementation(async () => st.monthRows);
   mockPrisma.billingPayment.create.mockResolvedValue(created);
   mockPrisma.billingPayment.updateMany.mockResolvedValue({ count: 1 });
+  mockPrisma.billingPayment.findUnique.mockResolvedValue({ status: 'PENDING' });
   mockPrisma.org.findUnique.mockResolvedValue({ name: 'Acme' });
   mockPrisma.orgMembership.findMany.mockResolvedValue([
     { user: { id: 'u1', email: 'one@acme.test' } },
@@ -621,17 +624,54 @@ describe('balanceTopUps: inserting and asking the provider', () => {
     });
   });
 
-  it('fails the payment, charges nothing and does not pause when the tax the app chose is unsupported', async () => {
+  it('writes no payment and charges nothing when the tax the app chose is unsupported (review round 1)', async () => {
+    mockPackTax.mockImplementation(() => {
+      throw new BillingTaxUnsupportedError('stripe');
+    });
+    await balanceTopUps(NOW);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('fails a top-up asked again whose tax has since become unsupported, without charging', async () => {
+    st.inFlight = payment({
+      id: 'pay_again',
+      paymentRef: null,
+      createdAt: new Date(NOW.getTime() - HOUR),
+    });
     mockPackTax.mockImplementation(() => {
       throw new BillingTaxUnsupportedError('stripe');
     });
     await balanceTopUps(NOW);
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(mockPrisma.billingPayment.updateMany).toHaveBeenCalledWith({
-      where: { id: 'pay_new', status: 'PENDING' },
+      where: { id: 'pay_again', status: 'PENDING' },
       data: { status: 'FAILED' },
     });
-    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not call the provider for a reserved top-up failed meanwhile (org erasure; review round 1)', async () => {
+    mockPrisma.billingPayment.findUnique.mockResolvedValue({ status: 'FAILED' });
+    await balanceTopUps(NOW);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledTimes(1);
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('does not reserve again every tick for an unmarked account the maximum stopped this month', async () => {
+    st.account.topUpDueAt = null;
+    st.account.topUpMaximumNotifiedAt = new Date('2026-12-01T00:00:00.000Z');
+    const result = await balanceTopUps(NOW);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(mockLock).not.toHaveBeenCalled();
+    expect(result.atMaximum).toBe(0);
+  });
+
+  it('reserves an unmarked account below its threshold whose last maximum notice was last month', async () => {
+    st.account.topUpDueAt = null;
+    st.account.topUpMaximumNotifiedAt = new Date('2026-11-01T00:00:00.000Z');
+    await balanceTopUps(NOW);
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -962,6 +1002,18 @@ describe('balanceTopUps: following a top-up already sent', () => {
       data: { status: 'FAILED' },
     });
     expect(result.failed).toBe(1);
+    // Not confirmed in 24 hours: top-up pauses, so the card is not charged
+    // again the next tick (review round 1).
+    expect(mockPrisma.orgBillingAccount.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, topUpEnabled: true, topUpPausedAt: null },
+      data: { topUpPausedAt: NOW, topUpDueAt: null },
+    });
+  });
+
+  it('does not pause when a pending top-up (not one waiting for its cardholder) lapses', async () => {
+    st.inFlight = payment({ paymentRef: 'pi_5', createdAt: new Date(NOW.getTime() - 25 * HOUR) });
+    await balanceTopUps(NOW);
+    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
   });
 });
 

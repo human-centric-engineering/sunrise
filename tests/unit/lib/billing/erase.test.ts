@@ -85,6 +85,14 @@ describe('cancelOrgSubscriptionsAtProvider', () => {
     });
   });
 
+  it('leaves top-up as it was when the erasure is refused (review round 1)', async () => {
+    fake.provider = null;
+
+    await expect(cancelOrgSubscriptionsAtProvider(ORG)).rejects.toThrow(BillingErasureError);
+
+    expect(mockStopTopUp).not.toHaveBeenCalled();
+  });
+
   it('stops automatic top-up even while billing is off', async () => {
     fake.provider = null;
     record.row = null;
