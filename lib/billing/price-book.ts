@@ -804,7 +804,17 @@ export async function orgsMissingTier(
       into.set(row.orgId, row.kind === 'VERSION_PIN' ? row.versionId : row.tierKey);
     }
   }
-  const current = await priceBookVersionAt(at);
+  // As resolveOrgPricing() reads it: the version in force, else the earliest
+  // published one, which prices calls made before any version applied.
+  let current = await priceBookVersionAt(at);
+  if (!current) {
+    const earliest = await prisma.priceBookVersion.findFirst({
+      where: { status: 'PUBLISHED' },
+      orderBy: { effectiveFrom: 'asc' },
+      select: PUBLISHED_SELECT,
+    });
+    current = earliest ? toPublished(earliest) : null;
+  }
   const missing: { orgId: string; versionId: string; tierKey: string }[] = [];
   for (const [orgId, tierKey] of tiers) {
     if (tierKey === null) continue;
@@ -824,6 +834,42 @@ export async function orgsMissingTier(
     }
   }
   return missing;
+}
+
+/**
+ * Models used in the last 30 days, on a paid call by a charged org, that the
+ * version in force has no token rate for, in any balance key. Only asked
+ * under `per_native_token`, where such a call is charged at the fallback
+ * markup, or refused when the version has none. Read across every org
+ * (`runAsSystem`), for the operator's health check.
+ */
+export async function modelsWithoutTokenRate(
+  charging: AiCharging,
+  at: Date = new Date()
+): Promise<string[]> {
+  const version = await priceBookVersionAt(at);
+  if (!version) return [];
+  const since = new Date(at.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const used = await runAsSystem('billing: models in use with no token rate', () =>
+    prisma.aiCostLog.findMany({
+      where: { createdAt: { gte: since, lte: at }, isLocal: false, orgId: { not: null } },
+      distinct: ['model', 'orgId'],
+      select: { model: true, orgId: true, ownKey: true },
+    })
+  );
+  const unrated = new Set<string>();
+  for (const row of used) {
+    if (row.orgId === null || version.content.tokenRates[row.model] !== undefined) continue;
+    if (row.ownKey && !charging.ownKeyFee) continue;
+    let exempt = false;
+    try {
+      exempt = charging.exempt({ orgId: row.orgId }) === true;
+    } catch {
+      // Charged, as priceAiCall() treats a throwing exempt().
+    }
+    if (!exempt) unrated.add(row.model);
+  }
+  return [...unrated].sort();
 }
 
 /** Test-only: forget the parsed versions. */

@@ -207,7 +207,13 @@ const DRIFT_OBJECTS: DriftObject[] = [
     name: 'A15 price_book_version_one_draft',
     kind: 'partial unique index',
     table: 'price_book_version',
-    probe: indexExists('price_book_version_one_draft', `WHERE (status = 'DRAFT'`),
+    // Unique, and partial on DRAFT: a plain index of the same name and
+    // predicate would vouch for a guarantee it does not give.
+    probe: async () => {
+      const unique = await indexExists('price_book_version_one_draft', 'CREATE UNIQUE INDEX')();
+      if (!unique.ok) return unique;
+      return indexExists('price_book_version_one_draft', `WHERE (status = 'DRAFT'`)();
+    },
   },
   {
     // A published price book version is never changed or deleted (§144

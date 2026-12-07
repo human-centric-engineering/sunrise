@@ -199,7 +199,13 @@ export function chargePerNativeToken(
   // Subtracted in dollars and converted once: converting the three amounts
   // separately and subtracting would turn their rounding into a phantom
   // micro-dollar of "other" cost on ordinary calls.
-  const otherUsd = cost.totalCostUsd - cost.inputCostUsd - cost.outputCostUsd;
+  // A cost with no tokens behind it is not a token cost: an attachment or a
+  // transcription row carries its whole fee as `inputCostUsd` with no input
+  // tokens, and the rate would charge it nothing.
+  const otherUsd =
+    cost.totalCostUsd -
+    (input > 0n ? cost.inputCostUsd : 0) -
+    (tokens(cost.outputTokens) > 0n ? cost.outputCostUsd : 0);
   const otherMicroUsd = Number.isFinite(otherUsd) && otherUsd > 0 ? toMicroUsd(otherUsd) : 0n;
   const chargeOther = otherMicroUsd > 0n && fallback !== null && conversion !== undefined;
 

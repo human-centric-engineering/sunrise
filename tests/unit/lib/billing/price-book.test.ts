@@ -54,6 +54,7 @@ const db = vi.hoisted(() => ({
   versions: [] as VersionRow[],
   terms: [] as TermRow[],
   orgs: new Set<string>(),
+  costRows: [] as { model: string; orgId: string | null; ownKey: boolean }[],
   seq: 0,
 }));
 
@@ -174,6 +175,10 @@ const mockPrisma = vi.hoisted(() => {
         return { count: before - db.versions.length };
       }),
     },
+    aiCostLog: {
+      // Rows as distinct (model, orgId) pairs already: the module asks for them.
+      findMany: vi.fn(async () => db.costRows),
+    },
     orgPricingTerm: {
       findMany: vi.fn(async ({ where, orderBy }: { where?: Where; orderBy?: unknown }) =>
         sortBy(
@@ -211,6 +216,7 @@ import {
   hasPublishedPriceBook,
   listOrgPricingTerms,
   listPriceBookVersions,
+  modelsWithoutTokenRate,
   orgsMissingTier,
   PriceBookError,
   priceBookVersionAt,
@@ -219,6 +225,7 @@ import {
   updatePriceBookDraft,
 } from '@/lib/billing/price-book';
 import { __resetEntitlementRegistryForTests } from '@/lib/tenancy/entitlements';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import {
   emptyPriceBookContent,
   serializePriceBookContent,
@@ -302,6 +309,7 @@ beforeEach(() => {
   db.versions = [];
   db.terms = [];
   db.orgs = new Set([ORG]);
+  db.costRows = [];
   db.seq = 0;
   __resetEntitlementRegistryForTests();
   __resetBillingPlansForTests();
@@ -897,9 +905,51 @@ describe('orgsMissingTier', () => {
     expect(await orgsMissingTier(MAR)).toEqual([{ orgId: ORG, versionId: v2, tierKey: 'partner' }]);
   });
 
+  it('lists an org priced by the earliest version as a late version, when that lacks its tier', async () => {
+    const v1 = publish(1, MAR, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
+    term('TIER', JAN, { tierKey: 'partner' });
+    expect(await orgsMissingTier(FEB)).toEqual([{ orgId: ORG, versionId: v1, tierKey: 'partner' }]);
+  });
+
   it('does not list an org whose tier term is cleared, or that holds no tier', async () => {
     publish(1, JAN, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
     term('TIER', JAN, { tierKey: null });
     expect(await orgsMissingTier(MAR)).toEqual([]);
+  });
+});
+
+describe('modelsWithoutTokenRate', () => {
+  const rated = (): PriceBookContent =>
+    content({
+      tokenRates: { 'claude-sonnet-5-5': { unit: { input: 1n, output: 1n } } },
+      fallbackMarkupBps: 2000,
+    });
+
+  it('lists a model a charged org used that the version in force does not rate', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token' });
+    publish(1, JAN, rated());
+    db.costRows = [
+      { model: 'claude-sonnet-5-5', orgId: ORG, ownKey: false },
+      { model: 'brand-new-model', orgId: ORG, ownKey: false },
+      { model: 'brand-new-model', orgId: ORG, ownKey: false },
+    ];
+    expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual(['brand-new-model']);
+    expect(mockRunAsSystem).toHaveBeenCalled();
+  });
+
+  it('leaves out calls nobody is charged for: an exempt org, and an own-key call with no fee', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token' });
+    publish(1, JAN, rated());
+    db.costRows = [
+      { model: 'install-model', orgId: INSTALL_ORG_ID, ownKey: false },
+      { model: 'own-key-model', orgId: ORG, ownKey: true },
+    ];
+    expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual([]);
+  });
+
+  it('lists nothing while no version is in force', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token' });
+    db.costRows = [{ model: 'brand-new-model', orgId: ORG, ownKey: false }];
+    expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual([]);
   });
 });

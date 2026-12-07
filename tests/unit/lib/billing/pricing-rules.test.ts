@@ -331,6 +331,7 @@ describe('per native token', () => {
     // subtracting first shows there is nothing that is not tokens.
     const charge = chargePerNativeToken(
       cost({
+        inputTokens: 1,
         outputTokens: 1,
         inputCostUsd: 0.0000014,
         outputCostUsd: 0.0000014,
@@ -339,7 +340,8 @@ describe('per native token', () => {
       gbp,
       perTokenContent()
     );
-    expect(charge).toMatchObject({ chargeMicros: 14n, usedFallback: false, markupBps: null });
+    // 1 input × 2.8 + 1 output × 14 = 16.8 micros, and nothing else.
+    expect(charge).toMatchObject({ chargeMicros: 17n, usedFallback: false, markupBps: null });
   });
 
   it('never charges a cached token twice, nor counts below zero uncached', () => {
@@ -379,6 +381,17 @@ describe('per native token', () => {
       content
     );
     expect(charge.chargeMicros).toBe(1n);
+  });
+
+  it('charges an attachment or transcription fee on a rated model at the fallback, though it sits in inputCostUsd', () => {
+    // A vision row: no tokens, the whole $0.03 fee as inputCostUsd →
+    // 30,000 × 12,000 × 790,000 ÷ 10¹⁰ = 28,440 micros.
+    const charge = chargePerNativeToken(
+      cost({ operation: 'vision', inputCostUsd: 0.03, totalCostUsd: 0.03 }),
+      gbp,
+      perTokenContent()
+    );
+    expect(charge).toMatchObject({ chargeMicros: 28_440n, usedFallback: true, markupBps: 2000 });
   });
 
   it('charges the other parts nothing, and refuses nothing, on a rated model with no fallback', () => {

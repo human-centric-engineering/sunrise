@@ -286,6 +286,22 @@ describe('POST /api/v1/admin/orgs/[id]/pricing-terms', () => {
     expect(out.data?.current).toBeNull();
   });
 
+  it('still answers 201 for a written term when resolving what it adds up to fails, so a retry does not add it twice', async () => {
+    mockLib.resolveOrgPricing.mockRejectedValueOnce(new Error('content does not parse'));
+
+    const res = await post({ kind: 'tier', tierKey: 'premium', reason: 'r' });
+    const out = await json(res);
+
+    expect(res.status).toBe(201);
+    expect(out.data?.term).toMatchObject({ id: TERM.id });
+    expect(out.data?.current).toBeNull();
+    expect(mockLogAdminAction).toHaveBeenCalledTimes(1);
+    expect(mockLog.error).toHaveBeenCalledWith(
+      'Org pricing terms could not be resolved after adding one',
+      expect.objectContaining({ orgId: OTHER, error: 'content does not parse' })
+    );
+  });
+
   it('refuses a platform admin switched into a customer org before reading the body, with no audit row', async () => {
     registerForkAdmittingOrgOwners();
     mockGetSession.mockResolvedValue(session('ADMIN', OTHER));

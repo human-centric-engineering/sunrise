@@ -104,7 +104,16 @@ export const POST = withAdminAuth<{ id: string }>(async (request, session, { par
       effectiveFrom: term.effectiveFrom.toISOString(),
       actorUserId: session.user.id,
     });
-    return successResponse({ term, current: await currentTerms(id) }, undefined, { status: 201 });
+    // The term is written: a failure to resolve what it adds up to must not
+    // answer an error, or the retry would append the same term again.
+    const current = await currentTerms(id).catch((error: unknown) => {
+      log.error('Org pricing terms could not be resolved after adding one', {
+        orgId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+    return successResponse({ term, current }, undefined, { status: 201 });
   } catch (error) {
     if (error instanceof PriceBookError) return priceBookErrorResponse(error);
     throw error;

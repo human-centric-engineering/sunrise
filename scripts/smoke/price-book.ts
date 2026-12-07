@@ -57,6 +57,18 @@ async function main(): Promise<void> {
     return;
   }
 
+  const existingDraft = await runAsSystem('smoke: price book draft check', () =>
+    prisma.priceBookVersion.count({ where: { status: 'DRAFT' } })
+  );
+  if (existingDraft > 0) {
+    // The one-draft index would refuse the smoke's own drafts; this
+    // database's draft is staff's work, not the smoke's to delete.
+    console.log(
+      '– a price book draft already exists in this database; delete it, or run on another; skipped'
+    );
+    return;
+  }
+
   await runAsSystem('smoke: price book', async () => {
     try {
       await prisma.$transaction(

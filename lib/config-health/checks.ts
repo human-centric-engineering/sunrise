@@ -16,7 +16,11 @@
 
 import { billingEnabled, billingProviderState } from '@/lib/billing/config';
 import { aiCharging, fallbackPlan } from '@/lib/billing/plans';
-import { hasPublishedPriceBook, orgsMissingTier } from '@/lib/billing/price-book';
+import {
+  hasPublishedPriceBook,
+  modelsWithoutTokenRate,
+  orgsMissingTier,
+} from '@/lib/billing/price-book';
 import { isEmailEnabled } from '@/lib/email/client';
 import { env } from '@/lib/env';
 import { prisma } from '@/lib/db/client';
@@ -277,6 +281,24 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'pin (POST /api/v1/admin/orgs/[id]/pricing-terms).',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: async (): Promise<boolean> => (await orgsMissingTier()).length === 0,
+  },
+  {
+    key: 'ai_charging_unrated_model',
+    label: 'AI models in use with no token rate',
+    severity: 'warning',
+    applicable: () => aiCharging()?.rule === 'per_native_token',
+    description:
+      'An organisation that is charged per token used a model in the last 30 days that the ' +
+      'current price list has no token rate for, so its calls are charged at vendor cost plus ' +
+      'the fallback markup, or refused when the price list sets none.',
+    remediation:
+      'Publish a price list version with token rates for those models ' +
+      '(POST /api/v1/admin/billing/price-book, then …/[id]/publish).',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => {
+      const charging = aiCharging();
+      return charging === null || (await modelsWithoutTokenRate(charging)).length === 0;
+    },
   },
   {
     key: 'db_pooler',
