@@ -541,8 +541,10 @@ export async function setTopUp(input: {
           topUpPackKey: terms.packKey,
           topUpMonthlyMaximumMinor: input.settings.monthlyMaximumMinor,
           topUpPausedAt: pausedAt,
-          // The job decides afresh against the new threshold.
+          // The job decides afresh against the new settings: the threshold,
+          // and a maximum that may now leave room this month.
           topUpDueAt: null,
+          topUpMaximumNotifiedAt: null,
         },
       });
       return { consentId: consent.id, endedConsentId: open?.id ?? null, cardNeeded };

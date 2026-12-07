@@ -1,0 +1,588 @@
+/**
+ * Smoke: automatic top-up against the real dev database (§144 t-1218).
+ *
+ *   npm run smoke:top-up
+ *   STRIPE_MOCK_URL=http://localhost:12111 npm run smoke:top-up   # and the Stripe adapter
+ *
+ * Runs at `TENANCY_MODE=multi BILLING_PROVIDER=smoke` (the npm script sets
+ * both, and empties `RESEND_API_KEY` so no email leaves). The provider is
+ * one this script registers, holding payments in memory: a pack checkout and
+ * a charge without the customer each make a payment carrying the platform's
+ * `purchaseId`, and each event says only that a payment changed, so the
+ * webhook fetches it. What the unit tests cannot show, because they mock
+ * Prisma:
+ *
+ *   • **Opting in** writes a consent with the exact text and its locale; with
+ *     no card saved, top-up waits paused, and a pack bought through checkout
+ *     saves the card and resumes it.
+ *   • **A debit below the threshold marks the account** and charges nothing.
+ *   • **One charge**, from two job runs racing, on a real Postgres: the
+ *     billing lock and the partial unique index `billing_payment_one_top_up_
+ *     in_flight`. `paid` from the call credits nothing; the lot arrives by
+ *     the event, through the webhook's reconcile.
+ *   • **A second debit while one is in flight** charges nothing.
+ *   • **The monthly maximum**, with tax, stops the next charge, and the
+ *     owners are told once.
+ *   • **A declined charge** fails the top-up, pauses top-up, and is not
+ *     retried; turning top-up off ends the consent at once.
+ *   • **An org that has not opted in** is never charged.
+ *   • The balance is the sum of the org's entries throughout.
+ *
+ * With `STRIPE_MOCK_URL` set, a last section drives the real Stripe
+ * adapter's `chargeForPack` against `stripe-mock`: every request it sends is
+ * valid against Stripe's OpenAPI spec. stripe-mock keeps no state and
+ * answers fixtures, so it cannot show a decline or the tax.
+ *
+ * The price list version it pins its orgs to is published, so it cannot be
+ * deleted: it is made once, noted `smoke:top-up fixture`, and reused.
+ * Everything else it makes it removes. Skips clean when no database is
+ * reachable.
+ */
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+import '@/prisma/load-env';
+
+import { setAiCharging } from '@/lib/billing/ai-charging';
+import { debitBalance } from '@/lib/billing/balance/debit';
+import { startPackCheckout } from '@/lib/billing/balance/packs';
+import { grantBalance } from '@/lib/billing/balance/staff';
+import { setTopUp, topUpTerms, topUpView, turnOffTopUp } from '@/lib/billing/balance/top-up';
+import { balanceTopUpsFor } from '@/lib/billing/balance/top-up-job';
+import { aiCharging } from '@/lib/billing/plans';
+import {
+  BillingSignatureError,
+  registerBillingProvider,
+  type BillingEvent,
+  type BillingProvider,
+  type ChargeForPackAnswer,
+  type ChargeForPackInput,
+  type PackCheckoutInput,
+  type ProviderPayment,
+} from '@/lib/billing/provider';
+import { setBillingTax } from '@/lib/billing/tax';
+import { handleBillingWebhook } from '@/lib/billing/webhook';
+import { prisma } from '@/lib/db/client';
+import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
+import { ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
+import {
+  emptyPriceBookContent,
+  serializePriceBookContent,
+  type PriceBookContent,
+} from '@/lib/validations/price-book';
+
+const stamp = Date.now().toString(36);
+const startedAt = new Date();
+const PROVIDER = 'smoke';
+const SECRET = 'smoke-top-up-secret';
+const FIXTURE_NOTE = 'smoke:top-up fixture';
+const PACK = 'smoke_top_up_10';
+/** The pack: £10.00 before tax buys 10,000,000 micros of a pound; £2.00 tax on it. */
+const PACK_MICROS = 10_000_000n;
+const PRICE_MINOR = 1_000n;
+const TAX_MINOR = 200n;
+/** Top up below £5. */
+const THRESHOLD = 5_000_000n;
+/** At most £20.00 a month with tax: one top-up (£12.00) fits, a second (£24.00) does not. */
+const MAXIMUM_MINOR = 2_000n;
+
+let failures = 0;
+function check(cond: boolean, msg: string): void {
+  if (cond) {
+    console.log(`  ✓ ${msg}`);
+    return;
+  }
+  failures += 1;
+  console.log(`  ✗ ${msg}`);
+}
+
+const fmt = (n: bigint) => n.toLocaleString('en-GB');
+
+async function dbReachable(): Promise<boolean> {
+  try {
+    await runAsSystem('smoke: reachability', () => prisma.$queryRaw`SELECT 1`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ─── A provider holding payments in memory ──────────────────────────────────
+
+const payments = new Map<string, ProviderPayment>();
+const checkouts: PackCheckoutInput[] = [];
+const charges: ChargeForPackInput[] = [];
+/** What the next charge answers: paid, or declined. */
+let nextCharge: 'paid' | 'declined' = 'paid';
+let seq = 0;
+
+function sign(body: string): string {
+  return createHmac('sha256', SECRET).update(body).digest('hex');
+}
+
+function customerOf(orgId: string): string {
+  return `cus_${stamp}_${orgId}`;
+}
+
+function payment(input: { orgId: string; purchaseId: string; currency: string }): ProviderPayment {
+  const ref = `pi_${stamp}_${++seq}`;
+  return {
+    ref,
+    customerRef: customerOf(input.orgId),
+    orgId: input.orgId,
+    purchaseId: input.purchaseId,
+    status: 'paid',
+    currency: input.currency,
+    amountMinor: PRICE_MINOR,
+    taxMinor: TAX_MINOR,
+    refundedMinor: 0n,
+    dispute: 'none',
+    invoiceRef: `in_${stamp}_${seq}`,
+  };
+}
+
+const smokeProvider: BillingProvider = {
+  key: PROVIDER,
+  capabilities: {
+    tax: 'calculates',
+    oneOffCheckout: true,
+    refundEvents: true,
+    chargeWithoutCustomer: true,
+  },
+  createCheckout: () => Promise.reject(new Error('not used')),
+  openPortal: () => Promise.reject(new Error('not used')),
+  expireOpenCheckouts: () => Promise.resolve(),
+  parseWebhook: ({ rawBody, headers }) => {
+    const given = Buffer.from(headers.get('x-smoke-signature') ?? '', 'hex');
+    const expected = Buffer.from(sign(rawBody), 'hex');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      return Promise.reject(new BillingSignatureError());
+    }
+    return Promise.resolve(JSON.parse(rawBody) as BillingEvent);
+  },
+  fetchSubscription: () => Promise.resolve(null),
+  listLiveSubscriptions: () => Promise.resolve([]),
+  findCustomerRefs: () => Promise.resolve([]),
+  reportUsage: () => Promise.resolve(),
+  cancelSubscription: () => Promise.resolve(),
+  createPackCheckout: (input) => {
+    checkouts.push(input);
+    return Promise.resolve({
+      url: `https://checkout.smoke/${input.purchaseId}`,
+      customerRef: input.customerRef ?? customerOf(input.orgId),
+    });
+  },
+  fetchPayment: (ref) => Promise.resolve(payments.get(ref) ?? null),
+  // Idempotent on purchaseId, as the contract says: a repeat answers the first.
+  chargeForPack: (input): Promise<ChargeForPackAnswer> => {
+    charges.push(input);
+    const made = [...payments.values()].find((p) => p.purchaseId === input.purchaseId);
+    if (made) return Promise.resolve({ status: 'paid', paymentRef: made.ref });
+    if (nextCharge === 'declined') {
+      return Promise.resolve({ status: 'declined', paymentRef: null, reason: 'card_declined' });
+    }
+    const paid = payment(input);
+    payments.set(paid.ref, paid);
+    return Promise.resolve({ status: 'paid', paymentRef: paid.ref });
+  },
+};
+
+function deliver(ref: string, orgId: string) {
+  const body = JSON.stringify({
+    id: `evt_${stamp}_${++seq}`,
+    kind: 'payment_changed',
+    providerType: 'payment_intent.succeeded',
+    customerRef: customerOf(orgId),
+    subscriptionRef: null,
+    paymentRef: ref,
+  } satisfies BillingEvent);
+  return handleBillingWebhook({
+    providerKey: PROVIDER,
+    rawBody: body,
+    headers: new Headers({ 'x-smoke-signature': sign(body) }),
+  });
+}
+
+async function fixtureVersion(): Promise<string> {
+  return runAsSystem('smoke:top-up price book fixture', async () => {
+    const found = await prisma.priceBookVersion.findFirst({
+      where: { status: 'PUBLISHED', note: FIXTURE_NOTE },
+      select: { id: true },
+    });
+    if (found) return found.id;
+    const content: PriceBookContent = {
+      ...emptyPriceBookContent(),
+      microsPerUsd: { gbp: 790_000n },
+      tiers: [{ key: 'standard', label: 'Standard', markupBps: 2_000 }],
+      defaultTier: 'standard',
+      packs: [
+        {
+          key: PACK,
+          label: 'Smoke top-up £10',
+          priceLookupKey: 'smoke_top_up_fixture_10',
+          expiresAfterDays: null,
+          prices: {
+            gbp: {
+              micros: PACK_MICROS,
+              priceMinor: PRICE_MINOR,
+              taxInclusive: false,
+              taxAt: 'purchase',
+            },
+          },
+        },
+      ],
+    };
+    const last = await prisma.priceBookVersion.aggregate({ _max: { number: true } });
+    const now = new Date();
+    const made = await prisma.priceBookVersion.create({
+      data: {
+        status: 'PUBLISHED',
+        number: (last._max.number ?? 0) + 1,
+        effectiveFrom: now,
+        publishedAt: now,
+        note: FIXTURE_NOTE,
+        content: serializePriceBookContent(content),
+      },
+      select: { id: true },
+    });
+    return made.id;
+  });
+}
+
+async function makeOrg(label: string, versionId: string, ownerId: string): Promise<string> {
+  const org = await prisma.org.create({
+    data: { slug: `smoke-top-up-${label}-${stamp}`, name: `Smoke top-up ${label}` },
+    select: { id: true },
+  });
+  await prisma.orgMembership.create({
+    data: { orgId: org.id, userId: ownerId, role: ORG_OWNER_ROLE },
+  });
+  await runAsOrg(org.id, () =>
+    prisma.orgPricingTerm.create({
+      data: {
+        orgId: org.id,
+        kind: 'VERSION_PIN',
+        versionId,
+        effectiveFrom: new Date(Date.now() - 60_000),
+        reason: 'smoke:top-up',
+      },
+    })
+  );
+  return org.id;
+}
+
+async function state(orgId: string) {
+  return runAsOrg(orgId, async () => {
+    const [account, entries, rows, consents] = await Promise.all([
+      prisma.orgBillingAccount.findUnique({ where: { orgId } }),
+      prisma.billingLedgerEntry.findMany({ where: { orgId } }),
+      prisma.billingPayment.findMany({ where: { orgId }, orderBy: { createdAt: 'asc' } }),
+      prisma.topUpConsent.findMany({ where: { orgId }, orderBy: { agreedAt: 'asc' } }),
+    ]);
+    const sum = entries.reduce((total, e) => total + e.amountMicros, 0n);
+    const topUps = rows.filter((p) => p.topUp);
+    return {
+      balance: account?.balanceMicros ?? 0n,
+      account,
+      sum,
+      payments: rows,
+      topUps,
+      consents,
+    };
+  });
+}
+
+let debits = 0;
+function debit(orgId: string, amountMicros: bigint) {
+  return debitBalance(orgId, {
+    activity: 'smoke_export',
+    amountMicros,
+    idempotencyKey: `smoke-${stamp}-${++debits}`,
+    reason: 'smoke:top-up spend',
+  });
+}
+
+async function optIn(orgId: string, userId: string, maximumMinor: bigint) {
+  const settings = { thresholdMicros: THRESHOLD, packKey: PACK, monthlyMaximumMinor: maximumMinor };
+  const terms = await topUpTerms(orgId, settings, 'en');
+  return {
+    terms,
+    set: await setTopUp({ orgId, userId, settings, locale: 'en', agreedDigest: terms.digest }),
+  };
+}
+
+async function main(): Promise<void> {
+  if (!isMultiTenant()) {
+    console.error('✗ smoke:top-up needs TENANCY_MODE=multi, as the other billing smokes');
+    process.exit(1);
+  }
+  if (process.env.BILLING_PROVIDER !== PROVIDER) {
+    console.error(`✗ smoke:top-up needs BILLING_PROVIDER=${PROVIDER}`);
+    process.exit(1);
+  }
+  if (!(await dbReachable())) {
+    console.log('– no database reachable; skipped');
+    return;
+  }
+
+  // The app's choices, made here because lib/app/billing.ts ships with none.
+  aiCharging();
+  setAiCharging({
+    way: 'prepaid_money',
+    currencies: ['gbp'],
+    rule: 'cost_plus_markup',
+    topUpMaximumIncludesTax: true,
+  });
+  setBillingTax({ mode: 'provider' });
+  registerBillingProvider({
+    key: PROVIDER,
+    create: () => smokeProvider,
+    tax: 'calculates',
+    oneOffCheckout: true,
+    chargeWithoutCustomer: true,
+  });
+
+  const versionId = await fixtureVersion();
+  const orgIds: string[] = [];
+  const owner = await prisma.user.create({
+    data: { name: 'Smoke top-up owner', email: `smoke-top-up-${stamp}@example.com` },
+    select: { id: true },
+  });
+  try {
+    // ─── Opt in, with no card saved ──────────────────────────────────────────
+    console.log('\nOpting in');
+    const orgId = await makeOrg('a', versionId, owner.id);
+    orgIds.push(orgId);
+    const { terms, set } = await optIn(orgId, owner.id, MAXIMUM_MINOR);
+    let s = await state(orgId);
+    const consent = s.consents[0];
+    check(
+      s.consents.length === 1 &&
+        consent.text === terms.text &&
+        consent.locale === 'en' &&
+        consent.userId === owner.id &&
+        consent.priceBookVersionId === versionId &&
+        consent.thresholdMicros === THRESHOLD &&
+        consent.monthlyMaximumMinor === MAXIMUM_MINOR &&
+        consent.maximumIncludesTax &&
+        consent.endedAt === null,
+      `consent recorded: who, when, ${consent?.text.length ?? 0} characters of text in ${consent?.locale ?? '-'}, threshold ${fmt(THRESHOLD)}, maximum ${fmt(MAXIMUM_MINOR)} with tax, version ${consent?.priceBookVersionId === versionId ? 'pinned' : '?'}`
+    );
+    console.log(`    “${terms.text.split('\n\n')[0]}”`);
+    check(
+      set.cardNeeded &&
+        s.account?.topUpEnabled === true &&
+        s.account.topUpPausedAt !== null &&
+        (await topUpView(orgId)).state === 'card_needed',
+      `no card saved yet: top-up on and waiting (state card_needed)`
+    );
+
+    console.log('\nA pack bought through checkout saves the card');
+    await startPackCheckout(orgId, PACK);
+    const bought = checkouts.at(-1);
+    if (!bought) throw new Error('smoke: no checkout was made');
+    const packPaid = payment(bought);
+    payments.set(packPaid.ref, packPaid);
+    await deliver(packPaid.ref, orgId);
+    s = await state(orgId);
+    check(
+      bought.savePaymentMethod &&
+        s.payments[0].savesPaymentMethod &&
+        s.balance === PACK_MICROS &&
+        s.account?.topUpPausedAt === null &&
+        (await topUpView(orgId)).state === 'on',
+      `checkout saved the card; paid, balance ${fmt(s.balance)}; top-up resumed (state on)`
+    );
+
+    // ─── A debit below the threshold, and one charge ─────────────────────────
+    console.log('\nA debit below the threshold');
+    await debit(orgId, 8_000_000n);
+    s = await state(orgId);
+    check(
+      s.balance === 2_000_000n && s.account?.topUpDueAt !== null && charges.length === 0,
+      `balance ${fmt(s.balance)} < ${fmt(THRESHOLD)}: account marked, nothing charged by the debit`
+    );
+
+    const raced = await Promise.all([balanceTopUpsFor(orgId), balanceTopUpsFor(orgId)]);
+    s = await state(orgId);
+    const topUp = s.topUps[0];
+    check(
+      charges.length === 1 &&
+        s.topUps.length === 1 &&
+        raced[0].charged + raced[1].charged === 1 &&
+        topUp.status === 'PENDING' &&
+        topUp.paymentRef !== null &&
+        charges[0].purchaseId === topUp.id,
+      `two job runs racing: one charge (purchase ${topUp?.id ?? '-'}), PENDING with reference ${topUp?.paymentRef ?? '-'}`
+    );
+    check(
+      s.balance === 2_000_000n && s.account?.topUpDueAt === null,
+      `"paid" from the call credits nothing: balance still ${fmt(s.balance)}; mark cleared`
+    );
+
+    console.log('\nA second debit while one is in flight');
+    await debit(orgId, 500_000n);
+    const second = await balanceTopUpsFor(orgId);
+    s = await state(orgId);
+    check(
+      charges.length === 1 && second.charged === 0 && s.topUps.length === 1,
+      `balance ${fmt(s.balance)}: no second charge while the first is in flight`
+    );
+
+    console.log('\nThe lot arrives by the event');
+    const delivered = await deliver(topUp.paymentRef ?? '', orgId);
+    s = await state(orgId);
+    check(
+      delivered.status === 'recorded' &&
+        delivered.outcome === 'applied' &&
+        s.topUps[0].status === 'PAID' &&
+        s.balance === 11_500_000n &&
+        s.sum === s.balance,
+      `webhook reconciled it: top-up PAID, balance ${fmt(s.balance)} (= sum of entries ${fmt(s.sum)})`
+    );
+
+    // ─── The monthly maximum, with tax ───────────────────────────────────────
+    console.log('\nThe monthly maximum');
+    await debit(orgId, 7_000_000n);
+    const stopped = await balanceTopUpsFor(orgId);
+    s = await state(orgId);
+    const notified = s.account?.topUpMaximumNotifiedAt ?? null;
+    check(
+      stopped.atMaximum === 1 &&
+        stopped.charged === 0 &&
+        charges.length === 1 &&
+        notified !== null &&
+        (await topUpView(orgId)).state === 'at_maximum',
+      `balance ${fmt(s.balance)}: £12.00 charged this month with tax, the next £12.00 would pass £20.00, so none charged; owners told (state at_maximum)`
+    );
+    await debit(orgId, 100_000n);
+    await balanceTopUpsFor(orgId);
+    s = await state(orgId);
+    check(
+      charges.length === 1 && s.account?.topUpMaximumNotifiedAt?.getTime() === notified?.getTime(),
+      `asked again this month: still no charge, and the owners are not told twice`
+    );
+
+    // ─── Declined: fail, pause, no retry ─────────────────────────────────────
+    console.log('\nA declined charge');
+    const raised = await optIn(orgId, owner.id, 10_000n);
+    s = await state(orgId);
+    check(
+      s.consents.length === 2 &&
+        s.consents[0].endedAt !== null &&
+        s.consents[1].endedAt === null &&
+        !raised.set.cardNeeded,
+      `raising the maximum to £100.00 ends the first consent and records a second`
+    );
+    nextCharge = 'declined';
+    await debit(orgId, 100_000n);
+    await balanceTopUpsFor(orgId);
+    s = await state(orgId);
+    const declined = s.topUps.at(-1);
+    check(
+      charges.length === 2 &&
+        declined?.status === 'FAILED' &&
+        s.account?.topUpPausedAt !== null &&
+        (await topUpView(orgId)).state === 'paused',
+      `declined: top-up FAILED, top-up paused (state paused), balance unchanged at ${fmt(s.balance)}`
+    );
+    await balanceTopUpsFor(orgId);
+    await balanceTopUpsFor(orgId);
+    check(charges.length === 2, `two more ticks: no retry (${charges.length} charges in all)`);
+
+    console.log('\nTurning it off');
+    await turnOffTopUp(orgId);
+    s = await state(orgId);
+    check(
+      s.consents.every((c) => c.endedAt !== null) && s.account?.topUpEnabled === false,
+      `top-up off; every consent ended`
+    );
+    check(s.sum === s.balance, `balance equals the sum of entries (${fmt(s.sum)})`);
+
+    // ─── Never opted in ──────────────────────────────────────────────────────
+    console.log('\nAn org that has not opted in');
+    const orgB = await makeOrg('b', versionId, owner.id);
+    orgIds.push(orgB);
+    await grantBalance(orgB, { amountMicros: 6_000_000n, reason: 'smoke:top-up' });
+    await debit(orgB, 2_000_000n);
+    await balanceTopUpsFor(orgB);
+    s = await state(orgB);
+    check(
+      charges.length === 2 &&
+        s.topUps.length === 0 &&
+        s.balance === 4_000_000n &&
+        s.account?.topUpDueAt === null,
+      `balance ${fmt(s.balance)}, below any threshold: not marked, never charged`
+    );
+  } finally {
+    await cleanUp(orgIds, owner.id);
+  }
+
+  const mock = process.env.STRIPE_MOCK_URL;
+  if (mock) await stripeMockSection(mock);
+  else console.log('\n– STRIPE_MOCK_URL not set; the Stripe adapter section was skipped');
+
+  if (failures > 0) {
+    console.error(`\n✗ ${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\n✓ smoke:top-up passed');
+}
+
+// ─── The real Stripe adapter against stripe-mock ────────────────────────────
+
+async function stripeMockSection(url: string): Promise<void> {
+  console.log(`\nThe Stripe adapter's chargeForPack against stripe-mock (${url})`);
+  const { createStripeProvider } = await import('@/lib/billing/providers/stripe');
+  const target = new URL(url);
+  const stripe = createStripeProvider({
+    secretKey: 'sk_test_123',
+    webhookSecret: 'whsec_smoke',
+    api: {
+      host: target.hostname,
+      port: Number(target.port || 12111),
+      protocol: target.protocol === 'https:' ? 'https' : 'http',
+    },
+  });
+  try {
+    const answer = await stripe.chargeForPack?.({
+      orgId: 'org_smoke',
+      customerRef: 'cus_smoke',
+      subscriptionRef: null,
+      purchaseId: `purchase_${stamp}`,
+      priceLookupKey: 'smoke_top_up_fixture_10',
+      currency: 'gbp',
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+    });
+    check(
+      answer !== undefined,
+      `chargeForPack: every request stripe-mock accepts (answered ${answer?.status ?? '-'})`
+    );
+  } catch (error) {
+    check(false, `chargeForPack: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Remove the orgs (detaching their records), the owner, then the detached rows this run made. */
+async function cleanUp(orgIds: string[], ownerId: string): Promise<void> {
+  await runAsSystem('smoke:top-up clean-up', async () => {
+    await prisma.org.deleteMany({ where: { id: { in: orgIds } } });
+    await prisma.user.deleteMany({ where: { id: ownerId } });
+    const mine = { orgId: null, createdAt: { gte: startedAt } };
+    await prisma.billingLedgerEntry.deleteMany({
+      where: { ...mine, reversesEntryId: { not: null } },
+    });
+    await prisma.billingLedgerEntry.deleteMany({ where: mine });
+    await prisma.billingLot.deleteMany({ where: mine });
+    await prisma.billingPayment.deleteMany({ where: mine });
+    await prisma.topUpConsent.deleteMany({ where: { orgId: null, agreedAt: { gte: startedAt } } });
+  });
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    void prisma.$disconnect();
+  });
