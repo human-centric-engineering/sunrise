@@ -81,6 +81,9 @@ import {
 
 const calls = sdk.calls;
 
+const PAGE_EXPIRES = new Date('2026-12-07T12:31:00Z');
+const PAGE_EXPIRES_UNIX = Math.floor(PAGE_EXPIRES.getTime() / 1000);
+
 const FULL_TAX = { calculate: true, collectTaxId: true, collectBillingAddress: true };
 
 function packInput(overrides: Partial<PackCheckoutInput> = {}): PackCheckoutInput {
@@ -91,6 +94,7 @@ function packInput(overrides: Partial<PackCheckoutInput> = {}): PackCheckoutInpu
     purchaseId: 'pay_1',
     priceLookupKey: 'pack_100',
     currency: 'gbp',
+    expiresAt: PAGE_EXPIRES,
     savePaymentMethod: false,
     successUrl: 'https://app.test/s',
     cancelUrl: 'https://app.test/c',
@@ -109,6 +113,8 @@ const BASE_PARAMS = {
   currency: 'gbp',
   success_url: 'https://app.test/s',
   cancel_url: 'https://app.test/c',
+  // The page stops taking payment when the platform's guard says (t-1217).
+  expires_at: PAGE_EXPIRES_UNIX,
   metadata: METADATA,
   payment_intent_data: { metadata: METADATA },
   invoice_creation: { enabled: true, invoice_data: { metadata: METADATA } },
@@ -573,6 +579,20 @@ describe('toProviderPayment', () => {
       ['processing', {}, { status: 'expired' }, 'failed'],
       ['requires_payment_method', {}, { status: 'expired' }, 'failed'],
       ['processing', {}, { status: 'open' }, 'pending'],
+      // A declined card on a page still open: the customer can try another (review round 1).
+      [
+        'requires_payment_method',
+        { last_payment_error: { code: 'card_declined' } },
+        { status: 'open' },
+        'pending',
+      ],
+      // An async payment that failed after the page completed.
+      [
+        'requires_payment_method',
+        { last_payment_error: { code: 'card_declined' } },
+        { status: 'complete' },
+        'failed',
+      ],
     ])('reads intent %s %j with session %j as %s', (status, extra, sessionOverrides, expected) => {
       const payment = toProviderPayment({
         intent: intent({ status, ...extra }),

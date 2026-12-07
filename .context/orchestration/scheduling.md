@@ -190,28 +190,28 @@ On Vercel, set `CRON_SECRET` and add the cron to `vercel.json` — see [Vercel: 
 
 **Per-task minimum intervals (#442) and tenant scope (§108).** The background tasks do **not** all run on every tick. Each declares the shortest gap at which running it can still find work, and whose rows it acts on, in `lib/orchestration/maintenance/platform-jobs.ts`:
 
-| Task                       | Interval   | Scope   | Why                                                                     |
-| -------------------------- | ---------- | ------- | ----------------------------------------------------------------------- |
-| `webhookRetries`           | every tick | per-org | backoff starts at 10s — a throttle would miss the first retry           |
-| `hookRetries`              | every tick | per-org | same 10s / 60s / 300s backoff                                           |
-| `orphanSweep`              | 2 min      | per-org | the lease is 3 min, so a faster sweep provably finds nothing            |
-| `zombieReaper`             | 5 min      | per-org | its own stale threshold is 30 min                                       |
-| `embeddingBackfill`        | 15 min     | per-org | best-effort re-embed of a failed write; the anti-join is unindexed      |
-| `retention`                | 1 hour     | per-org | windows are measured in days                                            |
-| `pendingExecutionRecovery` | 2 min      | per-org | its own stale-pending threshold is 2 min                                |
-| `evaluationRuns`           | every tick | per-org | the worker drives one time-slice per tick, so cadence is throughput     |
-| `auditLogRetention`        | 1 hour     | system  | the two audit tables have no org column — once, not once per org        |
-| `platformAgents`           | 15 min     | per-org | catches up an org behind the running code or missing a declared row     |
-| `pendingErasures`          | every tick | system  | a throttled run reports no work, and the idle gate must not skip it     |
-| `waitlistRetention`        | 1 hour     | per-org | windows are days and months (§125); one read for an org with no entries |
-| `orgCreatedHooks`          | 15 min     | system  | retries a failed org-created hook (t-1061); no read if none registered  |
-| `abandonedSignupOrgs`      | 1 hour     | system  | deletes orgs a failed signup left (t-1062); one is abandoned after 1 h  |
-| `signupPlans`              | 15 min     | system  | applies a free plan a signup chose once its setup is done (t-1096)      |
-| `usageReports`             | 5 min      | system  | counts and sends each closed billing period's usage (t-1097)            |
-| `usageNotices`             | 15 min     | system  | tells an org near or at a warn item's allowance (t-1097)                |
-| `aiChargeSweep`            | every tick | per-org | charges a cost row the inline charge missed (§144 t-1216)               |
-| `balanceExpiry`            | 1 hour     | per-org | lapses lots past their date; a period's plan allowance (t-1216)         |
-| `financialRecordRetention` | 1 day      | system  | deletes an erased org's lots and ledger after 7 years (t-1216)          |
+| Task                       | Interval   | Scope   | Why                                                                      |
+| -------------------------- | ---------- | ------- | ------------------------------------------------------------------------ |
+| `webhookRetries`           | every tick | per-org | backoff starts at 10s — a throttle would miss the first retry            |
+| `hookRetries`              | every tick | per-org | same 10s / 60s / 300s backoff                                            |
+| `orphanSweep`              | 2 min      | per-org | the lease is 3 min, so a faster sweep provably finds nothing             |
+| `zombieReaper`             | 5 min      | per-org | its own stale threshold is 30 min                                        |
+| `embeddingBackfill`        | 15 min     | per-org | best-effort re-embed of a failed write; the anti-join is unindexed       |
+| `retention`                | 1 hour     | per-org | windows are measured in days                                             |
+| `pendingExecutionRecovery` | 2 min      | per-org | its own stale-pending threshold is 2 min                                 |
+| `evaluationRuns`           | every tick | per-org | the worker drives one time-slice per tick, so cadence is throughput      |
+| `auditLogRetention`        | 1 hour     | system  | the two audit tables have no org column — once, not once per org         |
+| `platformAgents`           | 15 min     | per-org | catches up an org behind the running code or missing a declared row      |
+| `pendingErasures`          | every tick | system  | a throttled run reports no work, and the idle gate must not skip it      |
+| `waitlistRetention`        | 1 hour     | per-org | windows are days and months (§125); one read for an org with no entries  |
+| `orgCreatedHooks`          | 15 min     | system  | retries a failed org-created hook (t-1061); no read if none registered   |
+| `abandonedSignupOrgs`      | 1 hour     | system  | deletes orgs a failed signup left (t-1062); one is abandoned after 1 h   |
+| `signupPlans`              | 15 min     | system  | applies a free plan a signup chose once its setup is done (t-1096)       |
+| `usageReports`             | 5 min      | system  | counts and sends each closed billing period's usage (t-1097)             |
+| `usageNotices`             | 15 min     | system  | tells an org near or at a warn item's allowance (t-1097)                 |
+| `aiChargeSweep`            | every tick | per-org | charges a cost row the inline charge missed (§144 t-1216)                |
+| `balanceExpiry`            | 1 hour     | per-org | lapses lots past their date; a period's plan allowance (t-1216)          |
+| `financialRecordRetention` | 1 day      | system  | deletes an erased org's lots, ledger and payments after 7 years (t-1216) |
 
 **Tick duration grows with the org count, and the overlap guard does not.**
 `forEachOrg` is sequential, so at `multi` a per-org task costs roughly its

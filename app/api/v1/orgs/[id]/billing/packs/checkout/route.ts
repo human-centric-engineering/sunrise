@@ -17,8 +17,8 @@
  * one-off payment (`provider_cannot`), no price list or no price in the
  * org's currency (`not_purchasable`), a price not set up at the provider
  * (`price_missing`), a tax the provider cannot honour (`tax_unsupported`),
- * and a pack checkout of the org's still open (`checkout_open`, for thirty
- * minutes). An unknown pack is 400 on `packKey`. Every checkout started is
+ * and a pack checkout of the org's still open (`checkout_open`, for 32
+ * minutes: its page at the provider expires after 31). An unknown pack is 400 on `packKey`. Every checkout started is
  * audited (`org.billing.pack_checkout`).
  */
 
@@ -37,14 +37,23 @@ import { assertMayChangeBilling, billingGuard } from '@/lib/billing/org-access';
 import { packCheckoutErrorResponse } from '@/lib/billing/route-errors';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { getClientIP } from '@/lib/security/ip';
-import { entitlementKeySchema, orgIdParamSchema } from '@/lib/validations/tenancy';
+import { ENTITLEMENT_KEY_PATTERN, orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
   'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it starts a pack checkout for that org only.'
 );
 
 /** The body: the pack's key in the org's price list version. */
-const packCheckoutInputSchema = z.object({ packKey: entitlementKeySchema }).strict();
+const packCheckoutInputSchema = z
+  .object({
+    packKey: z
+      .string()
+      .regex(
+        ENTITLEMENT_KEY_PATTERN,
+        'A pack key is lower-case letters, digits and underscores, starting with a letter'
+      ),
+  })
+  .strict();
 
 export const POST = withAuth<{ id: string }>(async (request, session, { params }) => {
   const log = await getRouteLogger(request);

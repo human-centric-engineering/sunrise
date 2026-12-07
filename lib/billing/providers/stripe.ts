@@ -314,7 +314,11 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
   if (intent.status === 'succeeded') status = 'paid';
   else if (
     intent.status === 'canceled' ||
-    (intent.status === 'requires_payment_method' && intent.last_payment_error !== null) ||
+    // A declined card on a page still open is not a failure: the customer
+    // can try another card until the page expires (review round 1).
+    (intent.status === 'requires_payment_method' &&
+      intent.last_payment_error !== null &&
+      session?.status !== 'open') ||
     session?.status === 'expired'
   ) {
     status = 'failed';
@@ -358,6 +362,7 @@ export function stripePackSessionParams(
     currency: input.currency,
     success_url: input.successUrl,
     cancel_url: input.cancelUrl,
+    expires_at: Math.floor(input.expiresAt.getTime() / 1000),
     metadata,
     payment_intent_data: {
       metadata,
@@ -460,13 +465,18 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
     return price;
   }
 
-  async function expireOpenCheckouts(customerRef: string): Promise<void> {
+  async function expireOpenCheckouts(
+    customerRef: string,
+    options: { only?: 'subscription' } = {}
+  ): Promise<void> {
     try {
       for await (const open of stripe.checkout.sessions.list({
         customer: customerRef,
         status: 'open',
         limit: 100,
       })) {
+        // A pack's page is left to a subscription checkout (t-1217).
+        if (options.only === 'subscription' && open.mode !== 'subscription') continue;
         // One completed since the list can no longer be expired, and is the
         // webhook's to record.
         await stripe.checkout.sessions.expire(open.id).catch((error: unknown) => {
@@ -496,7 +506,7 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
 
       // One open checkout per customer: a page left open in another tab and
       // paid after this one would start a second subscription.
-      if (stored) await expireOpenCheckouts(customerRef);
+      if (stored) await expireOpenCheckouts(customerRef, { only: 'subscription' });
 
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',

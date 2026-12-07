@@ -50,6 +50,13 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 }));
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
 vi.mock('@/lib/waitlist/retention', () => ({ runWaitlistRetention: vi.fn() }));
+// The financial-record prune's result is what its foundWork reads (t-1217);
+// balanceExpiry stays real.
+const mockPruneFinancial = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
+  pruneDetachedFinancialRecords: mockPruneFinancial,
+}));
 
 import { logger } from '@/lib/logging';
 import { runWaitlistRetention } from '@/lib/waitlist/retention';
@@ -130,6 +137,7 @@ function contextsSeenBy(task: (typeof ALL_TASKS)[number]): Array<string | null |
 
 /** Every task reporting "nothing found" — the idle deployment this feature targets. */
 function mockIdleTasks(): void {
+  mockPruneFinancial.mockResolvedValue({ entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 0 });
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -458,6 +466,16 @@ describe('runDuePlatformJobs — foundWork', () => {
         vi
           .mocked(enforceRetentionPolicies)
           .mockResolvedValue({ ...RETENTION_IDLE, executionsDeleted: 3 }),
+    ],
+    [
+      // A run that deletes only detached payments still found work (t-1217).
+      'financialRecordRetention — payments only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 2,
+        }),
     ],
     [
       'waitlistRetention',

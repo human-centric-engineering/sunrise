@@ -68,6 +68,7 @@ vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
 import {
   OPEN_PACK_CHECKOUT_MS,
+  PACK_PAGE_MS,
   PackCheckoutError,
   packsSellable,
   packTaxInstruction,
@@ -360,7 +361,7 @@ describe('packTaxInstruction', () => {
 });
 
 describe('open checkout and abandoned payments', () => {
-  it('refuses while a pending pack checkout under thirty minutes old is open, asking with the exact cutoff', async () => {
+  it('refuses while a pending pack checkout under 32 minutes old is open, asking with the exact cutoff', async () => {
     vi.useFakeTimers();
     try {
       const now = new Date('2026-12-07T12:00:00.000Z');
@@ -370,13 +371,13 @@ describe('open checkout and abandoned payments', () => {
       const error = await refusal(startPackCheckout(ORG, 'starter'));
 
       expect(error.code).toBe('CHECKOUT_OPEN');
-      expect(OPEN_PACK_CHECKOUT_MS).toBe(30 * 60 * 1000);
+      expect(OPEN_PACK_CHECKOUT_MS).toBe(32 * 60 * 1000);
       expect(mockPrisma.billingPayment.findFirst).toHaveBeenCalledWith({
         where: {
           orgId: ORG,
           status: 'PENDING',
           topUp: false,
-          createdAt: { gt: new Date('2026-12-07T11:30:00.000Z') },
+          createdAt: { gt: new Date('2026-12-07T11:28:00.000Z') },
         },
         select: { id: true },
       });
@@ -401,7 +402,7 @@ describe('open checkout and abandoned payments', () => {
           status: 'PENDING',
           topUp: false,
           paymentRef: null,
-          createdAt: { lte: new Date('2026-12-07T11:30:00.000Z') },
+          createdAt: { lte: new Date('2026-12-07T11:28:00.000Z') },
         },
         data: { status: 'FAILED' },
       });
@@ -438,7 +439,13 @@ describe('the payment and the provider call', () => {
   });
 
   it('asks the provider for the checkout with the payment’s id as the purchase and no saved card', async () => {
-    await startPackCheckout(ORG, 'starter');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-07T12:00:00.000Z'));
+      await startPackCheckout(ORG, 'starter');
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(createPackCheckout).toHaveBeenCalledWith({
       orgId: ORG,
@@ -447,10 +454,13 @@ describe('the payment and the provider call', () => {
       purchaseId: 'pay_1',
       priceLookupKey: 'starter_pack',
       currency: 'usd',
+      // The page stops taking payment before the guard lets a second one open.
+      expiresAt: new Date('2026-12-07T12:31:00.000Z'),
       savePaymentMethod: false,
       successUrl: 'https://app.test/admin/billing?pack=success',
       cancelUrl: 'https://app.test/admin/billing?pack=cancelled',
     });
+    expect(PACK_PAGE_MS).toBeLessThan(OPEN_PACK_CHECKOUT_MS);
   });
 
   it('hands the stored customer of the same provider to the checkout', async () => {

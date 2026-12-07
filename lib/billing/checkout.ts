@@ -156,7 +156,10 @@ export async function startCheckout(orgId: string, planKey: string): Promise<{ u
       // Other open checkout pages are closed first, then the list is read, so
       // a page paid in another tab is either closed or already listed (review
       // round 3). The adapter closes them again when it creates this one.
-      if (customerRef !== null) await provider.expireOpenCheckouts(customerRef);
+      // Subscription pages only: a pack checkout open in another tab stays (t-1217).
+      if (customerRef !== null) {
+        await provider.expireOpenCheckouts(customerRef, { only: 'subscription' });
+      }
       const live = customerRef === null ? [] : await provider.listLiveSubscriptions(customerRef);
       if (live.some((s) => s.status === 'active' || s.status === 'past_due')) {
         throw new BillingCheckoutError(

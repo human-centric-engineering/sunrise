@@ -46,8 +46,8 @@ release process.
   `POST /api/v1/orgs/[id]/billing/packs/checkout` (`{ packKey }`, an org
   OWNER acting in it) starts a hosted checkout for one pack of the org's
   price list, in the org's billing currency, and answers `{ url, paymentId,
-  currency, priceMinor }`. One open pack checkout per org for thirty minutes
-  (409 `checkout_open`); a provider that cannot take a one-off payment is
+  currency, priceMinor }`. One open pack checkout per org, until its page at
+  the provider expires (409 `checkout_open`, 32 minutes); a provider that cannot take a one-off payment is
   409 `provider_cannot`, with a sentence, and config health shows
   `billing_packs_unsupported`; a pack taxed when spent through a provider
   whose tax is its `own` is 409 `tax_unsupported`, and

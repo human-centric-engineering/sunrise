@@ -96,7 +96,9 @@ mapping; config health's `billing_packs_unsupported`, and
 `billing_tax_unsupported` for a pack taxed when spent through an `own`
 adapter; and `npm run smoke:packs`. Where it chose what the text leaves
 open, the call is recorded on t-1217: an abandoned `PENDING` checkout
-blocks a new one for thirty minutes, and the next checkout after that
+blocks a new one for 32 minutes (its page at the provider expires after
+31, Stripe's minimum of thirty and a minute's margin, so it can never be
+paid beside a newer one), and the next checkout after that
 fails it if the provider never named a payment (a late payment still
 credits it); a paid amount that differs from the price, or a currency
 other than the one sold, is logged and the lot still made; the lot expires

@@ -11,7 +11,7 @@
  * honour it). Then, under the org's billing lock, the three steps:
  *
  * 1. refuse if the org has an open pack checkout (a `PENDING` payment that is
- *    not a top-up, at most thirty minutes old). An older one that the
+ *    not a top-up, opened in the last {@link OPEN_PACK_CHECKOUT_MS}). An older one that the
  *    provider never named a payment for is failed as abandoned; the webhook
  *    lifts it back if the provider later reports it paid;
  * 2. insert the `BillingPayment` (`PENDING`), with the pack, the version it
@@ -46,8 +46,18 @@ import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { runAsOrg } from '@/lib/tenancy/context';
 
-/** How long an unpaid pack checkout blocks the next one. */
-export const OPEN_PACK_CHECKOUT_MS = 30 * 60 * 1000;
+/**
+ * How long a pack's page at the provider takes payment: Stripe's minimum of
+ * thirty minutes, and a minute for the request to reach it.
+ */
+export const PACK_PAGE_MS = 31 * 60 * 1000;
+
+/**
+ * How long an unpaid pack checkout blocks the next one: the spec's thirty
+ * minutes, held until its page has expired at the provider, so a page left
+ * open can never be paid beside a newer one (review round 1).
+ */
+export const OPEN_PACK_CHECKOUT_MS = PACK_PAGE_MS + 60 * 1000;
 
 /** Why a pack checkout was refused. Nothing was created at the provider. */
 export type PackCheckoutErrorCode =
@@ -255,7 +265,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
       if (open) {
         throw new PackCheckoutError(
           'CHECKOUT_OPEN',
-          'A pack checkout for this organisation is already open. Finish paying for it, or try again in 30 minutes.'
+          'A pack checkout for this organisation is already open. Finish paying for it, or try again in about half an hour.'
         );
       }
       // Abandoned: older, and the provider never named a payment for it. The
@@ -300,6 +310,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
           purchaseId: payment.id,
           priceLookupKey: pack.priceLookupKey,
           currency,
+          expiresAt: new Date(Date.now() + PACK_PAGE_MS),
           // Saving the card for charges without the owner is t-1218's, with
           // the consent it records.
           savePaymentMethod: false,

@@ -85,6 +85,12 @@ export interface PackCheckoutInput {
   priceLookupKey: string;
   /** Lower-case ISO 4217. */
   currency: string;
+  /**
+   * When the page stops taking payment. The platform blocks a second pack
+   * checkout until then, so a page left open cannot be paid beside a newer
+   * one. At least 30 minutes ahead (Stripe's minimum).
+   */
+  expiresAt: Date;
   /** So a later charge can be made without the customer (t-1218's top-up). */
   savePaymentMethod: boolean;
   /** Left out: no tax. Passed only to an adapter whose `capabilities.tax` is `calculates`. */
@@ -194,9 +200,12 @@ export interface BillingProvider {
   /**
    * Close every checkout page of the customer that is still open, so none
    * can be paid after this. One completed in the meantime is left alone.
-   * Called before a new checkout, and by org erasure.
+   * Called before a new checkout, and by org erasure. With `only:
+   * 'subscription'`, a pack's page (paid once) is left open: a subscription
+   * checkout must not close a pack checkout open in another tab (§144
+   * t-1217). Optional, so an adapter written before it still compiles.
    */
-  expireOpenCheckouts(customerRef: string): Promise<void>;
+  expireOpenCheckouts(customerRef: string, options?: { only?: 'subscription' }): Promise<void>;
 
   /**
    * Verify the signature over the raw body, then say what changed. Throws
