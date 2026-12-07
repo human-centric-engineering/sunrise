@@ -115,6 +115,7 @@ Set via `PATCH /api/v1/admin/orchestration/settings` with `{ "inputGuardMode": "
 | Code                      | Title                    |
 | ------------------------- | ------------------------ |
 | `budget_exceeded`         | Monthly Budget Reached   |
+| `balance_too_low`         | Balance Too Low          |
 | `all_providers_exhausted` | No Available Provider    |
 | `agent_not_found`         | Agent Not Found          |
 | `conversation_not_found`  | Conversation Not Found   |
@@ -124,6 +125,22 @@ Set via `PATCH /api/v1/admin/orchestration/settings` with `{ "inputGuardMode": "
 | `rate_limited`            | Too Many Requests        |
 
 Unknown codes fall back to `internal_error`. Static map — zero runtime cost.
+
+### The prepaid balance refusal (`balance_too_low`)
+
+When an app charges for AI use with a prepaid way (§144,
+[`prepaid-balances.md`](../billing/prepaid-balances.md#the-reserve-check)),
+`spendCapRefusal` has a fourth cap, `balance`: a paid call on the platform's
+key (or on the org's own key, when the app charges an own-key fee) is refused
+when the org's balance is at or below zero or below the app's reserve. The
+order is the global cap, the org's cap, the balance, then a chat turn's hold,
+so the first limit reached is the one named. **Only new work is refused**: a
+chat turn that passed its check, and a workflow execution admitted as it
+started or resumed, run inside admitted work (`withAdmittedWork`), where the
+gate reads no balance, so work already running finishes and may take the
+balance below zero. A refused new execution fails at its first paid call with
+the same code. The read is cached for `SPEND_TOTAL_TTL_MS`; a local call is
+never refused. At rest (no way to charge chosen) nothing here reads a balance.
 
 ## Chat Rate Limiting
 

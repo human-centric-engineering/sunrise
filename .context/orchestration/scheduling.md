@@ -209,6 +209,9 @@ On Vercel, set `CRON_SECRET` and add the cron to `vercel.json` — see [Vercel: 
 | `signupPlans`              | 15 min     | system  | applies a free plan a signup chose once its setup is done (t-1096)      |
 | `usageReports`             | 5 min      | system  | counts and sends each closed billing period's usage (t-1097)            |
 | `usageNotices`             | 15 min     | system  | tells an org near or at a warn item's allowance (t-1097)                |
+| `aiChargeSweep`            | every tick | per-org | charges a cost row the inline charge missed (§144 t-1216)               |
+| `balanceExpiry`            | 1 hour     | per-org | lapses lots past their date; a period's plan allowance (t-1216)         |
+| `financialRecordRetention` | 1 day      | system  | deletes an erased org's lots and ledger after 7 years (t-1216)          |
 
 **Tick duration grows with the org count, and the overlap guard does not.**
 `forEachOrg` is sequential, so at `multi` a per-org task costs roughly its
@@ -261,6 +264,9 @@ Forks add their own recurring work through `registerAppJob`, which shares the th
       "signupPlans",
       "usageReports",
       "usageNotices",
+      "aiChargeSweep",
+      "balanceExpiry",
+      "financialRecordRetention",
     ],
     "durationMs": 47,
   },

@@ -23,7 +23,7 @@ Each section describes the design whether or not its task has merged.
 | --------------------------------------------------------------------- | ------ | --------- |
 | This spec                                                             | t-1214 | **Built** |
 | Price lists, pricing rules, an org's pricing terms                    | t-1215 | **Built** |
-| The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | Not built |
+| The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | **Built** |
 | Buying a pack; refunds and disputes                                   | t-1217 | Not built |
 | Automatic top-up                                                      | t-1218 | Not built |
 | The org billing page and the staff org page                           | t-1219 | Not built |
@@ -48,6 +48,26 @@ call is recorded on t-1215. Two details beyond the text above:
 which t-1216's account holds) and its answer also carries `balanceKey` and
 `lateVersion`; and a published version's `publishedById` may only be nulled
 **alone**, so the trigger compares every other column.
+
+**What t-1216 built.** `OrgBillingAccount`, `BillingLot` and
+`BillingLedgerEntry` (migration `20261207100000_billing_ledger`, the
+append-only trigger probed as A17); the one write path
+(`withAccountLock()`, `lib/billing/balance/ledger.ts`); `chargeCostRow()`
+from `logCost` and the `aiChargeSweep` job (`charge.ts`); `debitBalance()`
+and `refundDebit()` (`debit.ts`); the reserve check, `withAdmittedWork()`
+and `mayStartWork()` (`gate.ts`, `start.ts`), with the `balance` cap in
+`spendCapRefusal`; the `balanceExpiry` job with plan allowances and the
+`financialRecordRetention` prune (`expiry.ts`); staff grants, adjustments,
+offline purchases and the two reads (`staff.ts`, routes under
+`/api/v1/admin/orgs/[id]/balance` and `/api/v1/orgs/[id]/billing/balance`);
+and `npm run smoke:credits`. Where it differs from the text below, or chose
+what the text leaves open, the call is recorded on t-1216: a plan allowance
+is made by the hourly job for both kinds of period (not by the webhook); a
+new account's sweep watermark starts an hour back; `debitBalance` refuses a
+debit that would take the balance below the reserve; an adjustment down
+cannot pass the balance; the gate does not yet refuse a per-token call on an
+unrated model before it is made, and config health does not yet list a
+failing sweep.
 
 ## Owner rulings this spec is built on
 
