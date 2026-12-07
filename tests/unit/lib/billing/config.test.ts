@@ -47,11 +47,17 @@ import {
   __resetBillingProviderForTests,
   billingEnabled,
   billingProvider,
+  billingProviderOneOffCheckout,
   billingProviderState,
   billingProviderTaxCapability,
 } from '@/lib/billing/config';
 import { __resetBillingPlansForTests } from '@/lib/billing/plans';
-import { registerBillingProvider, type BillingProvider } from '@/lib/billing/provider';
+import {
+  BillingCustomerMissingError,
+  BillingPriceMissingError,
+  registerBillingProvider,
+  type BillingProvider,
+} from '@/lib/billing/provider';
 
 function setEnv(values: Partial<typeof mockEnv>): void {
   Object.assign(mockEnv, {
@@ -69,8 +75,19 @@ const STRIPE_ON = {
   STRIPE_WEBHOOK_SECRET: 'whsec_x',
 };
 
-function fakeProvider(key: string, tax?: 'calculates' | 'own'): BillingProvider {
-  return { key, ...(tax ? { capabilities: { tax } } : {}) } as unknown as BillingProvider;
+function fakeProvider(
+  key: string,
+  tax?: 'calculates' | 'own',
+  oneOffCheckout?: boolean
+): BillingProvider {
+  const capabilities = {
+    ...(tax ? { tax } : {}),
+    ...(oneOffCheckout !== undefined ? { oneOffCheckout } : {}),
+  };
+  return {
+    key,
+    ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+  } as unknown as BillingProvider;
 }
 
 beforeEach(() => {
@@ -318,5 +335,156 @@ describe('the stripe package is reachable only through the dynamic import', () =
     expect(readFileSync(join(root, 'lib/billing/config.ts'), 'utf8')).toMatch(
       /await import\('@\/lib\/billing\/providers\/stripe'\)/
     );
+  });
+});
+
+describe('registerBillingProvider and oneOffCheckout (§144 t-1217)', () => {
+  it.each([
+    ['a string', 'yes'],
+    ['a number', 1],
+    ['null', null],
+    ['an object', {}],
+  ])('refuses %s, naming the key and the value', (_name, value) => {
+    expect(() =>
+      registerBillingProvider({
+        key: 'paddle',
+        create: () => fakeProvider('paddle'),
+        oneOffCheckout: value as unknown as boolean,
+      })
+    ).toThrow(
+      `Billing provider "paddle" declares oneOffCheckout ${JSON.stringify(value)}; it must be true, false, or left out`
+    );
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['left out', undefined],
+  ])('accepts %s, and keeps it on the registration', (_name, value) => {
+    let registered = false;
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'paddle',
+        create: () => fakeProvider('paddle', undefined, value),
+        ...(value !== undefined ? { oneOffCheckout: value } : {}),
+      });
+      registered = true;
+    });
+    setEnv({ BILLING_PROVIDER: 'paddle' });
+
+    expect(billingProviderOneOffCheckout()).toBe(value === true);
+    expect(registered).toBe(true);
+  });
+});
+
+describe('billingProviderOneOffCheckout (§144 t-1217)', () => {
+  it('is false when no provider is named, without initialising the app', () => {
+    setEnv({});
+    expect(billingProviderOneOffCheckout()).toBe(false);
+    expect(appBilling.init).not.toHaveBeenCalled();
+  });
+
+  it('is true for stripe without building it', () => {
+    loaded.stripe = false;
+    setEnv({ BILLING_PROVIDER: 'stripe' });
+    expect(billingProviderOneOffCheckout()).toBe(true);
+    expect(loaded.stripe).toBe(false);
+  });
+
+  it('reads an app’s provider from its registration, without building it, and is false for an unregistered key', () => {
+    const create = vi.fn(() => fakeProvider('packs', undefined, true));
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({ key: 'packs', create, oneOffCheckout: true });
+      registerBillingProvider({ key: 'subs', create: () => fakeProvider('subs') });
+    });
+
+    setEnv({ BILLING_PROVIDER: 'packs' });
+    expect(billingProviderOneOffCheckout()).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+
+    setEnv({ BILLING_PROVIDER: 'subs' });
+    expect(billingProviderOneOffCheckout()).toBe(false);
+
+    setEnv({ BILLING_PROVIDER: 'nobody' });
+    expect(billingProviderOneOffCheckout()).toBe(false);
+  });
+});
+
+describe('building an adapter against its oneOffCheckout registration (§144 t-1217)', () => {
+  it('builds an adapter whose capability matches, true or false or both left out', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'on',
+        create: () => fakeProvider('on', undefined, true),
+        oneOffCheckout: true,
+      });
+      registerBillingProvider({
+        key: 'off',
+        create: () => fakeProvider('off', undefined, false),
+        oneOffCheckout: false,
+      });
+      registerBillingProvider({ key: 'none', create: () => fakeProvider('none') });
+    });
+
+    for (const key of ['on', 'off', 'none']) {
+      __resetBillingProviderForTests();
+      setEnv({ BILLING_PROVIDER: key });
+      expect((await billingProvider())?.key).toBe(key);
+    }
+  });
+
+  it('refuses an adapter that differs from its registration, naming both', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'under',
+        create: () => fakeProvider('under'),
+        oneOffCheckout: true,
+      });
+      registerBillingProvider({
+        key: 'over',
+        create: () => fakeProvider('over', undefined, true),
+      });
+    });
+
+    setEnv({ BILLING_PROVIDER: 'under' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "under" is registered with oneOffCheckout true and declares capabilities.oneOffCheckout false'
+    );
+
+    __resetBillingProviderForTests();
+    setEnv({ BILLING_PROVIDER: 'over' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "over" is registered with oneOffCheckout false and declares capabilities.oneOffCheckout true'
+    );
+  });
+
+  it('still refuses a tax mismatch first when both differ', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'both',
+        create: () => fakeProvider('both', undefined, true),
+        tax: 'own',
+      });
+    });
+    setEnv({ BILLING_PROVIDER: 'both' });
+    await expect(billingProvider()).rejects.toThrow(/registered with tax own/);
+  });
+});
+
+describe('the provider’s missing-thing errors', () => {
+  it('BillingPriceMissingError names the lookup key it could not find', () => {
+    const error = new BillingPriceMissingError('pack_10');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('BillingPriceMissingError');
+    expect(error.priceLookupKey).toBe('pack_10');
+    expect(error.message).toContain('"pack_10"');
+  });
+
+  it('BillingCustomerMissingError names the customer reference it could not find', () => {
+    const error = new BillingCustomerMissingError('cus_gone');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('BillingCustomerMissingError');
+    expect(error.customerRef).toBe('cus_gone');
+    expect(error.message).toContain('"cus_gone"');
   });
 });

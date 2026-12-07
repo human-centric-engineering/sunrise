@@ -203,6 +203,10 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
         lots
           .filter((lot) => matches(lot as unknown as Record<string, unknown>, where))
           .map((lot) => pick(lot as unknown as Record<string, unknown>, select)),
+      findUnique: async ({ where, select }: { where: { id: string }; select?: unknown }) => {
+        const lot = lots.find((l) => l.id === where.id);
+        return lot ? pick(lot as unknown as Record<string, unknown>, select) : null;
+      },
       findFirst: async ({ where, select }: { where?: Where; select?: unknown }) => {
         const lot = lots.find((l) => matches(l as unknown as Record<string, unknown>, where));
         return lot ? pick(lot as unknown as Record<string, unknown>, select) : null;
