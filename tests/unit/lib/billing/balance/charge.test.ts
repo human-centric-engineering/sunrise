@@ -559,6 +559,16 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
     );
   });
 
+  it('keeps the record through a run that stopped waiting for a price book', async () => {
+    await openAccount(NOW);
+    db().accounts.get(ORG)!.chargeSweepFailingSince = NOW;
+    state.pricing = null;
+    state.costRows.push(costRow());
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ waiting: true, failed: 0 });
+    expect(failingSince()).toEqual(NOW);
+  });
+
   it('does not count rows waiting for a price book as a failure', async () => {
     state.pricing = null;
     state.costRows.push(costRow());

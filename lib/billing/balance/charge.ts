@@ -255,7 +255,11 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
     throw error;
   }
   if (result.failed > 0) await recordSweepOutcome(orgId, false, now, seen);
-  else if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now, seen);
+  // A run that stopped at a row waiting for a price book did not try the rows
+  // after it: neither a failure nor a success, so the record stands.
+  else if (seen.failingSince !== null && !result.waiting) {
+    await recordSweepOutcome(orgId, true, now, seen);
+  }
   return result;
 }
 
