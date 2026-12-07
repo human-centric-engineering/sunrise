@@ -1598,6 +1598,15 @@
         "settingUp": "Setting up your organisation before taking you to payment…",
         "stillSettingUp": "Your organisation is still being set up. Reload this page in a minute to continue to payment.",
         "waitingSetup": "You chose the {plan} plan when you signed up. You can subscribe to it here once your organisation is set up."
+      },
+      "topUp": {
+        "terms": {
+          "pack": "When this organisation’s balance falls below {threshold}, the {pack} pack is bought automatically for {price}{taxInclusive, select, true {, tax included} other { plus any tax due}}.",
+          "priceChanges": "The pack’s price can change. You will be told before a new price applies, and each top-up is charged at the price in force when it is made.",
+          "maximum": "At most {maximum} is charged in a calendar month (UTC){includesTax, select, true {, including tax} other {, before tax}}. A top-up that would go past it is not made, and the organisation’s owners are told.",
+          "card": "Each top-up is charged without you present, to the card saved at your last purchase.",
+          "off": "You can turn automatic top-up off at any time on the billing page. Turning it off takes effect at once; a charge already sent is not recalled."
+        }
       }
     },
     "waitlist": {
@@ -2093,6 +2102,25 @@
       "details": "Details",
       "changes": "Changes",
       "footer": "You're receiving this because you subscribed to <code>{event}</code> via <link>{brand} event subscriptions</link>."
+    },
+    "topUpNeedsYou": {
+      "subject": "{org}: confirm a top-up with your bank",
+      "preview": "Your bank wants the cardholder to confirm a top-up of {price}",
+      "heading": "Confirm this top-up with your bank",
+      "charged": "{org}’s balance fell below its threshold, so the {pack} pack was charged to the saved card for {price}. The bank wants the cardholder to confirm the payment, so nothing has been taken yet and the balance has not changed.",
+      "waits": "If it is not confirmed within 24 hours, automatic top-up pauses until a pack is bought on the billing page. No reminder is sent.",
+      "button": "Confirm the payment",
+      "fineprint": "You are receiving this because you are an owner of {org}."
+    },
+    "topUpStopped": {
+      "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} other {automatic top-up is paused}}",
+      "preview": "{reason, select, monthly_maximum {This month’s top-ups reached their maximum} other {A top-up could not be charged}}",
+      "heading": "{reason, select, monthly_maximum {This month’s maximum is reached} other {Automatic top-up is paused}}",
+      "why": "{reason, select, declined {The {pack} pack could not be charged to the saved card: the payment was declined. The balance has not changed, and the charge will not be tried again.} no_payment_method {The {pack} pack could not be charged: no saved card was found. The balance has not changed.} other {This month’s top-ups have reached the maximum of {maximum}, so the {pack} pack was not bought. Top-up starts again next month.}}",
+      "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
+      "limits": "Until the balance is topped up, new work may be refused when it runs low.",
+      "button": "{reason, select, monthly_maximum {Open billing} other {Buy a pack}}",
+      "fineprint": "You are receiving this because you are an owner of {org}."
     }
   },
   "englishOnly": {

@@ -39,6 +39,7 @@
  * @see .context/privacy/data-export.md — the guide
  */
 
+import { toWire } from '@/lib/billing/balance/wire';
 import { prisma } from '@/lib/db/client';
 import { contactSubmissionsOf } from '@/lib/privacy/contact-submissions';
 import { waitlistEntriesOf } from '@/lib/waitlist/subject';
@@ -516,6 +517,27 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
         createdAt: row.publishedAt ?? row.createdAt,
       }));
     },
+  },
+  {
+    // `SetNull`: a consent is the org's record of what was agreed to, kept
+    // when the person is erased (§144 t-1218). It is also the subject's own
+    // act, so they receive it whole: the text they agreed to, in the locale
+    // shown, and the settings.
+    model: 'TopUpConsent',
+    section: 'topUpConsents',
+    disposition: 'export',
+    description:
+      "Agreements the subject gave, as an organisation's owner, to automatic top-up of its prepaid balance: the exact terms shown, the settings agreed to, and when each ended.",
+    // Amounts are `bigint`: as decimal strings, so the bundle serialises
+    // (review round 1).
+    fetch: async ({ userId }) =>
+      toWire(
+        await prisma.topUpConsent.findMany({
+          where: { userId },
+          include: { org: { select: { id: true, slug: true, name: true } } },
+          orderBy: { agreedAt: 'asc' },
+        })
+      ),
   },
   {
     // `SetNull`: the key is the org's, not the person's (§137 t-1044). What

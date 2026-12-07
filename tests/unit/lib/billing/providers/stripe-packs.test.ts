@@ -208,6 +208,7 @@ describe('capabilities', () => {
       tax: 'calculates',
       oneOffCheckout: true,
       refundEvents: true,
+      chargeWithoutCustomer: true,
     });
   });
 });

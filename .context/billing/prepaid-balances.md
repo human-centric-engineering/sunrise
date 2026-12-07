@@ -26,7 +26,7 @@ Each section describes the design whether or not its task has merged.
 | The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | **Built** |
 | Refusing an unrated model; listing a failing sweep                    | t-1224 | **Built** |
 | Buying a pack; refunds and disputes                                   | t-1217 | **Built** |
-| Automatic top-up                                                      | t-1218 | Not built |
+| Automatic top-up                                                      | t-1218 | **Built** |
 | The org billing page and the staff org page                           | t-1219 | Not built |
 | The price list page for staff                                         | t-1223 | Not built |
 | Billing AI use after the period                                       | t-1221 | **Built** |
@@ -129,6 +129,39 @@ registration as `tax` is; Stripe's payment is read from its Checkout
 Session, else from the invoice payments listed by the PaymentIntent; and a
 `payment_changed` event for a payment the platform did not start (a
 subscription's invoice) is recorded `no_payment` and changes nothing.
+
+**What t-1218 built.** `TopUpConsent`, `BillingPayment.savesPaymentMethod`
+and `OrgBillingAccount.topUpMaximumNotifiedAt` (migration
+`20261207130000_top_up_consent`; one top-up in flight per org probed as
+A19, one open consent per org as A20, a consent's amounts as A21);
+`chargeForPack` on the interface with `ChargeForPackInput` and
+`ChargeForPackAnswer`, and `chargeWithoutCustomer` on the Stripe adapter and
+on the registration (`billingProviderChargesWithoutCustomer()`); the
+settings, terms and consent (`lib/billing/balance/top-up.ts`;
+`GET`/`PUT`/`DELETE /api/v1/orgs/[id]/billing/top-up`, an OWNER only); the
+trigger (`markTopUpDue()` in the ledger, after a movement that lowered the
+balance); the `balanceTopUps` job (`top-up-job.ts`); the two emails
+(`emails/top-up-needs-you.tsx`, `emails/top-up-stopped.tsx`); config
+health's `billing_top_up_unsupported`; top-up stopped first by an org's
+erasure; and `npm run smoke:top-up`. Where it chose what the text leaves
+open, or differs from it, the call is recorded on t-1218: Stripe charges a
+top-up through an invoice, so tax is calculated, and `actionUrl` is that
+invoice's own page rather than a new Checkout Session; the terms are
+rendered by the API from the catalogue (`admin.billing.topUp.terms`) in the
+viewer's language and agreed to by their SHA-256 digest (over the locale,
+the exact settings and the text), so the text stored
+is the text shown, and a price that changed meanwhile is refused
+(`terms_changed`); turning top-up on with no card saved turns it on paused
+(`cardNeeded`), and the owner buys a pack through the pack checkout, which
+saves the card whenever top-up is on and, once paid, resumes it; "this
+month's top-ups" are those made in the UTC month that are in flight, paid
+or refunded (a refund gives no room back), with tax not yet known estimated
+from the org's last paid payment; the monthly maximum's notice is the
+stopped email, once a UTC month; the job charges an account below its
+threshold that no debit marked, and never one with no open consent; a
+`needs_customer` or `PENDING` top-up is fetched once more before it is
+failed at 24 hours; a price missing at the provider fails and pauses with
+no email.
 
 **What t-1221 built.** The meter `ai_charge_minor`: `countAiCharges()` and
 `aiChargesSettledThrough()` (`lib/billing/balance/postpaid.ts`), joined to
@@ -545,11 +578,11 @@ All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 | -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
 | `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
-| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`                                          |
+| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`, `topUpMaximumNotifiedAt`                |
 | `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
 | `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
-| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up                                                                                      |
-| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and the settings agreed to, when it ended                                                                                                                                                              |
+| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up, whether its checkout saved the card                                                 |
+| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and their locale, the settings agreed to, the price list version, when it ended                                                                                                                        |
 
 **The account row is made on first need, never by hand.** Every writer and
 the gate's read first run `INSERT … ON CONFLICT ("orgId") DO NOTHING` for the
@@ -1057,29 +1090,38 @@ that can only do it for a customer with a subscription says
 
 ### Stripe's mapping
 
-| Platform             | Stripe                                                                                                                                                                                                                                   |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createPackCheckout` | A Checkout Session, `mode: 'payment'`, the price by lookup key, `currency`, `invoice_creation.enabled`, and `payment_intent_data.setup_future_usage: 'off_session'` when saving                                                          |
-| `chargeForPack`      | A PaymentIntent with `off_session: true`, `confirm: true`, the customer's saved card, the pack price's amount in the currency, and `purchaseId` as the idempotency key                                                                   |
-| `needs_customer`     | The card error `authentication_required`: the bank wants the cardholder. `actionUrl` is a new Checkout Session for the same pack and `purchaseId`                                                                                        |
-| `declined`           | Any other card error                                                                                                                                                                                                                     |
-| `fetchPayment`       | The PaymentIntent, its latest charge (refunded amount, dispute) and its invoice                                                                                                                                                          |
-| `payment_changed`    | `checkout.session.completed` and `.async_payment_succeeded` / `.async_payment_failed` in payment mode, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` |
+| Platform             | Stripe                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createPackCheckout` | A Checkout Session, `mode: 'payment'`, the price by lookup key, `currency`, `invoice_creation.enabled`, and `payment_intent_data.setup_future_usage: 'off_session'` when saving                                                                                                                                                                                                                                                                                    |
+| `chargeForPack`      | An invoice (`collection_method: 'charge_automatically'`, `auto_advance: false`, `pending_invoice_items_behavior: 'exclude'`, the org and `purchaseId` in its metadata, `automatic_tax` when the instruction calculates) with the pack's price as its one line (`pricing.price`), finalised, then paid `off_session` with the customer's newest saved card; each step's idempotency key is `sunrise-top-up:<purchaseId>:<step>`. No saved card: `no_payment_method` |
+| `needs_customer`     | The error code `authentication_required` or `invoice_payment_intent_requires_action`: the bank wants the cardholder. `actionUrl` is the invoice's own page (`hosted_invoice_url`), where the same payment is confirmed                                                                                                                                                                                                                                             |
+| `declined`           | Any other card error; the invoice is voided                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fetchPayment`       | The PaymentIntent, its latest charge (refunded amount, dispute) and its invoice                                                                                                                                                                                                                                                                                                                                                                                    |
+| `payment_changed`    | `checkout.session.completed` and `.async_payment_succeeded` / `.async_payment_failed` in payment mode, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`                                                                                                                                                                                                                           |
 
 The operator adds those events to the webhook endpoint, and gives each
 pack's price its lookup key and every currency it is sold in
 (`billing.md`'s setup steps gain these in t-1217).
 
-**Not verified.** Tax on an off-session charge: a bare PaymentIntent
-carries no automatic tax calculation. t-1218 settles how the instruction is
-honoured there (charging through an invoice, an invoice item for the pack's
-price finalised and paid automatically, is the candidate), against
-`stripe-mock` and Stripe's documentation, and records the call. The
-instruction's shape is `billing.md`'s and does not change.
+**Tax on an off-session charge (t-1218's call).** A bare PaymentIntent
+carries no automatic tax calculation, so a top-up is charged through an
+invoice: Stripe Tax calculates on the invoice when the instruction says
+`calculate`, and the invoice records the tax that `fetchPayment` reads
+through `invoicePayments` (the payment's metadata is on the invoice, which
+`fetchPayment` reads too). The instruction's shape is `billing.md`'s and
+does not change; only `calculate` applies, since a saved-card charge
+collects no address or tax ID. Every parameter name was checked against the
+`stripe` package's types (23.1.0); **not verified** on a live account:
+that an invoice line by `pricing.price` takes the price's amount in the
+invoice's currency from `currency_options`, that `listPaymentMethods` lists
+the newest card first, and which of the two error codes an off-session
+invoice payment raises when the bank wants the cardholder. `stripe-mock`
+was not in the environment.
 
 **The smoke provider** (`scripts/smoke/`) gains the three methods, holding
 payments in memory, so the smoke scripts and the unit tests' fake adapter
-exercise the platform's half with no vendor.
+exercise the platform's half with no vendor. `npm run smoke:top-up` (t-1218)
+is automatic top-up's.
 
 ## Buying a pack
 
@@ -1170,8 +1212,22 @@ locale), the settings, and the version the price was read from. The earlier
 consent, if any, is ended. Turning top-up off ends the consent at once and
 asks for nothing. A charge already sent is not recalled.
 
-It needs a saved payment method: if the provider has none, the owner is sent
-through a pack checkout with `savePaymentMethod` first.
+**The API renders the terms** (t-1218), from the catalogue
+(`admin.billing.topUp.terms`) in the viewer's language:
+`GET …/billing/top-up?thresholdMicros=&packKey=&monthlyMaximumMinor=`
+answers the text and its SHA-256 `digest`, and `PUT` with the settings and
+that digest renders them again and stores them only when the digest
+matches. So what is recorded is what was shown, and a price that changed in
+between is refused (`terms_changed`) rather than agreed to unseen.
+
+It needs a saved payment method: if the org has none for top-ups (a paid
+pack whose checkout saved the card, or a paid top-up, at the provider in
+use), top-up is turned on **paused** and `PUT` answers `cardNeeded: true`;
+the owner then buys a pack through the pack checkout, which saves the card
+whenever top-up is on (`savePaymentMethod`, recorded as
+`BillingPayment.savesPaymentMethod`), and its payment resumes top-up as the
+next section says. A card removed at the provider is found by the charge
+(`no_payment_method`), which pauses top-up.
 
 ### The charge
 
@@ -1184,7 +1240,14 @@ through a pack checkout with `savePaymentMethod` first.
      unique index as well as the check;
    - stops if the balance is back above the threshold;
    - stops, and notifies once, if this pack would take the month's top-ups
-     (paid and in flight, with tax as the app set) past the maximum;
+     (paid and in flight, with tax as the app set) past the maximum. A paid
+     top-up counts what was charged; one not yet paid counts its price,
+     and, when the maximum includes tax and the price does not, tax
+     estimated from the org's last paid payment. A refund gives no room
+     back. The OWNERs get `emails/top-up-stopped.tsx` once a UTC month;
+     raising the maximum lets them be told again. A maximum below one
+     pack's price (with its estimated tax, when the maximum counts tax and
+     the price excludes it) is refused;
    - inserts the `BillingPayment`, calls `chargeForPack`, and records the
      answer.
 3. **The lot arrives by the webhook**, as a pack's does. `paid` straight
@@ -1196,25 +1259,55 @@ through a pack checkout with `savePaymentMethod` first.
    `chargeForPack` said, the row is `PENDING` with no payment reference and
    nothing to fetch. The next tick calls `chargeForPack` again with the same
    `purchaseId`, which the contract makes safe: a repeat answers what the
-   first did. A top-up still `PENDING` after 24 hours is failed, so it can
-   never block the next one for good.
+   first did. It asks again only while the org still consents (top-up on,
+   a consent in force); once top-up is off it fails the top-up instead,
+   since the charge may never have been sent (t-1218 review round 3). A top-up still `PENDING` after 24 hours is failed, so it can
+   never block the next one for good (it is fetched once more first), and
+   top-up pauses, since the provider may still settle it (t-1218 review
+   round 2). A failed top-up is never lifted back to `PENDING` by a later
+   event, only to `PAID`, so two are never in flight.
+
+The job also charges an account whose balance is below its threshold with
+no mark (a mark is a second statement after the debit's, and a failure of
+it is logged, not raised), and never one with no open consent.
 
 ### When a charge does not go through
 
 - **`needs_customer`**: the org's OWNERs are emailed
   (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
-  `NEEDS_CUSTOMER` for 24 hours, then fails. No balance changes. Reminders
+  `NEEDS_CUSTOMER` for 24 hours, then fails, and top-up **pauses** as after
+  a decline (t-1218 review round 1), so the card is not charged again the
+  next tick and no fresh link is sent each day. No balance changes. Reminders
   are not sent. **While it waits, a failure reported for the first attempt
   does not fail it**: the link is a second payment at the provider for the
   same `purchaseId`, so an event is matched on its payment reference as well
   as the `purchaseId`, and a top-up in `NEEDS_CUSTOMER` moves only on a
   payment that succeeded or on the 24 hours passing.
 - **`declined`** or **`no_payment_method`**: the top-up fails, top-up is
-  **paused** on the account, and the OWNERs are emailed with a link to buy a
-  pack. **No automatic retry**: repeating a charge a bank has declined risks
+  **paused** on the account, and the OWNERs are emailed
+  (`emails/top-up-stopped.tsx`) with a link to buy a pack. **No automatic retry**: repeating a charge a bank has declined risks
   the operator's standing with the card networks, and the next debit would
   otherwise retry it every tick. A pack bought through checkout, which saves
-  the card again, resumes top-up.
+  the card again, resumes top-up: the webhook lifts the pause when a pack
+  whose checkout saved the card is paid and the pause began before that
+  checkout did. Changing the settings does not lift it, nor does turning
+  top-up off and on again (the pause is kept while it is off).
+- **Not recalled at the provider.** A top-up failed by the 24 hours, or by
+  the org's erasure, is not cancelled at the provider: its invoice page
+  stays payable, and a payment made there is credited by the webhook while
+  the org exists. Cancelling it needs a provider method this feature does
+  not add (t-1218 review round 2, declined).
+- **The answer is the job's to record.** An event for a top-up whose answer
+  the job has not yet recorded (still `PENDING`, no payment reference)
+  changes nothing unless it reports the payment paid; the job then records
+  the decline or the cardholder's link, with the pause and the email. A
+  top-up the provider fails after the job recorded `pending` pauses top-up
+  in the reconcile (no email).
+- **A tax the provider cannot honour** writes no payment and charges
+  nothing; config health's `billing_tax_unsupported` says why.
+- **A price missing at the provider** fails the top-up and pauses top-up
+  with no email: it is the operator's setup, logged as an error, and the
+  owner cannot fix it by buying a pack that cannot be sold either.
 - Either way the org's limits hold: with a balance below the reserve, new
   work is refused until it is topped up.
 
@@ -1359,7 +1452,9 @@ published prices.
 
 - **Every model here is in the org export and erasure manifests**
   (`lib/privacy/org-sources.ts`), and the two with a `User` relation in
-  `SUBJECT_DATA_SOURCES` and with `onDelete: SetNull`.
+  `SUBJECT_DATA_SOURCES` and with `onDelete: SetNull`. A subject receives
+  each consent they gave whole (the text, the settings, the org), since it
+  is their own act.
 - **Financial records are kept, not deleted.** `BillingLedgerEntry`,
   `BillingLot`, `BillingPayment` and `TopUpConsent` are `onDelete: SetNull`
   on the org, as `AiCostLog` is: erasing an org detaches them. The org

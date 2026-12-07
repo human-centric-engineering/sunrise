@@ -344,6 +344,11 @@ export const OWNER_CLASSIFICATION = {
     because:
       "An org's own vendor key for a provider row; savedBy records which of its admins last saved it. Read by the org's admins and on the call path, not owner-scoped.",
   },
+  TopUpConsent: {
+    kind: 'not-personal',
+    because:
+      "An org's record of what its owner agreed to for automatic top-up (§144 t-1218); userId records which owner agreed. Read by the org's owners and the top-up job, not owner-scoped.",
+  },
 
   // ── workflows ─────────────────────────────────────────────────────────────
   AiWorkflow: {

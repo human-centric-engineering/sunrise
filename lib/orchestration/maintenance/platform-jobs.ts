@@ -63,6 +63,7 @@ import { runUsageReports } from '@/lib/billing/usage-report';
 import { runUsageNotices } from '@/lib/billing/usage-notices';
 import { aiChargeSweep } from '@/lib/billing/balance/charge';
 import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
+import { balanceTopUps } from '@/lib/billing/balance/top-up-job';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -159,6 +160,7 @@ function job<T, R = undefined>(spec: {
  * | `aiChargeSweep`           | every    | per-org | charges a cost row the inline charge missed within a tick or two   |
  * | `balanceExpiry`           | 1 hour   | per-org | lapses lots past their date; makes a period's plan allowance once  |
  * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after 7 years            |
+ * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -397,6 +399,20 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     intervalMs: 24 * HOUR,
     run: () => pruneDetachedFinancialRecords(),
     foundWork: (r) => r.entriesDeleted + r.lotsDeleted + r.paymentsDeleted > 0,
+  }),
+  job({
+    name: 'balanceTopUps',
+    // §144 t-1218: per org, as the org, so it reads the org's account and
+    // payments through the row policy. Every tick: a balance below its
+    // threshold may refuse new work until it is topped up. At rest (no
+    // prepaid way) it makes no query; an org with no account, one read; any
+    // other, two (its account, and any top-up in flight).
+    scope: 'per-org',
+    intervalMs: 0,
+    run: () => balanceTopUps(),
+    // A top-up waiting on its provider is not work; one charged, asked
+    // again, fetched or failed is.
+    foundWork: (r) => r.charged + r.askedAgain + r.fetched + r.failed > 0,
   }),
 ];
 

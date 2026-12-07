@@ -140,6 +140,9 @@ const PAYMENT_SELECT = {
   dispute: true,
   disputeMicros: true,
   paidAt: true,
+  topUp: true,
+  savesPaymentMethod: true,
+  createdAt: true,
   lot: { select: { id: true, amountMicros: true } },
 } as const;
 
@@ -242,6 +245,19 @@ export async function reconcilePayment(
     return nothing('not_applied');
   }
 
+  if (
+    row.topUp &&
+    row.lot === null &&
+    row.status === 'PENDING' &&
+    row.paymentRef === null &&
+    payment.status !== 'paid'
+  ) {
+    // A top-up whose charge the job has not yet recorded an answer for: the
+    // job records it (the pause, the emails), so an event that beats it
+    // changes nothing here (t-1218 review round 1). A paid one is credited.
+    return { ...nothing('unchanged'), paymentId: row.id, status: row.status };
+  }
+
   const rule: RefundRule = aiCharging()?.refundRule ?? 'claw_back';
   const reason = `payment ${payment.ref}`;
   const amountMinor = payment.amountMinor;
@@ -323,15 +339,30 @@ export async function reconcilePayment(
         reversed = plan.refundMicros + plan.disputeMicros;
       }
 
-      const status = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      // A top-up once failed stays failed until it is paid: lifting it back
+      // to PENDING could put two in flight (review round 2).
+      const next = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      const status = row.topUp && row.status === 'FAILED' && next === 'PENDING' ? 'FAILED' : next;
+      if (row.topUp && lot === null && status === 'FAILED' && row.status !== 'FAILED') {
+        // A top-up the provider failed after the job recorded its answer:
+        // top-up pauses, as after a decline, and is not retried (t-1218).
+        await tx.orgBillingAccount.updateMany({
+          where: { orgId, topUpEnabled: true, topUpPausedAt: null },
+          data: { topUpPausedAt: now, topUpDueAt: null },
+        });
+      }
       if (lot !== null && payment.status === 'failed') {
         logger.warn('billing: the provider reports a paid pack’s payment as failed; kept', {
           ...fields,
           paymentId: row.id,
         });
       }
+      // A top-up waiting for its cardholder keeps the reference it was
+      // charged under until a payment succeeds: a failure reported for the
+      // first attempt does not move it (t-1218).
+      const keepRef = row.status === 'NEEDS_CUSTOMER' && lot === null && row.paymentRef !== null;
       const data = {
-        paymentRef: payment.ref,
+        paymentRef: keepRef ? row.paymentRef : payment.ref,
         status,
         dispute: DISPUTE[payment.dispute],
         refundedMicros,
@@ -358,6 +389,9 @@ export async function reconcilePayment(
             row.taxMinor !== payment.taxMinor ||
             row.refundedMinor !== refundedMinor ||
             row.invoiceRef !== payment.invoiceRef));
+      if (madeLotId !== null && !row.topUp && row.savesPaymentMethod) {
+        await resumeTopUp(tx, orgId, row.createdAt);
+      }
       if (changed) {
         await tx.billingPayment.update({
           where: { id: row.id },
@@ -381,6 +415,26 @@ export async function reconcilePayment(
     now
   );
   return { ...result, movedMicros };
+}
+
+/**
+ * A pack bought through a checkout that saved the card resumes automatic
+ * top-up (t-1218, `prepaid-balances.md#when-a-charge-does-not-go-through`):
+ * the pause is lifted when it began before that checkout did, so a card
+ * saved before a later decline does not undo the pause.
+ */
+async function resumeTopUp(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  checkoutAt: Date
+): Promise<void> {
+  const resumed = await tx.orgBillingAccount.updateMany({
+    where: { orgId, topUpEnabled: true, topUpPausedAt: { lte: checkoutAt } },
+    data: { topUpPausedAt: null },
+  });
+  if (resumed.count > 0) {
+    logger.info('billing: a pack bought with the card saved resumes automatic top-up', { orgId });
+  }
 }
 
 /**

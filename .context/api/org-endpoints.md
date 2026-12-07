@@ -53,6 +53,7 @@ the per-admin export sub-cap noted below.
 | `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
 | `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                              |
 | `POST …/billing/packs/checkout`               | `withAuth`      | As above.                                                                                                                                              |
+| `GET`/`PUT`/`DELETE …/billing/top-up`         | `withAuth`      | As above.                                                                                                                                              |
 | `POST /api/v1/orgs/[id]/billing/signup-plan`  | `withAuth`      | As above.                                                                                                                                              |
 | `POST /api/v1/billing/webhook/[provider]`     | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
 
@@ -991,6 +992,51 @@ payment); `not_purchasable` (no price list, or no price in the org's
 currency); `price_missing`; `tax_unsupported`; `checkout_open` (a pack
 checkout of the org's opened in the last 35 minutes is unpaid; its page at
 the provider expires 31 minutes after it is made).
+
+### Automatic top-up
+
+```
+GET    /api/v1/orgs/[id]/billing/top-up[?thresholdMicros=&packKey=&monthlyMaximumMinor=]
+PUT    /api/v1/orgs/[id]/billing/top-up   { thresholdMicros, packKey, monthlyMaximumMinor, termsDigest }
+DELETE /api/v1/orgs/[id]/billing/top-up
+```
+
+Charging the org's saved card for a pack when its balance falls below a
+threshold (§144 t-1218,
+[Automatic top-up](../billing/prepaid-balances.md#automatic-top-up)).
+Amounts are decimal strings: the threshold in micros of the balance's unit,
+money in minor units of the org's currency. Each answers the view:
+
+| Field              | What                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `available`        | Whether top-up can be set here; when not, `unavailable: { reason, message }` (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`)   |
+| `state`            | `off`, `on`, `in_flight`, `needs_customer`, `card_needed`, `paused` or `at_maximum`                                                                 |
+| `settings`         | `enabled`, `thresholdMicros`, `packKey`, `monthlyMaximumMinor`, `maximumIncludesTax`, `pausedAt`, `dueAt`                                           |
+| `inFlight`         | The top-up the provider has not finished with: `paymentId`, `status` (`PENDING` or `NEEDS_CUSTOMER`), `createdAt`; else `null`                      |
+| `month`            | This UTC month: `from`, `to`, `chargedMinor` (what counts toward the maximum), `maximumMinor`                                                       |
+| `consent`          | The consent in force: `id`, `agreedAt`, `userId`, `text`, `locale`; else `null`                                                                     |
+| `packs`            | The packs on sale in the org's currency: `key`, `label`, `currency`, `priceMinor`, `taxInclusive`, `micros`                                         |
+| `terms`            | The text to agree to, for the query's settings (all three, or none for the settings in force): `text`, `locale`, `digest`, the pack and its price   |
+| `termsUnavailable` | When the settings in force no longer fit the price list (a pack withdrawn, a price above the maximum): `{ reason, message }`, and `terms` is `null` |
+
+`PUT` agrees to the terms whose `digest` `GET` gave for the same settings:
+it writes a `TopUpConsent` with that exact text and ends the earlier one,
+and answers `cardNeeded: true` when no card is saved for top-ups yet (top-up
+then waits, paused, until a pack bought through
+`POST …/billing/packs/checkout`, which saves the card while top-up is on, is
+paid). `DELETE` ends the consent at once; a charge already sent is not
+recalled. Each `PUT` and `DELETE` writes an `org.billing.top_up_settings`
+audit row; each charge the job makes, an `org.billing.top_up` row.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed query or body, a
+pack the org's price list does not hold on `packKey`, a negative threshold
+on `thresholdMicros`, a maximum below the pack's price on
+`monthlyMaximumMinor`) · `403 FORBIDDEN` (as for checkout) · `404 NOT_FOUND`
+· `409 CONFLICT` with `details.reason` and a sentence: `billing_off`;
+`ai_charging_off`; `not_prepaid`; `provider_cannot` (the provider cannot
+charge a saved card without the customer; `DELETE` is never refused for
+it); `not_purchasable`; `terms_changed` (the terms for these settings
+differ from those agreed to: a price changed; show them again).
 
 ### The plan chosen at signup
 

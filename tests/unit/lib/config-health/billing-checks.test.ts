@@ -44,6 +44,8 @@ const packsMocks = vi.hoisted(() => ({
   spendTaxedPackThroughOwnTax: vi.fn(async (_capability: string) => false),
 }));
 vi.mock('@/lib/billing/balance/packs', () => packsMocks);
+const topUpMocks = vi.hoisted(() => ({ topUpChargeable: vi.fn(async () => true) }));
+vi.mock('@/lib/billing/balance/top-up', () => topUpMocks);
 vi.mock('@/lib/billing/config', () => ({
   billingProviderState: () => ({ on: state.on }),
   billingEnabled: () => state.on,
@@ -91,6 +93,7 @@ describe('billing config-health checks', () => {
       'billing_fallback_plan',
       'billing_tax_unsupported',
       'billing_packs_unsupported',
+      'billing_top_up_unsupported',
     ]) {
       expect(check(key).applicable, key).toBe(false);
     }
@@ -218,6 +221,32 @@ describe('billing config-health checks', () => {
       state.packsSellable = false;
       expect(await check('billing_packs_unsupported').present).toBe(false);
       expect(packsMocks.packsSellable).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('billing_top_up_unsupported (§144 t-1218)', () => {
+    it('is information: packs can still be bought by hand', () => {
+      expect(check('billing_top_up_unsupported').severity).toBe('info');
+    });
+
+    it.each([
+      ['prepaid_money', true],
+      ['prepaid_unit', true],
+      ['postpaid', false],
+    ])('applies under %s charging only while billing is on: %s', (way, expected) => {
+      mockEnv.BILLING_PROVIDER = 'acme';
+      state.on = true;
+      state.charging = { way };
+      expect(check('billing_top_up_unsupported').applicable).toBe(expected);
+      state.on = false;
+      expect(check('billing_top_up_unsupported').applicable).toBe(false);
+    });
+
+    it('reports what topUpChargeable says: present when top-up can charge, absent when not', async () => {
+      topUpMocks.topUpChargeable.mockResolvedValueOnce(true);
+      expect(await check('billing_top_up_unsupported').present).toBe(true);
+      topUpMocks.topUpChargeable.mockResolvedValueOnce(false);
+      expect(await check('billing_top_up_unsupported').present).toBe(false);
     });
   });
 });

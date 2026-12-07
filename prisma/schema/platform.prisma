@@ -518,6 +518,9 @@ model OrgBillingAccount {
   topUpMonthlyMaximumMinor BigInt?
   topUpDueAt               DateTime?
   topUpPausedAt            DateTime?
+  /// The UTC month (its first instant) whose top-ups last reached the monthly
+  /// maximum and told the OWNERs, so they are told once a month (t-1218).
+  topUpMaximumNotifiedAt   DateTime?
 
   orgId String @unique
   org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -720,6 +723,9 @@ model BillingPayment {
   disputeAppliedAt   DateTime?
   /// A top-up charged without the customer (t-1218), not a pack checkout.
   topUp              Boolean               @default(false)
+  /// Whether the checkout asked the provider to save the card for top-ups
+  /// (t-1218): paid, it is what lets top-up charge without the customer.
+  savesPaymentMethod Boolean               @default(false)
   /// When the webhook first saw it paid.
   paidAt             DateTime?
 
@@ -735,6 +741,48 @@ model BillingPayment {
   @@index([orgId, status, createdAt])
   @@index([createdAt])
   @@map("billing_payment")
+}
+
+/// An org OWNER's agreement to automatic top-up (§144 t-1218,
+/// `.context/billing/prepaid-balances.md#consent`): who agreed, when, the
+/// exact text shown in its locale, the settings agreed to and the price list
+/// version the price was read from. Turning top-up on, or changing its
+/// settings, ends the open one and writes a new one; turning it off ends it.
+/// At most one open per org (a partial unique index, A20).
+///
+/// A record of what was agreed, kept as a financial record is: SetNull on the
+/// org and on the user, so erasing either detaches it and the text stays.
+model TopUpConsent {
+  id                  String    @id @default(cuid())
+  /// The terms exactly as shown, and the locale they were shown in.
+  text                String
+  locale              String
+  /// The settings agreed to: the balance below which a charge is made
+  /// (micros), the pack and its price as shown, and the most charged in a
+  /// UTC month (minor units) and whether that counts tax.
+  thresholdMicros     BigInt
+  packKey             String
+  currency            String
+  priceMinor          BigInt
+  monthlyMaximumMinor BigInt
+  maximumIncludesTax  Boolean
+  /// The published price list version the pack's price was read from. A
+  /// plain column: a published version is never deleted.
+  priceBookVersionId  String
+  agreedAt            DateTime  @default(now())
+  /// When it stopped applying: replaced by a newer one, turned off, or the
+  /// org erased. Null while it is the org's consent.
+  endedAt             DateTime?
+
+  userId String?
+  user   User?   @relation("TopUpConsentAgreedBy", fields: [userId], references: [id], onDelete: SetNull)
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, agreedAt])
+  @@index([userId])
+  @@map("top_up_consent")
 }
 
 /// Where a one-off payment stands.

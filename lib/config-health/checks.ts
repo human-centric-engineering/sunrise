@@ -16,6 +16,7 @@
 
 import { failingChargeSweeps } from '@/lib/billing/balance/charge';
 import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
+import { topUpChargeable } from '@/lib/billing/balance/top-up';
 import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
 import {
   billingEnabled,
@@ -298,6 +299,25 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'fetchPayment on it.',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: packsSellable,
+  },
+  // Automatic top-up (§144 t-1218): the price list sells packs and the
+  // provider cannot charge a saved card without the customer, so every
+  // attempt to turn top-up on is refused (`provider_cannot`).
+  {
+    key: 'billing_top_up_unsupported',
+    label: 'Automatic top-up',
+    severity: 'info',
+    applicable: () => billingEnabled() && aiCharging() !== null && aiCharging()?.way !== 'postpaid',
+    description:
+      'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
+      'charge a saved card without the customer present, so no organisation can turn on ' +
+      'automatic top-up: each attempt is refused. Packs can still be bought by hand.',
+    remediation:
+      'Use a provider that charges without the customer (Stripe does), or declare ' +
+      'chargeWithoutCustomer: true on the provider registered in lib/app/billing.ts and ' +
+      'implement chargeForPack and fetchPayment on it.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: topUpChargeable,
   },
   // AI charging (§144 t-1215). Each applies only once the app chose a way to
   // charge (setAiCharging()), so an install that does not charge sees none.

@@ -1,0 +1,139 @@
+import * as React from 'react';
+import {
+  Body,
+  Button,
+  Container,
+  Head,
+  Hr,
+  Html,
+  Preview,
+  Section,
+  Text,
+} from '@react-email/components';
+import { DEFAULT_EMAIL_LOCALE, emailTranslator } from '@/lib/email/translate';
+
+/** Why automatic top-up stopped: a declined charge, no saved card, or the month's maximum. */
+export type TopUpStoppedReason = 'declined' | 'no_payment_method' | 'monthly_maximum';
+
+/**
+ * Automatic top-up stopped (§144 t-1218,
+ * `.context/billing/prepaid-balances.md#when-a-charge-does-not-go-through`):
+ * sent to each of the org's owners when a charge is declined or finds no
+ * saved card (top-up is paused, and is never retried; buying a pack, which
+ * saves the card again, resumes it), and once a month when the monthly
+ * maximum stops a top-up. The balance has not changed either way.
+ */
+export interface TopUpStoppedEmailProps {
+  orgName: string;
+  reason: TopUpStoppedReason;
+  /** The pack's label, as the price list names it. */
+  packLabel: string;
+  /** The monthly maximum, already written as money in the recipient's language. */
+  maximum: string;
+  /** The org's billing page, where a pack is bought. */
+  billingUrl: string;
+  /** The recipient's language and time zone (`lib/email/locale.ts`). Absent ⇒ English, UTC. */
+  locale?: string;
+  timeZone?: string;
+}
+
+export function TopUpStoppedEmail({
+  orgName,
+  reason,
+  packLabel,
+  maximum,
+  billingUrl,
+  locale = DEFAULT_EMAIL_LOCALE.locale,
+  timeZone = DEFAULT_EMAIL_LOCALE.timeZone,
+}: TopUpStoppedEmailProps): React.ReactElement {
+  const t = emailTranslator({ locale, timeZone }, 'emails.topUpStopped');
+  const values = { org: orgName, reason, pack: packLabel, maximum };
+
+  return (
+    <Html lang={locale}>
+      <Head />
+      <Preview>{t('preview', values)}</Preview>
+      <Body style={main}>
+        <Container style={container}>
+          <Section style={section}>
+            <Text style={heading}>{t('heading', values)}</Text>
+            <Text style={label}>{orgName}</Text>
+            <Hr style={divider} />
+            <Text style={text}>{t('why', values)}</Text>
+            <Text style={text}>{t('next', values)}</Text>
+            <Text style={text}>{t('limits')}</Text>
+            <Section style={{ textAlign: 'center', margin: '24px 0 8px' }}>
+              <Button href={billingUrl} style={button}>
+                {t('button', values)}
+              </Button>
+            </Section>
+            <Text style={fineprint}>{t('fineprint', values)}</Text>
+          </Section>
+        </Container>
+      </Body>
+    </Html>
+  );
+}
+
+export default TopUpStoppedEmail;
+
+const main: React.CSSProperties = {
+  backgroundColor: '#f6f9fc',
+  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+};
+
+const container: React.CSSProperties = {
+  margin: '0 auto',
+  padding: '40px 20px',
+  maxWidth: '560px',
+};
+
+const section: React.CSSProperties = {
+  backgroundColor: '#ffffff',
+  borderRadius: '8px',
+  padding: '32px',
+  border: '1px solid #e5e7eb',
+};
+
+const heading: React.CSSProperties = {
+  fontSize: '20px',
+  fontWeight: '600',
+  color: '#111827',
+  margin: '0 0 8px',
+};
+
+const label: React.CSSProperties = {
+  fontSize: '13px',
+  color: '#6b7280',
+  margin: '0 0 16px',
+};
+
+const divider: React.CSSProperties = {
+  borderColor: '#e5e7eb',
+  margin: '16px 0',
+};
+
+const text: React.CSSProperties = {
+  fontSize: '14px',
+  lineHeight: '22px',
+  color: '#374151',
+  margin: '0 0 12px',
+};
+
+const fineprint: React.CSSProperties = {
+  fontSize: '12px',
+  lineHeight: '18px',
+  color: '#6b7280',
+  margin: '12px 0 0',
+};
+
+const button: React.CSSProperties = {
+  backgroundColor: '#111827',
+  color: '#ffffff',
+  borderRadius: '6px',
+  padding: '10px 24px',
+  fontSize: '14px',
+  fontWeight: '600',
+  textDecoration: 'none',
+  display: 'inline-block',
+};

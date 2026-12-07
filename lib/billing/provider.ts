@@ -99,6 +99,33 @@ export interface PackCheckoutInput {
   cancelUrl: string;
 }
 
+/** What {@link BillingProvider.chargeForPack} is given (§144 t-1218). */
+export interface ChargeForPackInput {
+  orgId: string;
+  customerRef: string;
+  /** A merchant of record charges it to the subscription. */
+  subscriptionRef: string | null;
+  /** The platform's `BillingPayment` id: the idempotency key, and written to the payment's metadata. */
+  purchaseId: string;
+  priceLookupKey: string;
+  /** Lower-case ISO 4217. */
+  currency: string;
+  /** Left out: no tax. Passed only to an adapter whose `capabilities.tax` is `calculates`. */
+  tax?: TaxInstruction;
+}
+
+/**
+ * What a charge without the customer answered (§144 t-1218). `paid` credits
+ * nothing by itself: the lot arrives from the provider's event, or the
+ * platform's own fetch of the payment.
+ */
+export type ChargeForPackAnswer =
+  | { status: 'paid' | 'pending'; paymentRef: string }
+  /** The bank wants the cardholder: `actionUrl` is where they confirm it. */
+  | { status: 'needs_customer'; paymentRef: string; actionUrl: string }
+  | { status: 'declined'; paymentRef: string | null; reason: string }
+  | { status: 'no_payment_method' };
+
 /**
  * A subscription as the provider holds it now.
  *
@@ -152,7 +179,10 @@ export interface BillingCapabilities {
    * events, and `fetchPayment` reads them (§144 t-1217).
    */
   readonly refundEvents?: boolean;
-  /** It charges a saved payment method without the customer (t-1218's top-up). */
+  /**
+   * It charges a saved payment method without the customer, and implements
+   * `chargeForPack` and `fetchPayment` (§144 t-1218's automatic top-up).
+   */
   readonly chargeWithoutCustomer?: boolean;
 }
 
@@ -256,6 +286,18 @@ export interface BillingProvider {
 
   /** The payment as the provider holds it now; `null` if it does not exist (§144 t-1217). */
   fetchPayment?(paymentRef: string): Promise<ProviderPayment | null>;
+
+  /**
+   * Charge this customer for this pack, without them present (§144 t-1218).
+   * Idempotent on `purchaseId`: a repeat answers what the first did. Writes
+   * the org id and `purchaseId` where {@link fetchPayment} reads them, so
+   * the webhook can reconcile the payment. Throws
+   * {@link BillingPriceMissingError} when the provider has no active price
+   * with the lookup key; any other throw is a charge with no answer, asked
+   * again with the same `purchaseId`. Implemented when
+   * `capabilities.chargeWithoutCustomer`.
+   */
+  chargeForPack?(input: ChargeForPackInput): Promise<ChargeForPackAnswer>;
 }
 
 /**
@@ -326,6 +368,13 @@ export interface BillingProviderRegistration {
    * to build.
    */
   oneOffCheckout?: boolean;
+  /**
+   * What the adapter declares as `capabilities.chargeWithoutCustomer`, so
+   * config health can say whether automatic top-up can charge without
+   * loading its SDK (§144 t-1218). Left out: it cannot. A built adapter that
+   * differs fails to build.
+   */
+  chargeWithoutCustomer?: boolean;
 }
 
 /** The Stripe adapter's tax capability, known without building it. */
@@ -333,6 +382,9 @@ export const STRIPE_TAX_CAPABILITY: BillingTaxCapability = 'calculates';
 
 /** Whether the Stripe adapter sells packs, known without building it (§144 t-1217). */
 export const STRIPE_ONE_OFF_CHECKOUT = true;
+
+/** Whether the Stripe adapter charges a saved card without the customer, known without building it (§144 t-1218). */
+export const STRIPE_CHARGE_WITHOUT_CUSTOMER = true;
 
 const PROVIDER_KEY_PATTERN = /^[a-z][a-z0-9_-]{0,39}$/;
 
@@ -369,6 +421,12 @@ export function registerBillingProvider(registration: BillingProviderRegistratio
   if (oneOff !== undefined && typeof oneOff !== 'boolean') {
     throw new Error(
       `Billing provider "${key}" declares oneOffCheckout ${JSON.stringify(oneOff)}; it must be true, false, or left out`
+    );
+  }
+  const charges: unknown = registration.chargeWithoutCustomer;
+  if (charges !== undefined && typeof charges !== 'boolean') {
+    throw new Error(
+      `Billing provider "${key}" declares chargeWithoutCustomer ${JSON.stringify(charges)}; it must be true, false, or left out`
     );
   }
   providers.set(key, Object.freeze({ ...registration }));

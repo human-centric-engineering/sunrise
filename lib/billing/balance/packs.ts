@@ -167,9 +167,9 @@ export function packTaxInstruction(input: {
 
 /**
  * The currency the org buys in: its account's, else its subscription's if
- * the app bills in it, else the app's first.
+ * the app bills in it, else the app's first. Automatic top-up buys in it too.
  */
-async function orgCurrency(orgId: string, charging: AiCharging): Promise<string> {
+export async function orgCurrency(orgId: string, charging: AiCharging): Promise<string> {
   const [account, subscription] = await runAsOrg(orgId, () =>
     Promise.all([
       prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { currency: true } }),
@@ -293,6 +293,13 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
         where: { orgId },
         select: { provider: true, customerRef: true },
       });
+      // With automatic top-up on, the card is saved for it (t-1218): the
+      // owner agreed to charges "to the card saved at their last purchase".
+      const account = await tx.orgBillingAccount.findUnique({
+        where: { orgId },
+        select: { topUpEnabled: true },
+      });
+      const savesPaymentMethod = account?.topUpEnabled === true;
       const payment = await tx.billingPayment.create({
         data: {
           orgId,
@@ -302,12 +309,14 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
           currency,
           expectedMinor: price.priceMinor,
           taxInclusive: price.taxInclusive,
+          savesPaymentMethod,
         },
         select: { id: true },
       });
       return {
         paymentId: payment.id,
         customerRef: record?.provider === provider.key ? record.customerRef : null,
+        savesPaymentMethod,
       };
     }, CHECKOUT_TRANSACTION)
   );
@@ -323,9 +332,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
       priceLookupKey: pack.priceLookupKey,
       currency,
       expiresAt: new Date(Date.now() + PACK_PAGE_MS),
-      // Saving the card for charges without the owner is t-1218's, with
-      // the consent it records.
-      savePaymentMethod: false,
+      savePaymentMethod: reserved.savesPaymentMethod,
       ...(tax ? { tax } : {}),
       successUrl: billingPage('?pack=success'),
       cancelUrl: billingPage('?pack=cancelled'),

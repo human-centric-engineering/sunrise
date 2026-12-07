@@ -31,8 +31,11 @@ import {
   STRIPE_PROVIDER_KEY,
   STRIPE_TAX_CAPABILITY,
   STRIPE_ONE_OFF_CHECKOUT,
+  STRIPE_CHARGE_WITHOUT_CUSTOMER,
   type BillingEvent,
   type BillingProvider,
+  type ChargeForPackAnswer,
+  type ChargeForPackInput,
   type PackCheckoutInput,
   type ProviderPayment,
   type ProviderSubscription,
@@ -330,8 +333,19 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
   return {
     ref: intent.id,
     customerRef: refOf(intent.customer) ?? refOf(session?.customer) ?? '',
-    orgId: metadataValue(STRIPE_ORG_METADATA_KEY, intent.metadata, session?.metadata),
-    purchaseId: metadataValue(STRIPE_PURCHASE_METADATA_KEY, intent.metadata, session?.metadata),
+    // A top-up's payment is made by its invoice, which carries the metadata (t-1218).
+    orgId: metadataValue(
+      STRIPE_ORG_METADATA_KEY,
+      intent.metadata,
+      session?.metadata,
+      invoice?.metadata
+    ),
+    purchaseId: metadataValue(
+      STRIPE_PURCHASE_METADATA_KEY,
+      intent.metadata,
+      session?.metadata,
+      invoice?.metadata
+    ),
     status,
     currency: intent.currency.toLowerCase(),
     amountMinor: amount,
@@ -373,6 +387,49 @@ export function stripePackSessionParams(
     },
     invoice_creation: { enabled: true, invoice_data: { metadata } },
     ...stripeTaxParams(input.tax),
+  };
+}
+
+/**
+ * The card error codes that mean the bank wants the cardholder (the spec's
+ * mapping): `authentication_required` on a payment, and
+ * `invoice_payment_intent_requires_action` when an invoice's payment needs
+ * it. Both are in the `stripe` package's error codes (23.1.0).
+ */
+const NEEDS_CUSTOMER_CODES = new Set([
+  'authentication_required',
+  'invoice_payment_intent_requires_action',
+]);
+
+/** The idempotency key of one step of a top-up's charge: the purchase, and the step. */
+export function stripeTopUpIdempotencyKey(
+  purchaseId: string,
+  step: 'invoice' | 'item' | 'finalize' | 'pay'
+): string {
+  return `sunrise-top-up:${purchaseId}:${step}`;
+}
+
+/**
+ * The invoice a top-up is charged through (t-1218's call, the spec's mapping
+ * table): charged automatically, never advanced or retried by Stripe on its
+ * own, holding only the pack's line, with the org and the purchase in its
+ * metadata, and automatic tax when the instruction calculates it. An
+ * invoice, not a bare PaymentIntent, because a PaymentIntent carries no tax:
+ * Stripe Tax calculates on the invoice, which also records the tax the
+ * payment's `fetchPayment` reads.
+ */
+export function stripeTopUpInvoiceParams(input: ChargeForPackInput): Stripe.InvoiceCreateParams {
+  return {
+    customer: input.customerRef,
+    currency: input.currency,
+    collection_method: 'charge_automatically',
+    auto_advance: false,
+    pending_invoice_items_behavior: 'exclude',
+    metadata: {
+      [STRIPE_ORG_METADATA_KEY]: input.orgId,
+      [STRIPE_PURCHASE_METADATA_KEY]: input.purchaseId,
+    },
+    ...(input.tax?.calculate ? { automatic_tax: { enabled: true } } : {}),
   };
 }
 
@@ -493,13 +550,102 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
     }
   }
 
+  /** The customer's most recently saved card, or `null` (none, or no such customer). */
+  async function savedCard(customerRef: string): Promise<string | null> {
+    try {
+      const cards = await stripe.customers.listPaymentMethods(customerRef, {
+        type: 'card',
+        limit: 1,
+      });
+      return cards.data[0]?.id ?? null;
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
+  /** The PaymentIntent that paid, or is paying, an invoice. */
+  async function invoicePaymentRef(invoiceRef: string): Promise<string | null> {
+    const payments = await stripe.invoicePayments.list({ invoice: invoiceRef, limit: 1 });
+    return refOf(payments.data[0]?.payment.payment_intent);
+  }
+
+  /**
+   * Charge a top-up: an invoice for the pack's price, finalised and paid
+   * off-session with the customer's saved card. Every step carries an
+   * idempotency key from the purchase, so a repeat after a lost answer
+   * replays what Stripe answered the first time (within Stripe's 24 hours,
+   * the most a top-up waits before the platform fails it).
+   */
+  async function chargeForPack(input: ChargeForPackInput): Promise<ChargeForPackAnswer> {
+    const price = await priceByLookupKey(input.priceLookupKey);
+    const card = await savedCard(input.customerRef);
+    if (card === null) return { status: 'no_payment_method' };
+    const key = (step: Parameters<typeof stripeTopUpIdempotencyKey>[1]) => ({
+      idempotencyKey: stripeTopUpIdempotencyKey(input.purchaseId, step),
+    });
+    const invoice = await stripe.invoices.create(stripeTopUpInvoiceParams(input), key('invoice'));
+    await stripe.invoiceItems.create(
+      {
+        customer: input.customerRef,
+        invoice: invoice.id,
+        pricing: { price: price.id },
+        metadata: { [STRIPE_PURCHASE_METADATA_KEY]: input.purchaseId },
+      },
+      key('item')
+    );
+    const finalized = await stripe.invoices.finalizeInvoice(
+      invoice.id,
+      { auto_advance: false },
+      key('finalize')
+    );
+    try {
+      const paid = await stripe.invoices.pay(
+        invoice.id,
+        { off_session: true, payment_method: card },
+        key('pay')
+      );
+      const paymentRef = await invoicePaymentRef(invoice.id);
+      // No payment to name is no answer: asked again with the same purchase.
+      if (paymentRef === null) throw new Error(`Stripe invoice ${invoice.id} has no payment`);
+      return { status: paid.status === 'paid' ? 'paid' : 'pending', paymentRef };
+    } catch (error) {
+      if (!(error instanceof Stripe.errors.StripeError)) throw error;
+      const code = error.code ?? '';
+      if (NEEDS_CUSTOMER_CODES.has(code)) {
+        const paymentRef = error.payment_intent?.id ?? (await invoicePaymentRef(invoice.id));
+        const actionUrl = finalized.hosted_invoice_url ?? null;
+        if (paymentRef !== null && actionUrl !== null) {
+          // The invoice's own page: the cardholder confirms the same payment,
+          // with the same tax, under the same purchase.
+          return { status: 'needs_customer', paymentRef, actionUrl };
+        }
+      }
+      if (!(error instanceof Stripe.errors.StripeCardError)) throw error;
+      const paymentRef = error.payment_intent?.id ?? (await invoicePaymentRef(invoice.id));
+      // Nothing more is collected on a declined top-up: the invoice is voided,
+      // so it cannot be paid later beside the pack the owner is asked to buy.
+      await stripe.invoices.voidInvoice(invoice.id).catch((voidError: unknown) => {
+        if (!(voidError instanceof Stripe.errors.StripeInvalidRequestError)) throw voidError;
+      });
+      return {
+        status: 'declined',
+        paymentRef,
+        reason: error.decline_code ?? (code || 'card_declined'),
+      };
+    }
+  }
+
   return {
     key: STRIPE_PROVIDER_KEY,
     capabilities: {
       tax: STRIPE_TAX_CAPABILITY,
       oneOffCheckout: STRIPE_ONE_OFF_CHECKOUT,
       refundEvents: true,
+      chargeWithoutCustomer: STRIPE_CHARGE_WITHOUT_CUSTOMER,
     },
+
+    chargeForPack,
 
     async createCheckout(input) {
       const price = await priceByLookupKey(input.priceLookupKey);

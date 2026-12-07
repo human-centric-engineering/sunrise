@@ -78,6 +78,39 @@ release process.
   leave a pack's open page alone. The Stripe adapter implements them: a payment-mode
   Checkout Session with an invoice, and seven more webhook events (see
   `.context/billing/billing.md#setting-up-stripe`).
+- **Automatic top-up of a prepaid balance** (§144 t-1218):
+  `GET` / `PUT` / `DELETE /api/v1/orgs/[id]/billing/top-up` (an org OWNER
+  acting in it) read the settings, the state and the terms to agree to (in
+  the viewer's language, with a digest), turn top-up on or change its
+  threshold, pack and monthly maximum by agreeing to them, and turn it off.
+  A provider that cannot charge without the customer is 409
+  `provider_cannot`, and config health shows `billing_top_up_unsupported`;
+  terms that changed since they were shown are 409 `terms_changed`. With no
+  card saved, `PUT` answers `cardNeeded: true` and the pack checkout, which
+  now saves the card while top-up is on, resumes it once paid. A debit that
+  leaves the balance below the threshold marks the account; the new per-org
+  maintenance job `balanceTopUps` (every tick, appended to
+  `backgroundTasks`) charges it, never two in flight and never past the
+  monthly maximum, and the lot arrives by the webhook. A declined charge
+  pauses top-up and emails the owners (`emails/top-up-stopped.tsx`); a bank
+  wanting the cardholder emails them its link
+  (`emails/top-up-needs-you.tsx`). `npm run smoke:top-up` proves it on a
+  real database.
+- **The `TopUpConsent` model** (§144 t-1218, migration
+  `20261207130000_top_up_consent`): who agreed to automatic top-up, when,
+  the exact text and its locale, the settings and the price list version,
+  and when it ended. SetNull on the org and on the user; in the subject
+  export (`topUpConsents`) and the org export. `BillingPayment` gains
+  `savesPaymentMethod`, and `OrgBillingAccount` `topUpMaximumNotifiedAt`.
+- **`BillingProvider.chargeForPack`** (§144 t-1218, optional):
+  `ChargeForPackInput` and `ChargeForPackAnswer` (`paid`, `pending`,
+  `needs_customer` with an `actionUrl`, `declined`, `no_payment_method`),
+  idempotent on `purchaseId`; and `chargeWithoutCustomer` on
+  `registerBillingProvider()`'s registration, read by config health without
+  building the adapter (a built adapter that differs, or that declares the
+  capability without `chargeForPack` and `fetchPayment`, fails to build).
+  The Stripe adapter charges through an invoice paid off-session, so tax is
+  calculated (see `.context/billing/prepaid-balances.md#stripes-mapping`).
 - **AI use billed after the period** (§144 t-1221): the platform meter
   `ai_charge_minor` (`AI_CHARGE_METER_KEY` in `lib/billing/overage.ts`), an
   org's priced AI use in the period in minor units of its billing currency,

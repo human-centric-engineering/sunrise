@@ -438,6 +438,8 @@ describe('the payment and the provider call', () => {
         currency: 'usd',
         expectedMinor: 1000n,
         taxInclusive: false,
+        // Top-up is off: the card is not saved (t-1218).
+        savesPaymentMethod: false,
       },
       select: { id: true },
     });
@@ -535,6 +537,37 @@ describe('the payment and the provider call', () => {
       cancelUrl: 'https://app.test/admin/billing?pack=cancelled',
     });
     expect(PACK_PAGE_MS).toBeLessThan(OPEN_PACK_CHECKOUT_MS);
+  });
+
+  it('saves the card, and records that it did, while automatic top-up is on (t-1218)', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      currency: 'usd',
+      topUpEnabled: true,
+    });
+
+    await startPackCheckout(ORG, 'starter');
+
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ savesPaymentMethod: true }),
+      })
+    );
+    expect(createPackCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ savePaymentMethod: true })
+    );
+  });
+
+  it('does not save the card while automatic top-up is off', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      currency: 'usd',
+      topUpEnabled: false,
+    });
+
+    await startPackCheckout(ORG, 'starter');
+
+    expect(createPackCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ savePaymentMethod: false })
+    );
   });
 
   it('hands the stored customer of the same provider to the checkout', async () => {
