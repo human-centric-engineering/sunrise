@@ -82,6 +82,13 @@ describe('markTopUpDue', () => {
 });
 
 describe('withAccountLock and the trigger', () => {
+  /** Top-up on for the org, below 5 units. */
+  function topUpOn(): void {
+    const account = fake.db?.accounts.get(ORG) as unknown as Record<string, unknown>;
+    account.topUpEnabled = true;
+    account.topUpThresholdMicros = 5n * M;
+  }
+
   it('a debit marks the account after it commits, and charges nothing', async () => {
     await withAccountLock(
       ORG,
@@ -89,12 +96,38 @@ describe('withAccountLock and the trigger', () => {
       NOW
     );
     expect(mark).not.toHaveBeenCalled();
+    topUpOn();
 
     await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 8n * M, {}), NOW);
 
     expect(mark).toHaveBeenCalledTimes(1);
     expect(mark).toHaveBeenCalledWith(MARK);
     expect(fake.db?.accounts.get(ORG)?.balanceMicros).toBe(2n * M);
+  });
+
+  it('a debit that leaves the balance at or above the threshold makes no statement (review round 3)', async () => {
+    await withAccountLock(
+      ORG,
+      (ledger) => ledger.credit('GRANT', 'GRANT', 10n * M, { expiresAt: null }, {}),
+      NOW
+    );
+    topUpOn();
+
+    await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 5n * M, {}), NOW);
+
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('a debit on an account with top-up off makes no statement, whatever the balance (review round 3)', async () => {
+    await withAccountLock(
+      ORG,
+      (ledger) => ledger.credit('GRANT', 'GRANT', 10n * M, { expiresAt: null }, {}),
+      NOW
+    );
+
+    await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 9n * M, {}), NOW);
+
+    expect(mark).not.toHaveBeenCalled();
   });
 
   it('a movement that moves nothing marks nothing', async () => {
@@ -108,6 +141,7 @@ describe('withAccountLock and the trigger', () => {
       (ledger) => ledger.credit('GRANT', 'GRANT', 10n * M, { expiresAt: null }, {}),
       NOW
     );
+    topUpOn();
     mark.mockRejectedValueOnce(new Error('db down'));
 
     const written = await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 3n * M, {}), NOW);

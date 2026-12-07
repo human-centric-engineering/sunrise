@@ -2,8 +2,10 @@
  * The `balanceTopUps` job: charging a top-up, and following it to its end
  * (§144 t-1218, `.context/billing/prepaid-balances.md#the-charge`).
  *
- * Per org, every tick, as the org. At rest (no prepaid way chosen), for an
- * exempt org, and for an org with no account, it makes no more than one read.
+ * Per org, every tick, as the org. At rest (no prepaid way chosen) and for an
+ * exempt org it makes no query; for an org with no account, one read; for
+ * any other, two (the account and any top-up in flight, which is followed
+ * even once top-up is off).
  *
  * **Following a top-up already sent**, first, whether or not top-up is still
  * on (turning it off does not recall a charge):
@@ -189,7 +191,18 @@ async function follow(
 ): Promise<void> {
   const age = now.getTime() - payment.createdAt.getTime();
   if (payment.status === 'PENDING' && payment.paymentRef === null && age < TOP_UP_GIVE_UP_MS) {
-    // Inserted, and the answer never recorded: ask again, same purchase.
+    // Inserted, and the answer never recorded: ask again, same purchase,
+    // while the org still consents. Once top-up is off or its consent has
+    // ended, it is failed instead: the charge may never have been sent, and
+    // one that was is still credited by the webhook (review round 3).
+    if (!(await stillConsents(orgId))) {
+      const failed = await prisma.billingPayment.updateMany({
+        where: { id: payment.id, status: 'PENDING', paymentRef: null, lot: null },
+        data: { status: 'FAILED' },
+      });
+      if (failed.count > 0) result.failed += 1;
+      return;
+    }
     result.askedAgain += 1;
     await charge(provider, orgId, payment, now, result);
     return;
@@ -230,6 +243,15 @@ async function follow(
       status: payment.status,
     });
   }
+}
+
+/** Whether the org has top-up on with a consent in force. */
+async function stillConsents(orgId: string): Promise<boolean> {
+  const [account, consent] = await Promise.all([
+    prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { topUpEnabled: true } }),
+    prisma.topUpConsent.findFirst({ where: { orgId, endedAt: null }, select: { id: true } }),
+  ]);
+  return account?.topUpEnabled === true && consent !== null;
 }
 
 /** Fetch the payment and reconcile it, as the webhook does; whether it was fetched. */

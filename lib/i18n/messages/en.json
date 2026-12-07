@@ -2108,7 +2108,7 @@
       "preview": "Your bank wants the cardholder to confirm a top-up of {price}",
       "heading": "Confirm this top-up with your bank",
       "charged": "{org}’s balance fell below its threshold, so the {pack} pack was charged to the saved card for {price}. The bank wants the cardholder to confirm the payment, so nothing has been taken yet and the balance has not changed.",
-      "waits": "The payment waits 24 hours for you to confirm it, then lapses. No reminder is sent.",
+      "waits": "If it is not confirmed within 24 hours, automatic top-up pauses until a pack is bought on the billing page. No reminder is sent.",
       "button": "Confirm the payment",
       "fineprint": "You are receiving this because you are an owner of {org}."
     },

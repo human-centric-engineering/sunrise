@@ -884,11 +884,37 @@ describe('balanceTopUps: following a top-up already sent', () => {
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
   });
 
-  it('still follows a top-up already sent when top-up has since been turned off', async () => {
+  it('fails, never asks again, an unanswered top-up once top-up is turned off (review round 3)', async () => {
     st.account.topUpEnabled = false;
-    st.inFlight = payment({ id: 'pay_old' });
+    st.txAccount.topUpEnabled = false;
+    st.inFlight = payment({ id: 'pay_old', createdAt: new Date(NOW.getTime() - HOUR) });
+    const result = await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockPrisma.billingPayment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pay_old', status: 'PENDING', paymentRef: null, lot: null },
+      data: { status: 'FAILED' },
+    });
+    expect(result.failed).toBe(1);
+  });
+
+  it('fails, never asks again, an unanswered top-up once its consent has ended', async () => {
+    st.consent = null;
+    st.inFlight = payment({ id: 'pay_old', createdAt: new Date(NOW.getTime() - HOUR) });
     await balanceTopUps(NOW);
-    expect(chargeForPack).toHaveBeenCalledWith(expect.objectContaining({ purchaseId: 'pay_old' }));
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('still follows a top-up already sent (with a reference) when top-up has since been turned off', async () => {
+    st.account.topUpEnabled = false;
+    st.txAccount.topUpEnabled = false;
+    st.inFlight = payment({
+      id: 'pay_sent',
+      paymentRef: 'pi_9',
+      createdAt: new Date(NOW.getTime() - HOUR),
+    });
+    await balanceTopUps(NOW);
+    expect(fetchPayment).toHaveBeenCalledWith('pi_9');
+    expect(chargeForPack).not.toHaveBeenCalled();
   });
 
   it('does not ask again once the unanswered top-up is 24 hours old: it is failed', async () => {

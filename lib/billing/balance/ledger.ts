@@ -116,6 +116,9 @@ export interface LockedAccount {
   currency: string | null;
   balanceMicros: bigint;
   chargedThrough: Date;
+  /** Automatic top-up's switch and threshold, so a debit marks only an account that has it on (t-1218). */
+  topUpEnabled?: boolean;
+  topUpThresholdMicros?: bigint | null;
 }
 
 /** The fields an entry carries beyond its kind, amount, balance, lot and part. */
@@ -458,13 +461,26 @@ export async function lockAccount(
     VALUES (${randomUUID()}, ${orgId}, 0, ${chargedThrough}, ${now}, ${now})
     ON CONFLICT ("orgId") DO NOTHING`;
   const rows = await tx.$queryRaw<
-    { id: string; currency: string | null; balanceMicros: bigint; chargedThrough: Date }[]
+    {
+      id: string;
+      currency: string | null;
+      balanceMicros: bigint;
+      chargedThrough: Date;
+      topUpEnabled?: boolean;
+      topUpThresholdMicros?: bigint | null;
+    }[]
   >`
-    SELECT "id", "currency", "balanceMicros", "chargedThrough"
+    SELECT "id", "currency", "balanceMicros", "chargedThrough", "topUpEnabled", "topUpThresholdMicros"
     FROM "org_billing_account" WHERE "orgId" = ${orgId} FOR UPDATE`;
   const row = rows[0];
   if (!row) throw new AccountOrgMissingError(orgId);
-  return { ...row, balanceMicros: BigInt(row.balanceMicros), orgId };
+  const threshold = row.topUpThresholdMicros;
+  return {
+    ...row,
+    balanceMicros: BigInt(row.balanceMicros),
+    topUpThresholdMicros: threshold === null || threshold === undefined ? null : BigInt(threshold),
+    orgId,
+  };
 }
 
 /** Called after a commit with what the transaction moved, for the gate's cache. */
@@ -514,14 +530,31 @@ export async function withAccountLock<T>(
   fn: (ledger: LockedLedger) => Promise<T>,
   now: Date = new Date()
 ): Promise<T> {
+  // Whether the balance this transaction leaves is below an on top-up's
+  // threshold: only then is the mark's statement worth making (review round 3).
+  let belowTopUp = false;
   const { result, movedMicros } = await runAsOrg(orgId, () =>
-    prisma.$transaction((tx) => withAccountLockIn(tx, orgId, fn, now), {
-      maxWait: 10_000,
-      timeout: 20_000,
-    })
+    prisma.$transaction(
+      (tx) =>
+        withAccountLockIn(
+          tx,
+          orgId,
+          async (ledger) => {
+            const out = await fn(ledger);
+            const threshold = ledger.account.topUpThresholdMicros ?? null;
+            belowTopUp =
+              ledger.account.topUpEnabled === true &&
+              threshold !== null &&
+              ledger.balanceMicros < threshold;
+            return out;
+          },
+          now
+        ),
+      { maxWait: 10_000, timeout: 20_000 }
+    )
   );
   notifyBalanceMoved(orgId, movedMicros);
-  if (movedMicros < 0n) await markTopUpDue(orgId, now);
+  if (movedMicros < 0n && belowTopUp) await markTopUpDue(orgId, now);
   return result;
 }
 

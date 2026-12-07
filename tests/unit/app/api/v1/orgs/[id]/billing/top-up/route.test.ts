@@ -303,6 +303,8 @@ describe('GET: the owner reads where top-up stands', () => {
     expect(mockTopUpTerms).not.toHaveBeenCalled();
     const body = await json(res);
     expect(body.data?.available).toBe(false);
+    // The asked-for settings say why they have no terms (review round 3).
+    expect(body.data?.termsUnavailable).toEqual({ reason: 'provider_cannot', message: 'cannot' });
     expect(body.data?.unavailable).toEqual({ reason: 'provider_cannot', message: 'cannot' });
     expect(body.data?.terms).toBeNull();
   });

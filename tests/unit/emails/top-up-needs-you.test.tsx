@@ -35,10 +35,10 @@ describe('TopUpNeedsYouEmail', () => {
     expect(html).toContain('Confirm the payment');
   });
 
-  it('says the payment waits 24 hours and no reminder is sent', async () => {
+  it('says top-up pauses if it is not confirmed within 24 hours, and no reminder is sent', async () => {
     const html = await render(<TopUpNeedsYouEmail {...base} />);
 
-    expect(html).toContain('waits 24 hours');
+    expect(html).toContain('not confirmed within 24 hours, automatic top-up pauses');
     expect(html).toContain('No reminder is sent');
   });
 

@@ -1222,7 +1222,9 @@ next section says. A card removed at the provider is found by the charge
    `chargeForPack` said, the row is `PENDING` with no payment reference and
    nothing to fetch. The next tick calls `chargeForPack` again with the same
    `purchaseId`, which the contract makes safe: a repeat answers what the
-   first did. A top-up still `PENDING` after 24 hours is failed, so it can
+   first did. It asks again only while the org still consents (top-up on,
+   a consent in force); once top-up is off it fails the top-up instead,
+   since the charge may never have been sent (t-1218 review round 3). A top-up still `PENDING` after 24 hours is failed, so it can
    never block the next one for good (it is fetched once more first), and
    top-up pauses, since the provider may still settle it (t-1218 review
    round 2). A failed top-up is never lifted back to `PENDING` by a later

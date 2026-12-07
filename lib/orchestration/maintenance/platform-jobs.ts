@@ -405,7 +405,8 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // §144 t-1218: per org, as the org, so it reads the org's account and
     // payments through the row policy. Every tick: a balance below its
     // threshold may refuse new work until it is topped up. At rest (no
-    // prepaid way) it makes no query; an org with no account, one read.
+    // prepaid way) it makes no query; an org with no account, one read; any
+    // other, two (its account, and any top-up in flight).
     scope: 'per-org',
     intervalMs: 0,
     run: () => balanceTopUps(),

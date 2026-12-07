@@ -132,7 +132,10 @@ async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null)
           monthlyMaximumMinor: view.settings.monthlyMaximumMinor,
         }
       : null);
-  if (!shown || !view.available) return { ...view, terms: null, termsUnavailable: null };
+  if (!shown) return { ...view, terms: null, termsUnavailable: null };
+  // Asked-for settings where top-up cannot be set say why, beside the terms
+  // they cannot have (review round 3).
+  if (!view.available) return { ...view, terms: null, termsUnavailable: view.unavailable };
   try {
     return {
       ...view,
