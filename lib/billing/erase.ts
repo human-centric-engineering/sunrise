@@ -31,6 +31,7 @@ import { APIError } from '@/lib/api/errors';
 import { billingProvider } from '@/lib/billing/config';
 import { reportBeforeCancelling } from '@/lib/billing/usage-report';
 import { prisma } from '@/lib/db/client';
+import { stopTopUpForErasure } from '@/lib/billing/balance/top-up';
 import { logger } from '@/lib/logging';
 import { runAsOrg } from '@/lib/tenancy/context';
 
@@ -64,6 +65,11 @@ export interface ProviderCancellation {
 export async function cancelOrgSubscriptionsAtProvider(
   orgId: string
 ): Promise<ProviderCancellation | null> {
+  // Automatic top-up stops first, so nothing is charged while the rest is
+  // cancelled (§144 t-1218).
+  if (await stopTopUpForErasure(orgId)) {
+    logger.info('billing: automatic top-up stopped for org erasure', { orgId });
+  }
   const record = await runAsOrg(orgId, () =>
     prisma.orgBillingSubscription.findUnique({
       where: { orgId },

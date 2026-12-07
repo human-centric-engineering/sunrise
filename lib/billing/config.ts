@@ -22,6 +22,7 @@
 
 import {
   billingProviderRegistry,
+  STRIPE_CHARGE_WITHOUT_CUSTOMER,
   STRIPE_ONE_OFF_CHECKOUT,
   STRIPE_PROVIDER_KEY,
   STRIPE_TAX_CAPABILITY,
@@ -112,6 +113,20 @@ export function billingProviderOneOffCheckout(): boolean {
   return billingProviderRegistry().get(providerKey)?.oneOffCheckout === true;
 }
 
+/**
+ * Whether the provider `BILLING_PROVIDER` names charges a saved payment
+ * method without the customer, read from its registration (or, for
+ * `stripe`, known), so nothing is built to ask (§144 t-1218). `false` when
+ * no provider is named or registered under that key.
+ */
+export function billingProviderChargesWithoutCustomer(): boolean {
+  const providerKey = env.BILLING_PROVIDER;
+  if (!providerKey) return false;
+  if (providerKey === STRIPE_PROVIDER_KEY) return STRIPE_CHARGE_WITHOUT_CUSTOMER;
+  ensureAppBillingInit();
+  return billingProviderRegistry().get(providerKey)?.chargeWithoutCustomer === true;
+}
+
 /** What a caller is told when billing is off. */
 export const BILLING_OFF_MESSAGE = 'Billing is not switched on for this install';
 
@@ -144,6 +159,7 @@ async function buildProvider(key: string): Promise<BillingProvider> {
     return checkCapabilities(createStripeProvider({ secretKey, webhookSecret }), key, {
       tax: STRIPE_TAX_CAPABILITY,
       oneOffCheckout: STRIPE_ONE_OFF_CHECKOUT,
+      chargeWithoutCustomer: STRIPE_CHARGE_WITHOUT_CUSTOMER,
     });
   }
   const registration = billingProviderRegistry().get(key);
@@ -160,12 +176,17 @@ async function buildProvider(key: string): Promise<BillingProvider> {
  * config health reads the registration, and checkout the adapter. An adapter
  * that cannot honour a tax instruction it is passed would sell untaxed
  * (t-1210); one whose pack checkout config health vouches for and that has
- * none would refuse every pack (§144 t-1217).
+ * none would refuse every pack (§144 t-1217), and one whose top-up it vouches
+ * for would fail every charge (§144 t-1218).
  */
 function checkCapabilities(
   provider: BillingProvider,
   key: string,
-  registered: { tax?: BillingTaxCapability; oneOffCheckout?: boolean }
+  registered: {
+    tax?: BillingTaxCapability;
+    oneOffCheckout?: boolean;
+    chargeWithoutCustomer?: boolean;
+  }
 ): BillingProvider {
   const built = provider.capabilities?.tax;
   if (built !== registered.tax) {
@@ -187,6 +208,21 @@ function checkCapabilities(
     // Config health would vouch for packs every checkout then refuses.
     throw new Error(
       `Billing provider "${key}" declares oneOffCheckout and must implement createPackCheckout and fetchPayment`
+    );
+  }
+  const charges = provider.capabilities?.chargeWithoutCustomer === true;
+  if (charges !== (registered.chargeWithoutCustomer === true)) {
+    throw new Error(
+      `Billing provider "${key}" is registered with chargeWithoutCustomer ${String(registered.chargeWithoutCustomer === true)} and declares capabilities.chargeWithoutCustomer ${String(charges)}`
+    );
+  }
+  if (
+    charges &&
+    (typeof provider.chargeForPack !== 'function' || typeof provider.fetchPayment !== 'function')
+  ) {
+    // Config health would vouch for top-up every charge then refuses.
+    throw new Error(
+      `Billing provider "${key}" declares chargeWithoutCustomer and must implement chargeForPack and fetchPayment`
     );
   }
   return provider;

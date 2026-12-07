@@ -1,0 +1,684 @@
+/**
+ * The `balanceTopUps` job: charging a top-up, and following it to its end
+ * (§144 t-1218, `.context/billing/prepaid-balances.md#the-charge`).
+ *
+ * Per org, every tick, as the org. At rest (no prepaid way chosen), for an
+ * exempt org, and for an org with no account, it makes no more than one read.
+ *
+ * **Following a top-up already sent**, first, whether or not top-up is still
+ * on (turning it off does not recall a charge):
+ *
+ * - one `PENDING` with no payment reference was never answered (the process
+ *   died between inserting it and recording the answer): `chargeForPack` is
+ *   asked again with the same `purchaseId`, which the contract makes safe;
+ * - one `PENDING` with a reference for more than five minutes is fetched and
+ *   reconciled, as the webhook would, so a lost event does not strand it;
+ * - one still `PENDING` after 24 hours, or `NEEDS_CUSTOMER` after 24 hours,
+ *   is failed, so it can never block the next for good.
+ *
+ * **Charging a new one**, for a marked account (or one below its threshold
+ * that no debit marked), under the org's billing lock:
+ *
+ * 1. stop if a top-up is in flight: never two at once, by the check and by
+ *    the partial unique index `billing_payment_one_top_up_in_flight`;
+ * 2. stop, and clear the mark, if the balance is back at or above the threshold;
+ * 3. stop, clear the mark, and tell the OWNERs once a month, if the pack
+ *    would take the month's top-ups past the maximum (with tax as the app's
+ *    `topUpMaximumIncludesTax` says);
+ * 4. insert the `BillingPayment` (`PENDING`, `topUp`) and commit; then,
+ *    outside the lock, call `chargeForPack` and record the answer.
+ *
+ * **The answer.** `paid` and `pending` record the reference and credit
+ * nothing: the lot arrives by the webhook's reconcile, or this job's own
+ * fetch. `needs_customer` waits in `NEEDS_CUSTOMER` and emails the OWNERs
+ * the action link. `declined` and `no_payment_method` fail the top-up, pause
+ * top-up on the account and email the OWNERs a link to buy a pack; it is
+ * never retried. A throw records nothing, so the next tick asks again.
+ */
+
+import { Prisma } from '@prisma/client';
+
+import TopUpNeedsYouEmail from '@/emails/top-up-needs-you';
+import TopUpStoppedEmail, { type TopUpStoppedReason } from '@/emails/top-up-stopped';
+import { isExemptOrg, prepaidCharging, readSpendableBalance } from '@/lib/billing/balance/gate';
+import { notifyBalanceMoved } from '@/lib/billing/balance/ledger';
+import { packTaxInstruction } from '@/lib/billing/balance/packs';
+import { reconcilePayment } from '@/lib/billing/balance/payments';
+import {
+  chargesWithoutCustomer,
+  monthTopUpsMinor,
+  TOP_UP_IN_FLIGHT,
+  utcMonthOf,
+  wouldPassMaximum,
+  type TopUpCharger,
+} from '@/lib/billing/balance/top-up';
+import { billingProvider } from '@/lib/billing/config';
+import { billingTaxMode } from '@/lib/billing/plans';
+import { publishedPriceBookVersion, resolveOrgPricing } from '@/lib/billing/price-book';
+import {
+  BillingPriceMissingError,
+  type ChargeForPackAnswer,
+  type ChargeForPackInput,
+} from '@/lib/billing/provider';
+import { ORG_BILLING_PAGE_PATH } from '@/lib/billing/routes';
+import { lockOrgBilling } from '@/lib/billing/subscriptions';
+import { BillingTaxUnsupportedError } from '@/lib/billing/tax';
+import { prisma } from '@/lib/db/client';
+import { emailLocaleForUser } from '@/lib/email/locale';
+import { sendEmail } from '@/lib/email/send';
+import { emailTranslator } from '@/lib/email/translate';
+import { env } from '@/lib/env';
+import { formatterFor } from '@/lib/i18n/format';
+import { minorUnitExponent } from '@/lib/billing/currency';
+import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
+import { logger } from '@/lib/logging';
+import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
+import { ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
+
+/** A top-up `PENDING` this long with a reference is fetched and reconciled by the job. */
+export const TOP_UP_FETCH_AFTER_MS = 5 * 60 * 1000;
+
+/** A top-up still in flight this long is failed (`PENDING` or `NEEDS_CUSTOMER`). */
+export const TOP_UP_GIVE_UP_MS = 24 * 60 * 60 * 1000;
+
+const JOB_TRANSACTION = {
+  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+  maxWait: 10_000,
+  timeout: 20_000,
+} as const;
+
+/** What one org's run did. */
+export interface TopUpRunResult {
+  /** A new top-up was charged (whatever the provider answered). */
+  charged: number;
+  /** A top-up with no answer was asked again. */
+  askedAgain: number;
+  /** A pending top-up was fetched and reconciled. */
+  fetched: number;
+  /** A top-up was failed: declined, no card, or 24 hours in flight. */
+  failed: number;
+  /** The monthly maximum stopped a top-up. */
+  atMaximum: number;
+}
+
+const EMPTY: TopUpRunResult = { charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 };
+
+/** The payment row the job works on. */
+const PAYMENT_FIELDS = {
+  id: true,
+  status: true,
+  paymentRef: true,
+  packKey: true,
+  priceBookVersionId: true,
+  currency: true,
+  expectedMinor: true,
+  createdAt: true,
+} as const;
+type TopUpPayment = Prisma.BillingPaymentGetPayload<{ select: typeof PAYMENT_FIELDS }>;
+
+/**
+ * The per-org maintenance job (`balanceTopUps`). Runs as the org the job
+ * visits.
+ */
+export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunResult> {
+  const charging = prepaidCharging();
+  const orgId = orgIdForCall();
+  if (!charging || orgId === null || isExemptOrg(charging, orgId)) return EMPTY;
+
+  const account = await prisma.orgBillingAccount.findUnique({
+    where: { orgId },
+    select: {
+      topUpEnabled: true,
+      topUpPausedAt: true,
+      topUpDueAt: true,
+      topUpThresholdMicros: true,
+      balanceMicros: true,
+    },
+  });
+  if (!account) return EMPTY;
+
+  const provider = await billingProvider();
+  if (!provider || !chargesWithoutCustomer(provider)) return EMPTY;
+
+  const result: TopUpRunResult = { ...EMPTY };
+  const inFlight = await prisma.billingPayment.findFirst({
+    where: { orgId, topUp: true, status: { in: [...TOP_UP_IN_FLIGHT] } },
+    select: PAYMENT_FIELDS,
+  });
+  if (inFlight) {
+    await follow(provider, orgId, inFlight, now, result);
+    return result;
+  }
+
+  const threshold = account.topUpThresholdMicros;
+  if (!account.topUpEnabled || account.topUpPausedAt !== null || threshold === null) {
+    return result;
+  }
+  // Marked by a debit, or below the threshold with no mark (a mark lost).
+  if (account.topUpDueAt === null && account.balanceMicros >= threshold) return result;
+  if ((await readSpendableBalance(orgId, now)) >= threshold) {
+    await clearMark(orgId);
+    return result;
+  }
+  await chargeNew(provider, orgId, now, result);
+  return result;
+}
+
+async function clearMark(orgId: string): Promise<void> {
+  await prisma.orgBillingAccount.updateMany({
+    where: { orgId, topUpDueAt: { not: null } },
+    data: { topUpDueAt: null },
+  });
+}
+
+// ─── Following a top-up already sent ────────────────────────────────────────
+
+async function follow(
+  provider: TopUpCharger,
+  orgId: string,
+  payment: TopUpPayment,
+  now: Date,
+  result: TopUpRunResult
+): Promise<void> {
+  const age = now.getTime() - payment.createdAt.getTime();
+  if (payment.status === 'PENDING' && payment.paymentRef === null && age < TOP_UP_GIVE_UP_MS) {
+    // Inserted, and the answer never recorded: ask again, same purchase.
+    result.askedAgain += 1;
+    await charge(provider, orgId, payment, now, result);
+    return;
+  }
+  // A pending one is fetched after five minutes, so a lost event does not
+  // strand it; one waiting for its cardholder once, before it is given up,
+  // in case it was confirmed and the event was lost.
+  const fetchNow =
+    payment.paymentRef !== null &&
+    ((payment.status === 'PENDING' && age >= TOP_UP_FETCH_AFTER_MS) || age >= TOP_UP_GIVE_UP_MS);
+  if (fetchNow && payment.paymentRef !== null) {
+    if (await fetchAndReconcile(provider, orgId, payment.paymentRef, now)) {
+      result.fetched += 1;
+    }
+  }
+  if (age < TOP_UP_GIVE_UP_MS) return;
+  // In flight for 24 hours: failed, so it cannot block the next one for good.
+  // A payment the provider later reports paid is lifted back by the webhook.
+  const failed = await prisma.billingPayment.updateMany({
+    where: { id: payment.id, status: { in: [...TOP_UP_IN_FLIGHT] }, lot: null },
+    data: { status: 'FAILED' },
+  });
+  if (failed.count > 0) {
+    result.failed += 1;
+    logger.warn('billing: a top-up still in flight after 24 hours is failed', {
+      orgId,
+      paymentId: payment.id,
+      status: payment.status,
+    });
+  }
+}
+
+/** Fetch the payment and reconcile it, as the webhook does; whether it was fetched. */
+async function fetchAndReconcile(
+  provider: TopUpCharger,
+  orgId: string,
+  paymentRef: string,
+  now: Date
+): Promise<boolean> {
+  try {
+    const payment = await provider.fetchPayment(paymentRef);
+    if (!payment) return false;
+    const reconciled = await prisma.$transaction(async (tx) => {
+      if (!(await lockOrgBilling(tx, orgId))) return null;
+      return reconcilePayment(tx, { orgId, providerKey: provider.key, payment, now });
+    }, JOB_TRANSACTION);
+    if (reconciled) notifyBalanceMoved(orgId, reconciled.movedMicros);
+    return reconciled !== null;
+  } catch (error) {
+    logger.warn('billing: fetching a pending top-up failed; the next tick tries again', {
+      orgId,
+      paymentRef,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+// ─── Charging a new one ─────────────────────────────────────────────────────
+
+/** The settings and price a new top-up is charged at, read under the lock. */
+type Reserved =
+  | { payment: TopUpPayment }
+  | {
+      payment: null;
+      /** The maximum stopped it and the OWNERs are to be told (once a month). */
+      tellMaximum?: { packLabel: string; maximumMinor: bigint; currency: string; month: Date };
+    };
+
+async function reserve(
+  provider: TopUpCharger,
+  orgId: string,
+  now: Date,
+  result: TopUpRunResult
+): Promise<Reserved> {
+  const none: Reserved = { payment: null };
+  const charging = prepaidCharging();
+  if (!charging) return none;
+  const includesTax = charging.topUpMaximumIncludesTax;
+  const pricing = await resolveOrgPricing(orgId, now);
+
+  return prisma.$transaction(async (tx): Promise<Reserved> => {
+    if (!(await lockOrgBilling(tx, orgId))) return none;
+    // Step 1: never two at once (the partial unique index holds it too).
+    const open = await tx.billingPayment.findFirst({
+      where: { orgId, topUp: true, status: { in: [...TOP_UP_IN_FLIGHT] } },
+      select: { id: true },
+    });
+    if (open) return none;
+    const account = await tx.orgBillingAccount.findUnique({
+      where: { orgId },
+      select: {
+        currency: true,
+        topUpEnabled: true,
+        topUpPausedAt: true,
+        topUpPackKey: true,
+        topUpMonthlyMaximumMinor: true,
+        topUpMaximumNotifiedAt: true,
+      },
+    });
+    const consent = await tx.topUpConsent.findFirst({
+      where: { orgId, endedAt: null },
+      select: { currency: true },
+    });
+    // No charge without consent: an account on with no open consent is
+    // never charged (it cannot be made so through the API).
+    if (
+      !account?.topUpEnabled ||
+      account.topUpPausedAt !== null ||
+      !account.topUpPackKey ||
+      account.topUpMonthlyMaximumMinor === null ||
+      !consent
+    ) {
+      return none;
+    }
+    const pack = pricing?.version.content.packs.find((p) => p.key === account.topUpPackKey);
+    const currency = account.currency ?? consent.currency;
+    const price = pack?.prices[currency];
+    if (!pricing || !pack || !price) {
+      logger.error('billing: the top-up pack is not on sale in the org’s currency; none charged', {
+        orgId,
+        packKey: account.topUpPackKey,
+        currency,
+      });
+      return none;
+    }
+
+    // Step 3: the month's maximum, with tax as the app chose.
+    const month = await monthTopUpsMinor(tx, orgId, now, includesTax);
+    const next = {
+      expectedMinor: price.priceMinor,
+      taxInclusive: price.taxInclusive,
+      amountMinor: null,
+      taxMinor: null,
+    };
+    if (
+      wouldPassMaximum({
+        chargedMinor: month.chargedMinor,
+        next,
+        maximumMinor: account.topUpMonthlyMaximumMinor,
+        includesTax,
+        estimatedTaxRate: month.rate,
+      })
+    ) {
+      result.atMaximum += 1;
+      const { from } = utcMonthOf(now);
+      const notified = account.topUpMaximumNotifiedAt;
+      const tell = notified === null || notified.getTime() < from.getTime();
+      await tx.orgBillingAccount.update({
+        where: { orgId },
+        data: { topUpDueAt: null, ...(tell ? { topUpMaximumNotifiedAt: from } : {}) },
+      });
+      return tell
+        ? {
+            payment: null,
+            tellMaximum: {
+              packLabel: pack.label,
+              maximumMinor: account.topUpMonthlyMaximumMinor,
+              currency,
+              month: from,
+            },
+          }
+        : none;
+    }
+
+    // Step 4: the payment, committed before the provider is called.
+    await tx.orgBillingAccount.update({ where: { orgId }, data: { topUpDueAt: null } });
+    const payment = await tx.billingPayment.create({
+      data: {
+        orgId,
+        provider: provider.key,
+        topUp: true,
+        packKey: pack.key,
+        priceBookVersionId: pricing.version.id,
+        currency,
+        expectedMinor: price.priceMinor,
+        taxInclusive: price.taxInclusive,
+      },
+      select: PAYMENT_FIELDS,
+    });
+    return { payment };
+  }, JOB_TRANSACTION);
+}
+
+async function chargeNew(
+  provider: TopUpCharger,
+  orgId: string,
+  now: Date,
+  result: TopUpRunResult
+): Promise<void> {
+  let reserved: Reserved;
+  try {
+    reserved = await reserve(provider, orgId, now, result);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      // Another tick inserted one first: the partial unique index held.
+      return;
+    }
+    throw error;
+  }
+  if (!reserved.payment) {
+    const tell = reserved.tellMaximum;
+    if (tell) {
+      await sendQuietly(() =>
+        emailStopped(orgId, 'monthly_maximum', tell, `month:${tell.month.toISOString()}`)
+      );
+    }
+    return;
+  }
+  result.charged += 1;
+  await charge(provider, orgId, reserved.payment, now, result);
+}
+
+/** Call `chargeForPack` for the payment and record what it answered. */
+async function charge(
+  provider: TopUpCharger,
+  orgId: string,
+  payment: TopUpPayment,
+  now: Date,
+  result: TopUpRunResult
+): Promise<void> {
+  const input = await chargeInput(provider, orgId, payment);
+  let answer: ChargeForPackAnswer;
+  if (input === 'tax_unsupported') return;
+  if (input === null) {
+    answer = { status: 'no_payment_method' };
+  } else {
+    try {
+      answer = await provider.chargeForPack(input);
+    } catch (error) {
+      if (error instanceof BillingPriceMissingError) {
+        // The operator's setup, not the card: failed and paused, and logged
+        // for staff. The owners are not asked to buy a pack that cannot be sold.
+        logger.error('billing: the top-up pack’s price is not set up at the provider', {
+          orgId,
+          paymentId: payment.id,
+          priceLookupKey: error.priceLookupKey,
+        });
+        if (await failAndPause(orgId, payment.id, null, now)) result.failed += 1;
+        return;
+      }
+      // No answer: nothing recorded, so the next tick asks again.
+      logger.error('billing: a top-up charge had no answer; the next tick asks again', {
+        orgId,
+        paymentId: payment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+  }
+  await record(orgId, payment, answer, now, result);
+}
+
+/** What `chargeForPack` is given; `null` with no customer; refused for tax. */
+async function chargeInput(
+  provider: TopUpCharger,
+  orgId: string,
+  payment: TopUpPayment
+): Promise<ChargeForPackInput | null | 'tax_unsupported'> {
+  const pack = await packOf(payment);
+  const record = await prisma.orgBillingSubscription.findUnique({
+    where: { orgId },
+    select: { provider: true, customerRef: true, subscriptionRef: true },
+  });
+  const price = pack?.prices[payment.currency];
+  let tax;
+  try {
+    tax = packTaxInstruction({
+      mode: billingTaxMode(),
+      providerKey: provider.key,
+      capability: provider.capabilities?.tax,
+      taxAt: price?.taxAt ?? 'purchase',
+    });
+  } catch (error) {
+    if (!(error instanceof BillingTaxUnsupportedError)) throw error;
+    // Nothing is charged untaxed: config health's billing_tax_unsupported says why.
+    logger.error('billing: a top-up cannot be charged with the tax the app chose', {
+      orgId,
+      paymentId: payment.id,
+    });
+    await prisma.billingPayment.updateMany({
+      where: { id: payment.id, status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
+    return 'tax_unsupported';
+  }
+  if (!pack || record?.provider !== provider.key || !record.customerRef) return null;
+  return {
+    orgId,
+    customerRef: record.customerRef,
+    subscriptionRef: record.subscriptionRef,
+    purchaseId: payment.id,
+    priceLookupKey: pack.priceLookupKey,
+    currency: payment.currency,
+    ...(tax ? { tax } : {}),
+  };
+}
+
+/** Fail the top-up and pause top-up on the account; whether this call failed it. */
+async function failAndPause(
+  orgId: string,
+  paymentId: string,
+  paymentRef: string | null,
+  now: Date
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const failed = await tx.billingPayment.updateMany({
+      where: { id: paymentId, status: 'PENDING', lot: null },
+      data: { status: 'FAILED', ...(paymentRef ? { paymentRef } : {}) },
+    });
+    if (failed.count === 0) return false;
+    await tx.orgBillingAccount.updateMany({
+      where: { orgId, topUpEnabled: true },
+      data: { topUpPausedAt: now, topUpDueAt: null },
+    });
+    return true;
+  }, JOB_TRANSACTION);
+}
+
+/** Record the provider's answer. Every write is guarded by the row still being `PENDING`. */
+async function record(
+  orgId: string,
+  payment: TopUpPayment,
+  answer: ChargeForPackAnswer,
+  now: Date,
+  result: TopUpRunResult
+): Promise<void> {
+  const audit = (status: string, extra: Record<string, unknown> = {}) =>
+    logAdminAction({
+      // The job acted, not a person.
+      userId: null,
+      action: 'org.billing.top_up',
+      entityType: 'org',
+      entityId: orgId,
+      actingOrgId: orgId,
+      metadata: { paymentId: payment.id, packKey: payment.packKey, status, ...extra },
+    });
+
+  switch (answer.status) {
+    case 'paid':
+    case 'pending': {
+      // Credits nothing: the lot arrives by the webhook, or this job's fetch.
+      await prisma.billingPayment.updateMany({
+        where: { id: payment.id, status: 'PENDING', paymentRef: null },
+        data: { paymentRef: answer.paymentRef },
+      });
+      audit(answer.status, { paymentRef: answer.paymentRef });
+      return;
+    }
+    case 'needs_customer': {
+      const moved = await prisma.billingPayment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
+        data: { status: 'NEEDS_CUSTOMER', paymentRef: answer.paymentRef },
+      });
+      audit('needs_customer', { paymentRef: answer.paymentRef });
+      if (moved.count > 0) await emailNeedsYou(orgId, payment, answer.actionUrl);
+      return;
+    }
+    case 'declined':
+    case 'no_payment_method': {
+      const paymentRef = answer.status === 'declined' ? answer.paymentRef : null;
+      if (await failAndPause(orgId, payment.id, paymentRef, now)) {
+        result.failed += 1;
+        audit(answer.status, answer.status === 'declined' ? { reason: answer.reason } : {});
+        const label = (await packOf(payment))?.label ?? payment.packKey;
+        await sendQuietly(() =>
+          emailStopped(
+            orgId,
+            answer.status,
+            { packLabel: label, maximumMinor: 0n, currency: payment.currency },
+            `payment:${payment.id}`
+          )
+        );
+      }
+      return;
+    }
+  }
+}
+
+/** Send an email after the write it reports has committed; a failure is logged, never thrown. */
+async function sendQuietly(send: () => Promise<void>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    logger.error('billing: a top-up email could not be sent', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** The pack a top-up was charged for, in the price list version it was read from. */
+async function packOf(payment: TopUpPayment) {
+  const version = await publishedPriceBookVersion(payment.priceBookVersionId);
+  return version?.content.packs.find((p) => p.key === payment.packKey) ?? null;
+}
+
+// ─── Telling the OWNERs ─────────────────────────────────────────────────────
+
+/** A minor-unit amount as money in `locale`. */
+export function moneyIn(locale: string, minor: bigint, currency: string): string {
+  const major = Number(minor) / 10 ** minorUnitExponent(currency);
+  return formatterFor(locale).number(major, {
+    style: 'currency',
+    currency: currency.toUpperCase(),
+  });
+}
+
+/** The org's name and its OWNERs, each with the language their email is written in. */
+async function owners(orgId: string): Promise<{
+  org: string;
+  owners: { id: string; email: string; where: Awaited<ReturnType<typeof emailLocaleForUser>> }[];
+} | null> {
+  const [org, members] = await Promise.all([
+    // `Org` and `OrgMembership` are system models: no tenant scope is needed.
+    prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }),
+    prisma.orgMembership.findMany({
+      where: { orgId, role: ORG_OWNER_ROLE },
+      select: { user: { select: { id: true, email: true } } },
+    }),
+  ]);
+  if (!org) return null;
+  if (members.length === 0) {
+    logger.warn('billing: an org’s top-up has no owner to tell', { orgId });
+  }
+  const list = [];
+  for (const { user } of members) {
+    list.push({ ...user, where: await emailLocaleForUser(user.id, { orgId }) });
+  }
+  return { org: org.name, owners: list };
+}
+
+function billingUrl(query = ''): string {
+  return `${env.BETTER_AUTH_URL.replace(/\/+$/, '')}${ORG_BILLING_PAGE_PATH}${query}`;
+}
+
+/** Email each OWNER the link where the cardholder confirms the payment. */
+async function emailNeedsYou(
+  orgId: string,
+  payment: TopUpPayment,
+  actionUrl: string
+): Promise<void> {
+  await sendQuietly(async () => {
+    const found = await owners(orgId);
+    if (!found) return;
+    const pack = (await packOf(payment))?.label ?? payment.packKey;
+    for (const owner of found.owners) {
+      const price = moneyIn(owner.where.locale, payment.expectedMinor, payment.currency);
+      await sendEmail({
+        to: owner.email,
+        subject: emailTranslator(owner.where, 'emails.topUpNeedsYou')('subject', {
+          org: found.org,
+        }),
+        react: TopUpNeedsYouEmail({
+          orgName: found.org,
+          packLabel: pack,
+          price,
+          actionUrl,
+          ...owner.where,
+        }),
+        idempotencyKey: `top-up-needs-you:${payment.id}:${owner.id}`,
+      });
+    }
+  });
+}
+
+/** Email each OWNER that a top-up stopped, and why, with a link to the billing page. */
+async function emailStopped(
+  orgId: string,
+  reason: TopUpStoppedReason,
+  detail: { packLabel: string; maximumMinor: bigint; currency: string },
+  /** What makes the email once-only: the payment, or the month. */
+  once: string
+): Promise<void> {
+  const found = await owners(orgId);
+  if (!found) return;
+  for (const owner of found.owners) {
+    await sendEmail({
+      to: owner.email,
+      subject: emailTranslator(owner.where, 'emails.topUpStopped')('subject', {
+        org: found.org,
+        reason,
+      }),
+      react: TopUpStoppedEmail({
+        orgName: found.org,
+        reason,
+        packLabel: detail.packLabel,
+        maximum: moneyIn(owner.where.locale, detail.maximumMinor, detail.currency),
+        billingUrl: billingUrl(reason === 'monthly_maximum' ? '' : '?topUp=paused'),
+        ...owner.where,
+      }),
+      idempotencyKey: `top-up-stopped:${orgId}:${reason}:${once}:${owner.id}`,
+    });
+  }
+}
+
+/** Run the job for one org from a script (the smoke), as the org. */
+export function balanceTopUpsFor(orgId: string, now: Date = new Date()): Promise<TopUpRunResult> {
+  return runAsOrg(orgId, () => balanceTopUps(now));
+}

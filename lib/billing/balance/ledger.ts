@@ -29,6 +29,7 @@ import { randomUUID } from 'node:crypto';
 import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 
 import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
 import { runAsOrg } from '@/lib/tenancy/context';
 
 /** How far behind the moment an account is opened its sweep watermark starts. */
@@ -520,5 +521,41 @@ export async function withAccountLock<T>(
     })
   );
   notifyBalanceMoved(orgId, movedMicros);
+  if (movedMicros < 0n) await markTopUpDue(orgId, now);
   return result;
+}
+
+/**
+ * Automatic top-up's trigger (§144 t-1218,
+ * `.context/billing/prepaid-balances.md#the-charge`): after a committed
+ * movement that lowered the balance, mark the account (`topUpDueAt`) when
+ * top-up is on, not paused, not already marked, and the balance is now below
+ * its threshold. One statement, in its own transaction, after the debit's:
+ * it charges nothing, and the `balanceTopUps` job does the rest. A failure
+ * is logged and swallowed: the job also finds an account below its
+ * threshold that no debit marked, so a lost mark delays a top-up by a tick
+ * at most and never fails the debit.
+ */
+export async function markTopUpDue(orgId: string, now: Date = new Date()): Promise<boolean> {
+  try {
+    const marked = await runAsOrg(orgId, () =>
+      prisma.orgBillingAccount.updateMany({
+        where: {
+          orgId,
+          topUpEnabled: true,
+          topUpPausedAt: null,
+          topUpDueAt: null,
+          balanceMicros: { lt: prisma.orgBillingAccount.fields.topUpThresholdMicros },
+        },
+        data: { topUpDueAt: now },
+      })
+    );
+    return marked.count > 0;
+  } catch (error) {
+    logger.warn('billing: marking an account due a top-up failed; the job will find it', {
+      orgId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
 }

@@ -140,6 +140,9 @@ const PAYMENT_SELECT = {
   dispute: true,
   disputeMicros: true,
   paidAt: true,
+  topUp: true,
+  savesPaymentMethod: true,
+  createdAt: true,
   lot: { select: { id: true, amountMicros: true } },
 } as const;
 
@@ -330,8 +333,12 @@ export async function reconcilePayment(
           paymentId: row.id,
         });
       }
+      // A top-up waiting for its cardholder keeps the reference it was
+      // charged under until a payment succeeds: a failure reported for the
+      // first attempt does not move it (t-1218).
+      const keepRef = row.status === 'NEEDS_CUSTOMER' && lot === null && row.paymentRef !== null;
       const data = {
-        paymentRef: payment.ref,
+        paymentRef: keepRef ? row.paymentRef : payment.ref,
         status,
         dispute: DISPUTE[payment.dispute],
         refundedMicros,
@@ -358,6 +365,9 @@ export async function reconcilePayment(
             row.taxMinor !== payment.taxMinor ||
             row.refundedMinor !== refundedMinor ||
             row.invoiceRef !== payment.invoiceRef));
+      if (madeLotId !== null && !row.topUp && row.savesPaymentMethod) {
+        await resumeTopUp(tx, orgId, row.createdAt);
+      }
       if (changed) {
         await tx.billingPayment.update({
           where: { id: row.id },
@@ -381,6 +391,26 @@ export async function reconcilePayment(
     now
   );
   return { ...result, movedMicros };
+}
+
+/**
+ * A pack bought through a checkout that saved the card resumes automatic
+ * top-up (t-1218, `prepaid-balances.md#when-a-charge-does-not-go-through`):
+ * the pause is lifted when it began before that checkout did, so a card
+ * saved before a later decline does not undo the pause.
+ */
+async function resumeTopUp(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  checkoutAt: Date
+): Promise<void> {
+  const resumed = await tx.orgBillingAccount.updateMany({
+    where: { orgId, topUpEnabled: true, topUpPausedAt: { lte: checkoutAt } },
+    data: { topUpPausedAt: null },
+  });
+  if (resumed.count > 0) {
+    logger.info('billing: a pack bought with the card saved resumes automatic top-up', { orgId });
+  }
 }
 
 /**

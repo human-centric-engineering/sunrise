@@ -1,7 +1,8 @@
 /**
  * The HTTP answer for a refused checkout or portal (§139 t-1094), shared by
  * the two routes so a client branches on one set of reasons; and for a
- * refused price book or pricing terms operation (§144 t-1215).
+ * refused price book or pricing terms operation (§144 t-1215); and for a
+ * refused automatic top-up setting (§144 t-1218).
  */
 
 import { errorResponse } from '@/lib/api/responses';
@@ -10,6 +11,7 @@ import type { PackCheckoutError, PackCheckoutErrorCode } from '@/lib/billing/bal
 import type { BillingCheckoutError, BillingCheckoutErrorCode } from '@/lib/billing/checkout';
 import { aiCharging } from '@/lib/billing/plans';
 import type { PriceBookError, PriceBookErrorCode } from '@/lib/billing/price-book';
+import type { TopUpError, TopUpErrorCode } from '@/lib/billing/balance/top-up';
 
 const ANSWER: Record<BillingCheckoutErrorCode, { code: string; status: number }> = {
   BILLING_OFF: { code: 'CONFLICT', status: 409 },
@@ -139,6 +141,42 @@ export function packCheckoutErrorResponse(error: PackCheckoutError): Response {
       code,
       status,
       details: { errors: [{ path: 'packKey', message: error.message }] },
+    });
+  }
+  if (error.code === 'ORG_NOT_FOUND') return errorResponse(error.message, { code, status });
+  return errorResponse(error.message, {
+    code,
+    status,
+    details: { reason: error.code.toLowerCase() },
+  });
+}
+
+const TOP_UP_ANSWER: Record<TopUpErrorCode, { code: string; status: number }> = {
+  BILLING_OFF: { code: 'CONFLICT', status: 409 },
+  AI_CHARGING_OFF: { code: 'CONFLICT', status: 409 },
+  NOT_PREPAID: { code: 'CONFLICT', status: 409 },
+  PROVIDER_CANNOT: { code: 'CONFLICT', status: 409 },
+  ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  UNKNOWN_PACK: { code: 'VALIDATION_ERROR', status: 400 },
+  NOT_PURCHASABLE: { code: 'CONFLICT', status: 409 },
+  INVALID: { code: 'VALIDATION_ERROR', status: 400 },
+  TERMS_CHANGED: { code: 'CONFLICT', status: 409 },
+};
+
+/**
+ * The HTTP answer for a refused automatic top-up setting (§144 t-1218). A
+ * refusal about a field names it (`packKey`, `thresholdMicros`,
+ * `monthlyMaximumMinor`); any other says why in `details.reason`
+ * (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`,
+ * `not_purchasable`, `terms_changed`), with a sentence the owner can act on.
+ */
+export function topUpErrorResponse(error: TopUpError): Response {
+  const { code, status } = TOP_UP_ANSWER[error.code];
+  if (error.code === 'UNKNOWN_PACK' || error.code === 'INVALID') {
+    return errorResponse(error.message, {
+      code,
+      status,
+      details: { errors: [{ path: error.field ?? '', message: error.message }] },
     });
   }
   if (error.code === 'ORG_NOT_FOUND') return errorResponse(error.message, { code, status });
