@@ -19,13 +19,31 @@ vi.mock('@/lib/env', () => ({ env: mockEnv }));
 vi.mock('@/lib/logging', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 const state = vi.hoisted(
-  (): { on: boolean; fallback: unknown; taxMode: string; taxCapability: string | undefined } => ({
+  (): {
+    on: boolean;
+    fallback: unknown;
+    taxMode: string;
+    taxCapability: string | undefined;
+    charging: { way: string } | null;
+    packsSellable: boolean;
+    spendTaxedThroughOwn: boolean;
+  } => ({
     on: false,
     fallback: null,
     taxMode: 'none',
     taxCapability: undefined,
+    charging: null,
+    packsSellable: true,
+    spendTaxedThroughOwn: false,
   })
 );
+// Whether packs are sellable, and what the own-tax rule says, are packs.test.ts's;
+// here, only how the two checks use their answers.
+const packsMocks = vi.hoisted(() => ({
+  packsSellable: vi.fn(async () => true),
+  spendTaxedPackThroughOwnTax: vi.fn(async (_capability: string) => false),
+}));
+vi.mock('@/lib/billing/balance/packs', () => packsMocks);
 vi.mock('@/lib/billing/config', () => ({
   billingProviderState: () => ({ on: state.on }),
   billingEnabled: () => state.on,
@@ -34,6 +52,7 @@ vi.mock('@/lib/billing/config', () => ({
 vi.mock('@/lib/billing/plans', () => ({
   fallbackPlan: () => state.fallback,
   billingTaxMode: () => state.taxMode,
+  aiCharging: () => state.charging,
 }));
 
 import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
@@ -55,6 +74,13 @@ beforeEach(() => {
   state.fallback = null;
   state.taxMode = 'none';
   state.taxCapability = undefined;
+  state.charging = null;
+  state.packsSellable = true;
+  state.spendTaxedThroughOwn = false;
+  packsMocks.packsSellable.mockReset();
+  packsMocks.packsSellable.mockImplementation(async () => state.packsSellable);
+  packsMocks.spendTaxedPackThroughOwnTax.mockReset();
+  packsMocks.spendTaxedPackThroughOwnTax.mockImplementation(async () => state.spendTaxedThroughOwn);
 });
 
 describe('billing config-health checks', () => {
@@ -64,6 +90,7 @@ describe('billing config-health checks', () => {
       'billing_single_tenant',
       'billing_fallback_plan',
       'billing_tax_unsupported',
+      'billing_packs_unsupported',
     ]) {
       expect(check(key).applicable, key).toBe(false);
     }
@@ -103,24 +130,94 @@ describe('billing config-health checks', () => {
     expect(check('billing_fallback_plan').present).toBe(true);
   });
 
-  it('billing_tax_unsupported: critical under provider tax with a provider that cannot calculate it', () => {
+  it('billing_tax_unsupported: critical under provider tax with a provider that cannot calculate it', async () => {
     mockEnv.BILLING_PROVIDER = 'acme';
     state.on = true;
     // Under `none` it does not apply, whatever the provider can do.
     expect(check('billing_tax_unsupported').applicable).toBe(false);
     state.taxMode = 'provider';
-    expect(check('billing_tax_unsupported')).toEqual({
+    const none = check('billing_tax_unsupported');
+    expect({ ...none, present: await none.present }).toEqual({
       applicable: true,
       present: false,
       severity: 'critical',
     });
     // A provider that calculates, or whose tax is its own, meets it.
     state.taxCapability = 'calculates';
-    expect(check('billing_tax_unsupported').present).toBe(true);
+    expect(await check('billing_tax_unsupported').present).toBe(true);
     state.taxCapability = 'own';
-    expect(check('billing_tax_unsupported').present).toBe(true);
+    expect(await check('billing_tax_unsupported').present).toBe(true);
     // And with billing off it does not apply: billing_provider says why.
     state.on = false;
     expect(check('billing_tax_unsupported').applicable).toBe(false);
+  });
+
+  describe('billing_tax_unsupported detect, with a pack taxed when spent', () => {
+    beforeEach(() => {
+      mockEnv.BILLING_PROVIDER = 'acme';
+      state.on = true;
+      state.taxMode = 'provider';
+    });
+
+    it('is false with no capability, without asking the packs rule', async () => {
+      state.taxCapability = undefined;
+      expect(await check('billing_tax_unsupported').present).toBe(false);
+      expect(packsMocks.spendTaxedPackThroughOwnTax).not.toHaveBeenCalled();
+    });
+
+    it('is false when the provider charges its own tax and a pack is taxed when spent', async () => {
+      state.taxCapability = 'own';
+      state.spendTaxedThroughOwn = true;
+      expect(await check('billing_tax_unsupported').present).toBe(false);
+      expect(packsMocks.spendTaxedPackThroughOwnTax).toHaveBeenCalledWith('own');
+    });
+
+    it('is true when the provider has a capability and no pack is taxed when spent', async () => {
+      state.taxCapability = 'own';
+      state.spendTaxedThroughOwn = false;
+      expect(await check('billing_tax_unsupported').present).toBe(true);
+      expect(packsMocks.spendTaxedPackThroughOwnTax).toHaveBeenCalledWith('own');
+    });
+
+    it('passes the capability it read to the packs rule', async () => {
+      state.taxCapability = 'calculates';
+      await check('billing_tax_unsupported').present;
+      expect(packsMocks.spendTaxedPackThroughOwnTax).toHaveBeenCalledWith('calculates');
+    });
+  });
+
+  describe('billing_packs_unsupported', () => {
+    it('is a warning', () => {
+      expect(check('billing_packs_unsupported').severity).toBe('warning');
+    });
+
+    it.each([
+      ['prepaid_money', true],
+      ['prepaid_unit', true],
+      ['postpaid', false],
+    ])('applies under %s charging only while billing is on: %s', (way, expected) => {
+      mockEnv.BILLING_PROVIDER = 'acme';
+      state.on = true;
+      state.charging = { way };
+      expect(check('billing_packs_unsupported').applicable).toBe(expected);
+    });
+
+    it('does not apply when billing is off, or when the app chose no way to charge', () => {
+      state.charging = { way: 'prepaid_money' };
+      state.on = false;
+      expect(check('billing_packs_unsupported').applicable).toBe(false);
+
+      state.on = true;
+      state.charging = null;
+      expect(check('billing_packs_unsupported').applicable).toBe(false);
+    });
+
+    it('reports what packsSellable says: present when packs can be sold, absent when not', async () => {
+      state.packsSellable = true;
+      expect(await check('billing_packs_unsupported').present).toBe(true);
+      state.packsSellable = false;
+      expect(await check('billing_packs_unsupported').present).toBe(false);
+      expect(packsMocks.packsSellable).toHaveBeenCalledTimes(2);
+    });
   });
 });

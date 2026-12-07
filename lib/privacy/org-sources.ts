@@ -873,6 +873,18 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
         })
       ),
   },
+  {
+    model: 'BillingPayment',
+    section: 'billingPayments',
+    disposition: 'export',
+    description:
+      'Each pack the organisation bought at the payment provider: the pack, its price, what was paid and the tax on it, what was refunded, any dispute, and the provider’s payment and invoice references, so the organisation can ask the provider for them. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1217. Retained and read as `BillingLot` above: SetNull on the
+    // org, strict `where: { orgId }`. Names no person; the admin audit log
+    // says who started the checkout.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.billingPayment.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
 ];
 
 /**

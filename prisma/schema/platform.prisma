@@ -561,6 +561,9 @@ model BillingLot {
   reference          String?
   /// Why, as staff wrote it (a grant, an adjustment, an offline purchase).
   reason             String?
+  /// PURCHASE: the payment it came from (t-1217). Unique: one lot per payment.
+  paymentId          String?           @unique
+  payment            BillingPayment?   @relation(fields: [paymentId], references: [id], onDelete: SetNull)
 
   orgId String?
   org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
@@ -675,4 +678,78 @@ enum BillingEntryKind {
   REFUND
   DISPUTE
   SHORTFALL_SETTLED
+}
+
+/// One one-off payment at the payment provider: a pack bought through checkout
+/// (§144 t-1217, `.context/billing/prepaid-balances.md#buying-a-pack`), and a
+/// top-up once t-1218 charges them. Made `PENDING` before the provider is
+/// called; the webhook brings it up to the provider's state
+/// (`reconcilePayment`), makes its one lot (`BillingLot.paymentId`, unique)
+/// and applies refunds and a lost dispute once each.
+///
+/// A financial record: SetNull on the org, as `BillingLot` is. Holds no
+/// `userId`: the admin audit log says who started the checkout.
+model BillingPayment {
+  id                 String                @id @default(cuid())
+  /// The provider's key (`stripe`).
+  provider           String
+  /// The provider's payment reference, once it has named one.
+  paymentRef         String?
+  /// The provider's invoice for it, when it made one.
+  invoiceRef         String?
+  /// The pack, and the published price list version it was read from. A plain
+  /// column: a published version is never deleted.
+  packKey            String
+  priceBookVersionId String
+  status             BillingPaymentStatus  @default(PENDING)
+  /// Lower-case ISO 4217: the currency the pack was sold in.
+  currency           String
+  /// The price expected, in minor units, and whether it includes tax.
+  expectedMinor      BigInt
+  taxInclusive       Boolean
+  /// What the provider says was paid before tax, and the tax on it; null until paid.
+  amountMinor        BigInt?
+  taxMinor           BigInt?
+  /// Of `amountMinor`: refunded so far, before tax.
+  refundedMinor      BigInt                @default(0)
+  /// The lot's share the refunds so far account for, in micros.
+  refundedMicros     BigInt                @default(0)
+  dispute            BillingPaymentDispute @default(NONE)
+  /// What a lost dispute took back, in micros, and when; null until applied.
+  disputeMicros      BigInt?
+  disputeAppliedAt   DateTime?
+  /// A top-up charged without the customer (t-1218), not a pack checkout.
+  topUp              Boolean               @default(false)
+  /// When the webhook first saw it paid.
+  paidAt             DateTime?
+
+  lot BillingLot?
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, paymentRef])
+  @@index([orgId, status, createdAt])
+  @@index([createdAt])
+  @@map("billing_payment")
+}
+
+/// Where a one-off payment stands.
+enum BillingPaymentStatus {
+  PENDING
+  NEEDS_CUSTOMER
+  PAID
+  FAILED
+  REFUNDED
+}
+
+/// A payment's dispute, as the provider last said.
+enum BillingPaymentDispute {
+  NONE
+  OPEN
+  WON
+  LOST
 }

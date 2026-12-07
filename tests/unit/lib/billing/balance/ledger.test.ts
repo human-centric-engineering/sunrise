@@ -24,11 +24,13 @@ import {
   AccountOrgMissingError,
   Movement,
   SWEEP_SLACK_MS,
+  notifyBalanceMoved,
   onBalanceMoved,
   orderLotsForDraw,
   planCredit,
   planDraw,
   withAccountLock,
+  withAccountLockIn,
   type DrawableLot,
 } from '@/lib/billing/balance/ledger';
 
@@ -299,5 +301,199 @@ describe('withAccountLock', () => {
       [ORG, 3n * M],
       [ORG, -M],
     ]);
+  });
+});
+
+describe('LockedLedger.takeFromLot (§144 t-1217)', () => {
+  async function fundedLot(amount: bigint): Promise<string> {
+    const { lotId } = await withAccountLock(
+      ORG,
+      (ledger) => ledger.credit('PURCHASE', 'PURCHASE', amount, {}, {}),
+      NOW
+    );
+    return lotId;
+  }
+
+  it('takes the whole amount when the lot has it: lot down, one negative entry against it, balance down', async () => {
+    const lotId = await fundedLot(10n * M);
+
+    const taken = await withAccountLock(
+      ORG,
+      (ledger) => ledger.takeFromLot(lotId, 'REFUND', 4n * M, new Movement(), { reason: 'refund' }),
+      NOW
+    );
+
+    expect(taken.takenMicros).toBe(4n * M);
+    expect(taken.entry).toMatchObject({
+      kind: 'REFUND',
+      amountMicros: -4n * M,
+      lotId,
+      balanceAfterMicros: 6n * M,
+    });
+    expect(db().lots.find((l) => l.id === lotId)?.remainingMicros).toBe(6n * M);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(6n * M);
+    const refunds = db().entries.filter((e) => e.kind === 'REFUND');
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0]).toMatchObject({ reason: 'refund', lotId, orgId: ORG });
+    expectInvariants();
+  });
+
+  it('takes only what is left, never past it, and writes the entry for that', async () => {
+    const lotId = await fundedLot(10n * M);
+    await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 7n * M, {}), NOW);
+
+    const taken = await withAccountLock(
+      ORG,
+      (ledger) => ledger.takeFromLot(lotId, 'DISPUTE', 8n * M, new Movement(), {}),
+      NOW
+    );
+
+    expect(taken.takenMicros).toBe(3n * M);
+    expect(taken.entry).toMatchObject({ kind: 'DISPUTE', amountMicros: -3n * M });
+    expect(db().lots.find((l) => l.id === lotId)?.remainingMicros).toBe(0n);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
+    expectInvariants();
+  });
+
+  it('takes nothing and writes no entry when the lot is empty', async () => {
+    const lotId = await fundedLot(2n * M);
+    await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', 2n * M, {}), NOW);
+    const entriesBefore = db().entries.length;
+
+    const taken = await withAccountLock(
+      ORG,
+      (ledger) => ledger.takeFromLot(lotId, 'REFUND', M, new Movement(), {}),
+      NOW
+    );
+
+    expect(taken).toEqual({ takenMicros: 0n, entry: null });
+    expect(db().entries).toHaveLength(entriesBefore);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
+    expectInvariants();
+  });
+
+  it('takes nothing and writes no entry for a lot that does not exist', async () => {
+    await withAccountLock(ORG, (ledger) => ledger.credit('GRANT', 'GRANT', M, {}, {}), NOW);
+    const entriesBefore = db().entries.length;
+
+    const taken = await withAccountLock(
+      ORG,
+      (ledger) => ledger.takeFromLot('lot_missing', 'REFUND', M, new Movement(), {}),
+      NOW
+    );
+
+    expect(taken).toEqual({ takenMicros: 0n, entry: null });
+    expect(db().entries).toHaveLength(entriesBefore);
+  });
+
+  it.each([
+    ['zero', 0n],
+    ['negative', -M],
+  ])('takes nothing for an amount that is %s, without even reading the lot', async (_n, amount) => {
+    const lotId = await fundedLot(5n * M);
+    const entriesBefore = db().entries.length;
+    const findUnique = vi.spyOn(db().tx.billingLot, 'findUnique');
+
+    const taken = await withAccountLock(
+      ORG,
+      (ledger) => ledger.takeFromLot(lotId, 'REFUND', amount, new Movement(), {}),
+      NOW
+    );
+
+    expect(taken).toEqual({ takenMicros: 0n, entry: null });
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(db().entries).toHaveLength(entriesBefore);
+    expect(db().lots.find((l) => l.id === lotId)?.remainingMicros).toBe(5n * M);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(5n * M);
+  });
+});
+
+describe('withAccountLockIn and notifyBalanceMoved (§144 t-1217)', () => {
+  it('locks, runs fn, commits the counter and returns the result with what moved, calling no listener', async () => {
+    const listener = vi.fn();
+    onBalanceMoved(listener);
+
+    const out = await withAccountLockIn(
+      db().tx as never,
+      ORG,
+      async (ledger) => {
+        await ledger.credit('GRANT', 'GRANT', 6n * M, {}, {});
+        return 'done';
+      },
+      NOW
+    );
+
+    expect(out).toEqual({ result: 'done', movedMicros: 6n * M });
+    // The caller's transaction commits, so the counter is written but nobody is told.
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(6n * M);
+    expect(listener).not.toHaveBeenCalled();
+    expectInvariants();
+  });
+
+  it('lapses due lots first, and leaves the lapse out of movedMicros', async () => {
+    const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000);
+    await withAccountLock(
+      ORG,
+      async (ledger) => {
+        await ledger.credit(
+          'GRANT',
+          'GRANT',
+          4n * M,
+          { expiresAt: new Date(NOW.getTime() - 1) },
+          {}
+        );
+        await ledger.credit('GRANT', 'GRANT', 6n * M, {}, {});
+      },
+      yesterday
+    );
+
+    const out = await withAccountLockIn(
+      db().tx as never,
+      ORG,
+      async (ledger) => ({ lapsed: ledger.lapsedLots, drawn: await ledger.draw('USAGE', M, {}) }),
+      NOW
+    );
+
+    expect(out.result.lapsed).toBe(1);
+    expect(out.movedMicros).toBe(-M);
+    expect(db().entries.find((e) => e.kind === 'EXPIRY')?.amountMicros).toBe(-4n * M);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(5n * M);
+    expectInvariants();
+  });
+
+  it('refuses an org that does not exist', async () => {
+    await expect(
+      withAccountLockIn(db().tx as never, 'org_gone', () => Promise.resolve(null), NOW)
+    ).rejects.toThrow(AccountOrgMissingError);
+  });
+
+  it('notifyBalanceMoved tells every registered listener the org and amount, and nothing for zero', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    onBalanceMoved(first);
+    onBalanceMoved(second);
+
+    notifyBalanceMoved('org_n', 0n);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+
+    notifyBalanceMoved('org_n', -7n);
+    notifyBalanceMoved('org_n', 9n);
+    expect(first.mock.calls).toEqual([
+      ['org_n', -7n],
+      ['org_n', 9n],
+    ]);
+    expect(second).toHaveBeenCalledTimes(2);
+  });
+
+  it('withAccountLock still notifies listeners of what its own commit moved', async () => {
+    const listener = vi.fn();
+    onBalanceMoved(listener);
+
+    await withAccountLock(ORG, (ledger) => ledger.credit('GRANT', 'GRANT', 3n * M, {}, {}), NOW);
+    await withAccountLock(ORG, () => Promise.resolve(null), NOW);
+
+    const mine = listener.mock.calls.filter(([orgId]) => orgId === ORG);
+    expect(mine).toEqual([[ORG, 3n * M]]);
   });
 });

@@ -97,6 +97,7 @@ model Org {
   billingAccount                    OrgBillingAccount?
   billingLots                       BillingLot[]
   billingLedgerEntries              BillingLedgerEntry[]
+  billingPayments                   BillingPayment[]
   subdomains                        OrgSubdomain[]
   subdomainHolds                    OrgSubdomainHold[]
 

@@ -30,11 +30,73 @@ import {
 export interface BillingEvent {
   /** The provider's event id: the ledger key. */
   id: string;
-  kind: 'subscription_changed' | 'checkout_completed' | 'payment_failed' | 'ignored';
+  kind:
+    | 'subscription_changed'
+    | 'checkout_completed'
+    | 'payment_failed'
+    /** A one-off payment changed: paid, failed, refunded, or a dispute moved (§144 t-1217). */
+    | 'payment_changed'
+    | 'ignored';
   /** The provider's own type (`customer.subscription.updated`), kept in the ledger. */
   providerType: string;
   customerRef: string | null;
   subscriptionRef: string | null;
+  /**
+   * `payment_changed`: the payment to fetch (§144 t-1217). Optional, so an
+   * adapter written before it still compiles.
+   */
+  paymentRef?: string | null;
+}
+
+/**
+ * A one-off payment as the provider holds it now (§144 t-1217): a pack
+ * bought through checkout, or a top-up. Amounts are whole minor units of
+ * `currency`, never converted.
+ */
+export interface ProviderPayment {
+  ref: string;
+  customerRef: string;
+  /** The org id written into its metadata; `null` when there is none. */
+  orgId: string | null;
+  /** The platform's `BillingPayment` id written into its metadata; `null` when there is none. */
+  purchaseId: string | null;
+  status: 'pending' | 'paid' | 'failed';
+  /** Lower-case ISO 4217. */
+  currency: string;
+  /** Paid, before tax. */
+  amountMinor: bigint;
+  taxMinor: bigint;
+  /**
+   * Of `amountMinor`: refunded so far, before tax. An adapter whose refunds
+   * include tax scales them (`billing.md`, "What a payment record keeps").
+   */
+  refundedMinor: bigint;
+  dispute: 'none' | 'open' | 'lost' | 'won';
+  invoiceRef: string | null;
+}
+
+/** What {@link BillingProvider.createPackCheckout} is given (§144 t-1217). */
+export interface PackCheckoutInput {
+  orgId: string;
+  orgName: string;
+  customerRef: string | null;
+  /** The platform's `BillingPayment` id: written to the payment's metadata. */
+  purchaseId: string;
+  priceLookupKey: string;
+  /** Lower-case ISO 4217. */
+  currency: string;
+  /**
+   * When the page stops taking payment. The platform blocks a second pack
+   * checkout until then, so a page left open cannot be paid beside a newer
+   * one. At least 30 minutes ahead (Stripe's minimum).
+   */
+  expiresAt: Date;
+  /** So a later charge can be made without the customer (t-1218's top-up). */
+  savePaymentMethod: boolean;
+  /** Left out: no tax. Passed only to an adapter whose `capabilities.tax` is `calculates`. */
+  tax?: TaxInstruction;
+  successUrl: string;
+  cancelUrl: string;
 }
 
 /**
@@ -80,6 +142,18 @@ export interface BillingCapabilities {
    * under the `provider` tax mode no checkout starts.
    */
   readonly tax?: BillingTaxCapability;
+  /**
+   * It sells a pack, paid once, through a hosted checkout, and implements
+   * `createPackCheckout` and `fetchPayment` (§144 t-1217).
+   */
+  readonly oneOffCheckout?: boolean;
+  /**
+   * It reports refunds and disputes of a one-off payment as `payment_changed`
+   * events, and `fetchPayment` reads them (§144 t-1217).
+   */
+  readonly refundEvents?: boolean;
+  /** It charges a saved payment method without the customer (t-1218's top-up). */
+  readonly chargeWithoutCustomer?: boolean;
 }
 
 /** The interface every payment provider implements. See the spec for each method's contract. */
@@ -126,9 +200,12 @@ export interface BillingProvider {
   /**
    * Close every checkout page of the customer that is still open, so none
    * can be paid after this. One completed in the meantime is left alone.
-   * Called before a new checkout, and by org erasure.
+   * Called before a new checkout, and by org erasure. With `only:
+   * 'subscription'`, a pack's page (paid once) is left open: a subscription
+   * checkout must not close a pack checkout open in another tab (§144
+   * t-1217). Optional, so an adapter written before it still compiles.
    */
-  expireOpenCheckouts(customerRef: string): Promise<void>;
+  expireOpenCheckouts(customerRef: string, options?: { only?: 'subscription' }): Promise<void>;
 
   /**
    * Verify the signature over the raw body, then say what changed. Throws
@@ -167,6 +244,18 @@ export interface BillingProvider {
    * or that the provider does not have, counts as success.
    */
   cancelSubscription(subscriptionRef: string): Promise<void>;
+
+  /**
+   * A hosted checkout for one pack, paid once (§144 t-1217). Creates the
+   * org's customer as `createCheckout` does, and writes the org id and
+   * `purchaseId` into the payment's metadata. Throws
+   * {@link BillingPriceMissingError} when the provider has no active price
+   * with the lookup key. Implemented when `capabilities.oneOffCheckout`.
+   */
+  createPackCheckout?(input: PackCheckoutInput): Promise<{ url: string; customerRef: string }>;
+
+  /** The payment as the provider holds it now; `null` if it does not exist (§144 t-1217). */
+  fetchPayment?(paymentRef: string): Promise<ProviderPayment | null>;
 }
 
 /**
@@ -230,10 +319,20 @@ export interface BillingProviderRegistration {
    * `capabilities.tax` differs fails to build.
    */
   tax?: BillingTaxCapability;
+  /**
+   * What the adapter declares as `capabilities.oneOffCheckout`, so config
+   * health can say whether packs can be sold without loading its SDK
+   * (§144 t-1217). Left out: it cannot. A built adapter that differs fails
+   * to build.
+   */
+  oneOffCheckout?: boolean;
 }
 
 /** The Stripe adapter's tax capability, known without building it. */
 export const STRIPE_TAX_CAPABILITY: BillingTaxCapability = 'calculates';
+
+/** Whether the Stripe adapter sells packs, known without building it (§144 t-1217). */
+export const STRIPE_ONE_OFF_CHECKOUT = true;
 
 const PROVIDER_KEY_PATTERN = /^[a-z][a-z0-9_-]{0,39}$/;
 
@@ -264,6 +363,12 @@ export function registerBillingProvider(registration: BillingProviderRegistratio
   if (tax !== undefined && !isBillingTaxCapability(tax)) {
     throw new Error(
       `Billing provider "${key}" declares tax ${JSON.stringify(tax)}; it must be ${BILLING_TAX_CAPABILITIES.join(' or ')}, or left out`
+    );
+  }
+  const oneOff: unknown = registration.oneOffCheckout;
+  if (oneOff !== undefined && typeof oneOff !== 'boolean') {
+    throw new Error(
+      `Billing provider "${key}" declares oneOffCheckout ${JSON.stringify(oneOff)}; it must be true, false, or left out`
     );
   }
   providers.set(key, Object.freeze({ ...registration }));

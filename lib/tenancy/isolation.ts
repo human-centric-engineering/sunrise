@@ -135,12 +135,14 @@ export function planRlsSwitch(flags: readonly RlsFlags[], mode: TenancySwitch): 
  *     records kept the same way: SetNull on the org, so an erased org's lots
  *     and ledger stay, detached, for the retention period. Bound to the
  *     install org they would join its balance's history and its export.
+ *     `BillingPayment` (§144 t-1217) is kept the same way.
  */
 export const BACKFILL_EXEMPTIONS: Readonly<Record<string, string | null>> = {
   ai_api_key: `NOT ('admin' = ANY("scopes"))`,
   ai_cost_log: null,
   billing_lot: null,
   billing_ledger_entry: null,
+  billing_payment: null,
 };
 
 /**

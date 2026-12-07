@@ -40,6 +40,17 @@ vi.mock('@/lib/orchestration/llm/spend-caps', () => ({ forgetOrgCap: mockForgetO
 const mockAudit = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({ logAdminAction: mockAudit }));
 
+// A pack's payment (§144 t-1217): reconciling it is payments.test.ts's; here,
+// only what the webhook hands it and does with the answer.
+const mockReconcile = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/payments', () => ({ reconcilePayment: mockReconcile }));
+
+const mockNotifyMoved = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/ledger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/ledger')>()),
+  notifyBalanceMoved: mockNotifyMoved,
+}));
+
 // ─── Plans ──────────────────────────────────────────────────────────────────
 
 interface Plan {
@@ -1162,5 +1173,320 @@ describe('the subscription currency (§144 t-1221)', () => {
     expect(changed).toMatchObject({ status: 'recorded', outcome: 'applied' });
     expect(mockPrisma.orgBillingSubscription.upsert).toHaveBeenCalledTimes(1);
     expect(stored()).toMatchObject({ currency: 'gbp' });
+  });
+});
+
+describe('a pack payment (§144 t-1217)', () => {
+  type Reconciled = {
+    outcome: 'applied' | 'unchanged' | 'not_applied' | 'no_payment';
+    paymentId: string | null;
+    status: string | null;
+    lotId: string | null;
+    reversedMicros: bigint;
+    movedMicros: bigint;
+  };
+
+  function reconciled(overrides: Partial<Reconciled> = {}): Reconciled {
+    return {
+      outcome: 'applied',
+      paymentId: 'pay_1',
+      status: 'PAID',
+      lotId: 'lot_1',
+      reversedMicros: 0n,
+      movedMicros: 5_000_000n,
+      ...overrides,
+    };
+  }
+
+  function providerPayment(overrides: Record<string, unknown> = {}) {
+    return {
+      ref: 'pi_1',
+      customerRef: 'cus_a',
+      orgId: ORG as string | null,
+      purchaseId: 'pay_1',
+      status: 'paid',
+      currency: 'usd',
+      amountMinor: 500n,
+      taxMinor: 0n,
+      refundedMinor: 0n,
+      dispute: 'none',
+      invoiceRef: null,
+      ...overrides,
+    };
+  }
+
+  const fetchPayment = vi.fn();
+
+  function deliverPayment(
+    event: { id?: string; customerRef?: string | null; paymentRef?: string | null } = {}
+  ) {
+    const full: BillingEvent = {
+      id: event.id ?? `evt_pay_${++eventSeq}`,
+      kind: 'payment_changed',
+      providerType: 'payment_intent.succeeded',
+      customerRef: event.customerRef === undefined ? 'cus_a' : event.customerRef,
+      subscriptionRef: null,
+      paymentRef: event.paymentRef === undefined ? 'pi_1' : event.paymentRef,
+    };
+    return handleBillingWebhook({
+      providerKey: 'stripe',
+      rawBody: JSON.stringify(full),
+      headers: new Headers({ 'x-signature': 'good' }),
+    });
+  }
+
+  beforeEach(() => {
+    fetchPayment.mockReset();
+    fetchPayment.mockResolvedValue(providerPayment());
+    provider.fetchPayment = fetchPayment;
+    mockReconcile.mockReset();
+    mockReconcile.mockResolvedValue(reconciled());
+  });
+
+  describe('finding the org', () => {
+    it('finds it by the stored customer without fetching the payment to find it', async () => {
+      linkCustomer();
+
+      const result = await deliverPayment();
+
+      expect(result).toMatchObject({ status: 'recorded', orgId: ORG });
+      // The one fetch is the locked one inside applyPaymentEvent.
+      expect(fetchPayment).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the org id in the payment metadata when no customer is linked', async () => {
+      const result = await deliverPayment({ customerRef: 'cus_unlinked' });
+
+      expect(result).toMatchObject({ status: 'recorded', orgId: ORG });
+      // Once to find the org, once under the lock.
+      expect(fetchPayment).toHaveBeenCalledTimes(2);
+      expect(fetchPayment).toHaveBeenCalledWith('pi_1');
+      expect(mockPrisma.org.findUnique).toHaveBeenCalledWith({
+        where: { id: ORG },
+        select: { id: true },
+      });
+    });
+
+    it('drops an event with no customer match and no payment reference', async () => {
+      const result = await deliverPayment({ customerRef: null, paymentRef: null });
+
+      expect(result).toMatchObject({ status: 'no_org' });
+      expect(fetchPayment).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockReconcile).not.toHaveBeenCalled();
+    });
+
+    it('drops an event when the provider cannot fetch payments', async () => {
+      provider.fetchPayment = undefined;
+
+      const result = await deliverPayment({ customerRef: null });
+
+      expect(result).toMatchObject({ status: 'no_org' });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('drops an event whose payment names no org, or one that is not an id', async () => {
+      fetchPayment.mockResolvedValue(providerPayment({ orgId: null }));
+      expect(await deliverPayment({ customerRef: null })).toMatchObject({ status: 'no_org' });
+
+      fetchPayment.mockResolvedValue(providerPayment({ orgId: "x' OR 1=1" }));
+      expect(await deliverPayment({ customerRef: null })).toMatchObject({ status: 'no_org' });
+
+      expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
+      expect(mockReconcile).not.toHaveBeenCalled();
+    });
+
+    it('drops an event whose payment names an org that does not exist', async () => {
+      fetchPayment.mockResolvedValue(providerPayment({ orgId: 'org_erased' }));
+
+      const result = await deliverPayment({ customerRef: null });
+
+      expect(result).toMatchObject({ status: 'no_org' });
+      expect(mockPrisma.org.findUnique).toHaveBeenCalledWith({
+        where: { id: 'org_erased' },
+        select: { id: true },
+      });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('applying it', () => {
+    beforeEach(() => linkCustomer());
+
+    it('reconciles the fetched payment in the transaction and writes its outcome to the ledger', async () => {
+      const payment = providerPayment({ amountMinor: 1200n });
+      fetchPayment.mockResolvedValue(payment);
+      mockReconcile.mockResolvedValue(reconciled({ outcome: 'unchanged', movedMicros: 0n }));
+
+      const result = await deliverPayment({ id: 'evt_p1' });
+
+      expect(mockReconcile).toHaveBeenCalledTimes(1);
+      expect(mockReconcile).toHaveBeenCalledWith(mockPrisma, {
+        orgId: ORG,
+        providerKey: 'stripe',
+        payment,
+      });
+      expect(result).toEqual({
+        status: 'recorded',
+        eventId: 'evt_p1',
+        orgId: ORG,
+        outcome: 'unchanged',
+      });
+      expect(db.ledger).toEqual([
+        expect.objectContaining({
+          eventId: 'evt_p1',
+          eventType: 'payment_intent.succeeded',
+          outcome: 'unchanged',
+          orgId: ORG,
+        }),
+      ]);
+      // A payment event touches no subscription or plan.
+      expect(mockApplyPlan).not.toHaveBeenCalled();
+      expect(stored()?.subscriptionRef).toBeNull();
+    });
+
+    it('records not_applied with a warning when the event has no payment reference', async () => {
+      const result = await deliverPayment({ paymentRef: null });
+
+      expect(result).toMatchObject({ status: 'recorded', outcome: 'not_applied' });
+      expect(mockReconcile).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('not applied'),
+        expect.objectContaining({ orgId: ORG, paymentRef: null })
+      );
+      expect(db.ledger[0]).toMatchObject({ outcome: 'not_applied' });
+      expect(mockNotifyMoved).toHaveBeenCalledTimes(0);
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    it('records not_applied with a warning when the provider cannot fetch payments', async () => {
+      provider.fetchPayment = undefined;
+
+      const result = await deliverPayment();
+
+      expect(result).toMatchObject({ status: 'recorded', outcome: 'not_applied' });
+      expect(mockReconcile).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('not applied'),
+        expect.objectContaining({ paymentRef: 'pi_1' })
+      );
+      expect(db.ledger[0]).toMatchObject({ outcome: 'not_applied' });
+    });
+
+    it('records not_applied with a warning when the provider has no such payment', async () => {
+      fetchPayment.mockResolvedValue(null);
+
+      const result = await deliverPayment();
+
+      expect(result).toMatchObject({ status: 'recorded', outcome: 'not_applied' });
+      expect(mockReconcile).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('not applied'),
+        expect.objectContaining({ eventId: expect.any(String), paymentRef: 'pi_1' })
+      );
+      expect(db.ledger[0]).toMatchObject({ outcome: 'not_applied' });
+    });
+
+    it('writes no_payment to the ledger for a payment the platform did not start', async () => {
+      mockReconcile.mockResolvedValue(
+        reconciled({
+          outcome: 'no_payment',
+          paymentId: null,
+          status: null,
+          lotId: null,
+          movedMicros: 0n,
+        })
+      );
+
+      const result = await deliverPayment();
+
+      expect(result).toMatchObject({ status: 'recorded', outcome: 'no_payment' });
+      expect(db.ledger[0]).toMatchObject({ outcome: 'no_payment' });
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    it('rolls the ledger row back when reconciling throws, so the retry applies it', async () => {
+      mockReconcile.mockRejectedValue(new Error('db down'));
+
+      await expect(deliverPayment({ id: 'evt_retry' })).rejects.toThrow('db down');
+      expect(db.ledger).toEqual([]);
+      expect(mockNotifyMoved).not.toHaveBeenCalled();
+
+      mockReconcile.mockResolvedValue(reconciled());
+      const retry = await deliverPayment({ id: 'evt_retry' });
+      expect(retry).toMatchObject({ status: 'recorded', outcome: 'applied' });
+    });
+  });
+
+  describe('after the commit', () => {
+    beforeEach(() => linkCustomer());
+
+    it('tells the gate how far the balance moved, and audits an applied payment', async () => {
+      mockReconcile.mockResolvedValue(
+        reconciled({
+          paymentId: 'pay_9',
+          status: 'REFUNDED',
+          lotId: 'lot_9',
+          reversedMicros: 3_000_000n,
+          movedMicros: -3_000_000n,
+        })
+      );
+
+      await deliverPayment({ id: 'evt_audit' });
+
+      expect(mockNotifyMoved).toHaveBeenCalledWith(ORG, -3_000_000n);
+      expect(mockAudit).toHaveBeenCalledTimes(1);
+      expect(mockAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: null,
+          action: 'org.billing.payment',
+          entityType: 'org',
+          entityId: ORG,
+          actingOrgId: ORG,
+          metadata: {
+            provider: 'stripe',
+            eventId: 'evt_audit',
+            eventType: 'payment_intent.succeeded',
+            paymentId: 'pay_9',
+            paymentRef: 'pi_1',
+            status: 'REFUNDED',
+            lotId: 'lot_9',
+            // A bigint cannot go into JSON metadata.
+            reversedMicros: '3000000',
+          },
+        })
+      );
+    });
+
+    it('notifies the gate on every outcome but audits only an applied one', async () => {
+      mockReconcile.mockResolvedValue(reconciled({ outcome: 'unchanged', movedMicros: 0n }));
+
+      await deliverPayment();
+
+      expect(mockNotifyMoved).toHaveBeenCalledWith(ORG, 0n);
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    it('notifies and audits nothing for a replay', async () => {
+      await deliverPayment({ id: 'evt_dup' });
+      mockNotifyMoved.mockClear();
+      mockAudit.mockClear();
+      mockReconcile.mockClear();
+
+      const second = await deliverPayment({ id: 'evt_dup' });
+
+      expect(second).toMatchObject({ status: 'replay' });
+      expect(mockReconcile).not.toHaveBeenCalled();
+      expect(mockNotifyMoved).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    it('does not notify the gate when the transaction fails', async () => {
+      mockReconcile.mockRejectedValue(new Error('boom'));
+      await expect(deliverPayment()).rejects.toThrow('boom');
+      expect(mockNotifyMoved).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
   });
 });

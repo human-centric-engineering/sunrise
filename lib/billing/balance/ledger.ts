@@ -390,6 +390,35 @@ export class LockedLedger {
     return entry;
   }
 
+  /**
+   * Take up to `amountMicros` from one lot, never past what it has left: an
+   * entry of `kind` against it for what was taken. Answers what was taken
+   * (zero, and no entry, when the lot has nothing left). A refund of a
+   * pack's payment starts here (§144 t-1217).
+   */
+  async takeFromLot(
+    lotId: string,
+    kind: BillingEntryKind,
+    amountMicros: bigint,
+    movement: Movement,
+    fields: EntryFields
+  ): Promise<{ takenMicros: bigint; entry: WrittenEntry | null }> {
+    if (amountMicros <= 0n) return { takenMicros: 0n, entry: null };
+    const lot = await this.tx.billingLot.findUnique({
+      where: { id: lotId },
+      select: { remainingMicros: true },
+    });
+    const left = lot && lot.remainingMicros > 0n ? lot.remainingMicros : 0n;
+    const take = left < amountMicros ? left : amountMicros;
+    if (take === 0n) return { takenMicros: 0n, entry: null };
+    await this.tx.billingLot.update({
+      where: { id: lotId },
+      data: { remainingMicros: { decrement: take } },
+    });
+    const entry = await this.writeEntry(kind, -take, movement, lotId, fields, true);
+    return { takenMicros: take, entry };
+  }
+
   /** Write the counter. Called once, by {@link withAccountLock}. */
   async commit(): Promise<void> {
     if (this.moved === 0n) return;
@@ -447,6 +476,35 @@ export function onBalanceMoved(listener: MovedListener): void {
 }
 
 /**
+ * Tell the listeners what a committed transaction moved. {@link withAccountLock}
+ * does it itself; a caller of {@link withAccountLockIn} does it after its own
+ * transaction commits.
+ */
+export function notifyBalanceMoved(orgId: string, movedMicros: bigint): void {
+  if (movedMicros !== 0n) for (const listener of movedListeners) listener(orgId, movedMicros);
+}
+
+/**
+ * Hold the org's account row inside a transaction the caller already has
+ * open (the billing webhook's, which holds the billing lock and has written
+ * the event ledger, §144 t-1217): lock, lapse what is due, `fn`, write the
+ * counter. The caller commits, then passes `movedMicros` to
+ * {@link notifyBalanceMoved}. The caller must run as the org.
+ */
+export async function withAccountLockIn<T>(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  fn: (ledger: LockedLedger) => Promise<T>,
+  now: Date = new Date()
+): Promise<{ result: T; movedMicros: bigint }> {
+  const ledger = new LockedLedger(tx, await lockAccount(tx, orgId, now), now);
+  await ledger.lapseDueLots();
+  const result = await fn(ledger);
+  await ledger.commit();
+  return { result, movedMicros: ledger.spendableMovedMicros };
+}
+
+/**
  * Run `fn` on the org's open ledger, in one transaction as the org, holding
  * the account row: lock, lapse what is due, `fn`, write the counter, commit.
  */
@@ -455,18 +513,12 @@ export async function withAccountLock<T>(
   fn: (ledger: LockedLedger) => Promise<T>,
   now: Date = new Date()
 ): Promise<T> {
-  const { result, moved } = await runAsOrg(orgId, () =>
-    prisma.$transaction(
-      async (tx) => {
-        const ledger = new LockedLedger(tx, await lockAccount(tx, orgId, now), now);
-        await ledger.lapseDueLots();
-        const value = await fn(ledger);
-        await ledger.commit();
-        return { result: value, moved: ledger.spendableMovedMicros };
-      },
-      { maxWait: 10_000, timeout: 20_000 }
-    )
+  const { result, movedMicros } = await runAsOrg(orgId, () =>
+    prisma.$transaction((tx) => withAccountLockIn(tx, orgId, fn, now), {
+      maxWait: 10_000,
+      timeout: 20_000,
+    })
   );
-  if (moved !== 0n) for (const listener of movedListeners) listener(orgId, moved);
+  notifyBalanceMoved(orgId, movedMicros);
   return result;
 }
