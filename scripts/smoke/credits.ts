@@ -1,0 +1,514 @@
+/**
+ * Smoke: an org's prepaid balance against the real dev database (§144 t-1216).
+ *
+ *   npm run smoke:credits
+ *
+ * Runs at TENANCY_MODE=multi, as the other billing smokes do. What the unit
+ * tests cannot show, because they mock Prisma:
+ *
+ *   • **A paid call through `logCost` is debited once**, under the price book
+ *     version the org is pinned to: one USAGE entry, part 0, pointing at its
+ *     cost row, with the rule, tier and version; charging it again finds
+ *     part 0 and writes nothing.
+ *   • **The sweep catches a missed debit**: a cost row written without the
+ *     inline charge is charged by `aiChargeSweep`, once, and a second sweep
+ *     adds nothing.
+ *   • **The three invariants hold under concurrency**: rounds of two general
+ *     debits racing a grant, then the balance equals the ledger's sum and the
+ *     lots' remainder.
+ *   • **A shortfall, and its settlement** by the next lot.
+ *   • **New work is refused below the reserve** with the `balance` code, and
+ *     admitted work is not.
+ *   • **An entry cannot be updated or deleted**, through Prisma or raw SQL.
+ *   • **A lot lapses** on the hourly job.
+ *   • **Erasing the org keeps its lots and ledger**, detached, and the audit
+ *     row records the balance.
+ *
+ * It sets the app's way to charge itself (`setAiCharging`), since
+ * `lib/app/*` ships with none. The price book version it pins its org to is
+ * published, so it cannot be deleted: it is made once, noted
+ * `smoke:credits fixture`, and reused on every later run. Everything else it
+ * makes it removes: the org is erased, which detaches its records, and the
+ * detached rows are then deleted, which the ledger's trigger allows for a
+ * row with no org. Skips clean when no database is reachable.
+ */
+import '@/prisma/load-env';
+
+import { setAiCharging } from '@/lib/billing/ai-charging';
+import { aiChargeSweep, chargeCostRow } from '@/lib/billing/balance/charge';
+import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
+import { balanceExpiry } from '@/lib/billing/balance/expiry';
+import { forgetBalances, withAdmittedWork } from '@/lib/billing/balance/gate';
+import { grantBalance } from '@/lib/billing/balance/staff';
+import { mayStartWork } from '@/lib/billing/balance/start';
+import { aiCharging } from '@/lib/billing/plans';
+import { prisma } from '@/lib/db/client';
+import { logCost } from '@/lib/orchestration/llm/cost-tracker';
+import { spendCapRefusal } from '@/lib/orchestration/llm/spend-caps';
+import { eraseOrg } from '@/lib/privacy/erase-org';
+import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
+import {
+  emptyPriceBookContent,
+  serializePriceBookContent,
+  type PriceBookContent,
+} from '@/lib/validations/price-book';
+
+const stamp = Date.now().toString(36);
+const startedAt = new Date();
+const FIXTURE_NOTE = 'smoke:credits fixture';
+const CREDIT = 1_000_000n;
+/** One US dollar of charge is 100 credits: a credit is one US cent. */
+const MICROS_PER_USD = 100n * CREDIT;
+const MARKUP_BPS = 3_000;
+const RESERVE = 5n * CREDIT;
+
+let failures = 0;
+function check(cond: boolean, msg: string): void {
+  if (cond) {
+    console.log(`  ✓ ${msg}`);
+    return;
+  }
+  failures += 1;
+  console.log(`  ✗ ${msg}`);
+}
+
+async function dbReachable(): Promise<boolean> {
+  try {
+    await runAsSystem('smoke: reachability', () => prisma.$queryRaw`SELECT 1`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The published version this smoke prices by: found by its note, or made once. */
+async function fixtureVersion(): Promise<string> {
+  return runAsSystem('smoke:credits price book fixture', async () => {
+    const found = await prisma.priceBookVersion.findFirst({
+      where: { status: 'PUBLISHED', note: FIXTURE_NOTE },
+      select: { id: true },
+    });
+    if (found) return found.id;
+    const content: PriceBookContent = {
+      ...emptyPriceBookContent(),
+      microsPerUsd: { unit: MICROS_PER_USD },
+      tiers: [{ key: 'standard', label: 'Standard', markupBps: MARKUP_BPS }],
+      defaultTier: 'standard',
+    };
+    const last = await prisma.priceBookVersion.aggregate({ _max: { number: true } });
+    const now = new Date();
+    const made = await prisma.priceBookVersion.create({
+      data: {
+        status: 'PUBLISHED',
+        number: (last._max.number ?? 0) + 1,
+        effectiveFrom: now,
+        publishedAt: now,
+        note: FIXTURE_NOTE,
+        content: serializePriceBookContent(content),
+      },
+      select: { id: true },
+    });
+    return made.id;
+  });
+}
+
+/** What cost plus markup charges a row of `totalCostUsd`, by the spec's formula. */
+function expectedCharge(totalCostUsd: number): bigint {
+  const costMicroUsd = BigInt(Math.round(totalCostUsd * 1_000_000));
+  const numerator = costMicroUsd * BigInt(10_000 + MARKUP_BPS) * MICROS_PER_USD;
+  const denominator = 10_000n * 1_000_000n;
+  return (2n * numerator + denominator) / (2n * denominator);
+}
+
+interface LedgerState {
+  balance: bigint;
+  entrySum: bigint;
+  lotRemainder: bigint;
+  lotsNonZero: number;
+}
+
+async function ledgerState(orgId: string): Promise<LedgerState> {
+  return runAsOrg(orgId, async () => {
+    const account = await prisma.orgBillingAccount.findUniqueOrThrow({
+      where: { orgId },
+      select: { balanceMicros: true },
+    });
+    const entries = await prisma.billingLedgerEntry.aggregate({
+      where: { orgId },
+      _sum: { amountMicros: true },
+    });
+    const lots = await prisma.billingLot.aggregate({
+      where: { orgId },
+      _sum: { remainingMicros: true },
+    });
+    const nonZero = await prisma.billingLot.count({
+      where: { orgId, remainingMicros: { not: 0n } },
+    });
+    return {
+      balance: account.balanceMicros,
+      entrySum: entries._sum.amountMicros ?? 0n,
+      lotRemainder: lots._sum.remainingMicros ?? 0n,
+      lotsNonZero: nonZero,
+    };
+  });
+}
+
+function checkInvariants(state: LedgerState, label: string): void {
+  check(
+    state.balance === state.entrySum,
+    `${label}: the balance (${state.balance}) is the ledger's sum (${state.entrySum})`
+  );
+  if (state.balance >= 0n) {
+    check(
+      state.balance === state.lotRemainder,
+      `${label}: the balance is the lots' remainder (${state.lotRemainder})`
+    );
+  } else {
+    check(state.lotsNonZero === 0, `${label}: below zero, no lot has anything left`);
+  }
+}
+
+async function entriesFor(orgId: string, costLogId: string) {
+  return runAsOrg(orgId, () =>
+    prisma.billingLedgerEntry.findMany({ where: { orgId, costLogId }, orderBy: { part: 'asc' } })
+  );
+}
+
+/** A cost row written straight to the table, as if the inline charge had died. */
+async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number) {
+  return runAsOrg(orgId, () =>
+    prisma.aiCostLog.create({
+      data: {
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 1000,
+        outputTokens: 100,
+        inputCostUsd: totalCostUsd / 2,
+        outputCostUsd: totalCostUsd / 2,
+        totalCostUsd,
+        operation: 'chat',
+        createdAt: new Date(Date.now() - ageMs),
+      },
+    })
+  );
+}
+
+async function main(): Promise<void> {
+  if (!isMultiTenant()) {
+    console.error('✗ smoke:credits needs TENANCY_MODE=multi, as the other billing smokes');
+    process.exit(1);
+  }
+  if (!(await dbReachable())) {
+    console.log('– no database reachable; skipped');
+    return;
+  }
+
+  // The app's choice, made here because lib/app/billing.ts ships with none.
+  // Read first so the (empty) init runs and keeps what is set after it.
+  aiCharging();
+  setAiCharging({
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+    currencies: ['gbp'],
+    rule: 'cost_plus_markup',
+    reserveMicros: RESERVE,
+  });
+
+  const versionId = await fixtureVersion();
+  const costRowIds: string[] = [];
+  let orgId: string | null = null;
+  let erased = false;
+  try {
+    const org = await prisma.org.create({
+      data: { slug: `smoke-credits-${stamp}`, name: 'Smoke credits' },
+      select: { id: true },
+    });
+    const id = org.id;
+    orgId = id;
+    await runAsOrg(id, () =>
+      prisma.orgPricingTerm.create({
+        data: {
+          orgId: id,
+          kind: 'VERSION_PIN',
+          versionId,
+          effectiveFrom: new Date(Date.now() - 24 * 60 * 60 * 1000),
+          reason: 'smoke:credits',
+        },
+      })
+    );
+
+    console.log('\nA balance, and a paid call through logCost');
+    await grantBalance(id, { amountMicros: 100n * CREDIT, reason: 'smoke opening grant' });
+    const row = await runAsOrg(id, () =>
+      logCost({
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 20_000,
+        outputTokens: 2_000,
+        operation: 'chat',
+        activity: 'smoke_chat',
+      })
+    );
+    check(row !== null, 'logCost wrote the cost row');
+    if (!row) throw new Error('no cost row');
+    costRowIds.push(row.id);
+    const want = expectedCharge(row.totalCostUsd);
+    const usage = await entriesFor(id, row.id);
+    check(usage.length === 1, `one USAGE entry for the row (${usage.length})`);
+    check(usage[0]?.part === 0 && usage[0].kind === 'USAGE', 'it is part 0, of kind USAGE');
+    check(
+      usage[0]?.amountMicros === -want,
+      `it is the cost plus 30% in credits: ${usage[0]?.amountMicros} = -${want}`
+    );
+    check(
+      usage[0]?.priceBookVersionId === versionId &&
+        usage[0].ruleKey === 'cost_plus_markup' &&
+        usage[0].tierKey === 'standard' &&
+        usage[0].markupBps === MARKUP_BPS,
+      'it records the version, rule, tier and markup that priced it'
+    );
+    check(usage[0]?.activityKey === 'smoke_chat', 'it carries the activity the caller named');
+    check((await chargeCostRow(row)) === 'already_charged', 'charging the row again finds part 0');
+    check((await entriesFor(id, row.id)).length === 1, 'and writes nothing');
+    checkInvariants(await ledgerState(id), 'after the call');
+
+    console.log('\nThe sweep charges a row the inline debit missed');
+    const stray = await strayCostRow(id, 0.02, 2 * 60 * 1000);
+    costRowIds.push(stray.id);
+    check((await entriesFor(id, stray.id)).length === 0, 'the stray row has no entry');
+    const swept = await runAsOrg(id, () => aiChargeSweep());
+    check(swept.charged === 1, `the sweep charged one row (${swept.charged})`);
+    const strayEntries = await entriesFor(id, stray.id);
+    check(
+      strayEntries.length === 1 && strayEntries[0].amountMicros === -expectedCharge(0.02),
+      'the stray row is charged once, at its price'
+    );
+    check(
+      strayEntries[0]?.occurredAt.getTime() === stray.createdAt.getTime(),
+      'dated when the call happened, not when it was charged'
+    );
+    const again = await runAsOrg(id, () => aiChargeSweep());
+    check(again.charged === 0, 'a second sweep charges nothing');
+    check((await entriesFor(id, stray.id)).length === 1, 'the row still has one entry');
+
+    console.log('\nThe general debit');
+    const first = await debitBalance(id, {
+      activity: 'smoke_export',
+      amountMicros: 2n * CREDIT,
+      idempotencyKey: `export-${stamp}`,
+      reason: 'PDF export',
+    });
+    check(first.status === 'debited', `a debit goes through (${first.status})`);
+    const repeat = await debitBalance(id, {
+      activity: 'smoke_export',
+      amountMicros: 2n * CREDIT,
+      idempotencyKey: `export-${stamp}`,
+      reason: 'PDF export',
+    });
+    check(
+      repeat.status === 'already_debited' &&
+        first.status === 'debited' &&
+        repeat.entryId === first.entryId,
+      'the same key answers the first debit'
+    );
+    const refund =
+      first.status === 'debited' ? await refundDebit(id, { entryId: first.entryId }) : null;
+    check(refund?.status === 'refunded', 'the debit is given back');
+    const refundAgain =
+      first.status === 'debited' ? await refundDebit(id, { entryId: first.entryId }) : null;
+    check(refundAgain?.status === 'already_refunded', 'giving it back twice does nothing');
+    const tooMuch = await debitBalance(id, {
+      activity: 'smoke_export',
+      amountMicros: 1_000n * CREDIT,
+      idempotencyKey: `big-${stamp}`,
+      reason: 'too much',
+    });
+    check(
+      tooMuch.status === 'refused' && tooMuch.why === 'below_reserve',
+      'a debit past the reserve is refused'
+    );
+    checkInvariants(await ledgerState(id), 'after the debits');
+
+    console.log('\nTwo debits racing a grant');
+    for (let round = 0; round < 8; round++) {
+      await Promise.all([
+        debitBalance(id, {
+          activity: 'smoke_race',
+          amountMicros: 3n * CREDIT,
+          idempotencyKey: `a-${round}-${stamp}`,
+          reason: 'race a',
+        }),
+        debitBalance(id, {
+          activity: 'smoke_race',
+          amountMicros: 1_500_000n,
+          idempotencyKey: `b-${round}-${stamp}`,
+          reason: 'race b',
+        }),
+        grantBalance(id, { amountMicros: 2n * CREDIT, reason: `race grant ${round}` }),
+      ]);
+    }
+    checkInvariants(await ledgerState(id), 'after the race');
+
+    console.log('\nA shortfall, and the next lot settling it');
+    const before = await ledgerState(id);
+    // Running work is never stopped: a usage debit past every lot.
+    const big = await strayCostRow(id, Number(before.balance + 3n * CREDIT) / 1e8 / 1.3, 0);
+    costRowIds.push(big.id);
+    check((await chargeCostRow(big)) === 'charged', 'a usage debit past the balance is made');
+    const short = await ledgerState(id);
+    check(short.balance < 0n, `the balance is below zero (${short.balance})`);
+    checkInvariants(short, 'in shortfall');
+    const bigEntries = await entriesFor(id, big.id);
+    check(
+      bigEntries.some((e) => e.lotId === null && e.amountMicros < 0n),
+      'the part past the last lot names no lot'
+    );
+    const settle = await grantBalance(id, { amountMicros: 10n * CREDIT, reason: 'settle' });
+    const settled = await runAsOrg(id, () =>
+      prisma.billingLedgerEntry.findFirst({
+        where: { orgId: id, kind: 'SHORTFALL_SETTLED', lotId: settle.lotId },
+      })
+    );
+    check(
+      settled?.settledMicros === -short.balance && settled.amountMicros === 0n,
+      `a SHORTFALL_SETTLED entry of zero says ${-short.balance} of the new lot went to it`
+    );
+    const lot = await runAsOrg(id, () =>
+      prisma.billingLot.findUniqueOrThrow({ where: { id: settle.lotId ?? '' } })
+    );
+    check(
+      lot.remainingMicros === 10n * CREDIT + short.balance,
+      'the new lot starts at its amount less the shortfall'
+    );
+    checkInvariants(await ledgerState(id), 'after the settlement');
+
+    console.log('\nThe reserve check');
+    forgetBalances(id);
+    const now = await ledgerState(id);
+    // Bring the balance under the reserve, then ask.
+    if (now.balance > RESERVE) {
+      await debitBalance(id, {
+        activity: 'smoke_drain',
+        amountMicros: now.balance - RESERVE,
+        idempotencyKey: `drain-${stamp}`,
+        reason: 'drain to the reserve',
+      });
+    }
+    const drainRow = await strayCostRow(id, 0.001, 0);
+    costRowIds.push(drainRow.id);
+    await chargeCostRow(drainRow);
+    forgetBalances(id);
+    const answer = await runAsOrg(id, () => mayStartWork(id));
+    check(
+      !answer.allowed && answer.cap === 'balance' && answer.code === 'balance_too_low',
+      `new work is refused with the balance code (${JSON.stringify(answer)})`
+    );
+    const refused = await runAsOrg(id, () => spendCapRefusal('anthropic', false));
+    check(refused?.cap === 'balance', 'the provider gate refuses a paid call as new work');
+    const admitted = await runAsOrg(id, () =>
+      withAdmittedWork(() => spendCapRefusal('anthropic', false))
+    );
+    check(admitted === null, 'inside admitted work the same call goes');
+    const local = await runAsOrg(id, () => spendCapRefusal('ollama', true));
+    check(local === null, 'a local call is never held to the balance');
+
+    console.log('\nThe ledger is append-only');
+    const anyEntry = usage[0];
+    const updateRefused = await runAsOrg(id, () =>
+      prisma.billingLedgerEntry.update({ where: { id: anyEntry.id }, data: { amountMicros: 0n } })
+    ).then(
+      () => false,
+      (error: unknown) => String(error).includes('cannot be changed')
+    );
+    check(updateRefused, 'an update through Prisma is refused');
+    const deleteRefused = await runAsSystem(
+      'smoke:credits raw delete',
+      () => prisma.$executeRaw`DELETE FROM "billing_ledger_entry" WHERE "id" = ${anyEntry.id}`
+    ).then(
+      () => false,
+      (error: unknown) => String(error).includes('cannot be deleted')
+    );
+    check(deleteRefused, 'a delete through raw SQL is refused');
+
+    console.log('\nA lot lapses');
+    const lapsing = await grantBalance(id, {
+      amountMicros: CREDIT,
+      reason: 'lapses',
+      expiresAt: new Date(Date.now() + 1500),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const expiry = await runAsOrg(id, () => balanceExpiry());
+    check(expiry.lapsed >= 1, `the hourly job lapses it (${expiry.lapsed})`);
+    const lapsedLot = await runAsOrg(id, () =>
+      prisma.billingLot.findUniqueOrThrow({ where: { id: lapsing.lotId ?? '' } })
+    );
+    check(lapsedLot.remainingMicros === 0n, 'nothing is left of it');
+    checkInvariants(await ledgerState(id), 'after the lapse');
+
+    console.log('\nErasing the org keeps its financial records');
+    const counts = await ledgerState(id);
+    const entryCount = await runAsOrg(id, () =>
+      prisma.billingLedgerEntry.count({ where: { orgId: id } })
+    );
+    await eraseOrg({ orgId: id, actor: { kind: 'system', name: 'smoke:credits' } });
+    erased = true;
+    const kept = await runAsSystem('smoke:credits detached rows', () =>
+      prisma.billingLedgerEntry.count({
+        where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
+      })
+    );
+    check(kept === 4, `the org's usage entries outlive it, detached (${kept})`);
+    const audit = await runAsSystem('smoke:credits audit row', () =>
+      prisma.aiAdminAuditLog.findFirst({
+        where: { action: 'org.erase', entityId: id },
+        select: { metadata: true },
+      })
+    );
+    const recorded =
+      audit?.metadata && typeof audit.metadata === 'object' && !Array.isArray(audit.metadata)
+        ? audit.metadata.balance
+        : undefined;
+    check(
+      typeof recorded === 'object' &&
+        recorded !== null &&
+        'balanceMicros' in recorded &&
+        recorded.balanceMicros === counts.balance.toString(),
+      'the erasure audit row records the balance it held'
+    );
+    check(entryCount > 0, `${entryCount} entries were written in all`);
+  } finally {
+    await cleanUp(orgId, erased, costRowIds);
+  }
+
+  if (failures > 0) {
+    console.error(`\n✗ ${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\n✓ smoke:credits passed');
+}
+
+/** Remove what the smoke made: the org (detaching its records), then the detached rows. */
+async function cleanUp(orgId: string | null, erased: boolean, costRowIds: string[]) {
+  if (orgId === null) return;
+  await runAsSystem('smoke:credits clean-up', async () => {
+    if (!erased) await prisma.org.deleteMany({ where: { id: orgId } });
+    // The org is gone, so its entries and lots have no org: the trigger lets
+    // a detached entry go. Reversals first, then the rest, then the lots.
+    const mine = { orgId: null, createdAt: { gte: startedAt } };
+    await prisma.billingLedgerEntry.deleteMany({
+      where: { ...mine, reversesEntryId: { not: null } },
+    });
+    await prisma.billingLedgerEntry.deleteMany({ where: mine });
+    await prisma.billingLot.deleteMany({ where: mine });
+    await prisma.aiCostLog.deleteMany({ where: { id: { in: costRowIds } } });
+  });
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    void prisma.$disconnect();
+  });
