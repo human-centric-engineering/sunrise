@@ -211,7 +211,7 @@ import {
   hasPublishedPriceBook,
   listOrgPricingTerms,
   listPriceBookVersions,
-  pinnedOrgsMissingTier,
+  orgsMissingTier,
   PriceBookError,
   priceBookVersionAt,
   publishPriceBookDraft,
@@ -455,6 +455,19 @@ describe('resolveOrgPricing', () => {
     expect((await resolveOrgPricing(ORG, FEB))?.ownKeyFeeBps).toBe(500);
     term('OWN_KEY_FEE', FEB, { bps: 100 });
     expect((await resolveOrgPricing(ORG, FEB))?.ownKeyFeeBps).toBe(100);
+  });
+
+  it('hands out the version deep-frozen, so nothing can change the copy every org is priced from', async () => {
+    publish(1, JAN);
+    const pricing = await resolveOrgPricing(ORG, FEB);
+    const content = pricing!.version.content;
+    expect(Object.isFrozen(content)).toBe(true);
+    expect(Object.isFrozen(content.tiers)).toBe(true);
+    expect(Object.isFrozen(content.tiers[0])).toBe(true);
+    expect(Object.isFrozen(content.microsPerUsd)).toBe(true);
+    expect(() => {
+      (content.tiers as unknown as unknown[]).push({});
+    }).toThrow(TypeError);
   });
 
   it('reads the org’s terms as the org', async () => {
@@ -764,6 +777,21 @@ describe('addOrgPricingTerm', () => {
     expect(db.terms[0]).toMatchObject({ orgId: ORG, kind: 'MARKUP_OVERRIDE', bps: 500 });
   });
 
+  it('takes a date a moment before now as now: the request’s own transit', async () => {
+    charges();
+    const term = await addOrgPricingTerm(
+      ORG,
+      {
+        kind: 'markup_override',
+        bps: 1,
+        reason: 'r',
+        effectiveFrom: new Date(NOW.getTime() - 5_000),
+      },
+      NOW
+    );
+    expect(term.effectiveFrom).toEqual(NOW);
+  });
+
   it('refuses a term that would take effect before now', async () => {
     charges();
     await expect(
@@ -847,25 +875,31 @@ describe('addOrgPricingTerm', () => {
   });
 });
 
-describe('pinnedOrgsMissingTier', () => {
-  it('lists a pinned org whose tier its version lacks, and no other', async () => {
+describe('orgsMissingTier', () => {
+  it('lists a pinned org whose tier its version lacks, until it moves to one it has', async () => {
     const v1 = publish(1, JAN, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
     publish(2, FEB);
     term('VERSION_PIN', JAN, { versionId: v1 });
     term('TIER', JAN, { tierKey: 'partner' });
-    expect(await pinnedOrgsMissingTier(MAR)).toEqual([
-      { orgId: ORG, versionId: v1, tierKey: 'partner' },
-    ]);
+    expect(await orgsMissingTier(MAR)).toEqual([{ orgId: ORG, versionId: v1, tierKey: 'partner' }]);
     expect(mockRunAsSystem).toHaveBeenCalled();
 
     // Moved to a tier the version has: no longer listed.
     term('TIER', FEB, { tierKey: 'standard' });
-    expect(await pinnedOrgsMissingTier(MAR)).toEqual([]);
+    expect(await orgsMissingTier(MAR)).toEqual([]);
   });
 
-  it('does not list an org that follows the current version', async () => {
-    publish(1, JAN, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
+  it('lists an org following the current version once a new version drops its tier', async () => {
+    publish(1, JAN);
     term('TIER', JAN, { tierKey: 'partner' });
-    expect(await pinnedOrgsMissingTier(MAR)).toEqual([]);
+    expect(await orgsMissingTier(new Date('2027-01-15T00:00:00Z'))).toEqual([]);
+    const v2 = publish(2, FEB, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
+    expect(await orgsMissingTier(MAR)).toEqual([{ orgId: ORG, versionId: v2, tierKey: 'partner' }]);
+  });
+
+  it('does not list an org whose tier term is cleared, or that holds no tier', async () => {
+    publish(1, JAN, content({ tiers: [{ key: 'standard', label: 'S', markupBps: 1 }] }));
+    term('TIER', JAN, { tierKey: null });
+    expect(await orgsMissingTier(MAR)).toEqual([]);
   });
 });

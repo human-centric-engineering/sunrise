@@ -87,9 +87,12 @@ export const POST = withAdminAuth<{ id: string }>(async (request, session, { par
       entityId: id,
       // The org changed, which a platform admin may do from outside it (t-1005).
       actingOrgId: id,
-      changes: { [term.kind]: { from: null, to: value } },
+      // A term is a new row, never an edit: what it set, not a from/to pair
+      // (the term it supersedes is the one listed before it).
       metadata: {
         termId: term.id,
+        kind: term.kind,
+        value,
         effectiveFrom: term.effectiveFrom.toISOString(),
         reason: term.reason,
       },

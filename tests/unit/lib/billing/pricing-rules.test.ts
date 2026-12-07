@@ -314,14 +314,43 @@ describe('per native token', () => {
     expect(charge.chargeMicros).toBe(1_792n);
   });
 
+  it('charges no more cached tokens than the call had input, clamped as the cost tracker clamps', () => {
+    // Over-reported writes: 1,000 input, 800 read, 800 written. Reads take
+    // 800, writes the 200 left, uncached nothing.
+    const charge = chargePerNativeToken(
+      cost({ inputTokens: 1_000, cacheReadTokens: 800, cacheWriteTokens: 800 }),
+      gbp,
+      perTokenContent()
+    );
+    // 800 × 0.28 + 200 × 2.8 = 224 + 560.
+    expect(charge.chargeMicros).toBe(784n);
+  });
+
+  it('finds no other part on a call whose token costs make up its total, however they round', () => {
+    // Each of these rounds up on its own (1 + 1 against a total of 3): only
+    // subtracting first shows there is nothing that is not tokens.
+    const charge = chargePerNativeToken(
+      cost({
+        outputTokens: 1,
+        inputCostUsd: 0.0000014,
+        outputCostUsd: 0.0000014,
+        totalCostUsd: 0.0000028,
+      }),
+      gbp,
+      perTokenContent()
+    );
+    expect(charge).toMatchObject({ chargeMicros: 14n, usedFallback: false, markupBps: null });
+  });
+
   it('never charges a cached token twice, nor counts below zero uncached', () => {
-    // A provider that reports more cached than input: uncached is zero, not negative.
+    // A provider that reports more cached than input: reads are clamped to
+    // the 100 input tokens, and uncached is zero, not negative.
     const charge = chargePerNativeToken(
       cost({ inputTokens: 100, cacheReadTokens: 1_000 }),
       gbp,
       perTokenContent()
     );
-    expect(charge.chargeMicros).toBe(280n);
+    expect(charge.chargeMicros).toBe(28n);
   });
 
   it('charges the parts that are not tokens at cost plus the fallback, in one rounding', () => {

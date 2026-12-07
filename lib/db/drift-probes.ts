@@ -306,16 +306,17 @@ export function policyExists(tableName: string, policyName: string): Probe {
 }
 
 /**
- * Existence probe for a row trigger on a table, in `current_schema()`, that is
- * enabled and calls the named function. `prisma migrate dev` cannot model a
+ * Existence probe for a `BEFORE UPDATE OR DELETE` row trigger on a table, in
+ * `current_schema()`, that fires in ordinary sessions and calls the named
+ * function. `prisma migrate dev` cannot model a
  * trigger, so a schema diff would never re-create one it lost; a trigger left
  * disabled (`ALTER TABLE … DISABLE TRIGGER`) or re-pointed at another function
  * enforces nothing while its name still answers, so both are checked.
  */
 export function triggerExists(tableName: string, triggerName: string, functionName: string): Probe {
   return async () => {
-    const rows = await prisma.$queryRaw<Array<{ enabled: string; fn: string }>>`
-      SELECT t.tgenabled::text AS enabled, p.proname AS fn
+    const rows = await prisma.$queryRaw<Array<{ enabled: string; fn: string; type: number }>>`
+      SELECT t.tgenabled::text AS enabled, p.proname AS fn, t.tgtype::int AS type
       FROM pg_trigger t
       JOIN pg_class c ON c.oid = t.tgrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -327,7 +328,19 @@ export function triggerExists(tableName: string, triggerName: string, functionNa
     `;
     const row = rows[0];
     if (rows.length !== 1 || !row) return { ok: false };
-    if (row.enabled === 'D') return { ok: false, note: 'trigger exists but is disabled' };
+    // 'O' fires in ordinary sessions and 'A' always; 'D' never, and 'R' only
+    // under session_replication_role = replica, so neither protects anything.
+    if (row.enabled !== 'O' && row.enabled !== 'A') {
+      return {
+        ok: false,
+        note: `trigger exists but does not fire in ordinary sessions (tgenabled ${row.enabled})`,
+      };
+    }
+    // pg_trigger.tgtype bits: 1 ROW, 2 BEFORE, 8 DELETE, 16 UPDATE.
+    const wanted = 1 | 2 | 8 | 16;
+    if ((row.type & wanted) !== wanted) {
+      return { ok: false, note: 'trigger is not BEFORE UPDATE OR DELETE FOR EACH ROW' };
+    }
     if (row.fn !== functionName) {
       return { ok: false, note: `trigger calls ${row.fn}, not ${functionName}` };
     }

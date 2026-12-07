@@ -97,7 +97,8 @@ export interface OrgPricing {
   tierKey: string;
   /**
    * The tier key the org's term holds when its version has no such tier, so
-   * it reads as the default tier; null otherwise. Config health lists these.
+   * it reads as the default tier; null otherwise. Config health lists these
+   * (`orgsMissingTier()`).
    */
   missingTierKey: string | null;
   /** The org's markup: its override in force, else its tier's. */
@@ -154,11 +155,13 @@ function toPublished(row: {
   if (row.number === null || row.effectiveFrom === null) {
     throw new Error(`Price book version ${row.id} is published with no number or date`);
   }
+  // Deep-frozen: one parsed copy is shared by every org's pricing in this
+  // process, and an app's pricing rule is handed it, so nothing may change it.
   const version = Object.freeze({
     id: row.id,
     number: row.number,
     effectiveFrom: row.effectiveFrom,
-    content: parseContent(row.id, row.content),
+    content: deepFreeze(parseContent(row.id, row.content)),
   });
   if (parsedVersions.size >= PARSED_CACHE_LIMIT) {
     const oldest = parsedVersions.keys().next().value;
@@ -166,6 +169,31 @@ function toPublished(row: {
   }
   parsedVersions.set(row.id, version);
   return version;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const inner of Object.values(value)) deepFreeze(inner);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * How far before the server's clock a date sent as "now" may be and still
+ * count as now: the request's own transit and a client clock a little behind.
+ */
+export const EFFECTIVE_FROM_GRACE_MS = 60_000;
+
+/**
+ * When something sent with `effectiveFrom` takes effect: now when left out,
+ * or when it is within {@link EFFECTIVE_FROM_GRACE_MS} before now; `null`
+ * when it is earlier than that.
+ */
+function effectiveFromOf(sent: Date | undefined, now: Date): Date | null {
+  if (sent === undefined) return now;
+  if (sent.getTime() >= now.getTime()) return sent;
+  return now.getTime() - sent.getTime() <= EFFECTIVE_FROM_GRACE_MS ? now : null;
 }
 
 const PUBLISHED_SELECT = { id: true, number: true, effectiveFrom: true, content: true } as const;
@@ -578,8 +606,8 @@ export async function publishPriceBookDraft(
     otherLookupKeys
   );
 
-  const effectiveFrom = input.effectiveFrom ?? now;
-  if (effectiveFrom.getTime() < now.getTime()) {
+  const effectiveFrom = effectiveFromOf(input.effectiveFrom, now) ?? now;
+  if (effectiveFromOf(input.effectiveFrom, now) === null) {
     issues.push({ path: 'effectiveFrom', message: 'Must not be before now' });
   }
   const latestFrom = others.reduce<Date | null>(
@@ -691,10 +719,10 @@ export async function addOrgPricingTerm(
 ): Promise<OrgPricingTermView> {
   const charging = requireCharging();
   await requireOrg(orgId);
-  const effectiveFrom = input.effectiveFrom ?? now;
   const invalid = (path: string, message: string) =>
     new PriceBookError('INVALID', message, [{ path, message }]);
-  if (effectiveFrom.getTime() < now.getTime()) {
+  const effectiveFrom = effectiveFromOf(input.effectiveFrom, now);
+  if (effectiveFrom === null) {
     throw invalid('effectiveFrom', 'A term cannot take effect before now');
   }
 
@@ -751,14 +779,17 @@ export async function addOrgPricingTerm(
 // ─── Config health ───────────────────────────────────────────────────────────
 
 /**
- * Orgs pinned to a version that lacks the tier their term names, so they are
- * charged at the version's default tier: each org with the tier it holds.
- * Read across every org (`runAsSystem`), for the operator's health check.
+ * Orgs holding a tier, by a term in force at `at`, that the version they are
+ * on then lacks, so they are charged at that version's default tier: each
+ * org with its version and the tier it holds. Pinned or following the
+ * current version alike: a new version that drops a tier strands every org
+ * that held it. Read across every org (`runAsSystem`), for the operator's
+ * health check.
  */
-export async function pinnedOrgsMissingTier(
+export async function orgsMissingTier(
   at: Date = new Date()
 ): Promise<{ orgId: string; versionId: string; tierKey: string }[]> {
-  const rows = await runAsSystem('billing: pinned orgs whose tier their version lacks', () =>
+  const rows = await runAsSystem('billing: orgs whose tier their price book version lacks', () =>
     prisma.orgPricingTerm.findMany({
       where: { kind: { in: ['VERSION_PIN', 'TIER'] }, effectiveFrom: { lte: at } },
       orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
@@ -769,23 +800,27 @@ export async function pinnedOrgsMissingTier(
   const tiers = new Map<string, string | null>();
   for (const row of rows) {
     const into = row.kind === 'VERSION_PIN' ? pins : tiers;
-    if (!into.has(row.orgId))
+    if (!into.has(row.orgId)) {
       into.set(row.orgId, row.kind === 'VERSION_PIN' ? row.versionId : row.tierKey);
+    }
   }
+  const current = await priceBookVersionAt(at);
   const missing: { orgId: string; versionId: string; tierKey: string }[] = [];
-  for (const [orgId, versionId] of pins) {
-    const tierKey = tiers.get(orgId) ?? null;
-    if (versionId === null || tierKey === null) continue;
-    const version = await publishedPriceBookVersion(versionId);
+  for (const [orgId, tierKey] of tiers) {
+    if (tierKey === null) continue;
+    const pinId = pins.get(orgId) ?? null;
+    const version = pinId === null ? current : await publishedPriceBookVersion(pinId);
     if (!version) {
-      logger.warn('billing: an org is pinned to a price book version that is not published', {
-        orgId,
-        versionId,
-      });
+      if (pinId !== null) {
+        logger.warn('billing: an org is pinned to a price book version that is not published', {
+          orgId,
+          versionId: pinId,
+        });
+      }
       continue;
     }
     if (!version.content.tiers.some((tier) => tier.key === tierKey)) {
-      missing.push({ orgId, versionId, tierKey });
+      missing.push({ orgId, versionId: version.id, tierKey });
     }
   }
   return missing;

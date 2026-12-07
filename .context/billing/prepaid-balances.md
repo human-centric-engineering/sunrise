@@ -41,7 +41,7 @@ the content schema (`lib/validations/price-book.ts`); currency codes
 ([price book](../api/admin-endpoints.md#price-book-ai-charging),
 [an org's terms](../api/org-endpoints.md#an-orgs-pricing-terms-for-ai-use));
 two config-health checks (`ai_charging_price_book`,
-`ai_charging_pinned_tier`); and `npm run smoke:price-book`, which proves the
+`ai_charging_missing_tier`); and `npm run smoke:price-book`, which proves the
 trigger against Postgres. Where it chose something this spec leaves open, the
 call is recorded on t-1215. Two details beyond the text above:
 `priceAiCall()` takes an optional `currency` (the org's billing currency,

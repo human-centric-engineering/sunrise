@@ -16,7 +16,7 @@
 
 import { billingEnabled, billingProviderState } from '@/lib/billing/config';
 import { aiCharging, fallbackPlan } from '@/lib/billing/plans';
-import { hasPublishedPriceBook, pinnedOrgsMissingTier } from '@/lib/billing/price-book';
+import { hasPublishedPriceBook, orgsMissingTier } from '@/lib/billing/price-book';
 import { isEmailEnabled } from '@/lib/email/client';
 import { env } from '@/lib/env';
 import { prisma } from '@/lib/db/client';
@@ -264,18 +264,19 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     detect: hasPublishedPriceBook,
   },
   {
-    key: 'ai_charging_pinned_tier',
-    label: 'Pinned organisations on a tier their price list lacks',
+    key: 'ai_charging_missing_tier',
+    label: 'Organisations on a tier their price list lacks',
     severity: 'warning',
     applicable: () => aiCharging() !== null,
     description:
-      'An organisation is pinned to a price list version that has no tier of the key its terms ' +
-      "name, so it is charged at that version's default tier.",
+      'An organisation holds a tier that the price list version it is on has no tier of (a new ' +
+      'version dropped it, or the organisation is pinned to an older one), so it is charged at ' +
+      "that version's default tier.",
     remediation:
       'Under each such organisation, add a tier term naming a tier of its version, or move its ' +
       'pin (POST /api/v1/admin/orgs/[id]/pricing-terms).',
     docsPath: '.context/billing/prepaid-balances.md',
-    detect: async (): Promise<boolean> => (await pinnedOrgsMissingTier()).length === 0,
+    detect: async (): Promise<boolean> => (await orgsMissingTier()).length === 0,
   },
   {
     key: 'db_pooler',

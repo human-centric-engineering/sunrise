@@ -23,7 +23,7 @@ vi.mock('@/lib/billing/plans', () => ({
 }));
 vi.mock('@/lib/billing/price-book', () => ({
   hasPublishedPriceBook: vi.fn(async () => state.published),
-  pinnedOrgsMissingTier: vi.fn(async () => state.missing),
+  orgsMissingTier: vi.fn(async () => state.missing),
 }));
 
 import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
@@ -47,7 +47,7 @@ beforeEach(() => {
 describe('AI charging config-health checks', () => {
   it('neither applies while the app charges nothing', async () => {
     expect((await check('ai_charging_price_book')).applicable).toBe(false);
-    expect((await check('ai_charging_pinned_tier')).applicable).toBe(false);
+    expect((await check('ai_charging_missing_tier')).applicable).toBe(false);
   });
 
   it('ai_charging_price_book: critical while charging is chosen and nothing is published', async () => {
@@ -61,14 +61,14 @@ describe('AI charging config-health checks', () => {
     expect((await check('ai_charging_price_book')).present).toBe(true);
   });
 
-  it('ai_charging_pinned_tier: warns while any pinned org’s tier is missing from its version', async () => {
+  it('ai_charging_missing_tier: warns while any org’s tier is missing from the version it is on', async () => {
     state.charging = { way: 'prepaid_unit' };
-    expect(await check('ai_charging_pinned_tier')).toEqual({
+    expect(await check('ai_charging_missing_tier')).toEqual({
       applicable: true,
       present: true,
       severity: 'warning',
     });
     state.missing = [{ orgId: 'o', versionId: 'v', tierKey: 'partner' }];
-    expect((await check('ai_charging_pinned_tier')).present).toBe(false);
+    expect((await check('ai_charging_missing_tier')).present).toBe(false);
   });
 });

@@ -133,7 +133,7 @@ describe('runConfigHealthChecks', () => {
       'billing_single_tenant',
       'billing_fallback_plan',
       'ai_charging_price_book',
-      'ai_charging_pinned_tier',
+      'ai_charging_missing_tier',
       'db_pooler',
     ]);
   });
@@ -151,7 +151,7 @@ describe('runConfigHealthChecks', () => {
       'billing_single_tenant',
       'billing_fallback_plan',
       'ai_charging_price_book',
-      'ai_charging_pinned_tier',
+      'ai_charging_missing_tier',
       'db_pooler',
       'CRON_SECRET',
     ]);

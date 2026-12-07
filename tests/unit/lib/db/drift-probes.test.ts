@@ -132,7 +132,7 @@ describe('triggerExists', () => {
     )();
 
   it('looks the trigger up on the table in the current schema, and passes when it is enabled and calls the function', async () => {
-    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'price_book_version_immutable' }]);
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'price_book_version_immutable', type: 27 }]);
     expect(await check()).toEqual({ ok: true });
     expect(lastSql()).toContain('pg_trigger');
     expect(lastSql()).toContain('current_schema()');
@@ -144,13 +144,33 @@ describe('triggerExists', () => {
     expect(await check()).toEqual({ ok: false });
   });
 
-  it('fails, and says so, when the trigger exists but is disabled', async () => {
-    queryRaw.mockResolvedValue([{ enabled: 'D', fn: 'price_book_version_immutable' }]);
-    expect(await check()).toEqual({ ok: false, note: 'trigger exists but is disabled' });
+  it.each([['D'], ['R']])(
+    'fails, and says so, when the trigger does not fire in ordinary sessions (tgenabled %s)',
+    async (enabled) => {
+      queryRaw.mockResolvedValue([{ enabled, fn: 'price_book_version_immutable', type: 27 }]);
+      expect(await check()).toEqual({
+        ok: false,
+        note: `trigger exists but does not fire in ordinary sessions (tgenabled ${enabled})`,
+      });
+    }
+  );
+
+  it('passes one that always fires (tgenabled A)', async () => {
+    queryRaw.mockResolvedValue([{ enabled: 'A', fn: 'price_book_version_immutable', type: 27 }]);
+    expect(await check()).toEqual({ ok: true });
+  });
+
+  it('fails a trigger that covers only UPDATE, or fires AFTER', async () => {
+    // 1 ROW + 2 BEFORE + 16 UPDATE: no DELETE.
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'price_book_version_immutable', type: 19 }]);
+    expect((await check()).ok).toBe(false);
+    // 1 ROW + 8 DELETE + 16 UPDATE: AFTER.
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'price_book_version_immutable', type: 25 }]);
+    expect((await check()).ok).toBe(false);
   });
 
   it('fails, naming it, when the trigger calls another function', async () => {
-    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'allow_everything' }]);
+    queryRaw.mockResolvedValue([{ enabled: 'O', fn: 'allow_everything', type: 27 }]);
     expect(await check()).toEqual({
       ok: false,
       note: 'trigger calls allow_everything, not price_book_version_immutable',

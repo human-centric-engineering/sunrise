@@ -258,9 +258,10 @@ describe('POST /api/v1/admin/orgs/[id]/pricing-terms', () => {
         entityType: 'org',
         entityId: OTHER,
         actingOrgId: OTHER,
-        changes: { [kind]: { from: null, to } },
         metadata: {
           termId: TERM.id,
+          kind,
+          value: to,
           effectiveFrom: EFFECTIVE.toISOString(),
           reason: TERM.reason,
         },

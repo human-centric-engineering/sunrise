@@ -9,7 +9,9 @@
  * t-1216 debits what it answers.
  *
  * **No float after the first lines.** A cost row's dollar amounts are floats.
- * Each one the rule needs is turned into whole micro-dollars once, by
+ * Each amount the rule needs (the total, and under per native token the
+ * part that is not tokens, subtracted in dollars first) is turned into whole
+ * micro-dollars once, by
  * {@link toMicroUsd} (`Math.round(usd × 1,000,000)`), at the top of the
  * pricing function. Everything after is `bigint` arithmetic. A charge is
  * computed exactly as a fraction and rounded half up to a whole micro once
@@ -87,6 +89,10 @@ export function toMicroUsd(usd: number): bigint {
 function tokens(count: number | null): bigint {
   if (count === null || !Number.isFinite(count) || count <= 0) return 0n;
   return BigInt(Math.trunc(count));
+}
+
+function atMost(value: bigint, limit: bigint): bigint {
+  return value < limit ? value : limit;
 }
 
 /** `numerator ÷ denominator`, rounded half up, for numerator ≥ 0 and denominator > 0. */
@@ -174,12 +180,14 @@ export function chargePerNativeToken(
     return chargedOrUnpriced(cost, { chargeMicros, markupBps: fallback, usedFallback: true });
   }
 
-  const cacheRead = tokens(cost.cacheReadTokens);
-  const cacheWrite = tokens(cost.cacheWriteTokens);
   // `inputTokens` includes the cached ones: charging it whole at the input
-  // rate would charge them twice.
-  const uncachedRaw = tokens(cost.inputTokens) - cacheRead - cacheWrite;
-  const uncached = uncachedRaw > 0n ? uncachedRaw : 0n;
+  // rate would charge them twice. The cache counts are clamped as the cost
+  // tracker clamps them (reads to the input, writes to what reads leave), so a
+  // provider over-reporting one never charges more input than there was.
+  const input = tokens(cost.inputTokens);
+  const cacheRead = atMost(tokens(cost.cacheReadTokens), input);
+  const cacheWrite = atMost(tokens(cost.cacheWriteTokens), input - cacheRead);
+  const uncached = input - cacheRead - cacheWrite;
   // Micros × tokens; ÷ 1,000,000 once, below.
   const tokenPart =
     uncached * rates.input +
@@ -188,9 +196,11 @@ export function chargePerNativeToken(
     tokens(cost.outputTokens) * rates.output;
 
   // The parts that are not tokens: what the row cost beyond its token costs.
-  const otherRaw =
-    toMicroUsd(cost.totalCostUsd) - toMicroUsd(cost.inputCostUsd) - toMicroUsd(cost.outputCostUsd);
-  const otherMicroUsd = otherRaw > 0n ? otherRaw : 0n;
+  // Subtracted in dollars and converted once: converting the three amounts
+  // separately and subtracting would turn their rounding into a phantom
+  // micro-dollar of "other" cost on ordinary calls.
+  const otherUsd = cost.totalCostUsd - cost.inputCostUsd - cost.outputCostUsd;
+  const otherMicroUsd = Number.isFinite(otherUsd) && otherUsd > 0 ? toMicroUsd(otherUsd) : 0n;
   const chargeOther = otherMicroUsd > 0n && fallback !== null && conversion !== undefined;
 
   // tokenPart ÷ 10⁶ + other × (10⁴ + fallback) × conversion ÷ 10¹⁰, as one
