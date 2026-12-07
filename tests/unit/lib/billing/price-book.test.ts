@@ -176,8 +176,15 @@ const mockPrisma = vi.hoisted(() => {
       }),
     },
     aiCostLog: {
-      // Rows as distinct (model, orgId) pairs already: the module asks for them.
-      findMany: vi.fn(async () => db.costRows),
+      // groupBy(['model', 'orgId']) over the non-own-key rows, as the module asks.
+      groupBy: vi.fn(async ({ where }: { where: { ownKey?: boolean } }) => {
+        const rows = db.costRows.filter(
+          (r) => where.ownKey === undefined || r.ownKey === where.ownKey
+        );
+        const seen = new Map<string, { model: string; orgId: string | null }>();
+        for (const r of rows) seen.set(`${r.model}|${r.orgId}`, { model: r.model, orgId: r.orgId });
+        return [...seen.values()];
+      }),
     },
     orgPricingTerm: {
       findMany: vi.fn(async ({ where, orderBy }: { where?: Where; orderBy?: unknown }) =>
@@ -645,6 +652,25 @@ describe('drafts', () => {
     expect(second.draft.content).toEqual(serializePriceBookContent(content()));
   });
 
+  it('copies the latest version as stored, even one a later schema would refuse', async () => {
+    charges();
+    const stored = { ...serializePriceBookContent(content()), retired: true };
+    db.versions.push({
+      id: 'cmversionold0000000000001',
+      number: 1,
+      status: 'PUBLISHED',
+      effectiveFrom: JAN,
+      content: stored,
+      note: null,
+      publishedAt: JAN,
+      publishedById: ADMIN,
+      createdAt: JAN,
+      updatedAt: JAN,
+    });
+    const { draft } = await createPriceBookDraft();
+    expect(draft.content).toEqual(stored);
+  });
+
   it('allows one draft at a time', async () => {
     charges();
     await createPriceBookDraft();
@@ -753,6 +779,73 @@ describe('publishing', () => {
       'planAllowances.gold',
     ]);
     expect(db.versions.find((r) => r.id === id)?.status).toBe('DRAFT');
+  });
+
+  it('is not stopped by an old version a later schema would refuse, and still reads its lookup keys', async () => {
+    charges();
+    const pack = {
+      key: 'credits_1000',
+      label: '1,000 credits',
+      priceLookupKey: 'credits_1000_v1',
+      expiresAfterDays: null,
+      prices: { gbp: { micros: '1', priceMinor: '900', taxInclusive: false, taxAt: 'purchase' } },
+    };
+    // Stored content the current schema refuses (a field it does not know).
+    db.versions.push({
+      id: 'cmversionold0000000000001',
+      number: 1,
+      status: 'PUBLISHED',
+      effectiveFrom: JAN,
+      content: { ...serializePriceBookContent(content()), packs: [pack], retired: true },
+      note: null,
+      publishedAt: JAN,
+      publishedById: ADMIN,
+      createdAt: JAN,
+      updatedAt: JAN,
+    });
+    const id = await draftOf(content());
+    const now = new Date('2027-02-10T00:00:00Z');
+    expect((await publishPriceBookDraft(id, { note: 'n' }, ADMIN, now)).number).toBe(2);
+
+    // …and a lookup key it used is still refused to a later draft.
+    const { draft } = await createPriceBookDraft();
+    await updatePriceBookDraft(draft.id, {
+      content: content({
+        packs: [
+          {
+            ...pack,
+            prices: {
+              gbp: { micros: 1n, priceMinor: 900n, taxInclusive: false, taxAt: 'purchase' },
+            },
+          },
+        ],
+      }),
+    });
+    const error = await publishPriceBookDraft(draft.id, { note: 'n' }, ADMIN, MAR).catch(
+      (e: unknown) => e
+    );
+    expect((error as PriceBookError).issues.map((i) => i.path)).toEqual(['packs.0.priceLookupKey']);
+  });
+
+  it('refuses a pack lookup key a plan already uses', async () => {
+    charges(CREDITS, () =>
+      registerPlan({ key: 'pro', label: 'Pro', switches: {}, priceLookupKey: 'pro_monthly' })
+    );
+    const id = await draftOf(
+      content({
+        packs: [
+          {
+            key: 'p',
+            label: 'P',
+            priceLookupKey: 'pro_monthly',
+            expiresAfterDays: null,
+            prices: { gbp: { micros: 1n, priceMinor: 1n, taxInclusive: false, taxAt: 'purchase' } },
+          },
+        ],
+      })
+    );
+    const error = await publishPriceBookDraft(id, { note: 'n' }, ADMIN).catch((e: unknown) => e);
+    expect((error as PriceBookError).issues.map((i) => i.path)).toEqual(['packs.0.priceLookupKey']);
   });
 
   it('says so when another version took the number at the same moment', async () => {
@@ -925,7 +1018,7 @@ describe('modelsWithoutTokenRate', () => {
       fallbackMarkupBps: 2000,
     });
 
-  it('lists a model a charged org used that the version in force does not rate', async () => {
+  it('lists a model a charged org used that the version it is on does not rate', async () => {
     charges({ ...CREDITS, rule: 'per_native_token' });
     publish(1, JAN, rated());
     db.costRows = [
@@ -935,11 +1028,18 @@ describe('modelsWithoutTokenRate', () => {
     ];
     expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual(['brand-new-model']);
     expect(mockRunAsSystem).toHaveBeenCalled();
+    // Counted in the database, never by loading the rows.
+    expect(mockPrisma.aiCostLog.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['model', 'orgId'],
+        where: expect.objectContaining({ ownKey: false, isLocal: false }),
+      })
+    );
   });
 
-  it('leaves out calls nobody is charged for: an exempt org, and an own-key call with no fee', async () => {
-    charges({ ...CREDITS, rule: 'per_native_token' });
-    publish(1, JAN, rated());
+  it('leaves out an exempt org, and own-key calls even when the app charges a fee for them', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token', ownKeyFee: true });
+    publish(1, JAN, { ...rated(), ownKeyFeeBps: 500 });
     db.costRows = [
       { model: 'install-model', orgId: INSTALL_ORG_ID, ownKey: false },
       { model: 'own-key-model', orgId: ORG, ownKey: true },
@@ -947,7 +1047,23 @@ describe('modelsWithoutTokenRate', () => {
     expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual([]);
   });
 
-  it('lists nothing while no version is in force', async () => {
+  it('reads a pinned org’s own version, not the current one', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token' });
+    const v1 = publish(1, JAN, content({ fallbackMarkupBps: 2000 }));
+    publish(2, FEB, rated());
+    term('VERSION_PIN', JAN, { versionId: v1 });
+    db.costRows = [{ model: 'claude-sonnet-5-5', orgId: ORG, ownKey: false }];
+    expect(await modelsWithoutTokenRate(aiCharging()!, MAR)).toEqual(['claude-sonnet-5-5']);
+  });
+
+  it('reads the earliest version for calls made before any version applied', async () => {
+    charges({ ...CREDITS, rule: 'per_native_token' });
+    publish(1, MAR, rated());
+    db.costRows = [{ model: 'brand-new-model', orgId: ORG, ownKey: false }];
+    expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual(['brand-new-model']);
+  });
+
+  it('lists nothing while nothing is published', async () => {
     charges({ ...CREDITS, rule: 'per_native_token' });
     db.costRows = [{ model: 'brand-new-model', orgId: ORG, ownKey: false }];
     expect(await modelsWithoutTokenRate(aiCharging()!, FEB)).toEqual([]);

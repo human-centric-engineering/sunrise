@@ -32,6 +32,7 @@
  */
 
 import { Prisma, type PricingTermKind } from '@prisma/client';
+import { z } from 'zod';
 
 import type { AiCharging } from '@/lib/billing/ai-charging';
 import { aiCharging, registeredPlans } from '@/lib/billing/plans';
@@ -194,6 +195,16 @@ function effectiveFromOf(sent: Date | undefined, now: Date): Date | null {
   if (sent === undefined) return now;
   if (sent.getTime() >= now.getTime()) return sent;
   return now.getTime() - sent.getTime() <= EFFECTIVE_FROM_GRACE_MS ? now : null;
+}
+
+const lookupKeysSchema = z.object({
+  packs: z.array(z.object({ priceLookupKey: z.string() })).catch([]),
+});
+
+/** The pack lookup keys in stored content, whatever else it holds. */
+function lookupKeysOf(content: Prisma.JsonValue): string[] {
+  const parsed = lookupKeysSchema.safeParse(content);
+  return parsed.success ? parsed.data.packs.map((pack) => pack.priceLookupKey) : [];
 }
 
 const PUBLISHED_SELECT = { id: true, number: true, effectiveFrom: true, content: true } as const;
@@ -490,10 +501,15 @@ export async function createPriceBookDraft(): Promise<{
     orderBy: { number: 'desc' },
     select: PUBLISHED_SELECT,
   });
-  const content = latest ? toPublished(latest).content : emptyPriceBookContent();
+  // The latest version's content as stored: a version an older schema
+  // accepted is still copied, and the draft's own save and publish check it.
+  const content: Prisma.InputJsonValue =
+    latest && latest.content !== null
+      ? latest.content
+      : serializePriceBookContent(emptyPriceBookContent());
   try {
     const draft = await prisma.priceBookVersion.create({
-      data: { content: serializePriceBookContent(content) },
+      data: { content },
       select: { ...VERSION_SUMMARY_SELECT, content: true },
     });
     return { draft, copiedFromId: latest?.id ?? null };
@@ -596,9 +612,13 @@ export async function publishPriceBookDraft(
     where: { status: 'PUBLISHED' },
     select: { ...PUBLISHED_SELECT },
   });
-  const otherLookupKeys = new Set(
-    others.flatMap((row) => toPublished(row).content.packs.map((pack) => pack.priceLookupKey))
-  );
+  // Read loosely, not through the full schema: an old version a later schema
+  // would refuse can never be edited, and must not stop every publish after it.
+  // A plan's price lookup key is taken too: one key names one price.
+  const otherLookupKeys = new Set([
+    ...others.flatMap((row) => lookupKeysOf(row.content)),
+    ...registeredPlans().flatMap((plan) => (plan.priceLookupKey ? [plan.priceLookupKey] : [])),
+  ]);
   const issues = checkPriceBookForPublish(
     parsed.data,
     charging,
@@ -779,17 +799,13 @@ export async function addOrgPricingTerm(
 // ─── Config health ───────────────────────────────────────────────────────────
 
 /**
- * Orgs holding a tier, by a term in force at `at`, that the version they are
- * on then lacks, so they are charged at that version's default tier: each
- * org with its version and the tier it holds. Pinned or following the
- * current version alike: a new version that drops a tier strands every org
- * that held it. Read across every org (`runAsSystem`), for the operator's
- * health check.
+ * Every org's pin and tier terms in force at `at`, and a way to answer the
+ * version an org is on then as resolveOrgPricing() answers it (its pin, else
+ * the version in force, else the earliest published one). Read across every
+ * org (`runAsSystem`), for the operator's health checks.
  */
-export async function orgsMissingTier(
-  at: Date = new Date()
-): Promise<{ orgId: string; versionId: string; tierKey: string }[]> {
-  const rows = await runAsSystem('billing: orgs whose tier their price book version lacks', () =>
+async function termsAcrossOrgs(at: Date) {
+  const rows = await runAsSystem('billing: every org’s price book pin and tier', () =>
     prisma.orgPricingTerm.findMany({
       where: { kind: { in: ['VERSION_PIN', 'TIER'] }, effectiveFrom: { lte: at } },
       orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
@@ -804,32 +820,46 @@ export async function orgsMissingTier(
       into.set(row.orgId, row.kind === 'VERSION_PIN' ? row.versionId : row.tierKey);
     }
   }
-  // As resolveOrgPricing() reads it: the version in force, else the earliest
-  // published one, which prices calls made before any version applied.
-  let current = await priceBookVersionAt(at);
-  if (!current) {
+  let unpinned = await priceBookVersionAt(at);
+  if (!unpinned) {
     const earliest = await prisma.priceBookVersion.findFirst({
       where: { status: 'PUBLISHED' },
       orderBy: { effectiveFrom: 'asc' },
       select: PUBLISHED_SELECT,
     });
-    current = earliest ? toPublished(earliest) : null;
+    unpinned = earliest ? toPublished(earliest) : null;
   }
+  const versionOf = async (orgId: string): Promise<PublishedPriceBookVersion | null> => {
+    const pinId = pins.get(orgId) ?? null;
+    if (pinId === null) return unpinned;
+    const pinned = await publishedPriceBookVersion(pinId);
+    if (!pinned) {
+      logger.warn('billing: an org is pinned to a price book version that is not published', {
+        orgId,
+        versionId: pinId,
+      });
+    }
+    return pinned ?? unpinned;
+  };
+  return { tiers, versionOf };
+}
+
+/**
+ * Orgs holding a tier, by a term in force at `at`, that the version they are
+ * on then lacks, so they are charged at that version's default tier: each
+ * org with its version and the tier it holds. Pinned or following the
+ * current version alike: a new version that drops a tier strands every org
+ * that held it.
+ */
+export async function orgsMissingTier(
+  at: Date = new Date()
+): Promise<{ orgId: string; versionId: string; tierKey: string }[]> {
+  const { tiers, versionOf } = await termsAcrossOrgs(at);
   const missing: { orgId: string; versionId: string; tierKey: string }[] = [];
   for (const [orgId, tierKey] of tiers) {
     if (tierKey === null) continue;
-    const pinId = pins.get(orgId) ?? null;
-    const version = pinId === null ? current : await publishedPriceBookVersion(pinId);
-    if (!version) {
-      if (pinId !== null) {
-        logger.warn('billing: an org is pinned to a price book version that is not published', {
-          orgId,
-          versionId: pinId,
-        });
-      }
-      continue;
-    }
-    if (!version.content.tiers.some((tier) => tier.key === tierKey)) {
+    const version = await versionOf(orgId);
+    if (version && !version.content.tiers.some((tier) => tier.key === tierKey)) {
       missing.push({ orgId, versionId: version.id, tierKey });
     }
   }
@@ -837,37 +867,43 @@ export async function orgsMissingTier(
 }
 
 /**
- * Models used in the last 30 days, on a paid call by a charged org, that the
- * version in force has no token rate for, in any balance key. Only asked
+ * Models a charged org used on the platform's key in the last 30 days that
+ * the version it is on has no token rate for, in any balance key. Only asked
  * under `per_native_token`, where such a call is charged at the fallback
- * markup, or refused when the version has none. Read across every org
- * (`runAsSystem`), for the operator's health check.
+ * markup, or refused when the version has none. An own-key call is priced by
+ * the own-key fee, never a token rate, so it is left out. Counted in the
+ * database (`groupBy`), never by loading the cost rows.
  */
 export async function modelsWithoutTokenRate(
   charging: AiCharging,
   at: Date = new Date()
 ): Promise<string[]> {
-  const version = await priceBookVersionAt(at);
-  if (!version) return [];
   const since = new Date(at.getTime() - 30 * 24 * 60 * 60 * 1000);
   const used = await runAsSystem('billing: models in use with no token rate', () =>
-    prisma.aiCostLog.findMany({
-      where: { createdAt: { gte: since, lte: at }, isLocal: false, orgId: { not: null } },
-      distinct: ['model', 'orgId'],
-      select: { model: true, orgId: true, ownKey: true },
+    prisma.aiCostLog.groupBy({
+      by: ['model', 'orgId'],
+      where: {
+        createdAt: { gte: since, lte: at },
+        isLocal: false,
+        ownKey: false,
+        orgId: { not: null },
+      },
     })
   );
+  if (used.length === 0) return [];
+  const { versionOf } = await termsAcrossOrgs(at);
   const unrated = new Set<string>();
   for (const row of used) {
-    if (row.orgId === null || version.content.tokenRates[row.model] !== undefined) continue;
-    if (row.ownKey && !charging.ownKeyFee) continue;
+    if (row.orgId === null) continue;
     let exempt = false;
     try {
       exempt = charging.exempt({ orgId: row.orgId }) === true;
     } catch {
       // Charged, as priceAiCall() treats a throwing exempt().
     }
-    if (!exempt) unrated.add(row.model);
+    if (exempt) continue;
+    const version = await versionOf(row.orgId);
+    if (version && version.content.tokenRates[row.model] === undefined) unrated.add(row.model);
   }
   return [...unrated].sort();
 }
