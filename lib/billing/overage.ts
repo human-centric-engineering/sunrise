@@ -50,8 +50,9 @@ export const AI_SPEND_METER_KEY = 'ai_spend_cents';
  * The platform's postpaid AI charge meter (§144 t-1221): the org's priced AI
  * use within the period, in whole minor units of its billing currency. Offered
  * only when the app bills AI use after the period (`setAiCharging({ way:
- * 'postpaid' })`); a plan naming it otherwise fails as the billing init ends
- * (`lib/billing/plans.ts`). Billed only: a soft cap, never warned on or capped.
+ * 'postpaid' })`, called before the plan registers); a plan naming it
+ * otherwise fails as it registers, and the whole billing init with it. Billed
+ * only: a soft cap, never warned on or capped.
  */
 export const AI_CHARGE_METER_KEY = 'ai_charge_minor';
 
