@@ -1,0 +1,246 @@
+/**
+ * Unit Tests: choosing how AI use is charged, and an app's pricing rules
+ * (§144 t-1215)
+ *
+ * The real registration (`lib/billing/ai-charging.ts`), read through the real
+ * billing init gate (`lib/billing/plans.ts`); the app's init comes from a
+ * mocked `lib/app/billing.ts`. Pins: at rest nothing is chosen; what a choice
+ * holds and its defaults; each refused shape; that the choice and the rules
+ * are rolled back with everything else when the init throws; and that a
+ * rule must be registered before the choice names it.
+ *
+ * @see lib/billing/ai-charging.ts
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockEnv = vi.hoisted(() => ({ TENANCY_MODE: 'multi' }));
+vi.mock('@/lib/env', () => ({ env: mockEnv }));
+
+vi.mock('@/lib/logging', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+vi.mock('@/lib/app/billing', () => ({ initAppBilling: vi.fn() }));
+vi.mock('@/lib/app/entitlements', () => ({ initAppEntitlements: vi.fn() }));
+
+import { initAppBilling } from '@/lib/app/billing';
+import {
+  registerPricingRule,
+  setAiCharging,
+  type AiChargingDefinition,
+} from '@/lib/billing/ai-charging';
+import {
+  __resetBillingPlansForTests,
+  aiCharging,
+  billingPlansFailed,
+  pricingRuleOf,
+  registeredPlans,
+  registeredPricingRules,
+  registerPlan,
+} from '@/lib/billing/plans';
+import { __resetEntitlementRegistryForTests } from '@/lib/tenancy/entitlements';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { logger } from '@/lib/logging';
+
+const CREDITS: AiChargingDefinition = {
+  way: 'prepaid_unit',
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+  currencies: ['gbp', 'usd'],
+  rule: 'cost_plus_markup',
+};
+
+const perDocument = () => ({ chargeMicros: 250_000n });
+
+function appRegisters(body: () => void) {
+  vi.mocked(initAppBilling).mockImplementation(body);
+}
+
+/** The message `setAiCharging(definition)` throws, read through the gate. */
+function refusal(definition: unknown): string {
+  let message = '';
+  appRegisters(() => {
+    try {
+      // Deliberately unchecked: an init written in JavaScript can pass anything.
+      setAiCharging(definition as AiChargingDefinition);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
+  });
+  expect(aiCharging()).toBeNull();
+  return message;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  __resetEntitlementRegistryForTests();
+  __resetBillingPlansForTests();
+  vi.mocked(initAppBilling).mockImplementation(() => {});
+});
+
+describe('at rest', () => {
+  it('chooses nothing and registers no rule when the app calls neither', () => {
+    expect(aiCharging()).toBeNull();
+    expect(registeredPricingRules()).toEqual([]);
+    expect(pricingRuleOf('cost_plus_markup')).toBeUndefined();
+    expect(billingPlansFailed()).toBe(false);
+  });
+});
+
+describe('setAiCharging', () => {
+  it('holds the choice with its defaults filled in, and runs the init lazily on the first read', () => {
+    appRegisters(() => setAiCharging(CREDITS));
+    expect(initAppBilling).not.toHaveBeenCalled();
+
+    const charging = aiCharging();
+    expect(initAppBilling).toHaveBeenCalledTimes(1);
+    expect(charging).toMatchObject({
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp', 'usd'],
+      rule: 'cost_plus_markup',
+      reserveMicros: 0n,
+      ownKeyFee: false,
+      refundRule: 'claw_back',
+      topUpMaximumIncludesTax: true,
+    });
+    expect(Object.isFrozen(charging)).toBe(true);
+  });
+
+  it('exempts the install org by default, and no other', () => {
+    appRegisters(() => setAiCharging(CREDITS));
+    const charging = aiCharging();
+    expect(charging?.exempt({ orgId: INSTALL_ORG_ID })).toBe(true);
+    expect(charging?.exempt({ orgId: 'cmorg000000000000000other' })).toBe(false);
+  });
+
+  it('keeps what the app set over every default', () => {
+    const exempt = vi.fn(() => false);
+    appRegisters(() =>
+      setAiCharging({
+        way: 'prepaid_money',
+        currencies: ['gbp'],
+        rule: 'per_native_token',
+        reserveMicros: 5_000_000n,
+        ownKeyFee: true,
+        refundRule: 'lot_only',
+        topUpMaximumIncludesTax: false,
+        exempt,
+      })
+    );
+    expect(aiCharging()).toMatchObject({
+      way: 'prepaid_money',
+      unit: null,
+      reserveMicros: 5_000_000n,
+      ownKeyFee: true,
+      refundRule: 'lot_only',
+      topUpMaximumIncludesTax: false,
+      exempt,
+    });
+  });
+
+  it('replaces an earlier choice with a later one', () => {
+    appRegisters(() => {
+      setAiCharging(CREDITS);
+      setAiCharging({ way: 'postpaid', currencies: ['usd'], rule: 'cost_plus_markup' });
+    });
+    expect(aiCharging()?.way).toBe('postpaid');
+  });
+
+  it.each([
+    ['a way that is not one of the three', { ...CREDITS, way: 'credits' }, /must be one of/],
+    ['prepaid_unit with no unit', { ...CREDITS, unit: undefined }, /needs a unit/],
+    [
+      'a unit key that is not a key',
+      { ...CREDITS, unit: { key: 'Credits!', singular: 'credit', plural: 'credits' } },
+      /unit key/,
+    ],
+    [
+      'a unit with no plural',
+      { ...CREDITS, unit: { key: 'credits', singular: 'credit', plural: '  ' } },
+      /singular and a plural/,
+    ],
+    ['a unit under a money way', { ...CREDITS, way: 'prepaid_money' }, /takes no unit/],
+    ['no currency', { ...CREDITS, currencies: [] }, /at least one currency/],
+    ['an upper-case currency', { ...CREDITS, currencies: ['GBP'] }, /ISO 4217/],
+    ['a code that is no currency', { ...CREDITS, currencies: ['xyz'] }, /ISO 4217/],
+    ['a currency twice', { ...CREDITS, currencies: ['gbp', 'gbp'] }, /twice/],
+    ['a rule nobody registered', { ...CREDITS, rule: 'per_document' }, /registered with/],
+    ['a reserve that is a number', { ...CREDITS, reserveMicros: 5 }, /bigint/],
+    ['a negative reserve', { ...CREDITS, reserveMicros: -1n }, /zero or more/],
+    ['an ownKeyFee that is a string', { ...CREDITS, ownKeyFee: 'yes' }, /ownKeyFee/],
+    ['an unknown refund rule', { ...CREDITS, refundRule: 'never' }, /refundRule/],
+    ['exempt that is not a function', { ...CREDITS, exempt: true }, /exempt/],
+  ])('refuses %s, leaving nothing chosen', (_label, definition, message) => {
+    expect(refusal(definition)).toMatch(message);
+  });
+});
+
+describe('registerPricingRule', () => {
+  it('holds a rule, and lets the choice name it once it is registered', () => {
+    appRegisters(() => {
+      registerPricingRule({ key: 'per_document', price: perDocument });
+      setAiCharging({ ...CREDITS, rule: 'per_document' });
+    });
+    expect(aiCharging()?.rule).toBe('per_document');
+    expect(pricingRuleOf('per_document')?.price).toBe(perDocument);
+    expect(registeredPricingRules().map((r) => r.key)).toEqual(['per_document']);
+  });
+
+  it('refuses a choice that names a rule registered only after it', () => {
+    appRegisters(() => {
+      setAiCharging({ ...CREDITS, rule: 'per_document' });
+      registerPricingRule({ key: 'per_document', price: perDocument });
+    });
+    expect(aiCharging()).toBeNull();
+    // …and the rule registered before the throw went with it.
+    expect(registeredPricingRules()).toEqual([]);
+  });
+
+  it.each([
+    ['a key that is not a key', { key: 'Per Document', price: perDocument }, /lower-case/],
+    ['a built-in rule’s key', { key: 'cost_plus_markup', price: perDocument }, /built in/],
+    ['no price function', { key: 'per_document', price: 250_000n }, /price function/],
+  ])('refuses %s', (_label, definition, message) => {
+    let thrown = '';
+    appRegisters(() => {
+      try {
+        registerPricingRule(definition as Parameters<typeof registerPricingRule>[0]);
+      } catch (error) {
+        thrown = error instanceof Error ? error.message : String(error);
+        throw error;
+      }
+    });
+    expect(registeredPricingRules()).toEqual([]);
+    expect(thrown).toMatch(message);
+  });
+
+  it('refuses the 51st rule', () => {
+    appRegisters(() => {
+      for (let i = 0; i < 51; i += 1) registerPricingRule({ key: `rule_${i}`, price: perDocument });
+    });
+    expect(registeredPricingRules()).toEqual([]);
+    expect(billingPlansFailed()).toBe(true);
+  });
+});
+
+describe('an init that throws', () => {
+  it('rolls back the choice, the rules and the plans together, and says so', () => {
+    appRegisters(() => {
+      registerPlan({ key: 'free', label: 'Free', switches: {} });
+      registerPricingRule({ key: 'per_document', price: perDocument });
+      setAiCharging({ ...CREDITS, rule: 'per_document' });
+      throw new Error('the app’s init broke after choosing');
+    });
+
+    expect(aiCharging()).toBeNull();
+    expect(pricingRuleOf('per_document')).toBeUndefined();
+    expect(registeredPlans()).toEqual([]);
+    expect(billingPlansFailed()).toBe(true);
+    expect(logger.error).toHaveBeenCalled();
+    // Latched: the init is not run again on the next read.
+    aiCharging();
+    expect(initAppBilling).toHaveBeenCalledTimes(1);
+  });
+});

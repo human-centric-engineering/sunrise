@@ -106,6 +106,7 @@ model User {
   aiEvaluationRuns                  AiEvaluationRun[]                  @relation("AiEvaluationRunUser")
   aiProviderConfigs                 AiProviderConfig[]                 @relation("AiProviderConfigCreator")
   aiOrgProviderKeysSaved            AiOrgProviderKey[]                 @relation("AiOrgProviderKeySavedBy")
+  priceBookVersionsPublished        PriceBookVersion[]                 @relation("PriceBookVersionPublishedBy")
   aiWebhookSubscriptions            AiWebhookSubscription[]            @relation("AiWebhookUser")
   aiInviteTokens                    AiAgentInviteToken[]               @relation("InviteTokenCreator")
   aiAgentVersions                   AiAgentVersion[]                   @relation("AgentVersionCreator")

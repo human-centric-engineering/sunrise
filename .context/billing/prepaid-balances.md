@@ -22,7 +22,7 @@ Each section describes the design whether or not its task has merged.
 | Part                                                                  | Task   | State     |
 | --------------------------------------------------------------------- | ------ | --------- |
 | This spec                                                             | t-1214 | **Built** |
-| Price lists, pricing rules, an org's pricing terms                    | t-1215 | Not built |
+| Price lists, pricing rules, an org's pricing terms                    | t-1215 | **Built** |
 | The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | Not built |
 | Buying a pack; refunds and disputes                                   | t-1217 | Not built |
 | Automatic top-up                                                      | t-1218 | Not built |
@@ -30,6 +30,24 @@ Each section describes the design whether or not its task has merged.
 | The price list page for staff                                         | t-1223 | Not built |
 | Billing AI use after the period                                       | t-1221 | Not built |
 | The ledger as a CSV                                                   | t-1222 | Not built |
+
+**What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
+(`lib/billing/ai-charging.ts`), read through `aiCharging()` and
+`pricingRuleOf()` in `lib/billing/plans.ts`, whose init gate snapshots them;
+`priceAiCall()` and the two built-in rules (`lib/billing/pricing-rules.ts`);
+versions, terms and `resolveOrgPricing()` (`lib/billing/price-book.ts`);
+the content schema (`lib/validations/price-book.ts`); currency codes
+(`lib/billing/currency.ts`); the routes
+([price book](../api/admin-endpoints.md#price-book-ai-charging),
+[an org's terms](../api/org-endpoints.md#an-orgs-pricing-terms-for-ai-use));
+three config-health checks (`ai_charging_price_book`,
+`ai_charging_missing_tier`, `ai_charging_unrated_model`); and `npm run smoke:price-book`, which proves the
+trigger against Postgres. Where it chose something this spec leaves open, the
+call is recorded on t-1215. Two details beyond the text above:
+`priceAiCall()` takes an optional `currency` (the org's billing currency,
+which t-1216's account holds) and its answer also carries `balanceKey` and
+`lateVersion`; and a published version's `publishedById` may only be nulled
+**alone**, so the trigger compares every other column.
 
 ## Owner rulings this spec is built on
 

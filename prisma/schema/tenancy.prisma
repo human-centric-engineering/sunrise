@@ -93,6 +93,7 @@ model Org {
   billingWebhookEvents              BillingWebhookEvent[]
   billingUsageReports               BillingUsageReport[]
   billingUsageNotices               BillingUsageNotice[]
+  pricingTerms                      OrgPricingTerm[]
   subdomains                        OrgSubdomain[]
   subdomainHolds                    OrgSubdomainHold[]
 

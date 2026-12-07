@@ -939,6 +939,24 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: 'The billing plans and fallback plan an app registers from code (§139 t-1093), the same for every org. Which plan an org is on is its subscription row, read on every call and never held here.',
   },
   {
+    file: 'lib/billing/ai-charging.ts',
+    holders: ['state'],
+    posture: 'no-tenant-data',
+    why: 'How the app charges for AI use and the pricing rules it registers from code (§144 t-1215), the same for every org. Which org a call is priced for is passed on each call, never held here.',
+  },
+  {
+    file: 'lib/billing/currency.ts',
+    holders: ['known'],
+    posture: 'no-tenant-data',
+    why: "The runtime's list of ISO 4217 currency codes (§144 t-1215), built once from Intl; the same for every org.",
+  },
+  {
+    file: 'lib/billing/price-book.ts',
+    holders: ['parsedVersions'],
+    posture: 'global-config',
+    why: 'Parsed published price book versions by id (§144 t-1215). PriceBookVersion is global config with no orgId, and a published version never changes (a database trigger refuses it), so one process-wide copy is the whole truth. An org’s terms are read on every call and never held here.',
+  },
+  {
     file: 'lib/billing/provider.ts',
     holders: ['providers'],
     posture: 'no-tenant-data',

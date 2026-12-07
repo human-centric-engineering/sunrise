@@ -496,6 +496,28 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     },
   },
   {
+    // `SetNull`: a price book version is the operator's price list, and the
+    // database refuses any other change to a published one (§144 t-1215).
+    // What the subject receives is that they published it, not its prices.
+    model: 'PriceBookVersion',
+    section: 'priceBookVersionsPublished',
+    disposition: 'attribution',
+    description:
+      'Price list versions the subject published, as platform staff. The prices are not included.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.priceBookVersion.findMany({
+        where: { publishedById: userId },
+        select: { id: true, number: true, publishedAt: true, createdAt: true },
+        orderBy: { publishedAt: 'asc' },
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `Published price list version ${row.number ?? '?'}`,
+        createdAt: row.publishedAt ?? row.createdAt,
+      }));
+    },
+  },
+  {
     // `SetNull`: the key is the org's, not the person's (§137 t-1044). What
     // the subject receives is that they last saved it, never the key or its hint.
     model: 'AiOrgProviderKey',

@@ -806,6 +806,24 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     fetch: ({ orgId }) =>
       prisma.billingUsageNotice.findMany({ where: { orgId }, orderBy: { notifiedAt: 'asc' } }),
   },
+  {
+    model: 'OrgPricingTerm',
+    section: 'pricingTerms',
+    disposition: 'export',
+    description:
+      'Each change platform staff made to the organisation’s pricing terms for AI use: the price list version it is held on, its tier, a markup or own-key fee of its own, when each took effect, and why.',
+    // §144 t-1215. `orgId` is required, so there is no NULL-org row; it names
+    // no person (the admin audit log says who wrote it). Erased with the org
+    // by the cascade. `bps` is left out: it is a markup or a fee rate, and the
+    // org never sees vendor cost or markup (owner ruling, 2026-12-06); that a
+    // term of that kind was set, when and why, is still the org's to see.
+    fetch: ({ orgId }) =>
+      prisma.orgPricingTerm.findMany({
+        where: { orgId },
+        omit: { bps: true },
+        orderBy: [{ effectiveFrom: 'asc' }, { createdAt: 'asc' }],
+      }),
+  },
 ];
 
 /**

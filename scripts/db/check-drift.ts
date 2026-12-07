@@ -51,6 +51,7 @@ import {
   generatedColumnExists,
   getAppDriftProbes,
   indexExists,
+  triggerExists,
   mergeDriftProbes,
   tenancyDriftProbes,
   type DriftObject,
@@ -198,6 +199,32 @@ const DRIFT_OBJECTS: DriftObject[] = [
       'org_subdomain',
       'org_subdomain_primary_is_own_live_name',
       `CHECK ((("primaryOrgId" IS NULL) OR (("primaryOrgId" = "orgId") AND (status = 'LIVE'::"OrgSubdomainStatus"))))`
+    ),
+  },
+  {
+    // One price book draft at a time (§144 t-1215): two would each copy the
+    // same version, and the second publish would undo the first.
+    name: 'A15 price_book_version_one_draft',
+    kind: 'partial unique index',
+    table: 'price_book_version',
+    // Unique, and partial on DRAFT: a plain index of the same name and
+    // predicate would vouch for a guarantee it does not give.
+    probe: async () => {
+      const unique = await indexExists('price_book_version_one_draft', 'CREATE UNIQUE INDEX')();
+      if (!unique.ok) return unique;
+      return indexExists('price_book_version_one_draft', `WHERE (status = 'DRAFT'`)();
+    },
+  },
+  {
+    // A published price book version is never changed or deleted (§144
+    // t-1215): the trigger refuses it, through Prisma or raw SQL alike.
+    name: 'A16 price_book_version_immutable',
+    kind: 'row trigger',
+    table: 'price_book_version',
+    probe: triggerExists(
+      'price_book_version',
+      'price_book_version_immutable',
+      'price_book_version_immutable'
     ),
   },
   {

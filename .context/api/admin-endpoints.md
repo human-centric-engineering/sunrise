@@ -424,6 +424,48 @@ DELETE /api/v1/admin/invitations/jane%40example.com
 
 **Note**: The email parameter must be URL-encoded when it contains special characters like `@`. It is trimmed and lowercased before the lookup, as every invitation's address is stored, so `Jane@Example.com` deletes the invitation for `jane@example.com`.
 
+## Price Book (AI charging)
+
+```
+GET    /api/v1/admin/billing/price-book
+POST   /api/v1/admin/billing/price-book
+GET    /api/v1/admin/billing/price-book/[id]
+PATCH  /api/v1/admin/billing/price-book/[id]
+DELETE /api/v1/admin/billing/price-book/[id]
+POST   /api/v1/admin/billing/price-book/[id]/publish
+```
+
+The price list AI use is charged by (§144 t-1215,
+[Prepaid balances](../billing/prepaid-balances.md#the-price-book)). Platform
+admins only; every route answers `409 CONFLICT` with `details.reason:
+ai_charging_off` until the app calls `setAiCharging()`.
+
+- **List** returns `{ versions, mayChange }`: every version, the draft first,
+  then newest first, without content.
+- **Create** (`POST`, no body) starts the one draft as a copy of the latest
+  version's content (an empty price list when none exists): `201`. A second
+  draft is `409`, `details.reason: draft_exists`.
+- **Read** returns one version with its `content`, every amount a decimal
+  string (`"100000000"`): a JSON number loses precision past 2^53.
+- **Update** (`PATCH { content?, note? }`) replaces the draft's content
+  (checked for shape only, by `lib/validations/price-book.ts`) or note.
+- **Delete** removes the draft.
+- **Publish** (`POST { note, effectiveFrom? }`) checks the draft against the
+  app's registration (way, currencies, rule, plans, other versions' pack
+  lookup keys), gives it the next number and dates it: now when left out,
+  never before now, and after every published version's. `400
+VALIDATION_ERROR` names each field that does not fit.
+
+A published version cannot be updated or deleted: `409 CONFLICT`,
+`details.reason: not_a_draft`, and the database trigger refuses it whoever
+asks. Writes come only from the install org or an unbound admin API key at
+`multi` (`403`, `details.reason: shared_settings_install_org_only`), and each
+is audited: `billing.price_book.draft_create`, `…draft_update` (which fields
+changed), `…draft_delete`, `…publish` (number, date, note).
+
+An org's own terms (its pin, tier and overrides) are
+[`/api/v1/admin/orgs/[id]/pricing-terms`](./org-endpoints.md#an-orgs-pricing-terms-for-ai-use).
+
 ## Common Error Responses
 
 All admin endpoints return these errors for authentication/authorization failures:

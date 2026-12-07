@@ -145,7 +145,9 @@ import {
   __resetSubdomainNamesForTests,
 } from '@/lib/tenancy/subdomain-names';
 import {
+  aiCharging,
   billingPlansEnabled,
+  registeredPricingRules,
   fallbackPlan,
   registeredPlans,
   __resetBillingPlansForTests,
@@ -726,7 +728,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/billing.ts',
-    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended',
+    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215)',
     assert: () => {
       __resetBillingPlansForTests();
       // The read triggers the lazy init, so this exercises the REAL seam.
@@ -734,6 +736,9 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect(fallbackPlan()).toBeNull();
       // …so plans do not apply, at either tenancy mode.
       expect(billingPlansEnabled()).toBe(false);
+      // No way to charge for AI use, and no rule of the app's own (t-1215).
+      expect(aiCharging()).toBeNull();
+      expect(registeredPricingRules()).toEqual([]);
     },
   },
   {

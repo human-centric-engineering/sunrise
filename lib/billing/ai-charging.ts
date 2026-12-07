@@ -1,0 +1,325 @@
+/**
+ * How an app charges for AI use, and the pricing rules it registers (§144
+ * t-1215, `.context/billing/prepaid-balances.md#the-three-ways-to-charge`).
+ *
+ * An app chooses one way for the install with {@link setAiCharging}, and may
+ * add a rule of its own with {@link registerPricingRule}, both from
+ * `initAppBilling()` (`lib/app/billing.ts`). Both are held here and are in
+ * the billing init gate's snapshot (`lib/billing/plans.ts`), so an init that
+ * throws after calling them leaves nothing chosen and no rule registered.
+ *
+ * **Read through `lib/billing/plans.ts`** (`aiCharging()`,
+ * `pricingRuleOf()`), which runs the app's init lazily before the first read
+ * (`platform.seam-realm`). This module only holds and checks what the init
+ * registers, so it imports nothing that runs the init, and the gate can
+ * snapshot it without an import cycle.
+ *
+ * **At rest** (`setAiCharging()` never called, the shipped state) the reader
+ * answers `null` and nothing in billing prices, debits or refuses anything.
+ *
+ * What is code and what is a row: the way, the unit's name, which rule
+ * prices a call and the rule functions are code, here. Every number an org is
+ * charged by is a row in a published price book version
+ * (`lib/billing/price-book.ts`).
+ */
+
+import { isCurrencyCode } from '@/lib/billing/currency';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
+import type { PriceBookContent } from '@/lib/validations/price-book';
+
+/** The three ways an org can pay for AI use. */
+export const AI_CHARGING_WAYS = ['prepaid_unit', 'prepaid_money', 'postpaid'] as const;
+export type AiChargingWay = (typeof AI_CHARGING_WAYS)[number];
+
+/** The rules the platform ships; an app's own rule takes any other key. */
+export const BUILT_IN_PRICING_RULES = ['cost_plus_markup', 'per_native_token'] as const;
+export type BuiltInPricingRule = (typeof BUILT_IN_PRICING_RULES)[number];
+
+/** What a refund takes when the lot it is of has less left (t-1217). */
+export const REFUND_RULES = ['claw_back', 'lot_only'] as const;
+export type RefundRule = (typeof REFUND_RULES)[number];
+
+/** The most currencies an app may bill in. A sanity limit, not a design one. */
+export const MAX_AI_CHARGING_CURRENCIES = 20;
+
+/** The most pricing rules an app may register. A sanity limit, not a design one. */
+export const MAX_PRICING_RULES = 50;
+
+/** The app's own unit, under `prepaid_unit`. */
+export interface AiChargingUnit {
+  /** Lower-case letters, digits and underscores: `credits`. */
+  key: string;
+  singular: string;
+  plural: string;
+}
+
+/** What an app passes to {@link setAiCharging}. */
+export interface AiChargingDefinition {
+  way: AiChargingWay;
+  /** `prepaid_unit` only, and required there. */
+  unit?: AiChargingUnit;
+  /** What an org may be billed in, lower-case ISO 4217; the first is the default. */
+  currencies: readonly string[];
+  /** `cost_plus_markup`, `per_native_token`, or the key of a rule registered first. */
+  rule: string;
+  /** New work is refused below this balance, in micros (t-1216). Default `0n`. */
+  reserveMicros?: bigint;
+  /** Whether calls on an org's own key (§137) are charged a fee. Default `false`. */
+  ownKeyFee?: boolean;
+  /** What a refund takes past its lot (t-1217). Default `claw_back`. */
+  refundRule?: RefundRule;
+  /** Whether automatic top-up's monthly maximum counts tax (t-1218). Default `true`. */
+  topUpMaximumIncludesTax?: boolean;
+  /** Orgs never charged. Default: the install org, whose AI use is the operator's own. */
+  exempt?: (org: { orgId: string }) => boolean;
+}
+
+/** The app's choice, checked and frozen, with its defaults filled in. */
+export interface AiCharging {
+  readonly way: AiChargingWay;
+  readonly unit: Readonly<AiChargingUnit> | null;
+  readonly currencies: readonly string[];
+  readonly rule: string;
+  readonly reserveMicros: bigint;
+  readonly ownKeyFee: boolean;
+  readonly refundRule: RefundRule;
+  readonly topUpMaximumIncludesTax: boolean;
+  readonly exempt: (org: { orgId: string }) => boolean;
+}
+
+/**
+ * A cost row's own fields, as pricing reads them (`AiCostLog`). Amounts are
+ * the row's US-dollar floats: the pricing function turns each into whole
+ * micro-dollars once, at its top, and does integer arithmetic after.
+ */
+export interface AiCostRow {
+  model: string;
+  provider: string;
+  /** Every input token, cached or not. */
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  inputCostUsd: number;
+  outputCostUsd: number;
+  totalCostUsd: number;
+  isLocal: boolean;
+  ownKey: boolean;
+  operation: string;
+  metadata: unknown;
+}
+
+/** An org's terms at a date, as a rule reads them (`resolveOrgPricing()`). */
+export interface PricingRuleTerms {
+  /** The tier the org is charged at; its markup is {@link markupBps}. */
+  tierKey: string;
+  /** The org's markup: its override, else its tier's. */
+  markupBps: number;
+  /** The own-key fee rate: the org's override, else the version's; null for none. */
+  ownKeyFeeBps: number | null;
+  /** What the balance is held in: `unit`, or a currency code. */
+  balanceKey: string;
+  /** Whether staff pinned the org to its version. */
+  pinned: boolean;
+}
+
+/** What an app's rule is handed. */
+export interface PricingRuleInput {
+  cost: Readonly<AiCostRow>;
+  terms: Readonly<PricingRuleTerms>;
+  version: { readonly id: string; readonly number: number; readonly content: PriceBookContent };
+}
+
+/** A rule as an app registers it. */
+export interface PricingRuleDefinition {
+  /** Lower-case letters, digits and underscores; not a built-in rule's key. */
+  key: string;
+  /**
+   * The charge for one cost row, in micros of the balance's unit. Pure: it
+   * reads only what it is handed. A throw, a negative, or anything that is
+   * not a `bigint` is logged and the call is priced by cost plus markup
+   * instead.
+   */
+  price: (input: PricingRuleInput) => { chargeMicros: bigint };
+}
+
+export interface RegisteredPricingRule {
+  readonly key: string;
+  readonly price: PricingRuleDefinition['price'];
+}
+
+interface AiChargingState {
+  charging: AiCharging | null;
+  rules: Map<string, RegisteredPricingRule>;
+}
+
+const state: AiChargingState = { charging: null, rules: new Map() };
+
+/**
+ * The registration's live state, for the billing init gate's snapshot and
+ * restore and for its readers (`lib/billing/plans.ts`). Not for anything
+ * else: read through `aiCharging()` and `pricingRuleOf()`, which run the
+ * app's init first.
+ */
+export function aiChargingSlot(): AiChargingState {
+  return state;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isBuiltInRule(key: string): key is BuiltInPricingRule {
+  return (BUILT_IN_PRICING_RULES as readonly string[]).includes(key);
+}
+
+function nonEmptyText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= max ? trimmed : null;
+}
+
+function defaultExempt({ orgId }: { orgId: string }): boolean {
+  return orgId === INSTALL_ORG_ID;
+}
+
+/**
+ * Choose how orgs pay for AI use, for the install. Call once, from
+ * `initAppBilling()`; a later call replaces it. A way that is not one of
+ * the three, a unit missing under `prepaid_unit` (or given under another
+ * way), no currency or one that is not a lower-case ISO 4217 code, a rule
+ * that is neither built in nor registered first, or a reserve that is not a
+ * `bigint` of zero or more throws, which rolls back the whole init.
+ */
+export function setAiCharging(definition: AiChargingDefinition): void {
+  // Checked rather than trusted: an init written in JavaScript, or built from
+  // config, can pass anything.
+  if (!isRecord(definition)) throw new Error('setAiCharging() needs an object');
+  const way: unknown = definition.way;
+  if (typeof way !== 'string' || !(AI_CHARGING_WAYS as readonly string[]).includes(way)) {
+    throw new Error(
+      `AI charging way ${JSON.stringify(way)} must be one of ${AI_CHARGING_WAYS.join(', ')}`
+    );
+  }
+  const chosenWay = way as AiChargingWay;
+
+  const rawUnit: unknown = definition.unit;
+  let unit: Readonly<AiChargingUnit> | null = null;
+  if (chosenWay === 'prepaid_unit') {
+    if (!isRecord(rawUnit)) {
+      throw new Error('AI charging prepaid_unit needs a unit: { key, singular, plural }');
+    }
+    const key = rawUnit.key;
+    const singular = nonEmptyText(rawUnit.singular, 50);
+    const plural = nonEmptyText(rawUnit.plural, 50);
+    if (typeof key !== 'string' || !ENTITLEMENT_KEY_PATTERN.test(key)) {
+      throw new Error(
+        `AI charging unit key ${JSON.stringify(key)} must be lower-case letters, digits and underscores, starting with a letter`
+      );
+    }
+    if (singular === null || plural === null) {
+      throw new Error(
+        'AI charging unit needs a singular and a plural name, each 1 to 50 characters'
+      );
+    }
+    unit = Object.freeze({ key, singular, plural });
+  } else if (rawUnit !== undefined) {
+    throw new Error(
+      `AI charging way ${chosenWay} takes no unit: the balance is money, or there is none`
+    );
+  }
+
+  const rawCurrencies: unknown = definition.currencies;
+  if (!Array.isArray(rawCurrencies) || rawCurrencies.length === 0) {
+    throw new Error('AI charging needs at least one currency, such as ["gbp"]');
+  }
+  if (rawCurrencies.length > MAX_AI_CHARGING_CURRENCIES) {
+    throw new Error(`AI charging takes at most ${MAX_AI_CHARGING_CURRENCIES} currencies`);
+  }
+  const currencies: string[] = [];
+  for (const code of rawCurrencies) {
+    if (!isCurrencyCode(code)) {
+      throw new Error(
+        `AI charging currency ${JSON.stringify(code)} must be a lower-case ISO 4217 code, such as "gbp"`
+      );
+    }
+    if (currencies.includes(code)) throw new Error(`AI charging lists currency "${code}" twice`);
+    currencies.push(code);
+  }
+
+  const rule: unknown = definition.rule;
+  if (typeof rule !== 'string' || (!isBuiltInRule(rule) && !state.rules.has(rule))) {
+    throw new Error(
+      `AI charging rule ${JSON.stringify(rule)} must be cost_plus_markup, per_native_token, or the key of a rule registered with registerPricingRule() before it`
+    );
+  }
+
+  const reserve: unknown = definition.reserveMicros ?? 0n;
+  if (typeof reserve !== 'bigint' || reserve < 0n) {
+    throw new Error(
+      'AI charging reserveMicros must be a bigint of zero or more, such as 5_000_000n'
+    );
+  }
+
+  const ownKeyFee: unknown = definition.ownKeyFee ?? false;
+  if (typeof ownKeyFee !== 'boolean')
+    throw new Error('AI charging ownKeyFee must be true or false');
+
+  const refundRule: unknown = definition.refundRule ?? 'claw_back';
+  if (typeof refundRule !== 'string' || !(REFUND_RULES as readonly string[]).includes(refundRule)) {
+    throw new Error(`AI charging refundRule must be one of ${REFUND_RULES.join(', ')}`);
+  }
+
+  const includesTax: unknown = definition.topUpMaximumIncludesTax ?? true;
+  if (typeof includesTax !== 'boolean') {
+    throw new Error('AI charging topUpMaximumIncludesTax must be true or false');
+  }
+
+  const exempt: unknown = definition.exempt ?? defaultExempt;
+  if (typeof exempt !== 'function') {
+    throw new Error('AI charging exempt must be a function of { orgId }');
+  }
+
+  state.charging = Object.freeze({
+    way: chosenWay,
+    unit,
+    currencies: Object.freeze(currencies),
+    rule,
+    reserveMicros: reserve,
+    ownKeyFee,
+    refundRule: refundRule as RefundRule,
+    topUpMaximumIncludesTax: includesTax,
+    exempt: exempt as (org: { orgId: string }) => boolean,
+  });
+}
+
+/**
+ * Register a pricing rule of the app's own. Call from `initAppBilling()`,
+ * before `setAiCharging()` names it. Re-registering a key replaces it. A key
+ * that is not a key, a built-in rule's key, a `price` that is not a
+ * function, or a rule past the {@link MAX_PRICING_RULES}th throws, which
+ * rolls back the whole init.
+ */
+export function registerPricingRule(definition: PricingRuleDefinition): void {
+  if (!isRecord(definition)) throw new Error('registerPricingRule() needs an object');
+  const key: unknown = definition.key;
+  if (typeof key !== 'string' || !ENTITLEMENT_KEY_PATTERN.test(key)) {
+    throw new Error(
+      `Pricing rule key ${JSON.stringify(key)} must be lower-case letters, digits and underscores, starting with a letter, at most 48 characters`
+    );
+  }
+  if (isBuiltInRule(key)) {
+    throw new Error(`Pricing rule "${key}" is built in; register yours under another key`);
+  }
+  const price: unknown = definition.price;
+  if (typeof price !== 'function') {
+    throw new Error(`Pricing rule "${key}" needs a price function`);
+  }
+  if (!state.rules.has(key) && state.rules.size >= MAX_PRICING_RULES) {
+    throw new Error(
+      `At most ${MAX_PRICING_RULES} pricing rules can be registered; "${key}" is one too many`
+    );
+  }
+  state.rules.set(key, Object.freeze({ key, price: price as PricingRuleDefinition['price'] }));
+}

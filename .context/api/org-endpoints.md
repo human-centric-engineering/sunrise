@@ -46,6 +46,7 @@ the per-admin export sub-cap noted below.
 | `GET/PATCH/DELETE …/orgs/[id]/entitlements`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
 | `GET/PATCH …/orgs/[id]/meters`               | `withAdminAuth` | Platform admins.                                                                                                                                       |
 | `GET/PATCH …/orgs/[id]/plan`                 | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/POST …/orgs/[id]/pricing-terms`         | `withAdminAuth` | Platform admins.                                                                                                                                       |
 | `GET /api/v1/orgs/[id]/billing`              | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
 | `POST /api/v1/orgs/[id]/billing/checkout`    | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
 | `POST /api/v1/orgs/[id]/billing/portal`      | `withAuth`      | As above.                                                                                                                                              |
@@ -794,6 +795,34 @@ nothing registers) · `403 FORBIDDEN` (a write from a customer's org at
 do not apply on this install; `provider_managed` when a provider subscription
 that has not ended decides the org's plan; or, with no reason, another write
 to the org's settings landed at the same time, so assign the plan again).
+
+### An org's pricing terms for AI use
+
+```
+GET  /api/v1/admin/orgs/[id]/pricing-terms
+POST /api/v1/admin/orgs/[id]/pricing-terms
+```
+
+The org's dated pricing terms (§144 t-1215, [Prepaid balances](../billing/prepaid-balances.md#an-orgs-terms)).
+`GET` returns `{ orgId, terms, current, mayChange }`: every term, newest first
+(`{ id, kind, versionId, tierKey, bps, effectiveFrom, reason, createdAt }`),
+and what they resolve to now (`{ versionId, versionNumber, pinned,
+lateVersion, tierKey, missingTierKey, markupBps, markupOverridden,
+ownKeyFeeBps }`, or `null` while no version is published). `POST` adds one
+term, never editing an old one: `{ kind: 'version_pin', versionId | null }`,
+`{ kind: 'tier', tierKey | null }`, or `{ kind: 'markup_override' |
+'own_key_fee', bps | null }`, each with a `reason` and an optional
+`effectiveFrom` (now when left out; never before). A pin names a published
+version already in force by then; a tier must be in the version the org is on
+then. It answers `201 { term, current }` and writes an `org.pricing_term.add`
+audit row. At `multi` the write comes only from the install org or an unbound
+admin API key.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a value the
+term cannot take, naming the field) · `403 FORBIDDEN` (a write from a
+customer's org, `details.reason: shared_settings_install_org_only`) ·
+`404 NOT_FOUND` (no such org) · `409 CONFLICT` (`details.reason:
+ai_charging_off` until the app chooses a way to charge).
 
 ### An org's billing, for its own admins
 
