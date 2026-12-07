@@ -24,7 +24,7 @@ Each section describes the design whether or not its task has merged.
 | This spec                                                             | t-1214 | **Built** |
 | Price lists, pricing rules, an org's pricing terms                    | t-1215 | **Built** |
 | The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | **Built** |
-| Buying a pack; refunds and disputes                                   | t-1217 | Not built |
+| Buying a pack; refunds and disputes                                   | t-1217 | **Built** |
 | Automatic top-up                                                      | t-1218 | Not built |
 | The org billing page and the staff org page                           | t-1219 | Not built |
 | The price list page for staff                                         | t-1223 | Not built |
@@ -82,6 +82,34 @@ t-1222: dates are UTC and the file is named for its scope and UTC dates;
 the all-orgs file includes erased orgs' entries; the range has no cap. The
 "provider's payment and invoice reference" is the lot's `reference` until
 t-1217 adds `BillingPayment`.
+
+**What t-1217 built.** `BillingPayment` and `BillingLot.paymentId`, unique
+(migration `20261207120000_billing_payment`, its amounts' CHECK probed as
+A18); the provider interface's one-off half (`oneOffCheckout`,
+`refundEvents`, `createPackCheckout`, `fetchPayment`, `ProviderPayment`,
+`payment_changed`; `chargeWithoutCustomer` is declared by no adapter until
+t-1218); the pack checkout (`lib/billing/balance/packs.ts`,
+`POST /api/v1/orgs/[id]/billing/packs/checkout`); `reconcilePayment`
+(`lib/billing/balance/payments.ts`), run by the webhook under the account
+row inside its own transaction (`withAccountLockIn`); the Stripe adapter's
+mapping; config health's `billing_packs_unsupported`, and
+`billing_tax_unsupported` for a pack taxed when spent through an `own`
+adapter; and `npm run smoke:packs`. Where it chose what the text leaves
+open, the call is recorded on t-1217: an abandoned `PENDING` checkout
+blocks a new one for thirty minutes, and the next checkout after that
+fails it if the provider never named a payment (a late payment still
+credits it); a paid amount that differs from the price, or a currency
+other than the one sold, is logged and the lot still made; the lot expires
+the pack's days from when the webhook first sees it paid; under `lot_only`
+the payment's `refundedMicros` holds the share the refunds account for,
+not what was taken, so a later refund or dispute never takes the part
+given away; the org buys in its account's currency, else its
+subscription's, else the app's first; a pack checkout saves no card
+(t-1218's, with consent); `oneOffCheckout` is declared on the provider's
+registration as `tax` is; Stripe's payment is read from its Checkout
+Session, else from the invoice payments listed by the PaymentIntent; and a
+`payment_changed` event for a payment the platform did not start (a
+subscription's invoice) is recorded `no_payment` and changes nothing.
 
 **What t-1221 built.** The meter `ai_charge_minor`: `countAiCharges()` and
 `aiChargesSettledThrough()` (`lib/billing/balance/postpaid.ts`), joined to
