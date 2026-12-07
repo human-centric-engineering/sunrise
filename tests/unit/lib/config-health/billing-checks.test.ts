@@ -1,10 +1,11 @@
 /**
  * Unit Tests: the billing config-health checks (§139 t-1094)
  *
- * Three checks, each applying only once BILLING_PROVIDER is set, so an
+ * Four checks, each applying only once BILLING_PROVIDER is set, so an
  * install that does not bill sees none: the provider not on (unknown, or its
- * keys missing), the variable set at single, and no fallback plan while
- * billing is on. Each reports presence only.
+ * keys missing), the variable set at single, no fallback plan while billing
+ * is on, and provider-calculated tax chosen with a provider that cannot
+ * calculate it (t-1210). Each reports presence only.
  *
  * @see lib/config-health/checks.ts
  */
@@ -17,12 +18,23 @@ const mockEnv = vi.hoisted(() => ({
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
 vi.mock('@/lib/logging', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-const state = vi.hoisted((): { on: boolean; fallback: unknown } => ({ on: false, fallback: null }));
+const state = vi.hoisted(
+  (): { on: boolean; fallback: unknown; taxMode: string; taxCapability: string | undefined } => ({
+    on: false,
+    fallback: null,
+    taxMode: 'none',
+    taxCapability: undefined,
+  })
+);
 vi.mock('@/lib/billing/config', () => ({
   billingProviderState: () => ({ on: state.on }),
   billingEnabled: () => state.on,
+  billingProviderTaxCapability: () => state.taxCapability,
 }));
-vi.mock('@/lib/billing/plans', () => ({ fallbackPlan: () => state.fallback }));
+vi.mock('@/lib/billing/plans', () => ({
+  fallbackPlan: () => state.fallback,
+  billingTaxMode: () => state.taxMode,
+}));
 
 import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
 
@@ -41,11 +53,18 @@ beforeEach(() => {
   mockEnv.BILLING_PROVIDER = undefined;
   state.on = false;
   state.fallback = null;
+  state.taxMode = 'none';
+  state.taxCapability = undefined;
 });
 
 describe('billing config-health checks', () => {
   it('none applies while BILLING_PROVIDER is unset', () => {
-    for (const key of ['billing_provider', 'billing_single_tenant', 'billing_fallback_plan']) {
+    for (const key of [
+      'billing_provider',
+      'billing_single_tenant',
+      'billing_fallback_plan',
+      'billing_tax_unsupported',
+    ]) {
       expect(check(key).applicable, key).toBe(false);
     }
   });
@@ -82,5 +101,26 @@ describe('billing config-health checks', () => {
     });
     state.fallback = { key: 'free' };
     expect(check('billing_fallback_plan').present).toBe(true);
+  });
+
+  it('billing_tax_unsupported: critical under provider tax with a provider that cannot calculate it', () => {
+    mockEnv.BILLING_PROVIDER = 'acme';
+    state.on = true;
+    // Under `none` it does not apply, whatever the provider can do.
+    expect(check('billing_tax_unsupported').applicable).toBe(false);
+    state.taxMode = 'provider';
+    expect(check('billing_tax_unsupported')).toEqual({
+      applicable: true,
+      present: false,
+      severity: 'critical',
+    });
+    // A provider that calculates, or whose tax is its own, meets it.
+    state.taxCapability = 'calculates';
+    expect(check('billing_tax_unsupported').present).toBe(true);
+    state.taxCapability = 'own';
+    expect(check('billing_tax_unsupported').present).toBe(true);
+    // And with billing off it does not apply: billing_provider says why.
+    state.on = false;
+    expect(check('billing_tax_unsupported').applicable).toBe(false);
   });
 });

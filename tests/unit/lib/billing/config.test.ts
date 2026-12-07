@@ -48,6 +48,7 @@ import {
   billingEnabled,
   billingProvider,
   billingProviderState,
+  billingProviderTaxCapability,
 } from '@/lib/billing/config';
 import { __resetBillingPlansForTests } from '@/lib/billing/plans';
 import { registerBillingProvider, type BillingProvider } from '@/lib/billing/provider';
@@ -68,8 +69,8 @@ const STRIPE_ON = {
   STRIPE_WEBHOOK_SECRET: 'whsec_x',
 };
 
-function fakeProvider(key: string): BillingProvider {
-  return { key } as unknown as BillingProvider;
+function fakeProvider(key: string, tax?: 'calculates' | 'own'): BillingProvider {
+  return { key, ...(tax ? { capabilities: { tax } } : {}) } as unknown as BillingProvider;
 }
 
 beforeEach(() => {
@@ -146,10 +147,52 @@ describe('registerBillingProvider', () => {
     ['core’s own key', { key: 'stripe', create: () => fakeProvider('stripe') }],
     ['a key that is not a key', { key: 'Pad dle', create: () => fakeProvider('x') }],
     ['no create()', { key: 'paddle' }],
+    [
+      'a tax capability that is not one',
+      { key: 'paddle', create: () => fakeProvider('x'), tax: 'none' },
+    ],
   ])('refuses %s', (_name, registration) => {
     expect(() =>
       registerBillingProvider(registration as Parameters<typeof registerBillingProvider>[0])
     ).toThrow();
+  });
+
+  it('names the tax capabilities it takes when refusing one (t-1210)', () => {
+    expect(() =>
+      registerBillingProvider({
+        key: 'paddle',
+        create: () => fakeProvider('paddle'),
+        tax: 'yes' as unknown as 'own',
+      })
+    ).toThrow(
+      'Billing provider "paddle" declares tax "yes"; it must be calculates or own, or left out'
+    );
+  });
+});
+
+describe('billingProviderTaxCapability (t-1210)', () => {
+  it('is known for stripe without building it, and undefined when nothing is named', () => {
+    setEnv({});
+    expect(billingProviderTaxCapability()).toBeUndefined();
+    loaded.stripe = false;
+    setEnv({ BILLING_PROVIDER: 'stripe' });
+    expect(billingProviderTaxCapability()).toBe('calculates');
+    expect(loaded.stripe).toBe(false);
+  });
+
+  it('reads an app’s provider from its registration, without building it', () => {
+    const create = vi.fn(() => fakeProvider('mor', 'own'));
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({ key: 'mor', create, tax: 'own' });
+      registerBillingProvider({ key: 'plain', create: () => fakeProvider('plain') });
+    });
+    setEnv({ BILLING_PROVIDER: 'mor' });
+    expect(billingProviderTaxCapability()).toBe('own');
+    expect(create).not.toHaveBeenCalled();
+    setEnv({ BILLING_PROVIDER: 'plain' });
+    expect(billingProviderTaxCapability()).toBeUndefined();
+    setEnv({ BILLING_PROVIDER: 'nobody' });
+    expect(billingProviderTaxCapability()).toBeUndefined();
   });
 });
 
@@ -190,6 +233,36 @@ describe('billingProvider', () => {
     __resetBillingProviderForTests();
     setEnv({ BILLING_PROVIDER: 'liar' });
     await expect(billingProvider()).rejects.toThrow(/reports its key/);
+  });
+
+  it('refuses to build an adapter whose tax capability differs from its registration (t-1210)', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'same',
+        create: () => fakeProvider('same', 'own'),
+        tax: 'own',
+      });
+      registerBillingProvider({
+        key: 'under',
+        create: () => fakeProvider('under'),
+        tax: 'calculates',
+      });
+      registerBillingProvider({ key: 'over', create: () => fakeProvider('over', 'calculates') });
+    });
+    setEnv({ BILLING_PROVIDER: 'same' });
+    expect((await billingProvider())?.capabilities).toEqual({ tax: 'own' });
+
+    __resetBillingProviderForTests();
+    setEnv({ BILLING_PROVIDER: 'under' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "under" is registered with tax calculates and declares capabilities.tax none'
+    );
+
+    __resetBillingProviderForTests();
+    setEnv({ BILLING_PROVIDER: 'over' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "over" is registered with tax none and declares capabilities.tax calculates'
+    );
   });
 
   it('tries again after a build that threw', async () => {
