@@ -98,7 +98,10 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
      `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `payment_intent.succeeded`,
      `payment_intent.payment_failed`, `charge.refunded`,
-     `charge.dispute.created` and `charge.dispute.closed`
+     `charge.dispute.created` and `charge.dispute.closed`. Automatic
+     top-up ([prepaid-balances.md](./prepaid-balances.md#automatic-top-up))
+     needs no others: its invoice's payment raises the same
+     `payment_intent.*` events
 
    Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. Any
    API version works: the webhook reads only each event's id, type and
@@ -110,7 +113,9 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
    prices, read on customers' search, and write on meter events if a plan
    has a soft cap) into `STRIPE_SECRET_KEY`. If the app sells prepaid packs,
    a restricted key also needs read on payment intents, invoices, invoice
-   payments and disputes (**not verified** on a live account).
+   payments and disputes; for automatic top-up, write on invoices and
+   invoice items and read on payment methods as well (**not verified** on a
+   live account).
 4. **Failed payments** (Billing → Revenue recovery → Retries): choose to
    cancel the subscription, or mark it unpaid, once retries fail. Left as
    past due, the org keeps its plan for as long as Stripe keeps it there; the
@@ -168,7 +173,9 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
     if the app names no fallback plan, if the app chose `provider` tax
     with a provider that cannot calculate it (`billing_tax_unsupported`),
     or if the price list sells packs and the provider cannot take a one-off
-    payment (`billing_packs_unsupported`).
+    payment (`billing_packs_unsupported`) or charge a saved card without the
+    customer, so automatic top-up cannot be turned on
+    (`billing_top_up_unsupported`).
 
 For local development, the Stripe CLI forwards test-mode events to your dev
 server and prints a signing secret for them:
@@ -1294,10 +1301,20 @@ passes it, which decides two of the rows.
   operator allows it in the portal's settings; nothing in the platform
   stores either.
 - **A saved-card charge with no customer present** (§144's top-up) is not a
-  Checkout Session, and a bare PaymentIntent carries no automatic tax.
-  t-1218 settles how its instruction is honoured
-  ([`prepaid-balances.md`](./prepaid-balances.md#stripes-mapping)); the
-  instruction's shape does not change.
+  Checkout Session, and a bare PaymentIntent carries no automatic tax. So
+  t-1218 charges it **through an invoice**: `calculate: true` is
+  `automatic_tax: { enabled: true }` on the invoice, which Stripe Tax
+  calculates from the customer's saved address (collected at their pack
+  checkout) before the invoice is finalised and paid off-session.
+  `collectTaxId` and `collectBillingAddress` do not apply, since nobody is
+  present to be asked. The invoice records the tax, which `fetchPayment`
+  reads as for a pack ([What a payment record keeps](#what-a-payment-record-keeps)).
+  Under `none` the invoice has no `automatic_tax`. The instruction's shape
+  does not change ([`prepaid-balances.md`](./prepaid-balances.md#stripes-mapping)).
+  **Not verified** on a live account: a customer with no address saved
+  makes Stripe refuse to finalise an invoice with automatic tax, which the
+  platform reads as a charge with no answer, asked again each tick until
+  the top-up fails at 24 hours.
 
 ### Setting up Stripe Tax
 
