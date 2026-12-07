@@ -74,6 +74,7 @@ vi.mock('@/lib/email/locale', () => ({
 
 // ─── Plans ──────────────────────────────────────────────────────────────────
 
+const mockAiCharging = vi.hoisted(() => vi.fn());
 const plans = vi.hoisted(() => ({
   enabled: true,
   handler: null as null | ((notice: unknown) => unknown),
@@ -84,7 +85,14 @@ vi.mock('@/lib/billing/plans', () => ({
   registeredPlans: () => plans.list,
   planOf: (key: string) => (plans.list as { key: string }[]).find((p) => p.key === key),
   appUsageNoticeHandler: () => plans.handler,
+  aiCharging: mockAiCharging,
 }));
+
+// The org's billing currency is postpaid.test.ts's; here, when it is asked for.
+const mockPostpaidCurrency = vi.hoisted(() =>
+  vi.fn(async (_orgId: string, _charging: unknown) => 'gbp')
+);
+vi.mock('@/lib/billing/balance/postpaid', () => ({ postpaidCurrency: mockPostpaidCurrency }));
 
 const item = (meterKey: string, overage: string, allowance = 10) => ({
   meterKey,
@@ -147,6 +155,7 @@ import {
   allowanceWindow,
   emailOwners,
   loadPlanAllowances,
+  meteredItemLabel,
   runUsageNotices,
 } from '@/lib/billing/usage-notices';
 import { logger } from '@/lib/logging';
@@ -182,6 +191,8 @@ beforeEach(() => {
   told.length = 0;
   plans.enabled = true;
   plans.list = [PLAN];
+  mockAiCharging.mockReset();
+  mockPostpaidCurrency.mockClear();
   plans.handler = (notice) => {
     told.push(notice as (typeof told)[number]);
   };
@@ -488,6 +499,56 @@ describe('loadPlanAllowances', () => {
     expect(await loadPlanAllowances(ORG, NOW)).toEqual([]);
     onPlan({ planKey: 'gone' });
     expect(await loadPlanAllowances(ORG, NOW)).toEqual([]);
+  });
+});
+
+describe('AI use billed after the period (§144 t-1221)', () => {
+  const CHARGING = { way: 'postpaid', currencies: ['gbp', 'usd'] };
+
+  it('labels the ai_charge_minor meter "AI use", beside the other labels', () => {
+    expect(meteredItemLabel('ai_charge_minor')).toBe('AI use');
+    expect(meteredItemLabel('ai_spend_cents')).toBe('AI spend');
+    expect(meteredItemLabel('leads')).toBe('Leads');
+  });
+
+  it('gives the AI use item the org’s billing currency, in minor units, and every other item none', async () => {
+    plans.list = [
+      {
+        key: 'pro',
+        meteredItems: {
+          leads: item('leads', 'warn'),
+          ai_spend_cents: item('ai_spend_cents', 'soft_cap', 500),
+          ai_charge_minor: item('ai_charge_minor', 'soft_cap', 2000),
+        },
+      },
+    ];
+    mockAiCharging.mockReturnValue(CHARGING);
+    mockPostpaidCurrency.mockResolvedValue('gbp');
+    onPlan();
+    counts.set(`${ORG}:ai_charge_minor`, 1873);
+
+    const items = await loadPlanAllowances(ORG, NOW);
+
+    expect(mockPostpaidCurrency).toHaveBeenCalledTimes(1);
+    expect(mockPostpaidCurrency).toHaveBeenCalledWith(ORG, CHARGING);
+    expect(
+      items.map((i) => ({ key: i.key, label: i.label, currency: i.currency, money: i.money }))
+    ).toEqual([
+      { key: 'leads', label: 'Leads', currency: null, money: false },
+      { key: 'ai_spend_cents', label: 'AI spend', currency: null, money: true },
+      { key: 'ai_charge_minor', label: 'AI use', currency: 'gbp', money: false },
+    ]);
+    expect(items[2]).toMatchObject({ used: 1873, allowance: 2000 });
+  });
+
+  it('does not read the AI charging config or the currency when the plan has no ai_charge_minor', async () => {
+    onPlan();
+
+    const items = await loadPlanAllowances(ORG, NOW);
+
+    expect(items).toHaveLength(2);
+    expect(mockAiCharging).not.toHaveBeenCalled();
+    expect(mockPostpaidCurrency).not.toHaveBeenCalled();
   });
 });
 

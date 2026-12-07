@@ -48,6 +48,30 @@ vi.mock('@/lib/billing/plans', () => ({
   planOf: (key: string) => (plans.list as { key: string }[]).find((p) => p.key === key),
 }));
 
+// ─── AI use billed after the period (§144 t-1221) ───────────────────────────
+
+const postpaid = vi.hoisted(() => ({
+  count: vi.fn(async () => 0),
+  settled: vi.fn(async () => true),
+}));
+vi.mock('@/lib/billing/balance/postpaid', () => ({
+  countAiCharges: postpaid.count,
+  aiChargesSettledThrough: postpaid.settled,
+}));
+
+const POSTPAID = {
+  key: 'postpaid',
+  meteredItems: {
+    ai_charge_minor: {
+      meterKey: 'ai_charge_minor',
+      overage: 'soft_cap',
+      allowance: 0,
+      providerMeter: 'ai_charges',
+      warnAtPercent: null,
+    },
+  },
+};
+
 const METERED = {
   key: 'pro',
   meteredItems: {
@@ -289,7 +313,9 @@ beforeEach(() => {
   db.cost = 0;
   counts.clear();
   plans.enabled = true;
-  plans.list = [METERED, UNMETERED];
+  plans.list = [METERED, UNMETERED, POSTPAID];
+  postpaid.count.mockResolvedValue(0);
+  postpaid.settled.mockResolvedValue(true);
   provider = makeProvider();
   fake.provider = provider;
 });
@@ -895,5 +921,84 @@ describe('countUsage', () => {
 
     db.cost = null;
     expect(await countUsage(ORG, 'ai_spend_cents', { from: NOV, to: DEC })).toBe(0);
+  });
+});
+
+describe('AI use billed after the period (§144 t-1221)', () => {
+  it('counts ai_charge_minor through the postpaid count, not a meter', async () => {
+    postpaid.count.mockResolvedValue(1_873);
+    expect(await countUsage(ORG, 'ai_charge_minor', { from: NOV, to: DEC })).toBe(1_873);
+    expect(postpaid.count).toHaveBeenCalledWith(ORG, { from: NOV, to: DEC });
+    expect(mockCountMeter).not.toHaveBeenCalled();
+  });
+
+  it('leaves a closed period uncounted until its charges are all in, then counts and sends it once', async () => {
+    record({ planKey: 'postpaid' });
+    postpaid.count.mockResolvedValue(1_873);
+    postpaid.settled.mockResolvedValue(false);
+
+    const first = await runUsageReports(NOW);
+
+    expect(first).toMatchObject({ closed: 1, counted: 0, sent: 0, failed: 0 });
+    expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'PENDING', used: null });
+    expect(postpaid.settled).toHaveBeenCalledWith(ORG, DEC);
+    expect(postpaid.count).not.toHaveBeenCalled();
+    expect(provider.reportUsage).not.toHaveBeenCalled();
+
+    postpaid.settled.mockResolvedValue(true);
+    const second = await runUsageReports(NOW);
+    await runUsageReports(new Date(NOW.getTime() + 60 * MINUTE));
+
+    expect(second).toMatchObject({ counted: 1, sent: 1 });
+    expect(reportFor('ai_charge_minor')).toMatchObject({
+      status: 'SENT',
+      used: 1_873,
+      quantity: 1_873,
+    });
+    expect(sends()).toEqual([
+      expect.objectContaining({ providerMeter: 'ai_charges', quantity: 1_873, final: true }),
+    ]);
+  });
+
+  it('warns once the wait runs past the provider’s default grace period', async () => {
+    record({ planKey: 'postpaid' });
+    postpaid.settled.mockResolvedValue(false);
+
+    await runUsageReports(NOW);
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('still waits'),
+      expect.anything()
+    );
+    await runUsageReports(new Date(DEC.getTime() + 61 * MINUTE));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('still waits'),
+      expect.objectContaining({ orgId: ORG, periodEnd: DEC })
+    );
+  });
+
+  it('does not wait for any other meter', async () => {
+    record();
+    counts.set(`${ORG}:convos`, 25);
+    postpaid.settled.mockResolvedValue(false);
+
+    await runUsageReports(NOW);
+
+    expect(reportFor()).toMatchObject({ status: 'SENT', quantity: 15 });
+    expect(postpaid.settled).not.toHaveBeenCalled();
+  });
+
+  it('is counted without waiting before an erasure cancels the subscription', async () => {
+    record({ planKey: 'postpaid' });
+    await closeBillingPeriod(
+      asDb,
+      { ...subscriptionOf(NOV), planKey: 'postpaid' },
+      { periodEnd: DEC, lastPeriod: false }
+    );
+    postpaid.count.mockResolvedValue(250);
+    postpaid.settled.mockResolvedValue(false);
+
+    expect(await reportBeforeCancelling(provider, ORG, NOW)).toBe(1);
+    expect(postpaid.settled).not.toHaveBeenCalled();
+    expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'SENT', quantity: 250 });
   });
 });
