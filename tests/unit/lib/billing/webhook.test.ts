@@ -55,11 +55,14 @@ interface Plan {
 const plans = vi.hoisted(() => ({
   list: [] as Plan[],
   fallback: null as string | null,
+  /** The app's way to charge for AI use: none, unless a test chooses postpaid. */
+  aiCharging: null as { way: string; currencies: string[] } | null,
 }));
 vi.mock('@/lib/billing/plans', () => ({
   registeredPlans: () => plans.list,
   planOf: (key: string) => plans.list.find((p) => p.key === key),
   fallbackPlan: () => plans.list.find((p) => p.key === plans.fallback) ?? null,
+  aiCharging: () => plans.aiCharging,
 }));
 
 function plan(key: string, overrides: Partial<Plan> = {}): Plan {
@@ -382,6 +385,7 @@ beforeEach(() => {
     plan('team', { switches: { reports: true, sso: true }, priceLookupKey: 'team_monthly' }),
   ];
   plans.fallback = 'free';
+  plans.aiCharging = null;
   provider = makeProvider();
   fake.provider = provider;
 });

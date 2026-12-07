@@ -34,6 +34,7 @@
  * @see .context/billing/billing.md#usage-reporting
  */
 
+import type { AiChargingWay } from '@/lib/billing/ai-charging';
 import { allMeters } from '@/lib/tenancy/meters';
 import { meterLimitSchema } from '@/lib/validations/tenancy';
 
@@ -44,6 +45,20 @@ export const OVERAGE_RULES: readonly OverageRule[] = ['warn', 'soft_cap', 'hard_
 
 /** The platform's AI spend meter: the org's AI cost within the period, in whole cents. */
 export const AI_SPEND_METER_KEY = 'ai_spend_cents';
+
+/**
+ * The platform's postpaid AI charge meter (§144 t-1221): the org's priced AI
+ * use within the period, in whole minor units of its billing currency. Offered
+ * only when the app bills AI use after the period (`setAiCharging({ way:
+ * 'postpaid' })`); a plan naming it otherwise fails as the billing init ends
+ * (`lib/billing/plans.ts`). Billed only: a soft cap, never warned on or capped.
+ */
+export const AI_CHARGE_METER_KEY = 'ai_charge_minor';
+
+/** Whether a metered item's key is one of the platform's own AI meters, which no meter registers. */
+export function isPlatformAiMeter(meterKey: string): boolean {
+  return meterKey === AI_SPEND_METER_KEY || meterKey === AI_CHARGE_METER_KEY;
+}
 
 /** A `warn` item's "near" threshold when the app names none: this share of the allowance. */
 export const DEFAULT_WARN_AT_PERCENT = 80;
@@ -88,12 +103,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * the item, on anything an app could get wrong: a meter nothing registers, a
  * rule that is not one, an allowance that is not a whole number, a soft cap
  * with no provider meter or on a plan with no price, a hard cap on AI spend,
- * or a meter the plan also gives a limit of its own.
+ * a meter the plan also gives a limit of its own, `ai_charge_minor` when the
+ * app has not chosen `postpaid` (or as anything but a soft cap), or both AI
+ * meters on one plan.
  */
 export function checkMeteredItems(
   planKey: string,
   raw: unknown,
-  context: { priced: boolean; meterLimitKeys: readonly string[] }
+  context: {
+    priced: boolean;
+    meterLimitKeys: readonly string[];
+    /** The way the app chose to charge for AI use when the plan registers; null for none yet. */
+    aiChargingWay?: AiChargingWay | null;
+  }
 ): Readonly<Record<string, MeteredItem>> {
   if (raw === undefined) return Object.freeze({});
   if (!isRecord(raw)) throw new Error(`Plan "${planKey}" has meteredItems that is not an object`);
@@ -101,7 +123,7 @@ export function checkMeteredItems(
   const items: Record<string, MeteredItem> = {};
   for (const [meterKey, value] of Object.entries(raw)) {
     const where = `Plan "${planKey}" metered item "${meterKey}"`;
-    if (meterKey !== AI_SPEND_METER_KEY && !meterKeys.has(meterKey)) {
+    if (!isPlatformAiMeter(meterKey) && !meterKeys.has(meterKey)) {
       throw new Error(
         `${where} names a meter nothing registers. Register it in lib/app/entitlements.ts, check the spelling, or use "${AI_SPEND_METER_KEY}" for AI spend`
       );
@@ -127,6 +149,19 @@ export function checkMeteredItems(
     if (context.meterLimitKeys.includes(meterKey)) {
       throw new Error(
         `${where} is also in the plan's meterLimits; the allowance is the item's alone (a hard cap writes it as the limit)`
+      );
+    }
+    if (meterKey === AI_CHARGE_METER_KEY && context.aiChargingWay !== 'postpaid') {
+      throw new Error(
+        `${where} bills AI use after the period, which is offered only when the app chose to: call setAiCharging({ way: 'postpaid', … }) before registering the plan${context.aiChargingWay ? ` (the app chose ${context.aiChargingWay})` : ''}`
+      );
+    }
+    if (meterKey === AI_CHARGE_METER_KEY && rule !== 'soft_cap') {
+      // Its notices would be money in the org's own currency, which the
+      // usage-notice email (US cents) cannot say, and it has no meter limit to
+      // cap: a postpaid org's AI use is held by §110's spend caps.
+      throw new Error(
+        `${where} is a ${rule}; "${AI_CHARGE_METER_KEY}" can only be billed, as a soft_cap (an allowance above 0 is AI included in the plan, in minor units)`
       );
     }
     if (rule === 'hard_cap' && meterKey === AI_SPEND_METER_KEY) {
@@ -169,20 +204,27 @@ export function checkMeteredItems(
       warnAtPercent,
     });
   }
+  if (AI_SPEND_METER_KEY in items && AI_CHARGE_METER_KEY in items) {
+    // Vendor cost and the priced charge for the same calls: the org would be
+    // billed twice for its AI use.
+    throw new Error(
+      `Plan "${planKey}" names both "${AI_SPEND_METER_KEY}" and "${AI_CHARGE_METER_KEY}"; a plan bills AI use through one of them`
+    );
+  }
   return Object.freeze(items);
 }
 
 /**
  * The meter limits a plan's metered items write: a hard cap's allowance as
  * the limit; no limit for warn and soft cap, so the meter never refuses what
- * they allow. AI spend has no meter limit, so it writes nothing.
+ * they allow. The platform's AI meters have no meter limit, so they write nothing.
  */
 export function meteredItemLimits(
   items: Readonly<Record<string, MeteredItem>>
 ): Record<string, number | null> {
   const limits: Record<string, number | null> = {};
   for (const item of Object.values(items)) {
-    if (item.meterKey === AI_SPEND_METER_KEY) continue;
+    if (isPlatformAiMeter(item.meterKey)) continue;
     limits[item.meterKey] = item.overage === 'hard_cap' ? item.allowance : null;
   }
   return limits;

@@ -53,6 +53,13 @@ export interface ProviderSubscription {
   live: boolean;
   /** The org id `createCheckout` wrote into its metadata; `null` when there is none. */
   orgId: string | null;
+  /**
+   * The subscription's currency, lower-case ISO 4217 (§144 t-1221). Under
+   * postpaid AI charging the webhook writes it to the org's billing account.
+   * Optional so an adapter written before it still compiles; left out, the
+   * account's currency is not touched.
+   */
+  currency?: string | null;
 }
 
 /** The interface every payment provider implements. See the spec for each method's contract. */

@@ -32,6 +32,7 @@
 import { Prisma, type BillingSubscriptionStatus } from '@prisma/client';
 
 import { applyPlan, type PlanApplied } from '@/lib/billing/apply-plan';
+import { syncSubscriptionCurrency } from '@/lib/billing/balance/postpaid';
 import { billingProvider } from '@/lib/billing/config';
 import { fallbackPlan, planOf, registeredPlans, type RegisteredPlan } from '@/lib/billing/plans';
 import {
@@ -101,6 +102,7 @@ type RecordRow = {
   periodStart: Date | null;
   periodEnd: Date | null;
   endedAt: Date | null;
+  currency: string | null;
 };
 
 const RECORD_SELECT = {
@@ -115,6 +117,7 @@ const RECORD_SELECT = {
   periodStart: true,
   periodEnd: true,
   endedAt: true,
+  currency: true,
 } as const;
 
 /** What one delivery changed, for the audit row written after the commit. */
@@ -547,6 +550,8 @@ async function writeSubscription(
     periodEnd: subscription.periodEnd,
     endedAt: subscription.endedAt,
     planKey: toPlan,
+    // Kept as the record had it when the adapter does not report one.
+    currency: subscription.currency?.toLowerCase() ?? record?.currency ?? null,
   };
   const recordMatches =
     record !== null &&
@@ -560,10 +565,15 @@ async function writeSubscription(
     record.periodStart?.getTime() === data.periodStart.getTime() &&
     record.periodEnd?.getTime() === data.periodEnd.getTime() &&
     (record.endedAt?.getTime() ?? null) === (data.endedAt?.getTime() ?? null) &&
-    record.planKey === data.planKey;
+    record.planKey === data.planKey &&
+    record.currency === data.currency;
   const settingsChanged = writes?.changed ?? false;
 
   await closePeriodIfOver(tx, provider, orgId, record, subscription);
+  if (subscription.status === 'active' || subscription.status === 'past_due') {
+    // Postpaid AI charges are billed in the subscription's currency (§144 t-1221).
+    await syncSubscriptionCurrency(tx, orgId, subscription.currency);
+  }
 
   if (!recordMatches || settingsChanged) {
     const row = { ...data, ...(planWritten ? { planAppliedAt: new Date() } : {}) };

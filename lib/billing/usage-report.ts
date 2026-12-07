@@ -51,7 +51,13 @@ import type { BillingUsageReport, Prisma, PrismaClient } from '@prisma/client';
 
 import { runAcrossOwners } from '@/lib/auth/subject-context';
 import { billingProvider } from '@/lib/billing/config';
-import { AI_SPEND_METER_KEY, excessOver, type MeteredItem } from '@/lib/billing/overage';
+import { aiChargesSettledThrough, countAiCharges } from '@/lib/billing/balance/postpaid';
+import {
+  AI_CHARGE_METER_KEY,
+  AI_SPEND_METER_KEY,
+  excessOver,
+  type MeteredItem,
+} from '@/lib/billing/overage';
 import { billingPlansEnabled, planOf, registeredPlans } from '@/lib/billing/plans';
 import type { BillingProvider, ProviderSubscription } from '@/lib/billing/provider';
 import { prisma } from '@/lib/db/client';
@@ -118,7 +124,9 @@ function billedPlanKeys(): string[] {
 /**
  * How much of one metered item an org used within `[from, to)`. AI spend is
  * the org's AI cost leaving out calls on its own key, summed and then rounded
- * to whole cents once; anything else is the meter's count. Throws when it
+ * to whole cents once; AI charges (postpaid, §144 t-1221) are the org's
+ * priced AI use in minor units of its currency, summed in micros and rounded
+ * once (`countAiCharges`); anything else is the meter's count. Throws when it
  * cannot be counted: a bill must not be built on a count that failed.
  */
 export async function countUsage(
@@ -126,6 +134,7 @@ export async function countUsage(
   meterKey: string,
   window: { from: Date; to: Date }
 ): Promise<number> {
+  if (meterKey === AI_CHARGE_METER_KEY) return countAiCharges(orgId, window);
   if (meterKey !== AI_SPEND_METER_KEY) return countMeterWithin(orgId, meterKey, window);
   const total = await runAcrossOwners(
     "billing: an org's AI spend is counted across its members",
@@ -690,11 +699,30 @@ async function countSettled(
   );
 }
 
-/** @returns the status it was counted to, or `null` when another instance counted it first. */
+/**
+ * @returns the status it was counted to, or `null` when another instance
+ *   counted it first, or it waits: an AI charges report is not counted until
+ *   the org's calls up to the period's end are all charged (§144 t-1221),
+ *   unless `waitForCharges` is false (an erasure, whose rows go with it).
+ */
 async function countReport(
   report: BillingUsageReport,
-  now: Date
+  now: Date,
+  waitForCharges = true
 ): Promise<'COUNTED' | 'NONE' | 'LATE' | null> {
+  if (
+    waitForCharges &&
+    report.meterKey === AI_CHARGE_METER_KEY &&
+    !(await aiChargesSettledThrough(report.orgId, report.periodEnd))
+  ) {
+    if (now.getTime() > report.periodEnd.getTime() + DEFAULT_PROVIDER_GRACE_MS) {
+      logger.warn(
+        "billing: an AI charges report still waits for the org's calls to be charged, past the provider's default grace period",
+        { orgId: report.orgId, reportId: report.id, periodEnd: report.periodEnd }
+      );
+    }
+    return null;
+  }
   const used = await countUsage(report.orgId, report.meterKey, {
     from: report.periodStart,
     to: report.periodEnd,
@@ -831,7 +859,7 @@ export async function reportBeforeCancelling(
       if (report.status === 'PENDING') {
         // Counted now rather than after settling: the org's rows go with it.
         // Whoever counted it, the row says where it is now.
-        await countReport(report, now);
+        await countReport(report, now, false);
         counted = await prisma.billingUsageReport.findUnique({ where: { id: report.id } });
       }
       if (counted === null || counted.status !== 'COUNTED') continue;

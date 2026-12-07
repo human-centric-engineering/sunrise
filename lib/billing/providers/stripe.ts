@@ -109,6 +109,11 @@ export function toProviderSubscription(subscription: Stripe.Subscription): Provi
     endedAt: subscription.ended_at === null ? null : dateOf(subscription.ended_at),
     live: isLive(subscription.status),
     orgId: typeof orgId === 'string' && orgId.length > 0 ? orgId : null,
+    // Stripe answers its three-letter code in lower case already.
+    currency:
+      typeof subscription.currency === 'string' && subscription.currency.length > 0
+        ? subscription.currency.toLowerCase()
+        : null,
   };
 }
 
