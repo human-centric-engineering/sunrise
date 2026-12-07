@@ -28,7 +28,7 @@ Each section describes the design whether or not its task has merged.
 | Automatic top-up                                                      | t-1218 | Not built |
 | The org billing page and the staff org page                           | t-1219 | Not built |
 | The price list page for staff                                         | t-1223 | Not built |
-| Billing AI use after the period                                       | t-1221 | Not built |
+| Billing AI use after the period                                       | t-1221 | **Built** |
 | The ledger as a CSV                                                   | t-1222 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
@@ -82,6 +82,33 @@ t-1222: dates are UTC and the file is named for its scope and UTC dates;
 the all-orgs file includes erased orgs' entries; the range has no cap. The
 "provider's payment and invoice reference" is the lot's `reference` until
 t-1217 adds `BillingPayment`.
+
+**What t-1221 built.** The meter `ai_charge_minor`: `countAiCharges()` and
+`aiChargesSettledThrough()` (`lib/billing/balance/postpaid.ts`), joined to
+§139's report in `countUsage` and `countReport` (`lib/billing/usage-report.ts`),
+checked in `checkMeteredItems` (`lib/billing/overage.ts`); the subscription's
+currency (`ProviderSubscription.currency`, `OrgBillingSubscription.currency`,
+migration `20261207110000_ai_charge_meter`, `syncSubscriptionCurrency()` from
+the webhook); two config-health checks (`ai_charging_postpaid_unbilled`,
+`ai_charging_currency_mismatch`); the AI charges export
+(`GET /api/v1/admin/billing/ai-charges/export`,
+`lib/billing/balance/ai-charges-export.ts`, on t-1222's CSV writer); and
+`npm run smoke:postpaid`. The postpaid write itself was t-1216's
+(`ledger.record`), checked against the section below and unchanged. Where it
+chose what the section leaves open, the call is recorded on t-1221:
+`ai_charge_minor` is billed only, as a soft cap (no warn notices, no hard
+cap); the app must call `setAiCharging({ way: 'postpaid' })` before
+registering a plan that names it, since the seam test pins the billing init
+to the shared gate unwrapped; a plan naming both AI meters is refused
+whatever their rules; an org whose subscription currency differs once a
+charge exists is reported in the account's minor units meanwhile, and shown
+in config health; the billing page shows the meter in the org's currency.
+An entry is "late" when a counted `ai_charge_minor` report's period holds
+its `occurredAt` and was counted before its `createdAt`; it is counted in
+the window holding its `createdAt`, and the export marks it
+`counted_late`. The count waits about an hour past a period's end (the
+sweep's trail), so the provider's grace period must be longer than its
+default (`billing.md`, setup step 7).
 
 ## Owner rulings this spec is built on
 

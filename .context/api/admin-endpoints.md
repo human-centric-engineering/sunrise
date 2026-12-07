@@ -470,6 +470,7 @@ An org's own terms (its pin, tier and overrides) are
 
 ```
 GET    /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]
+GET    /api/v1/admin/billing/ai-charges/export?from=&to=[&orgId=]
 ```
 
 **The ledger** (§144 t-1222): every prepaid ledger entry whose
@@ -486,6 +487,16 @@ until the app calls `setAiCharging()`. Each download is audited
 (`billing.ledger.export`: who, the range, all orgs or which) and has its own
 export sub-cap (`export:ledger:user:<id>`). A failure part-way breaks the
 download off rather than ending it short.
+
+**The AI charges** (§144 t-1221), under postpaid only: every
+`ai_charge_minor` usage report whose period starts in `[from, to)`, for every
+org or one, as a `report` row (what was counted, the excess reported, its
+status, the entries' sum in micros) followed by an `entry` row for each
+charge the count took, with how it was priced; `counted_late` marks one
+written after its own period was counted, billed in the period it was
+written in. Same guard, query and streaming as the ledger; audited as
+`billing.ai_charges.export`; `409` with `details.reason: ai_charging_off`,
+or `not_postpaid` under a prepaid way.
 
 ## Common Error Responses
 
