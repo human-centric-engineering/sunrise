@@ -73,6 +73,10 @@ export function billingTaxSlot(): BillingTaxState {
   return state;
 }
 
+function isBillingTaxMode(value: unknown): value is BillingTaxMode {
+  return typeof value === 'string' && (BILLING_TAX_MODES as readonly string[]).includes(value);
+}
+
 /** Whether a value is one of the {@link BILLING_TAX_CAPABILITIES}. */
 export function isBillingTaxCapability(value: unknown): value is BillingTaxCapability {
   return (
@@ -97,12 +101,12 @@ export function setBillingTax(definition: BillingTaxDefinition): void {
     throw new Error('setBillingTax() needs an object: { mode }');
   }
   const mode: unknown = definition.mode;
-  if (typeof mode !== 'string' || !(BILLING_TAX_MODES as readonly string[]).includes(mode)) {
+  if (!isBillingTaxMode(mode)) {
     throw new Error(
       `Billing tax mode ${JSON.stringify(mode)} must be one of ${BILLING_TAX_MODES.join(', ')}`
     );
   }
-  state.mode = mode as BillingTaxMode;
+  state.mode = mode;
 }
 
 /**
