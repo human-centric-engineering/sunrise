@@ -94,6 +94,9 @@ model Org {
   billingUsageReports               BillingUsageReport[]
   billingUsageNotices               BillingUsageNotice[]
   pricingTerms                      OrgPricingTerm[]
+  billingAccount                    OrgBillingAccount?
+  billingLots                       BillingLot[]
+  billingLedgerEntries              BillingLedgerEntry[]
   subdomains                        OrgSubdomain[]
   subdomainHolds                    OrgSubdomainHold[]
 

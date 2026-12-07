@@ -228,6 +228,18 @@ const DRIFT_OBJECTS: DriftObject[] = [
     ),
   },
   {
+    // A billing ledger entry is never changed, and never deleted while it has
+    // an org (§144 t-1216): the trigger refuses it, through Prisma or raw SQL.
+    name: 'A17 billing_ledger_entry_append_only',
+    kind: 'row trigger',
+    table: 'billing_ledger_entry',
+    probe: triggerExists(
+      'billing_ledger_entry',
+      'billing_ledger_entry_append_only',
+      'billing_ledger_entry_append_only'
+    ),
+  },
+  {
     name: "Postgres 'english' tsearch configuration",
     kind: 'pg_ts_config row',
     table: '—',

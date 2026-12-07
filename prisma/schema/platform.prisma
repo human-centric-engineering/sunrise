@@ -422,7 +422,11 @@ model PriceBookVersion {
   publishedBy   User?                  @relation("PriceBookVersionPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
 
   /// Orgs pinned to this version (`OrgPricingTerm` of kind VERSION_PIN).
-  pins OrgPricingTerm[]
+  pins           OrgPricingTerm[]
+  /// Lots whose amount this version set (an allowance, a pack).
+  billingLots    BillingLot[]
+  /// Charges this version priced.
+  billingEntries BillingLedgerEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -477,4 +481,187 @@ enum PricingTermKind {
   TIER
   MARKUP_OVERRIDE
   OWN_KEY_FEE
+}
+
+/// An org's prepaid account for AI use and anything else the app sells from
+/// it (§144 t-1216, `.context/billing/prepaid-balances.md#the-models`).
+///
+/// Made on first need, never by hand: every writer of a balance and the
+/// gate's read first insert it with `ON CONFLICT ("orgId") DO NOTHING`. The
+/// row is the lock: a writer takes it `FOR UPDATE` before it reads a lot.
+/// Cascades with its org: the counter and the top-up settings are live state,
+/// while the lots and the ledger it summarises are kept (SetNull).
+model OrgBillingAccount {
+  id                       String    @id @default(cuid())
+  /// The org's billing currency, lower-case ISO 4217; null until something
+  /// fixes it (an offline purchase or a pack today).
+  currency                 String?
+  /// The live balance in micros of the balance's unit, changed in the same
+  /// transaction as each entry. May be negative: the shortfall.
+  balanceMicros            BigInt    @default(0)
+  /// The sweep's watermark: every cost row created at or before it is settled.
+  chargedThrough           DateTime
+  /// Automatic top-up (t-1218): whether it is on, the balance that triggers a
+  /// charge (micros), the pack, and the most charged in a UTC month (minor units).
+  topUpEnabled             Boolean   @default(false)
+  topUpThresholdMicros     BigInt?
+  topUpPackKey             String?
+  topUpMonthlyMaximumMinor BigInt?
+  topUpDueAt               DateTime?
+  topUpPausedAt            DateTime?
+
+  orgId String @unique
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("org_billing_account")
+}
+
+/// One amount that came into an org's balance: a pack, an offline purchase,
+/// a plan's allowance for a period, a grant or an adjustment up (§144 t-1216,
+/// `.context/billing/prepaid-balances.md#lots`). A debit draws from lots
+/// allowance first, then soonest to expire, never-expiring last, older first.
+///
+/// A financial record: SetNull on the org, so erasing the org detaches it
+/// rather than deleting it, and the retention job deletes it once it is older
+/// than `FINANCIAL_RECORD_RETENTION_YEARS`. Holds no `userId`: the admin audit
+/// log says who granted it.
+model BillingLot {
+  id                 String            @id @default(cuid())
+  kind               BillingLotKind
+  /// What it added, in micros of the balance's unit.
+  amountMicros       BigInt
+  /// What is left of it. Starts at its amount less any shortfall it settled.
+  remainingMicros    BigInt
+  /// What was paid for it before tax, in minor units of `currency`; 0 for an
+  /// allowance, a grant or an adjustment.
+  moneyValueMinor    BigInt            @default(0)
+  /// The currency of the money value, lower-case ISO 4217; null when it has none.
+  currency           String?
+  /// When what is left of it lapses; null for never.
+  expiresAt          DateTime?
+  /// The version its amount was read from (an allowance, a pack).
+  priceBookVersionId String?
+  priceBookVersion   PriceBookVersion? @relation(fields: [priceBookVersionId], references: [id], onDelete: Restrict)
+  /// ALLOWANCE: the plan and the period it is for. One per org, plan and period start.
+  planKey            String?
+  periodStart        DateTime?
+  /// OFFLINE_PURCHASE: the operator's own reference (an invoice number).
+  reference          String?
+  /// Why, as staff wrote it (a grant, an adjustment, an offline purchase).
+  reason             String?
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  entries BillingLedgerEntry[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([orgId, planKey, periodStart])
+  @@index([orgId, remainingMicros])
+  @@index([priceBookVersionId])
+  @@index([createdAt])
+  @@map("billing_lot")
+}
+
+/// Where a lot came from.
+enum BillingLotKind {
+  PURCHASE
+  OFFLINE_PURCHASE
+  ALLOWANCE
+  GRANT
+  ADJUSTMENT
+}
+
+/// One movement of an org's balance (§144 t-1216,
+/// `.context/billing/prepaid-balances.md#the-models`). Append-only: a trigger
+/// (`billing_ledger_entry_append_only`) refuses any UPDATE but the org's
+/// erasure setting `orgId` to null, and any DELETE of a row that still has an
+/// org. A correction is a new ADJUSTMENT entry.
+///
+/// One entry draws from at most one lot: a movement spanning lots is one
+/// entry per lot, numbered by `part` and sharing `movementId`. A USAGE
+/// entry's `(costLogId, part)` is unique, and part 0 always exists, which is
+/// what charges a cost row exactly once. `costLogId` is a plain column, not a
+/// foreign key: cost rows are pruned far sooner than a financial record may go.
+///
+/// SetNull on the org, like `BillingLot`. Holds no `userId`.
+model BillingLedgerEntry {
+  id                 String              @id @default(cuid())
+  kind               BillingEntryKind
+  /// Signed, in micros of the balance's unit. 0 for SHORTFALL_SETTLED.
+  amountMicros       BigInt
+  /// The balance after this entry. Under postpaid, the unchanged balance.
+  balanceAfterMicros BigInt
+  /// The entries one movement wrote (a debit spanning lots) share this.
+  movementId         String
+  /// The entry's place in its movement, from 0.
+  part               Int                 @default(0)
+  /// The lot it drew from or added; null for a shortfall and under postpaid.
+  lotId              String?
+  lot                BillingLot?         @relation(fields: [lotId], references: [id], onDelete: NoAction)
+  /// SHORTFALL_SETTLED: how much of the lot went to the earlier shortfall.
+  settledMicros      BigInt?
+  /// USAGE: the cost row it charges. Not a foreign key (see above).
+  costLogId          String?
+  /// What the org is shown it was for: the app's activity key, else the cost
+  /// row's operation.
+  activityKey        String?
+  operation          String?
+  /// ACTIVITY: the app's key for this debit, unique per org and activity.
+  idempotencyKey     String?
+  /// Why, as the app or staff wrote it; shown to the org for ACTIVITY.
+  reason             String?
+  /// ACTIVITY_REVERSED: the entry it gives back. Unique, so twice does nothing.
+  reversesEntryId    String?             @unique
+  reverses           BillingLedgerEntry? @relation("BillingEntryReversal", fields: [reversesEntryId], references: [id], onDelete: NoAction)
+  reversedBy         BillingLedgerEntry? @relation("BillingEntryReversal")
+  /// USAGE: how it was priced. The rates are in the version, which never changes.
+  priceBookVersionId String?
+  priceBookVersion   PriceBookVersion?   @relation(fields: [priceBookVersionId], references: [id], onDelete: Restrict)
+  ruleKey            String?
+  tierKey            String?
+  markupBps          Int?
+  usedFallback       Boolean             @default(false)
+  lateVersion        Boolean             @default(false)
+  /// The call went out on the org's own key: an own-key fee, not resold AI.
+  ownKey             Boolean             @default(false)
+  /// Why a call that should be charged was charged nothing.
+  notCharged         String?
+  /// When the thing charged for happened: the cost row's `createdAt` for
+  /// USAGE, the moment of the write otherwise.
+  occurredAt         DateTime
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([costLogId, part])
+  @@unique([orgId, activityKey, idempotencyKey])
+  @@index([orgId, occurredAt])
+  @@index([lotId])
+  @@index([movementId])
+  @@index([priceBookVersionId])
+  @@index([createdAt])
+  @@map("billing_ledger_entry")
+}
+
+/// What moved an org's balance, and which way.
+enum BillingEntryKind {
+  PURCHASE
+  OFFLINE_PURCHASE
+  ALLOWANCE
+  GRANT
+  USAGE
+  ACTIVITY
+  ADJUSTMENT
+  ACTIVITY_REVERSED
+  EXPIRY
+  REFUND
+  DISPUTE
+  SHORTFALL_SETTLED
 }
