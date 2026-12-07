@@ -21,7 +21,7 @@
 
 import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 
-import { BalanceError } from '@/lib/billing/balance/debit';
+import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { prepaidCharging } from '@/lib/billing/balance/gate';
 import { withAccountLock, type WrittenEntry } from '@/lib/billing/balance/ledger';
 import { aiCharging } from '@/lib/billing/plans';
@@ -54,6 +54,16 @@ export interface StaffActResult {
   balanceAfterMicros: bigint;
 }
 
+/** Refuse an amount coming in that would take the balance past what it may hold. */
+function refuseOverMaximum(balanceMicros: bigint, amountMicros: bigint): void {
+  if (balanceMicros + amountMicros > MAX_BALANCE_MICROS) {
+    throw new BalanceError(
+      'INVALID',
+      `amountMicros: the balance may hold at most ${MAX_BALANCE_MICROS.toString()} micros`
+    );
+  }
+}
+
 function resultOf(lotId: string | null, entries: WrittenEntry[], balance: bigint): StaffActResult {
   return { lotId, entryIds: entries.map((e) => e.id), balanceAfterMicros: balance };
 }
@@ -66,6 +76,7 @@ export async function grantBalance(
   requirePrepaid();
   await requireOrg(orgId);
   return withAccountLock(orgId, async (ledger) => {
+    refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
     const { lotId, entries } = await ledger.credit(
       'GRANT',
       'GRANT',
@@ -90,6 +101,7 @@ export async function adjustBalance(
   await requireOrg(orgId);
   return withAccountLock(orgId, async (ledger) => {
     if (input.amountMicros > 0n) {
+      refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
       const { lotId, entries } = await ledger.credit(
         'ADJUSTMENT',
         'ADJUSTMENT',
@@ -150,6 +162,7 @@ export async function recordOfflinePurchase(
         data: { currency: input.currency },
       });
     }
+    refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
     const reason = input.reason ?? null;
     const { lotId, entries } = await ledger.credit(
       'OFFLINE_PURCHASE',
@@ -250,8 +263,8 @@ export interface StaffBalanceView {
 
 /** Everything about an org's balance, for platform staff. */
 export async function staffBalanceView(orgId: string, page: EntryPage): Promise<StaffBalanceView> {
-  requirePrepaid();
   await requireOrg(orgId);
+  requirePrepaid();
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
       where: { orgId },
@@ -316,8 +329,8 @@ export interface OrgBalanceView {
 
 /** The read behind `GET /api/v1/orgs/[id]/billing/balance`. */
 export async function orgBalanceView(orgId: string, page: EntryPage): Promise<OrgBalanceView> {
-  const charging = requirePrepaid();
   await requireOrg(orgId);
+  const charging = requirePrepaid();
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
       where: { orgId },

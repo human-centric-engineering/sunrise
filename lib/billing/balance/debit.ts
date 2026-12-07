@@ -39,6 +39,12 @@ export class BalanceError extends Error {
 /** The most a single debit, grant or adjustment may move, in micros: a sanity limit. */
 export const MAX_MOVEMENT_MICROS = 1_000_000_000_000_000n;
 
+/**
+ * The most a balance may hold, in micros: well inside a Postgres `bigint`
+ * (about 9.2 × 10¹⁸), so no run of grants can overflow the column.
+ */
+export const MAX_BALANCE_MICROS = 4_000_000_000_000_000_000n;
+
 /** What an app passes to {@link debitBalance}. */
 export interface DebitBalanceInput {
   /** The app's key for what it sells: lower-case letters, digits and underscores. */

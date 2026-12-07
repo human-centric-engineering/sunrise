@@ -3,7 +3,7 @@
  *
  * `mayStartWork` asks, once per piece of work, what the spend gate asks per
  * call: the global monthly cap, the org's monthly cap, then the prepaid
- * balance. The first reached is the one named; admitted work is never held.
+ * balance. The first reached is the one named; inside admitted work only the balance is not asked.
  *
  * @see lib/billing/balance/start.ts
  * @see .context/billing/prepaid-balances.md#the-reserve-check
@@ -59,18 +59,11 @@ describe('mayStartWork', () => {
     expect(mocks.balanceShortfall).toHaveBeenCalledWith(ORG, {});
   });
 
-  it('allows admitted work without reading anything', async () => {
+  it('still names a monthly cap inside admitted work: only the balance is admitted past', async () => {
     mocks.isAdmittedWork.mockReturnValue(true);
-    // Every limit is reached, so only the admission can be what lets it by.
-    mocks.globalCapStateOrSkip.mockResolvedValue(global(true));
     mocks.orgCapStateOrSkip.mockResolvedValue(org(true));
-    mocks.balanceShortfall.mockResolvedValue(SHORT);
 
-    await expect(mayStartWork(ORG)).resolves.toEqual({ allowed: true });
-
-    expect(mocks.globalCapStateOrSkip).not.toHaveBeenCalled();
-    expect(mocks.orgCapStateOrSkip).not.toHaveBeenCalled();
-    expect(mocks.balanceShortfall).not.toHaveBeenCalled();
+    await expect(mayStartWork(ORG)).resolves.toMatchObject({ allowed: false, cap: 'org' });
   });
 
   it('names the global cap when it is reached, with its code', async () => {

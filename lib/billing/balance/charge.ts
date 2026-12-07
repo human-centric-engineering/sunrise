@@ -277,7 +277,11 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
   // A full batch whose rows all fall within the trail would never pass them:
   // rows settled with no entry (an own-key call with no fee rate, say) are
   // found again every tick, and rows behind them never reached. Pass them.
-  if (full && candidate.getTime() < rows[0].createdAt.getTime()) candidate = reached;
+  // A millisecond short of the last row, so rows tied with it that the batch
+  // cut off are still found.
+  if (full && candidate.getTime() < rows[0].createdAt.getTime()) {
+    candidate = new Date(reached.getTime() - 1);
+  }
   if (firstUnsettled !== null && firstUnsettled.getTime() - 1 < candidate.getTime()) {
     candidate = new Date(firstUnsettled.getTime() - 1);
   }

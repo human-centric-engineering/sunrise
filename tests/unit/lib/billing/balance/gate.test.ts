@@ -382,6 +382,18 @@ describe('the balance cache', () => {
     expect(mocks.findAccount).toHaveBeenCalledTimes(1);
   });
 
+  it('drops an entry a move lands on while its read is in flight, and reads again', async () => {
+    seedBalance(5_000_000n);
+    const first = cachedSpendableBalance(ORG);
+    // Committed before the read answered: it may or may not be in what it read.
+    mocks.moved.listener?.(ORG, -1_000_000n);
+    await first;
+    seedBalance(4_000_000n);
+
+    await expect(cachedSpendableBalance(ORG)).resolves.toBe(4_000_000n);
+    expect(mocks.findAccount).toHaveBeenCalledTimes(2);
+  });
+
   it('applies a move only to the org it names', async () => {
     seedBalance(5_000_000n);
     await cachedSpendableBalance(ORG);

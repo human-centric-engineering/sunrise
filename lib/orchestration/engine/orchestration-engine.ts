@@ -53,6 +53,7 @@ import {
   type WorkAdmission,
 } from '@/lib/billing/balance/gate';
 import { mayStartWork } from '@/lib/billing/balance/start';
+import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { orgIdForCall } from '@/lib/tenancy/context';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
@@ -317,13 +318,9 @@ export class OrchestrationEngine {
       userId: options.userId ?? undefined,
     });
 
-    // §144 t-1216: whether this execution is admitted work, decided as it
-    // starts. A resumed one (by the maintenance tick, or after an approval)
-    // was admitted when it started, and so is one started inside work already
-    // admitted (an agent's `run_workflow` mid-turn). A new one is admitted
-    // when `mayStartWork` allows it; one that is not runs, and its first paid
-    // call meets the gate's refusal with the limit reached (the `balance`
-    // code), which fails the execution as any spend-cap refusal does.
+    // §144 t-1216: this execution runs as admitted work, which the balance
+    // never stops part way. A new one the balance (or a monthly cap) refuses
+    // never starts: the refusal is thrown here, before any row is made.
     const admission = await this.admissionFor(options);
 
     // --------------------------------------------------------------
@@ -407,33 +404,20 @@ export class OrchestrationEngine {
   /**
    * The execution's admission marker (§144 t-1216), or `null` when it runs
    * inside work already admitted. At rest, and under postpaid, no balance
-   * applies, so every execution is admitted without a read. A resume of an
-   * execution that was running (the orphan sweep) or paused for an approval
-   * continues admitted work; any other resume (a retried step, a pending run
-   * that never started) is asked again, so a run the balance refused cannot be
-   * made admitted by retrying it.
+   * applies, so every execution is admitted without a read. A resume (the
+   * orphan sweep, pending recovery, an approval, a retried step) is admitted:
+   * an execution that exists was admitted when it started. A new one is asked
+   * `mayStartWork` and, refused, never starts: this throws the refusal
+   * (`SpendCapExceededError`, the limit reached first) before any row exists.
    */
   private async admissionFor(options: ExecuteOptions): Promise<WorkAdmission | null> {
     const marker = newWorkAdmission();
     if (marker === null) return null;
-    if (prepaidCharging() === null) {
-      marker.admitted = true;
-      return marker;
+    if (!options.resumeFromExecutionId && prepaidCharging() !== null) {
+      const answer = await mayStartWork(orgIdForCall());
+      if (!answer.allowed) throw new SpendCapExceededError(answer.cap, 'workflow');
     }
-    if (options.resumeFromExecutionId) {
-      const row = await prisma.aiWorkflowExecution.findUnique({
-        where: { id: options.resumeFromExecutionId },
-        select: { status: true },
-      });
-      if (
-        row?.status === WorkflowStatus.RUNNING ||
-        row?.status === WorkflowStatus.PAUSED_FOR_APPROVAL
-      ) {
-        marker.admitted = true;
-        return marker;
-      }
-    }
-    marker.admitted = (await mayStartWork(orgIdForCall())).allowed;
+    marker.admitted = true;
     return marker;
   }
 

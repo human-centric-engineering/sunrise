@@ -40,6 +40,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { toWire } from '@/lib/billing/balance/wire';
 import type { SourceDisposition, AttributionRow } from '@/lib/privacy/export-sources';
 import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { toSafeHook, type SafeHook } from '@/lib/orchestration/hooks/serialize';
@@ -833,8 +834,10 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     // §144 t-1216. `orgId` is required, so there is no NULL-org row; it names
     // no person. Erased with the org by the cascade: the counter is live
     // state, and the lots and ledger it sums are kept (below).
-    fetch: ({ orgId }) =>
-      prisma.orgBillingAccount.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+    // Amounts are `bigint`, which JSON cannot carry: decimal strings, as the
+    // balance routes send them.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.orgBillingAccount.findMany({ where: { orgId }, orderBy: byCreatedAt })),
   },
   {
     model: 'BillingLot',
@@ -848,7 +851,8 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     // strict (`where: { orgId }`, never `ownedBy`): a NULL-org lot is an
     // erased org's, and must never land in the install org's export. Names
     // no person; the admin audit log says who granted it.
-    fetch: ({ orgId }) => prisma.billingLot.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.billingLot.findMany({ where: { orgId }, orderBy: byCreatedAt })),
   },
   {
     model: 'BillingLedgerEntry',
@@ -860,12 +864,14 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     // left out: the org never sees a markup (owner ruling, 2026-12-06); the
     // version, rule and tier that priced each charge are still the org's to
     // see. Names no person.
-    fetch: ({ orgId }) =>
-      prisma.billingLedgerEntry.findMany({
-        where: { orgId },
-        omit: { markupBps: true },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      }),
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.billingLedgerEntry.findMany({
+          where: { orgId },
+          omit: { markupBps: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      ),
   },
 ];
 

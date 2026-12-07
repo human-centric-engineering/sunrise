@@ -121,13 +121,20 @@ interface BalanceEntry {
   cachedAt: number;
   value: Promise<bigint>;
   moved: bigint;
+  /** Whether the read has answered: a move before then may already be in it. */
+  settled: boolean;
 }
 
 const balanceEntries = new Map<string, BalanceEntry>();
 
 onBalanceMoved((orgId, moved) => {
   const entry = balanceEntries.get(orgId);
-  if (entry) entry.moved += moved;
+  if (!entry) return;
+  // A move committed while the read is in flight may or may not be in what it
+  // reads, so neither adding it nor leaving it out is right: drop the entry,
+  // and the next check reads again.
+  if (entry.settled) entry.moved += moved;
+  else balanceEntries.delete(orgId);
 });
 
 /**
@@ -160,11 +167,17 @@ export async function cachedSpendableBalance(orgId: string): Promise<bigint> {
     cachedAt: Date.now(),
     value: readSpendableBalance(orgId),
     moved: 0n,
+    settled: false,
   };
   balanceEntries.set(orgId, entry);
-  entry.value.catch(() => {
-    if (balanceEntries.get(orgId) === entry) balanceEntries.delete(orgId);
-  });
+  entry.value.then(
+    () => {
+      entry.settled = true;
+    },
+    () => {
+      if (balanceEntries.get(orgId) === entry) balanceEntries.delete(orgId);
+    }
+  );
   return (await entry.value) + entry.moved;
 }
 

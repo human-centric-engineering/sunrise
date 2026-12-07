@@ -185,17 +185,21 @@ describe('a workflow execution’s admission (§144 t-1216)', () => {
     expect(mayStartWork).toHaveBeenCalledTimes(1);
   });
 
-  it('runs a new execution the balance refuses as new work, so its paid calls meet the gate', async () => {
+  it('refuses to start a new execution the balance refuses, before any row is made', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
     vi.mocked(mayStartWork).mockResolvedValue({
       allowed: false,
       cap: 'balance',
       code: 'balance_too_low',
     });
-    expect(await stepWasAdmitted()).toBe(false);
+    await expect(stepWasAdmitted()).rejects.toMatchObject({
+      cap: 'balance',
+      code: 'balance_too_low',
+    });
+    expect(prisma.aiWorkflowExecution.create).not.toHaveBeenCalled();
   });
 
-  it.each(['running', 'paused_for_approval'])(
+  it.each(['running', 'pending', 'paused_for_approval'])(
     'admits a resumed %s execution without asking: it was admitted when it started',
     async (status) => {
       vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
@@ -207,22 +211,6 @@ describe('a workflow execution’s admission (§144 t-1216)', () => {
       expect(mayStartWork).not.toHaveBeenCalled();
     }
   );
-
-  it('asks again for any other resume, so retrying a refused run cannot admit it', async () => {
-    vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
-    // A retried step resets the row to pending before resuming it.
-    vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue({
-      ...ROW,
-      status: 'pending',
-    } as never);
-    vi.mocked(mayStartWork).mockResolvedValue({
-      allowed: false,
-      cap: 'balance',
-      code: 'balance_too_low',
-    });
-    expect(await stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).toBe(false);
-    expect(mayStartWork).toHaveBeenCalledTimes(1);
-  });
 
   it('belongs to the admitted work it starts in, without asking', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);

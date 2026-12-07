@@ -6,14 +6,15 @@
  * work, the question the spend gate answers for one call: the global monthly
  * cap, the org's monthly cap, then the org's prepaid balance against the
  * app's reserve. Both limits apply (owner ruling, 2026-12-06), and the first
- * reached is the one named. Inside work already admitted it always allows:
- * work that is running is never stopped.
+ * reached is the one named. Inside work already admitted the balance is not
+ * asked (work that is running is never stopped by it); the monthly caps are,
+ * as the gate asks them of every call.
  *
  * A start point asks it, and on `allowed` wraps the work as admitted
  * (`withAdmittedWork`), so the work's later calls are not held to the balance.
  */
 
-import { balanceShortfall, isAdmittedWork } from '@/lib/billing/balance/gate';
+import { balanceShortfall } from '@/lib/billing/balance/gate';
 import { SPEND_CAP_CODES } from '@/lib/orchestration/llm/provider';
 import {
   globalCapStateOrSkip,
@@ -42,7 +43,6 @@ export async function mayStartWork(
   orgId: string | null,
   options: { ownKey?: boolean } = {}
 ): Promise<StartWorkAnswer> {
-  if (isAdmittedWork()) return { allowed: true };
   if (!options.ownKey) {
     const [global, org] = await Promise.all([
       globalCapStateOrSkip({ mayStartWork: true }),

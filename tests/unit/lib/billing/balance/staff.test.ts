@@ -46,7 +46,7 @@ import {
   recordOfflinePurchase,
   staffBalanceView,
 } from '@/lib/billing/balance/staff';
-import { BalanceError } from '@/lib/billing/balance/debit';
+import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 
 const ORG = 'cmorg000000000000000other';
 
@@ -129,7 +129,6 @@ describe('refusals shared by every staff act', () => {
       expect(error.code).toBe('NOT_PREPAID');
       expect(error.message).toMatch(/AI charging is off/);
       expect(mockWithAccountLock).not.toHaveBeenCalled();
-      expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
     });
 
     it('refuses NOT_PREPAID naming postpaid when the app bills after the period', async () => {
@@ -323,6 +322,46 @@ describe('recordOfflinePurchase', () => {
       data: { currency: 'gbp' },
     });
     expect(order).toEqual(['update', 'credit']);
+  });
+});
+
+describe('the most a balance may hold', () => {
+  it('refuses a grant that would take the balance past it, before writing anything', async () => {
+    mockLedger.balanceMicros = MAX_BALANCE_MICROS - 5n;
+
+    await expect(grantBalance(ORG, { amountMicros: 6n, reason: 'r' })).rejects.toMatchObject({
+      code: 'INVALID',
+    });
+    expect(mockLedger.credit).not.toHaveBeenCalled();
+    await expect(grantBalance(ORG, { amountMicros: 5n, reason: 'r' })).resolves.toBeDefined();
+  });
+
+  it('refuses an adjustment up or an offline purchase the same way', async () => {
+    mockLedger.balanceMicros = MAX_BALANCE_MICROS;
+    await expect(adjustBalance(ORG, { amountMicros: 1n, reason: 'r' })).rejects.toMatchObject({
+      code: 'INVALID',
+    });
+    await expect(
+      recordOfflinePurchase(ORG, {
+        amountMicros: 1n,
+        moneyValueMinor: 1n,
+        currency: 'gbp',
+        reference: 'INV-1',
+      })
+    ).rejects.toMatchObject({ code: 'INVALID' });
+  });
+});
+
+describe('a read of an org that does not exist', () => {
+  it('answers ORG_NOT_FOUND even with no way to charge chosen', async () => {
+    mockPrepaidCharging.mockReturnValue(null);
+    mockPrisma.org.findUnique.mockResolvedValue(null);
+    await expect(orgBalanceView(ORG, { limit: 10 })).rejects.toMatchObject({
+      code: 'ORG_NOT_FOUND',
+    });
+    await expect(staffBalanceView(ORG, { limit: 10 })).rejects.toMatchObject({
+      code: 'ORG_NOT_FOUND',
+    });
   });
 });
 

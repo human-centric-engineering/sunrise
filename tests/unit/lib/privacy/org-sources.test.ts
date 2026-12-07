@@ -472,6 +472,36 @@ describe('org-data source manifest', () => {
     });
   });
 
+  describe('the prepaid balance sources (§144 t-1216)', () => {
+    it.each([
+      ['OrgBillingAccount', 'orgBillingAccount', { balanceMicros: 5_000_000n }],
+      [
+        'BillingLot',
+        'billingLot',
+        { amountMicros: 7n, remainingMicros: 3n, moneyValueMinor: 900n },
+      ],
+      ['BillingLedgerEntry', 'billingLedgerEntry', { amountMicros: -2n, settledMicros: null }],
+    ])(
+      'sends %s amounts as decimal strings, so the export can be serialised',
+      async (model, delegate, row) => {
+        const source = ORG_DATA_SOURCES.find((s) => s.model === model);
+        prismaMock[delegate].findMany.mockResolvedValue([{ id: 'r1', ...row }]);
+
+        const rows = await source?.fetch({ orgId: 'org_1' });
+
+        expect(() => JSON.stringify(rows)).not.toThrow();
+        expect(rows?.[0]).toEqual(
+          Object.fromEntries(
+            Object.entries({ id: 'r1', ...row }).map(([k, v]) => [
+              k,
+              typeof v === 'bigint' ? v.toString() : v,
+            ])
+          )
+        );
+      }
+    );
+  });
+
   describe('what the sources ask Prisma for', () => {
     /**
      * Sources whose rows carry a secret column withheld with `omit`.
