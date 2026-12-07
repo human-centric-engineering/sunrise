@@ -335,6 +335,9 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // Keyword enrichment runs post-upload against a document, with no agent,
   // conversation or user in scope. Deliberate — see the doc note above.
   'lib/orchestration/knowledge/keyword-enricher.ts | agentId=— | conversationId=— | workflowExecutionId=— | userId=—',
+  // The credits smoke (§144 t-1216): a synthetic row on a throwaway org, to
+  // see the ledger charge it. Nothing about it is any agent's or person's.
+  'scripts/smoke/credits.ts | agentId=— | conversationId=— | workflowExecutionId=— | userId=—',
 ];
 
 describe('AiCostLog foreign-key attribution', () => {

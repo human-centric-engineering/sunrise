@@ -131,6 +131,9 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   'lib/orchestration/capabilities/built-in/send-message-to-channel.ts | ownKey=—',
   // A capability's own cost (`model: 'n/a'`), not a call to an AI provider.
   'lib/orchestration/capabilities/dispatcher.ts | ownKey=—',
+  // The credits smoke (§144 t-1216) writes a synthetic row to see it charged:
+  // no vendor call is made, so no key was used.
+  'scripts/smoke/credits.ts | ownKey=—',
   // Turn cost (error path, terminal, tool loop): the provider serving the turn,
   // which moves on a mid-stream failover.
   'lib/orchestration/chat/streaming-handler.ts | ownKey=usesOrgOwnKey(currentProvider)',
