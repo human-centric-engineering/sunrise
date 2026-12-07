@@ -134,6 +134,12 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // The credits smoke (§144 t-1216) writes a synthetic row to see it charged:
   // no vendor call is made, so no key was used.
   'scripts/smoke/credits.ts | ownKey=—',
+  // The postpaid smoke (§144 t-1221) makes no vendor call: a row on the
+  // platform's key, one marked as on the org's own key (to see it left
+  // uncharged), and a local one.
+  'scripts/smoke/postpaid.ts | ownKey=—',
+  'scripts/smoke/postpaid.ts | ownKey=true',
+  'scripts/smoke/postpaid.ts | ownKey=—',
   // Turn cost (error path, terminal, tool loop): the provider serving the turn,
   // which moves on a mid-stream failover.
   'lib/orchestration/chat/streaming-handler.ts | ownKey=usesOrgOwnKey(currentProvider)',

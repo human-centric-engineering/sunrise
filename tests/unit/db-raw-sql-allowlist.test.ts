@@ -96,6 +96,11 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'knowledge-graph adjacency aggregation',
   },
   {
+    file: 'lib/billing/balance/ai-charges-export.ts',
+    calls: 2,
+    why: "the AI charges export (§144 t-1221): one report's entries, a keyset page by (`occurredAt`, `id`), and their sum, both by `chargedWithin()` from postpaid.ts, whose correlated `EXISTS` on `billing_usage_report` Prisma cannot express. Run as the org for one org, under the audited system scope for every org; filters on the report's `orgId` explicitly; both tables carry org_isolation; every value is a bound parameter",
+  },
+  {
     file: 'lib/billing/balance/charge.ts',
     calls: 1,
     why: "the aiChargeSweep job (§144 t-1216): the org's cost rows after its watermark with no part-0 ledger entry (`NOT EXISTS` on `billing_ledger_entry` by `costLogId`, which is a plain column, not a relation Prisma can filter on). Runs as the org the job visits, filters on that `orgId` explicitly, and both tables carry org_isolation; every value is a bound parameter",
@@ -104,6 +109,11 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     file: 'lib/billing/balance/ledger.ts',
     calls: 2,
     why: 'the balance\'s lock (§144 t-1216): `INSERT … ON CONFLICT ("orgId") DO NOTHING` so an org\'s first write has an account row to lock, and `SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Prisma has no call for either. Run as the org, inside its transaction, by the one org id; the table carries org_isolation',
+  },
+  {
+    file: 'lib/billing/balance/postpaid.ts',
+    calls: 3,
+    why: "the postpaid meter (§144 t-1221): a period's `USAGE` sum with the correlated `EXISTS` on `billing_usage_report` that moves a late charge to the period it was written in (run as the org, by its `orgId`), and config health's two cross-org reads (a `NOT EXISTS` on `org_billing_subscription`, and a join of it to `org_billing_account`), run under the audited system scope at multi. Every table carries org_isolation; every value is a bound parameter",
   },
   {
     file: 'lib/billing/signup-plan.ts',

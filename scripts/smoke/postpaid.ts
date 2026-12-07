@@ -233,7 +233,13 @@ async function main(): Promise<void> {
     let charged = 0n;
     for (const call of calls) {
       const row = await runAsOrg(id, () =>
-        logCost({ model: 'claude-haiku-4-5', provider: 'anthropic', operation: 'chat', ...call })
+        logCost({
+          model: 'claude-haiku-4-5',
+          provider: 'anthropic',
+          operation: 'chat',
+          inputTokens: call.inputTokens,
+          outputTokens: call.outputTokens,
+        })
       );
       if (!row) throw new Error('logCost wrote no cost row');
       costRowIds.push(row.id);
