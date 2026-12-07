@@ -923,7 +923,7 @@ interface BillingProvider {
     priceLookupKey: string;
     currency: string;
     savePaymentMethod: boolean; // so a later charge can be made without the customer
-    tax: TaxInstruction; // §145, t-1210
+    tax?: TaxInstruction; // billing.md, t-1210; left out: no tax
     successUrl: string;
     cancelUrl: string;
   }): Promise<{ url: string; customerRef: string }>;
@@ -939,7 +939,7 @@ interface BillingProvider {
     purchaseId: string;
     priceLookupKey: string;
     currency: string;
-    tax: TaxInstruction;
+    tax?: TaxInstruction;
   }): Promise<
     | { status: 'paid' | 'pending'; paymentRef: string }
     | { status: 'needs_customer'; paymentRef: string; actionUrl: string }
@@ -960,7 +960,7 @@ interface ProviderPayment {
   currency: string;
   amountMinor: bigint; // paid, before tax
   taxMinor: bigint;
-  refundedMinor: bigint; // of amountMinor
+  refundedMinor: bigint; // of amountMinor: before tax, see billing.md
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
 }
@@ -1002,11 +1002,11 @@ pack's price its lookup key and every currency it is sold in
 (`billing.md`'s setup steps gain these in t-1217).
 
 **Not verified.** Tax on an off-session charge: a bare PaymentIntent
-carries no automatic tax calculation, so t-1218 either charges through an
-invoice (an invoice item for the pack's price, finalised and paid
-automatically), which does, or t-1210's tax instruction says how. t-1218
-settles it against `stripe-mock` and Stripe's documentation, and records the
-call.
+carries no automatic tax calculation. t-1218 settles how the instruction is
+honoured there (charging through an invoice, an invoice item for the pack's
+price finalised and paid automatically, is the candidate), against
+`stripe-mock` and Stripe's documentation, and records the call. The
+instruction's shape is `billing.md`'s and does not change.
 
 **The smoke provider** (`scripts/smoke/`) gains the three methods, holding
 payments in memory, so the smoke scripts and the unit tests' fake adapter
@@ -1160,7 +1160,9 @@ and Sunrise switches it on and passes a neutral `TaxInstruction` at checkout.
 In the UK and EU a prepaid balance may count as a voucher that can be spent
 on things taxed differently, in which case tax is due when it is spent, not
 when it is bought. Which applies to an app is the accountant's answer. So
-each pack says when its tax is charged:
+each pack says when its tax is charged. **`taxAt` is read only when the app
+chose the tax mode `provider`**; under `none` no checkout passes an
+instruction and the provider charges the price as it stands:
 
 | `taxAt`    | At checkout and top-up                                               | Afterwards                                                                                  |
 | ---------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
