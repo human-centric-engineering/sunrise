@@ -12,7 +12,7 @@
  * @see .context/billing/billing.md "What a payment record keeps"
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 
 const sdk = vi.hoisted(() => {
@@ -275,6 +275,30 @@ describe('stripePackSessionParams', () => {
 });
 
 describe('createPackCheckout', () => {
+  // The page's expiry is checked against now: pinned so PAGE_EXPIRES is the earliest.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('pushes a page expiry under 31 minutes away to 31 minutes, Stripe’s minimum and a margin (review round 3)', async () => {
+    await createPack(packInput({ expiresAt: new Date('2026-12-07T12:10:00Z') }));
+    expect(calls.sessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ expires_at: PAGE_EXPIRES_UNIX })
+    );
+  });
+
+  it('keeps a later page expiry as given', async () => {
+    const later = new Date('2026-12-07T12:45:00Z');
+    await createPack(packInput({ expiresAt: later }));
+    expect(calls.sessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ expires_at: Math.floor(later.getTime() / 1000) })
+    );
+  });
+
   it('looks the price up by key, active only, and sends the session params with the price id', async () => {
     const result = await createPack(packInput({ tax: FULL_TAX }));
 

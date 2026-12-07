@@ -87,6 +87,8 @@ function fakeProvider(
   return {
     key,
     ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+    // An adapter that sells packs implements both methods (round 3).
+    ...(oneOffCheckout ? { createPackCheckout: vi.fn(), fetchPayment: vi.fn() } : {}),
   } as unknown as BillingProvider;
 }
 
@@ -431,6 +433,25 @@ describe('building an adapter against its oneOffCheckout registration (§144 t-1
       setEnv({ BILLING_PROVIDER: key });
       expect((await billingProvider())?.key).toBe(key);
     }
+  });
+
+  it('refuses an adapter that declares oneOffCheckout without both methods (review round 3)', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'half',
+        create: () =>
+          ({
+            key: 'half',
+            capabilities: { oneOffCheckout: true },
+            createPackCheckout: vi.fn(),
+          }) as unknown as BillingProvider,
+        oneOffCheckout: true,
+      });
+    });
+    setEnv({ BILLING_PROVIDER: 'half' });
+    await expect(billingProvider()).rejects.toThrow(
+      'declares oneOffCheckout and must implement createPackCheckout and fetchPayment'
+    );
   });
 
   it('refuses an adapter that differs from its registration, naming both', async () => {

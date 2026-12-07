@@ -371,7 +371,7 @@ describe('packTaxInstruction', () => {
 });
 
 describe('open checkout and abandoned payments', () => {
-  it('refuses while a pending pack checkout under 32 minutes old is open, asking with the exact cutoff', async () => {
+  it('refuses while a pending pack checkout under 35 minutes old is open, asking with the exact cutoff', async () => {
     vi.useFakeTimers();
     try {
       const now = new Date('2026-12-07T12:00:00.000Z');
@@ -381,13 +381,13 @@ describe('open checkout and abandoned payments', () => {
       const error = await refusal(startPackCheckout(ORG, 'starter'));
 
       expect(error.code).toBe('CHECKOUT_OPEN');
-      expect(OPEN_PACK_CHECKOUT_MS).toBe(32 * 60 * 1000);
+      expect(OPEN_PACK_CHECKOUT_MS).toBe(35 * 60 * 1000);
       expect(mockPrisma.billingPayment.findFirst).toHaveBeenCalledWith({
         where: {
           orgId: ORG,
           status: 'PENDING',
           topUp: false,
-          createdAt: { gt: new Date('2026-12-07T11:28:00.000Z') },
+          createdAt: { gt: new Date('2026-12-07T11:25:00.000Z') },
         },
         select: { id: true },
       });
@@ -411,7 +411,7 @@ describe('open checkout and abandoned payments', () => {
           orgId: ORG,
           status: 'PENDING',
           topUp: false,
-          createdAt: { lte: new Date('2026-12-07T11:28:00.000Z') },
+          createdAt: { lte: new Date('2026-12-07T11:25:00.000Z') },
         },
         data: { status: 'FAILED' },
       });
@@ -476,6 +476,23 @@ describe('the payment and the provider call', () => {
     });
     // Only the reserving transaction ran: no customer is linked.
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replace a customer another checkout linked while the provider was called (review round 3)', async () => {
+    // Reserved with no customer; meanwhile a subscription checkout stored cus_sub.
+    mockPrisma.orgBillingSubscription.findUnique
+      .mockResolvedValueOnce(null) // the currency read
+      .mockResolvedValueOnce(null) // the reserve
+      .mockResolvedValueOnce({ provider: 'stripe', customerRef: 'cus_sub', subscriptionRef: null });
+
+    const result = await startPackCheckout(ORG, 'starter');
+
+    expect(result.url).toBe('https://checkout.test/p');
+    expect(mockPrisma.orgBillingSubscription.upsert).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('another checkout linked a customer meanwhile'),
+      expect.objectContaining({ stored: 'cus_sub', pack: 'cus_new' })
+    );
   });
 
   it('still hands out the page when linking the customer fails, and logs it', async () => {

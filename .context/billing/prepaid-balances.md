@@ -96,9 +96,9 @@ mapping; config health's `billing_packs_unsupported`, and
 `billing_tax_unsupported` for a pack taxed when spent through an `own`
 adapter; and `npm run smoke:packs`. Where it chose what the text leaves
 open, the call is recorded on t-1217: an abandoned `PENDING` checkout
-blocks a new one for 32 minutes (its page at the provider expires after
-31, Stripe's minimum of thirty and a minute's margin, so it can never be
-paid beside a newer one), and the next checkout after that fails it (the
+blocks a new one for 35 minutes (its page at the provider expires 31
+minutes after it is made, Stripe's minimum of thirty and a minute's
+margin, so it can never be paid beside a newer one), and the next checkout after that fails it (the
 webhook lifts it back if the provider later reports it paid); the payment
 row commits before the provider is called, so a page handed out always has
 its row (review round 2; the spec's three steps are under the lock, the

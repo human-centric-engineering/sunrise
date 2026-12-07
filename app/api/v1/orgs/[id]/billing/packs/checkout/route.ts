@@ -17,8 +17,8 @@
  * one-off payment (`provider_cannot`), no price list or no price in the
  * org's currency (`not_purchasable`), a price not set up at the provider
  * (`price_missing`), a tax the provider cannot honour (`tax_unsupported`),
- * and a pack checkout of the org's still open (`checkout_open`, for 32
- * minutes: its page at the provider expires after 31). An unknown pack is 400 on `packKey`. Every checkout started is
+ * and a pack checkout of the org's still open (`checkout_open`, for 35
+ * minutes: its page at the provider expires 31 minutes after it is made). An unknown pack is 400 on `packKey`. Every checkout started is
  * audited (`org.billing.pack_checkout`).
  */
 

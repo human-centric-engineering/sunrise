@@ -179,6 +179,16 @@ function checkCapabilities(
       `Billing provider "${key}" is registered with oneOffCheckout ${String(registered.oneOffCheckout === true)} and declares capabilities.oneOffCheckout ${String(oneOff)}`
     );
   }
+  if (
+    oneOff &&
+    (typeof provider.createPackCheckout !== 'function' ||
+      typeof provider.fetchPayment !== 'function')
+  ) {
+    // Config health would vouch for packs every checkout then refuses.
+    throw new Error(
+      `Billing provider "${key}" declares oneOffCheckout and must implement createPackCheckout and fetchPayment`
+    );
+  }
   return provider;
 }
 

@@ -48,6 +48,9 @@ export const STRIPE_ORG_METADATA_KEY = 'sunrise_org_id';
 /** The metadata key that names the platform's `BillingPayment` on a pack's session and payment. */
 export const STRIPE_PURCHASE_METADATA_KEY = 'sunrise_purchase_id';
 
+/** The earliest a pack's page may expire: Stripe's 30 minutes, and a minute's margin. */
+const STRIPE_MIN_PAGE_MS = 31 * 60 * 1000;
+
 /** What an org id must look like to go into a customer search query. */
 const SEARCHABLE_ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -612,8 +615,13 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
       const { customerRef } = await ensureCustomer(input);
       // The customer's other open pages are left alone: a subscription
       // checkout may be open in another tab (t-1217's call).
+      // Stripe refuses an expiry under 30 minutes from the session's creation:
+      // the price and customer calls before it may have taken a while, so the
+      // page's expiry is at least 31 minutes from now (review round 3).
+      const earliest = new Date(Date.now() + STRIPE_MIN_PAGE_MS);
+      const expiresAt = input.expiresAt > earliest ? input.expiresAt : earliest;
       const session = await stripe.checkout.sessions.create(
-        stripePackSessionParams(input, price.id, customerRef)
+        stripePackSessionParams({ ...input, expiresAt }, price.id, customerRef)
       );
       if (!session.url) throw new Error('Stripe returned a checkout session with no URL');
       return { url: session.url, customerRef };

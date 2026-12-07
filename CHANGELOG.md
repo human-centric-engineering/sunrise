@@ -47,7 +47,7 @@ release process.
   OWNER acting in it) starts a hosted checkout for one pack of the org's
   price list, in the org's billing currency, and answers `{ url, paymentId,
   currency, priceMinor }`. One open pack checkout per org, until its page at
-  the provider expires (409 `checkout_open`, 32 minutes); a provider that cannot take a one-off payment is
+  the provider expires (409 `checkout_open`, 35 minutes); a provider that cannot take a one-off payment is
   409 `provider_cannot`, with a sentence, and config health shows
   `billing_packs_unsupported`; a pack taxed when spent through a provider
   whose tax is its `own` is 409 `tax_unsupported`, and
@@ -71,8 +71,11 @@ release process.
   (`PackCheckoutInput`) and `fetchPayment` (`ProviderPayment`); the
   `payment_changed` kind of `BillingEvent` and its `paymentRef`; and
   `oneOffCheckout` on `registerBillingProvider()`'s registration, read by
-  config health without building the adapter (a built adapter that differs
-  fails to build). The Stripe adapter implements them: a payment-mode
+  config health without building the adapter (a built adapter that differs,
+  or that declares it without both methods, fails to build); and an
+  optional `{ only: 'subscription' }` on `expireOpenCheckouts`, which a
+  subscription checkout now passes: an adapter that sells packs must then
+  leave a pack's open page alone. The Stripe adapter implements them: a payment-mode
   Checkout Session with an invoice, and seven more webhook events (see
   `.context/billing/billing.md#setting-up-stripe`).
 - **AI use billed after the period** (§144 t-1221): the platform meter

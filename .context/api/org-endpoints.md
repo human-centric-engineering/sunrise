@@ -989,8 +989,8 @@ sentence: `billing_off`; `ai_charging_off`; `not_prepaid` (AI billed after
 the period); `provider_cannot` (the provider cannot take a one-off
 payment); `not_purchasable` (no price list, or no price in the org's
 currency); `price_missing`; `tax_unsupported`; `checkout_open` (a pack
-checkout of the org's opened in the last 32 minutes is unpaid; its page at
-the provider expires after 31).
+checkout of the org's opened in the last 35 minutes is unpaid; its page at
+the provider expires 31 minutes after it is made).
 
 ### The plan chosen at signup
 

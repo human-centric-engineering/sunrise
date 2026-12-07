@@ -58,9 +58,11 @@ export const PACK_PAGE_MS = 31 * 60 * 1000;
 /**
  * How long an unpaid pack checkout blocks the next one: the spec's thirty
  * minutes, held until its page has expired at the provider, so a page left
- * open can never be paid beside a newer one (review round 1).
+ * open can never be paid beside a newer one (review round 1). The page is
+ * made after the row, and an adapter may push its expiry later to meet the
+ * provider's minimum (round 3), so the guard keeps four minutes in hand.
  */
-export const OPEN_PACK_CHECKOUT_MS = PACK_PAGE_MS + 60 * 1000;
+export const OPEN_PACK_CHECKOUT_MS = PACK_PAGE_MS + 4 * 60 * 1000;
 
 /** Why a pack checkout was refused. Nothing was created at the provider. */
 export type PackCheckoutErrorCode =
@@ -99,11 +101,15 @@ export interface PackCheckout {
   priceMinor: bigint;
 }
 
-/** The lock is held across the provider's calls, so the timeout is well above a few. */
+/**
+ * The two short transactions under the billing lock (reserve, then link).
+ * The provider is called between them, never inside, so neither holds the
+ * lock for long (review round 3).
+ */
 const CHECKOUT_TRANSACTION = {
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
   maxWait: 10_000,
-  timeout: 60_000,
+  timeout: 10_000,
 } as const;
 
 /** The sentence an owner reads when the provider cannot sell a pack. */
@@ -272,7 +278,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
       if (open) {
         throw new PackCheckoutError(
           'CHECKOUT_OPEN',
-          'A pack checkout for this organisation is already open. Finish paying for it, or try again in about half an hour.'
+          'A pack checkout for this organisation is already open. Finish paying for it, or try again in about 35 minutes.'
         );
       }
       // Abandoned: older than the guard, so its page has expired at the
@@ -348,7 +354,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
   }
 
   try {
-    await linkCustomer(orgId, provider.key, checkout.customerRef);
+    await linkCustomer(orgId, provider.key, reserved.customerRef, checkout.customerRef);
   } catch (error) {
     // The page is out and its payment row committed: the webhook finds the
     // org from the payment's metadata, so the owner still gets the page.
@@ -373,9 +379,16 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
  * A record at another provider that still holds a subscription is left
  * alone: the webhook finds the org from the payment's metadata instead. A new
  * customer holds none of the old one's subscription, so its fields are
- * cleared.
+ * cleared. A customer of this provider that another checkout stored while
+ * the provider was called (one that is not `expected`, the customer read
+ * when the payment was reserved) is never replaced (review round 3).
  */
-async function linkCustomer(orgId: string, providerKey: string, customerRef: string) {
+async function linkCustomer(
+  orgId: string,
+  providerKey: string,
+  expected: string | null,
+  customerRef: string
+) {
   await runAsOrg(orgId, () =>
     prisma.$transaction(async (tx) => {
       if (!(await lockOrgBilling(tx, orgId))) return;
@@ -387,6 +400,18 @@ async function linkCustomer(orgId: string, providerKey: string, customerRef: str
         return;
       }
       if (record?.provider === providerKey && record.customerRef === customerRef) return;
+      if (
+        record?.provider === providerKey &&
+        record.customerRef !== null &&
+        record.customerRef !== expected
+      ) {
+        logger.warn('billing: another checkout linked a customer meanwhile; the pack’s is not', {
+          orgId,
+          stored: record.customerRef,
+          pack: customerRef,
+        });
+        return;
+      }
       if (record?.customerRef) {
         logger.warn('billing: the organisation’s customer reference is replaced', {
           orgId,
