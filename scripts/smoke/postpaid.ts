@@ -18,6 +18,9 @@
  *     charge by the spec's formula, summed in micros with an entry charged
  *     after the period before was counted, rounded half up to pence once.
  *   • **Replay-safe**: running the job again sends nothing more.
+ *   • **The exports read the same rows**: the AI charges export's report row
+ *     and the entries behind it sum to what was reported, the late charge
+ *     marked; the ledger export lists the entries, a page of two at a time.
  *
  * The period is real and short: it ends three seconds after the calls. The
  * job and the sweep are then run with their clock moved past the settle
@@ -32,7 +35,12 @@
 import '@/prisma/load-env';
 
 import { setAiCharging } from '@/lib/billing/ai-charging';
+import {
+  aiChargesExportPages,
+  type AiChargesExportRow,
+} from '@/lib/billing/balance/ai-charges-export';
 import { aiChargeSweep } from '@/lib/billing/balance/charge';
+import { ledgerExportPages, type LedgerExportRow } from '@/lib/billing/balance/ledger-export';
 import { countAiCharges, syncSubscriptionCurrency } from '@/lib/billing/balance/postpaid';
 import { aiCharging, registerPlan } from '@/lib/billing/plans';
 import { registerBillingProvider, type BillingProvider } from '@/lib/billing/provider';
@@ -403,6 +411,42 @@ async function main(): Promise<void> {
     );
     check(reports.length === 1, `nothing more is sent (${reports.length} send)`);
     check(rows === 2, `one report per period (${rows} rows: this period and the one before)`);
+
+    // The two CSV exports read the same rows through their own SQL (t-1221, t-1222).
+    console.log('\nThe exports, against the same rows');
+    const charging = aiCharging();
+    if (!charging) throw new Error('no way to charge');
+    const range = { from: before.from, to: new Date(end.getTime() + 60 * MINUTE), orgId: id };
+    const exported: AiChargesExportRow[] = [];
+    // Entry pages of 2, so the keyset on (occurredAt, id) is walked.
+    for await (const page of aiChargesExportPages(range, 2)) exported.push(...page);
+    const thisReport = exported.find(
+      (r) => r.rowType === 'report' && r.periodStart.getTime() === start.getTime()
+    );
+    const behind = exported.filter(
+      (r) => r.rowType === 'entry' && r.reportId === thisReport?.reportId
+    );
+    check(
+      thisReport?.chargesMicros === charged + LATE_MICROS &&
+        BigInt(thisReport.usedMinor ?? -1) === expected,
+      `the AI charges export's report row: ${thisReport?.chargesMicros} micros, used ${thisReport?.usedMinor}`
+    );
+    check(
+      behind.length === calls.length + 1 &&
+        behind.reduce((sum, r) => sum - (r.amountMicros ?? 0n), 0n) === charged + LATE_MICROS,
+      `${behind.length} entries behind it, summing to the report's micros`
+    );
+    check(
+      behind.filter((r) => r.countedLate).length === 1,
+      'the charge written after the period before was counted is marked counted_late'
+    );
+    const ledger: LedgerExportRow[] = [];
+    for await (const page of ledgerExportPages(range, charging, 2)) ledger.push(...page);
+    check(
+      ledger.length === calls.length + 1 &&
+        ledger.every((r) => r.kind === 'USAGE' && r.lotId === null && r.unit === 'gbp'),
+      `the ledger export lists the ${ledger.length} USAGE entries, in gbp, with no lot`
+    );
   } finally {
     await cleanUp(orgId, costRowIds, entryIds);
   }
