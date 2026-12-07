@@ -199,6 +199,7 @@ function reset(): void {
     topUpPausedAt: null,
     topUpPackKey: 'starter',
     topUpMonthlyMaximumMinor: 5000n,
+    topUpThresholdMicros: 5_000_000n,
     topUpMaximumNotifiedAt: null,
   };
   st.inFlight = null;
@@ -1010,10 +1011,33 @@ describe('balanceTopUps: following a top-up already sent', () => {
     });
   });
 
-  it('does not pause when a pending top-up (not one waiting for its cardholder) lapses', async () => {
+  it('pauses when a pending top-up lapses too, so a second is not charged beside it (review round 2)', async () => {
     st.inFlight = payment({ paymentRef: 'pi_5', createdAt: new Date(NOW.getTime() - 25 * HOUR) });
     await balanceTopUps(NOW);
-    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, topUpEnabled: true, topUpPausedAt: null },
+      data: { topUpPausedAt: NOW, topUpDueAt: null },
+    });
+  });
+
+  it('charges nothing when the balance read under the lock is back at the threshold (review round 2)', async () => {
+    st.txAccount.topUpThresholdMicros = 5_000_000n;
+    mockReadSpendable.mockResolvedValueOnce(1_000_000n).mockResolvedValueOnce(5_000_000n);
+    await balanceTopUps(NOW);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      data: { topUpDueAt: null },
+    });
+  });
+
+  it('fails and pauses, emailing nobody, when the payment’s pack is gone from its version (review round 2)', async () => {
+    mockPublishedVersion.mockResolvedValue(null);
+    const result = await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(result.failed).toBe(1);
   });
 });
 

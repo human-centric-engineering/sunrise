@@ -212,11 +212,11 @@ async function follow(
     where: { id: payment.id, status: { in: [...TOP_UP_IN_FLIGHT] }, lot: null },
     data: { status: 'FAILED' },
   });
-  if (failed.count > 0 && payment.status === 'NEEDS_CUSTOMER') {
-    // The cardholder did not confirm in 24 hours: top-up pauses, as after a
-    // decline, so the same card is not charged again the next tick and the
-    // owners are not emailed a fresh link each day (review round 1). A pack
-    // bought through checkout resumes it.
+  if (failed.count > 0) {
+    // Not settled in 24 hours: top-up pauses, as after a decline, so the
+    // card is not charged again the next tick while this one may still be
+    // paid, and the owners are not emailed a fresh link each day (review
+    // rounds 1 and 2). A pack bought through checkout resumes it.
     await prisma.orgBillingAccount.updateMany({
       where: { orgId, topUpEnabled: true, topUpPausedAt: null },
       data: { topUpPausedAt: now, topUpDueAt: null },
@@ -292,6 +292,7 @@ async function reserve(
     const account = await tx.orgBillingAccount.findUnique({
       where: { orgId },
       select: {
+        topUpThresholdMicros: true,
         currency: true,
         topUpEnabled: true,
         topUpPausedAt: true,
@@ -311,8 +312,15 @@ async function reserve(
       account.topUpPausedAt !== null ||
       !account.topUpPackKey ||
       account.topUpMonthlyMaximumMinor === null ||
-      !consent
+      !consent ||
+      account.topUpThresholdMicros === null
     ) {
+      return none;
+    }
+    // Step 2, under the lock: a top-up or pack credited since the job's
+    // first read may have lifted the balance (review round 2).
+    if ((await readSpendableBalance(orgId, now)) >= account.topUpThresholdMicros) {
+      await tx.orgBillingAccount.update({ where: { orgId }, data: { topUpDueAt: null } });
       return none;
     }
     const pack = pricing?.version.content.packs.find((p) => p.key === account.topUpPackKey);
@@ -448,6 +456,10 @@ async function charge(
   const input = await chargeInput(provider, orgId, payment);
   let answer: ChargeForPackAnswer;
   if (input === 'tax_unsupported') return;
+  if (input === 'pack_missing') {
+    if (await failAndPause(orgId, payment.id, null, now)) result.failed += 1;
+    return;
+  }
   if (input === null) {
     answer = { status: 'no_payment_method' };
   } else {
@@ -482,7 +494,7 @@ async function chargeInput(
   provider: TopUpCharger,
   orgId: string,
   payment: TopUpPayment
-): Promise<ChargeForPackInput | null | 'tax_unsupported'> {
+): Promise<ChargeForPackInput | null | 'tax_unsupported' | 'pack_missing'> {
   const pack = await packOf(payment);
   const record = await prisma.orgBillingSubscription.findUnique({
     where: { orgId },
@@ -510,7 +522,18 @@ async function chargeInput(
     });
     return 'tax_unsupported';
   }
-  if (!pack || record?.provider !== provider.key || !record.customerRef) return null;
+  if (!pack) {
+    // The operator's price list, not the card: failed and paused with no
+    // email, as a price missing at the provider is (review round 2).
+    logger.error('billing: a top-up names a pack its price list version does not hold', {
+      orgId,
+      paymentId: payment.id,
+      packKey: payment.packKey,
+      priceBookVersionId: payment.priceBookVersionId,
+    });
+    return 'pack_missing';
+  }
+  if (record?.provider !== provider.key || !record.customerRef) return null;
   return {
     orgId,
     customerRef: record.customerRef,

@@ -1208,7 +1208,9 @@ next section says. A card removed at the provider is found by the charge
      and, when the maximum includes tax and the price does not, tax
      estimated from the org's last paid payment. A refund gives no room
      back. The OWNERs get `emails/top-up-stopped.tsx` once a UTC month;
-     changing the settings lets them be told again;
+     raising the maximum lets them be told again. A maximum below one
+     pack's price (with its estimated tax, when the maximum counts tax and
+     the price excludes it) is refused;
    - inserts the `BillingPayment`, calls `chargeForPack`, and records the
      answer.
 3. **The lot arrives by the webhook**, as a pack's does. `paid` straight
@@ -1221,7 +1223,10 @@ next section says. A card removed at the provider is found by the charge
    nothing to fetch. The next tick calls `chargeForPack` again with the same
    `purchaseId`, which the contract makes safe: a repeat answers what the
    first did. A top-up still `PENDING` after 24 hours is failed, so it can
-   never block the next one for good (it is fetched once more first).
+   never block the next one for good (it is fetched once more first), and
+   top-up pauses, since the provider may still settle it (t-1218 review
+   round 2). A failed top-up is never lifted back to `PENDING` by a later
+   event, only to `PAID`, so two are never in flight.
 
 The job also charges an account whose balance is below its threshold with
 no mark (a mark is a second statement after the debit's, and a failure of
@@ -1246,7 +1251,13 @@ it is logged, not raised), and never one with no open consent.
   otherwise retry it every tick. A pack bought through checkout, which saves
   the card again, resumes top-up: the webhook lifts the pause when a pack
   whose checkout saved the card is paid and the pause began before that
-  checkout did. Changing the settings does not lift it.
+  checkout did. Changing the settings does not lift it, nor does turning
+  top-up off and on again (the pause is kept while it is off).
+- **Not recalled at the provider.** A top-up failed by the 24 hours, or by
+  the org's erasure, is not cancelled at the provider: its invoice page
+  stays payable, and a payment made there is credited by the webhook while
+  the org exists. Cancelling it needs a provider method this feature does
+  not add (t-1218 review round 2, declined).
 - **The answer is the job's to record.** An event for a top-up whose answer
   the job has not yet recorded (still `PENDING`, no payment reference)
   changes nothing unless it reports the payment paid; the job then records

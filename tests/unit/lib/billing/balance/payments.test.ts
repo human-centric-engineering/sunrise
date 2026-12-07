@@ -756,4 +756,12 @@ describe('reconcilePayment and automatic top-up (§144 t-1218)', () => {
     expect(row.status).toBe('FAILED');
     expect(account.topUpPausedAt).toBeNull();
   });
+
+  it('never lifts a failed top-up back to PENDING, so two cannot be in flight (review round 2)', async () => {
+    const row = addPayment({ topUp: true, status: 'FAILED', paymentRef: 'pi_1' });
+
+    await reconcile(provider(row, { status: 'pending' }));
+
+    expect(row.status).toBe('FAILED');
+  });
 });

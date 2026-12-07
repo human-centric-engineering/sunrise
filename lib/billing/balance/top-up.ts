@@ -41,6 +41,9 @@ import { messagesFor } from '@/lib/i18n/catalogue';
 import { I18N_FORMATS, formatterFor } from '@/lib/i18n/format';
 import { runAsOrg } from '@/lib/tenancy/context';
 
+/** The largest amount a `BigInt` column holds: 2⁶³ − 1. */
+const MAX_STORED_MINOR = 9_223_372_036_854_775_807n;
+
 /** A top-up the provider has not finished with: what keeps a second from starting. */
 export const TOP_UP_IN_FLIGHT: readonly BillingPaymentStatus[] = ['PENDING', 'NEEDS_CUSTOMER'];
 
@@ -274,7 +277,8 @@ function balanceAmount(
   const major = Number(micros) / 1_000_000;
   if (charging.way === 'prepaid_unit' && charging.unit) {
     const count = formatterFor(locale).number(major, { maximumFractionDigits: 2 });
-    return `${count} ${major === 1 ? charging.unit.singular : charging.unit.plural}`;
+    const shown = Math.round(major * 100) / 100;
+    return `${count} ${shown === 1 ? charging.unit.singular : charging.unit.plural}`;
   }
   return formatterFor(locale).number(major, {
     style: 'currency',
@@ -382,10 +386,25 @@ async function resolveTopUp(
       `The ${pack.label} pack has no price in ${currency.toUpperCase()}, the currency this organisation is billed in.`
     );
   }
-  if (settings.monthlyMaximumMinor < price.priceMinor) {
+  if (settings.monthlyMaximumMinor > MAX_STORED_MINOR) {
+    throw new TopUpError('INVALID', 'The monthly maximum is too large.', 'monthlyMaximumMinor');
+  }
+  // With the maximum counting tax and the price excluding it, one top-up
+  // counts its price and its estimated tax (review round 2).
+  const withTax =
+    charging.topUpMaximumIncludesTax && !price.taxInclusive
+      ? price.priceMinor +
+        estimatedTaxMinor(
+          price.priceMinor,
+          await runAsOrg(orgId, () => lastPaidTaxRate(prisma, orgId))
+        )
+      : price.priceMinor;
+  if (settings.monthlyMaximumMinor < withTax) {
     throw new TopUpError(
       'INVALID',
-      `The monthly maximum must be at least the ${pack.label} pack's price, or no top-up could ever be made.`,
+      withTax > price.priceMinor
+        ? `The monthly maximum must be at least the ${pack.label} pack's price with its tax, or no top-up could ever be made.`
+        : `The monthly maximum must be at least the ${pack.label} pack's price, or no top-up could ever be made.`,
       'monthlyMaximumMinor'
     );
   }
@@ -503,7 +522,7 @@ export async function setTopUp(input: {
       const account = await lockAccount(tx, input.orgId, now);
       const current = await tx.orgBillingAccount.findUnique({
         where: { orgId: input.orgId },
-        select: { topUpEnabled: true, topUpPausedAt: true },
+        select: { topUpPausedAt: true, topUpMonthlyMaximumMinor: true },
       });
       const open = await tx.topUpConsent.findFirst({
         where: { orgId: input.orgId, endedAt: null },
@@ -530,14 +549,15 @@ export async function setTopUp(input: {
         select: { id: true },
       });
       const cardNeeded = !(await hasSavedCard(tx, input.orgId, providerKey));
-      // Already paused stays paused: a declined charge is lifted only by a
-      // pack bought with the card saved, never by changing a setting.
-      const pausedAt =
-        current?.topUpEnabled && current.topUpPausedAt
-          ? current.topUpPausedAt
-          : cardNeeded
-            ? now
-            : null;
+      // Already paused stays paused, even across turning it off and on: a
+      // declined charge is lifted only by a pack bought with the card saved,
+      // never by changing a setting (review round 2).
+      const pausedAt = current?.topUpPausedAt ?? (cardNeeded ? now : null);
+      // A higher maximum may leave room this month, so the owners may be
+      // told again; any other change keeps this month's notice (round 2).
+      const previousMaximum = current?.topUpMonthlyMaximumMinor ?? null;
+      const raised =
+        previousMaximum === null || input.settings.monthlyMaximumMinor > previousMaximum;
       await tx.orgBillingAccount.update({
         where: { id: account.id },
         data: {
@@ -546,10 +566,9 @@ export async function setTopUp(input: {
           topUpPackKey: terms.packKey,
           topUpMonthlyMaximumMinor: input.settings.monthlyMaximumMinor,
           topUpPausedAt: pausedAt,
-          // The job decides afresh against the new settings: the threshold,
-          // and a maximum that may now leave room this month.
+          // The job decides afresh against the new threshold.
           topUpDueAt: null,
-          topUpMaximumNotifiedAt: null,
+          ...(raised ? { topUpMaximumNotifiedAt: null } : {}),
         },
       });
       return { consentId: consent.id, endedConsentId: open?.id ?? null, cardNeeded };
@@ -590,7 +609,9 @@ export async function endTopUp(
   if (open) await tx.topUpConsent.update({ where: { id: open.id }, data: { endedAt: now } });
   const off = await tx.orgBillingAccount.updateMany({
     where: { orgId, topUpEnabled: true },
-    data: { topUpEnabled: false, topUpPausedAt: null, topUpDueAt: null },
+    // The pause is kept: turning top-up off and on again does not lift a
+    // declined charge's pause (review round 2).
+    data: { topUpEnabled: false, topUpDueAt: null },
   });
   return { endedConsentId: open?.id ?? null, wasOn: off.count > 0 };
 }

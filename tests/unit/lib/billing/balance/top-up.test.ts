@@ -400,6 +400,10 @@ describe('topUpTerms', () => {
 
     const plural = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 2_500_000n }, 'en', NOW);
     expect(plural.text.split('\n\n')[0]).toContain('falls below 2.5 credits,');
+
+    // Shown rounded to 1, so it reads as one (review round 2).
+    const rounded = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 1_004_000n }, 'en', NOW);
+    expect(rounded.text.split('\n\n')[0]).toContain('falls below 1 credit,');
   });
 
   it('is signed with the locale it was rendered in', async () => {
@@ -509,6 +513,28 @@ describe('topUpTerms', () => {
       await expect(
         topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 1000n }, 'en', NOW)
       ).resolves.toMatchObject({ priceMinor: 1000n });
+    });
+
+    it('INVALID on a maximum below the price with its estimated tax, when the maximum counts tax (review round 2)', async () => {
+      // The org's last payment carried 20% tax; the price excludes tax.
+      mockPrisma.billingPayment.findFirst.mockResolvedValue({ amountMinor: 1000n, taxMinor: 200n });
+      const error = await refusal(
+        topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 1199n }, 'en', NOW)
+      );
+      expect(error.code).toBe('INVALID');
+      expect(error.field).toBe('monthlyMaximumMinor');
+      expect(error.message).toContain('with its tax');
+      await expect(
+        topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 1200n }, 'en', NOW)
+      ).resolves.toMatchObject({ priceMinor: 1000n });
+    });
+
+    it('INVALID on a maximum a BigInt column cannot hold (review round 2)', async () => {
+      const error = await refusal(
+        topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 9_223_372_036_854_775_808n }, 'en', NOW)
+      );
+      expect(error.code).toBe('INVALID');
+      expect(error.field).toBe('monthlyMaximumMinor');
     });
   });
 });
@@ -657,18 +683,42 @@ describe('setTopUp', () => {
     );
   });
 
-  it('does not keep an old pause when the account is off', async () => {
+  it('keeps a decline’s pause across turning top-up off and on again (review round 2)', async () => {
+    const pausedAt = new Date('2026-12-01T00:00:00.000Z');
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
       topUpEnabled: false,
-      topUpPausedAt: new Date('2026-12-01T00:00:00.000Z'),
+      topUpPausedAt: pausedAt,
     });
     mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
 
     await set();
 
     expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ topUpPausedAt: null }) })
+      expect.objectContaining({ data: expect.objectContaining({ topUpPausedAt: pausedAt }) })
     );
+  });
+
+  it('keeps this month’s maximum notice unless the maximum is raised (review round 2)', async () => {
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: null,
+      topUpMonthlyMaximumMinor: SETTINGS.monthlyMaximumMinor,
+    });
+    await set();
+    const same = mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(same.data).not.toHaveProperty('topUpMaximumNotifiedAt');
+
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: null,
+      topUpMonthlyMaximumMinor: SETTINGS.monthlyMaximumMinor - 1n,
+    });
+    await set();
+    const raised = mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(raised.data.topUpMaximumNotifiedAt).toBeNull();
   });
 
   it('refuses ORG_NOT_FOUND when the billing lock finds no org, writing nothing', async () => {
@@ -681,7 +731,7 @@ describe('setTopUp', () => {
 });
 
 describe('turnOffTopUp and endTopUp', () => {
-  it('ends the open consent at now and turns the account off, clearing pause and mark', async () => {
+  it('ends the open consent at now and turns the account off, clearing the mark and keeping any pause', async () => {
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
     mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
 
@@ -694,7 +744,7 @@ describe('turnOffTopUp and endTopUp', () => {
     });
     expect(mockPrisma.orgBillingAccount.updateMany).toHaveBeenCalledWith({
       where: { orgId: ORG, topUpEnabled: true },
-      data: { topUpEnabled: false, topUpPausedAt: null, topUpDueAt: null },
+      data: { topUpEnabled: false, topUpDueAt: null },
     });
   });
 

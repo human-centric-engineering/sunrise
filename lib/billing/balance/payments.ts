@@ -339,7 +339,10 @@ export async function reconcilePayment(
         reversed = plan.refundMicros + plan.disputeMicros;
       }
 
-      const status = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      // A top-up once failed stays failed until it is paid: lifting it back
+      // to PENDING could put two in flight (review round 2).
+      const next = nextStatus(row.status, lot !== null, payment, refundedMinor);
+      const status = row.topUp && row.status === 'FAILED' && next === 'PENDING' ? 'FAILED' : next;
       if (row.topUp && lot === null && status === 'FAILED' && row.status !== 'FAILED') {
         // A top-up the provider failed after the job recorded its answer:
         // top-up pauses, as after a decline, and is not retried (t-1218).
