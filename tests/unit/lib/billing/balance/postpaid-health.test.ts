@@ -150,6 +150,17 @@ describe('postpaidCurrencyMismatches', () => {
     expect(mockQueryRaw).toHaveBeenCalledTimes(1);
   });
 
+  it('compares the subscription with the account’s currency, or the app’s first while it has none', async () => {
+    mockQueryRaw.mockResolvedValue([]);
+
+    await postpaidCurrencyMismatches();
+
+    const [strings, ...values] = mockQueryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join('?');
+    expect(sql).toContain('COALESCE(a."currency", ?) IS DISTINCT FROM s."currency"');
+    expect(values).toEqual(['usd', 'usd']);
+  });
+
   it('reads without a scope at single', async () => {
     state.multi = false;
 

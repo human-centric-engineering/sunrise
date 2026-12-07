@@ -112,8 +112,8 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
   },
   {
     file: 'lib/billing/balance/postpaid.ts',
-    calls: 3,
-    why: "the postpaid meter (§144 t-1221): a period's `USAGE` sum with the correlated `EXISTS` on `billing_usage_report` that moves a late charge to the period it was written in (run as the org, by its `orgId`), and config health's two cross-org reads (a `NOT EXISTS` on `org_billing_subscription`, and a join of it to `org_billing_account`), run under the audited system scope at multi. Every table carries org_isolation; every value is a bound parameter",
+    calls: 4,
+    why: "the postpaid meter (§144 t-1221): a period's `USAGE` sum with the correlated `EXISTS` on `billing_usage_report` that moves a late charge to the period it was written in, and the check that no cost row in a period still waits for its charge (a `NOT EXISTS` on `billing_ledger_entry` by `costLogId`, a plain column), both run as the org by its `orgId`; and config health's two cross-org reads (a `NOT EXISTS` on `org_billing_subscription`, and a join of it to `org_billing_account`), run under the audited system scope at multi. Every table carries org_isolation; every value is a bound parameter",
   },
   {
     file: 'lib/billing/signup-plan.ts',

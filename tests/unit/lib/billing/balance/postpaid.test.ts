@@ -242,31 +242,87 @@ describe('aiChargeMicrosWithin: which entries a window takes', () => {
 
 describe('aiChargesSettledThrough: a period waits for its charges', () => {
   const END = WINDOW.to;
+  const SOON = new Date(END.getTime() + 30_000); // inside the inline charge's minute
+  const LATER = new Date(END.getTime() + 2 * 60_000);
+  /** The cost rows still waiting for their charge, as the database answers. */
+  const waitingRows = (n: number) =>
+    mockPrisma.$queryRaw.mockResolvedValue(Array.from({ length: n }, (_, i) => ({ id: `c${i}` })));
 
-  it('waits while the sweep’s watermark is before the period’s end', async () => {
-    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
-      chargedThrough: new Date(END.getTime() - 1),
-    });
-    expect(await aiChargesSettledThrough(ORG, END)).toBe(false);
-  });
-
-  it('is settled once the watermark reaches the period’s end', async () => {
+  it('is settled once the watermark reaches the period’s end, with no row query', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ chargedThrough: END });
-    expect(await aiChargesSettledThrough(ORG, END)).toBe(true);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, SOON)).toBe(true);
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('waits while the org has no account: its first sweep opens one', async () => {
+  it('waits within a minute of the end while the watermark is behind: calls may still be charging inline', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      chargedThrough: new Date(END.getTime() - 60 * 60_000),
+    });
+    waitingRows(0);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, SOON)).toBe(false);
+  });
+
+  it('is settled after that minute when no chargeable row in the period lacks its charge, without the watermark’s hour of trail', async () => {
+    const watermark = new Date(END.getTime() - 60 * 60_000);
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ chargedThrough: watermark });
+    waitingRows(0);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, LATER)).toBe(true);
+    // Only rows the watermark has not passed, up to the period's end, are read.
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    const query = Prisma.sql(strings, ...values);
+    expect(query.sql).toContain('"ai_cost_log"');
+    expect(query.sql).toContain('NOT EXISTS');
+    expect(query.values).toEqual([ORG, watermark, END, false]);
+  });
+
+  it('waits while a chargeable row in the period has no charge', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      chargedThrough: new Date(END.getTime() - 60 * 60_000),
+    });
+    waitingRows(1);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, LATER)).toBe(false);
+  });
+
+  it('reads from the period’s start, or a day before its end, for an org with no account yet', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
-    expect(await aiChargesSettledThrough(ORG, END)).toBe(false);
+    waitingRows(0);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, LATER)).toBe(true);
+    const values = (mockPrisma.$queryRaw.mock.calls[0] as unknown[]).slice(1);
+    // A month-long period: the sweep never charges rows over a day old.
+    expect(values[1]).toEqual(new Date(END.getTime() - 24 * 60 * 60_000));
   });
 
   it('never waits for an exempt org, or when the app does not bill after the period', async () => {
-    expect(await aiChargesSettledThrough('install', END)).toBe(true);
+    expect(await aiChargesSettledThrough('install', WINDOW, SOON)).toBe(true);
     mockCharging.value = charging({ way: 'prepaid_unit' });
-    expect(await aiChargesSettledThrough(ORG, END)).toBe(true);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, SOON)).toBe(true);
     mockCharging.value = null;
-    expect(await aiChargesSettledThrough(ORG, END)).toBe(true);
+    expect(await aiChargesSettledThrough(ORG, WINDOW, SOON)).toBe(true);
     expect(mockPrisma.orgBillingAccount.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('the count’s cutoff', () => {
+  it('takes only entries written up to the cutoff, when one is given', async () => {
+    const cutoff = new Date('2026-12-01T00:05:00Z');
+    ledgerHolds(1_000n);
+    await countAiCharges(ORG, WINDOW, cutoff);
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls.at(-1) as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    const query = Prisma.sql(strings, ...values);
+    expect(query.sql).toContain('e."createdAt" <=');
+    expect(query.values).toContain(cutoff);
+    await countAiCharges(ORG, WINDOW);
+    const [plain, ...plainValues] = mockPrisma.$queryRaw.mock.calls.at(-1) as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    expect(Prisma.sql(plain, ...plainValues).sql).not.toContain('e."createdAt" <=');
   });
 });
 
@@ -335,13 +391,33 @@ describe('syncSubscriptionCurrency: the subscription’s currency reaches the ac
     );
   });
 
-  it('still takes a currency the app does not list, with a warning', async () => {
+  it('never takes a currency the app does not bill in: nothing could price it', async () => {
     mockLockAccount.mockResolvedValue({ currency: null });
-    expect(await sync('eur')).toBe('set');
-    expect(mockLogger.warn).toHaveBeenCalledWith(
+    expect(await sync('eur')).toBe('unsupported');
+    expect(tx.orgBillingAccount.update).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('not one the app bills in'),
       expect.objectContaining({ subscriptionCurrency: 'eur' })
     );
+  });
+
+  it('with no account currency, its charges were priced in the app’s first: another is a mismatch once charged', async () => {
+    mockCharging.value = charging({ currencies: ['gbp', 'jpy'] });
+    mockLockAccount.mockResolvedValue({ currency: null });
+    tx.billingLedgerEntry.findFirst.mockResolvedValue({ id: 'e1' });
+    expect(await sync('jpy')).toBe('mismatch');
+    expect(tx.orgBillingAccount.update).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.stringContaining('not converted'),
+      expect.objectContaining({ accountCurrency: 'gbp', subscriptionCurrency: 'jpy' })
+    );
+  });
+
+  it('with no account currency, takes the app’s first with no charge check', async () => {
+    mockLockAccount.mockResolvedValue({ currency: null });
+    tx.billingLedgerEntry.findFirst.mockResolvedValue({ id: 'e1' });
+    expect(await sync('gbp')).toBe('set');
+    expect(tx.billingLedgerEntry.findFirst).not.toHaveBeenCalled();
   });
 
   it('does nothing when the adapter reports no currency, or the app is not postpaid', async () => {

@@ -87,10 +87,19 @@ const LATE = Prisma.sql`EXISTS (
  * plus those written in it after an earlier period was counted. The AI
  * charges export lists the same entries behind each report.
  */
-export function chargedWithin(orgId: string, window: { from: Date; to: Date }): Prisma.Sql {
+export function chargedWithin(
+  orgId: string,
+  window: { from: Date; to: Date },
+  createdBefore?: Date
+): Prisma.Sql {
   const { from, to } = window;
+  // A period's count takes only entries written up to its cutoff, which it
+  // stores as the report's `countedAt`: so an entry written after it is in
+  // the next window by LATE, and none is in both.
+  const cutoff = createdBefore ? Prisma.sql`AND e."createdAt" <= ${createdBefore}` : Prisma.empty;
   return Prisma.sql`e."orgId" = ${orgId}
     AND e."kind" = 'USAGE'
+    ${cutoff}
     AND (
       (e."occurredAt" >= ${from} AND e."occurredAt" < ${to}
         AND (NOT ${LATE} OR (e."createdAt" >= ${from} AND e."createdAt" < ${to})))
@@ -104,7 +113,8 @@ export function chargedWithin(orgId: string, window: { from: Date; to: Date }): 
 /** The org's AI charges within `[from, to)`, in micros: the entries {@link chargedWithin} takes. */
 export async function aiChargeMicrosWithin(
   orgId: string,
-  window: { from: Date; to: Date }
+  window: { from: Date; to: Date },
+  createdBefore?: Date
 ): Promise<bigint> {
   const rows = await runAsOrg(
     orgId,
@@ -112,7 +122,7 @@ export async function aiChargeMicrosWithin(
       prisma.$queryRaw<{ total: string | null }[]>`
       SELECT (-SUM(e."amountMicros"))::text AS total
       FROM "billing_ledger_entry" e
-      WHERE ${chargedWithin(orgId, window)}`
+      WHERE ${chargedWithin(orgId, window, createdBefore)}`
   );
   const total = rows[0]?.total ?? null;
   return total === null ? 0n : BigInt(total);
@@ -121,16 +131,18 @@ export async function aiChargeMicrosWithin(
 /**
  * The `ai_charge_minor` meter: the org's AI charges within the window, in
  * whole minor units of its billing currency, rounded half up once. Zero when
- * the app does not bill AI use after the period. Throws when the figure does
- * not fit a usage report, rather than report a wrong one.
+ * the app does not bill AI use after the period. A period's count passes
+ * `createdBefore`, its cutoff ({@link AI_CHARGE_COUNT_MARGIN_MS}). Throws when
+ * the figure does not fit a usage report, rather than report a wrong one.
  */
 export async function countAiCharges(
   orgId: string,
-  window: { from: Date; to: Date }
+  window: { from: Date; to: Date },
+  createdBefore?: Date
 ): Promise<number> {
   const charging = aiCharging();
   if (!charging || charging.way !== 'postpaid') return 0;
-  const micros = await aiChargeMicrosWithin(orgId, window);
+  const micros = await aiChargeMicrosWithin(orgId, window, createdBefore);
   const minor = microsToMinorHalfUp(micros, await postpaidCurrency(orgId, charging));
   if (minor > MAX_REPORTED_MINOR) {
     throw new Error(
@@ -141,24 +153,76 @@ export async function countAiCharges(
 }
 
 /**
- * Whether every call up to `periodEnd` is charged, so the period can be
- * counted: the org's sweep watermark is at or past it. True when the app
- * does not bill after the period or the org is exempt (nothing is charged).
- * False while the org has no account yet: its first sweep opens one.
+ * How far before the count its cutoff is: longer than any ledger transaction
+ * may run (`withAccountLock` times out at 20 seconds), so an entry dated
+ * before the cutoff has committed by the time the count reads.
  */
-export async function aiChargesSettledThrough(orgId: string, periodEnd: Date): Promise<boolean> {
+export const AI_CHARGE_COUNT_MARGIN_MS = 60 * 1000;
+
+/**
+ * How long past a period's end its count waits for the period's calls to be
+ * charged before it counts what there is. A call charged after the count is
+ * not lost: it is billed in the next period (the LATE rule). Under Stripe's
+ * default hour of grace, so a stuck sweep does not cost the invoice.
+ */
+export const AI_CHARGE_WAIT_MAX_MS = 45 * 60 * 1000;
+
+/** How old a cost row must be before an uncharged one counts as missed, not in flight. */
+const INLINE_CHARGE_WINDOW_MS = 60 * 1000;
+
+/** The furthest back the sweep looks (`SWEEP_MAX_LOOKBACK_MS`): older rows are never charged. */
+const SWEEP_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether every call in the period is charged, so it can be counted: the
+ * org's sweep watermark is at or past its end, or, a minute after its end,
+ * no cost row in the period the watermark has not passed is still waiting
+ * for its charge (a chargeable row with no part-0 entry). The second answer
+ * does not wait out the watermark's hour of trail: a row committed later
+ * than that is charged into the next period. True when the app does not
+ * bill after the period or the org is exempt.
+ */
+export async function aiChargesSettledThrough(
+  orgId: string,
+  period: { from: Date; to: Date },
+  now: Date = new Date()
+): Promise<boolean> {
   const charging = aiCharging();
   if (!charging || charging.way !== 'postpaid' || isExemptOrg(charging, orgId)) return true;
+  const end = period.to;
   const account = await runAsOrg(orgId, () =>
     prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { chargedThrough: true } })
   );
-  return account !== null && account.chargedThrough.getTime() >= periodEnd.getTime();
+  if (account && account.chargedThrough.getTime() >= end.getTime()) return true;
+  if (now.getTime() < end.getTime() + INLINE_CHARGE_WINDOW_MS) return false;
+  // Rows before the watermark are settled; rows past the sweep's look-back
+  // are never charged, so they cannot hold the period.
+  const starts = [period.from.getTime(), end.getTime() - SWEEP_LOOKBACK_MS];
+  if (account) starts.push(account.chargedThrough.getTime());
+  const from = new Date(Math.max(...starts));
+  const waiting = await runAsOrg(
+    orgId,
+    () =>
+      prisma.$queryRaw<{ id: string }[]>`
+      SELECT c."id" FROM "ai_cost_log" c
+      WHERE c."orgId" = ${orgId}
+        AND c."createdAt" >= ${from}
+        AND c."createdAt" < ${end}
+        AND c."isLocal" = false
+        AND (${charging.ownKeyFee} OR c."ownKey" = false)
+        AND NOT EXISTS (
+          SELECT 1 FROM "billing_ledger_entry" e WHERE e."costLogId" = c."id" AND e."part" = 0
+        )
+      LIMIT 1`
+  );
+  return waiting.length === 0;
 }
 
 /**
  * Inside the webhook's transaction, as the org: under `postpaid`, write the
- * subscription's currency to the org's account. An account with no currency
- * takes it; one with another takes it only while the org has no charge.
+ * subscription's currency to the org's account, when the app bills in it.
+ * The account's currency (the app's first while it has none, which is what
+ * its charges were priced in) changes only while the org has no charge.
  * Once a charge exists a different currency is logged at error and left for
  * config health to show: the charges already priced are in the account's
  * currency, and converting them would bill an amount nobody priced.
@@ -170,14 +234,27 @@ export async function syncSubscriptionCurrency(
   orgId: string,
   currency: string | null | undefined,
   now: Date = new Date()
-): Promise<'off' | 'none' | 'unchanged' | 'set' | 'mismatch'> {
+): Promise<'off' | 'none' | 'unchanged' | 'set' | 'mismatch' | 'unsupported'> {
   const charging = aiCharging();
   if (!charging || charging.way !== 'postpaid') return 'off';
   if (!currency) return 'none';
   const code = currency.toLowerCase();
   const account = await lockAccount(tx, orgId, now);
   if (account.currency === code) return 'unchanged';
-  if (account.currency !== null) {
+  // The price book prices only the app's currencies: an account moved to
+  // another would price every later call with no rate. It is left as it is,
+  // and config health shows the subscription's currency against it.
+  if (!charging.currencies.includes(code)) {
+    logger.error("billing: the subscription's currency is not one the app bills in; not taken", {
+      orgId,
+      subscriptionCurrency: code,
+      currencies: charging.currencies,
+    });
+    return 'unsupported';
+  }
+  // While the account has none, its charges are priced in the app's first.
+  const held = account.currency ?? charging.currencies[0];
+  if (held !== code) {
     const charged = await tx.billingLedgerEntry.findFirst({
       where: { orgId, kind: 'USAGE', amountMicros: { lt: 0n } },
       select: { id: true },
@@ -185,18 +262,10 @@ export async function syncSubscriptionCurrency(
     if (charged) {
       logger.error(
         "billing: the subscription's currency differs from the org's billing currency, and charges exist in it; not converted",
-        { orgId, accountCurrency: account.currency, subscriptionCurrency: code }
+        { orgId, accountCurrency: held, subscriptionCurrency: code }
       );
       return 'mismatch';
     }
-  }
-  if (!charging.currencies.includes(code)) {
-    // Priced at the app's first currency meanwhile; the price book has no rate for this one.
-    logger.warn("billing: the subscription's currency is not one the app bills in", {
-      orgId,
-      subscriptionCurrency: code,
-      currencies: charging.currencies,
-    });
   }
   await tx.orgBillingAccount.update({ where: { orgId }, data: { currency: code } });
   return 'set';
@@ -248,24 +317,27 @@ export async function postpaidOrgsNotBilled(
 
 /**
  * Orgs whose subscription is in a currency other than the org's billing
- * currency (the webhook would not change it, since charges exist). Empty
- * when the app does not bill after the period.
+ * currency (the app's first while it has none): the webhook would not change
+ * it, since charges exist, or the app does not bill in the subscription's.
+ * Empty when the app does not bill after the period.
  */
 export async function postpaidCurrencyMismatches(): Promise<
   { orgId: string; accountCurrency: string; subscriptionCurrency: string }[]
 > {
   const charging = aiCharging();
   if (!charging || charging.way !== 'postpaid') return [];
+  // The account's currency is the app's first while it has none.
+  const first = charging.currencies[0] ?? null;
   return acrossOrgs(
     'billing: postpaid orgs whose subscription currency differs',
     () =>
       prisma.$queryRaw<{ orgId: string; accountCurrency: string; subscriptionCurrency: string }[]>`
-      SELECT a."orgId", a."currency" AS "accountCurrency", s."currency" AS "subscriptionCurrency"
+      SELECT a."orgId", COALESCE(a."currency", ${first}) AS "accountCurrency",
+             s."currency" AS "subscriptionCurrency"
       FROM "org_billing_account" a
       JOIN "org_billing_subscription" s ON s."orgId" = a."orgId"
-      WHERE a."currency" IS NOT NULL
-        AND s."currency" IS NOT NULL
-        AND a."currency" <> s."currency"
+      WHERE s."currency" IS NOT NULL
+        AND COALESCE(a."currency", ${first}) IS DISTINCT FROM s."currency"
         AND s."status" IN ('ACTIVE', 'PAST_DUE')
       ORDER BY a."orgId"
       LIMIT 100`

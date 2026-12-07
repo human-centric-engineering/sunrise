@@ -202,9 +202,6 @@ export async function loadPlanAllowances(
   );
   const plan = record?.planKey ? planOf(record.planKey) : undefined;
   if (!record || !plan) return [];
-  // Only a plan billing AI use after the period needs the org's currency.
-  const charging = AI_CHARGE_METER_KEY in plan.meteredItems ? aiCharging() : null;
-  const currency = charging ? await postpaidCurrency(orgId, charging) : null;
   return Promise.all(
     Object.values(plan.meteredItems).map(async (item): Promise<PlanAllowance> => {
       const base = {
@@ -213,10 +210,14 @@ export async function loadPlanAllowances(
         overage: item.overage,
         allowance: item.allowance,
         money: item.meterKey === AI_SPEND_METER_KEY,
-        currency: item.meterKey === AI_CHARGE_METER_KEY ? currency : null,
+        currency: null as string | null,
         billed: billedHere(record),
       };
+      // Only AI use billed after the period is money in the org's currency.
+      // Read within the item, so a failure costs this row only.
+      const charging = item.meterKey === AI_CHARGE_METER_KEY ? aiCharging() : null;
       try {
+        if (charging) base.currency = await postpaidCurrency(orgId, charging);
         const window = await allowanceWindow(record, item, now);
         const used = await countUsage(orgId, item.meterKey, window);
         return { ...base, used, state: allowanceState(item, used), window };

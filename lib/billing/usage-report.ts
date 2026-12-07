@@ -51,7 +51,12 @@ import type { BillingUsageReport, Prisma, PrismaClient } from '@prisma/client';
 
 import { runAcrossOwners } from '@/lib/auth/subject-context';
 import { billingProvider } from '@/lib/billing/config';
-import { aiChargesSettledThrough, countAiCharges } from '@/lib/billing/balance/postpaid';
+import {
+  AI_CHARGE_COUNT_MARGIN_MS,
+  AI_CHARGE_WAIT_MAX_MS,
+  aiChargesSettledThrough,
+  countAiCharges,
+} from '@/lib/billing/balance/postpaid';
 import {
   AI_CHARGE_METER_KEY,
   AI_SPEND_METER_KEY,
@@ -702,31 +707,34 @@ async function countSettled(
 /**
  * @returns the status it was counted to, or `null` when another instance
  *   counted it first, or it waits: an AI charges report is not counted until
- *   the org's calls up to the period's end are all charged (§144 t-1221),
- *   unless `waitForCharges` is false (an erasure, whose rows go with it).
+ *   the org's calls in the period are all charged, or for at most
+ *   `AI_CHARGE_WAIT_MAX_MS` past its end (§144 t-1221), unless
+ *   `waitForCharges` is false (an erasure, whose rows go with it).
  */
 async function countReport(
   report: BillingUsageReport,
   now: Date,
   waitForCharges = true
 ): Promise<'COUNTED' | 'NONE' | 'LATE' | null> {
-  if (
-    waitForCharges &&
-    report.meterKey === AI_CHARGE_METER_KEY &&
-    !(await aiChargesSettledThrough(report.orgId, report.periodEnd))
-  ) {
-    if (now.getTime() > report.periodEnd.getTime() + DEFAULT_PROVIDER_GRACE_MS) {
-      logger.warn(
-        "billing: an AI charges report still waits for the org's calls to be charged, past the provider's default grace period",
-        { orgId: report.orgId, reportId: report.id, periodEnd: report.periodEnd }
-      );
-    }
-    return null;
+  const window = { from: report.periodStart, to: report.periodEnd };
+  const aiCharges = report.meterKey === AI_CHARGE_METER_KEY;
+  if (aiCharges && waitForCharges && !(await aiChargesSettledThrough(report.orgId, window, now))) {
+    // Past the wait, what there is is counted: a call charged after the count
+    // is billed in the next period, so waiting longer only risks the invoice.
+    if (now.getTime() < report.periodEnd.getTime() + AI_CHARGE_WAIT_MAX_MS) return null;
+    logger.warn(
+      "billing: an AI charges report is counted before the org's calls are all charged; the rest is billed in the next period",
+      { orgId: report.orgId, reportId: report.id, periodEnd: report.periodEnd }
+    );
   }
-  const used = await countUsage(report.orgId, report.meterKey, {
-    from: report.periodStart,
-    to: report.periodEnd,
-  });
+  // AI charges are counted up to a cutoff a minute back, kept as `countedAt`:
+  // an entry written after it is billed in the next period (the LATE rule),
+  // and none is counted in both. An erasure's count takes all there is.
+  const countedAt =
+    aiCharges && waitForCharges ? new Date(now.getTime() - AI_CHARGE_COUNT_MARGIN_MS) : now;
+  const used = aiCharges
+    ? await countAiCharges(report.orgId, window, countedAt)
+    : await countUsage(report.orgId, report.meterKey, window);
   const quantity = excessOver(report, used);
   // A last period is invoiced already: its excess is recorded, not sent.
   // Nothing over the allowance is nothing lost.
@@ -735,7 +743,7 @@ async function countReport(
     prisma.billingUsageReport.updateMany({
       // Only the first count is kept.
       where: { id: report.id, status: 'PENDING' },
-      data: { status, used, quantity, countedAt: now },
+      data: { status, used, quantity, countedAt },
     })
   );
   if (written.count === 0) return null;

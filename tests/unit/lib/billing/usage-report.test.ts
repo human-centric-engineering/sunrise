@@ -54,7 +54,8 @@ const postpaid = vi.hoisted(() => ({
   count: vi.fn(async () => 0),
   settled: vi.fn(async () => true),
 }));
-vi.mock('@/lib/billing/balance/postpaid', () => ({
+vi.mock('@/lib/billing/balance/postpaid', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/postpaid')>()),
   countAiCharges: postpaid.count,
   aiChargesSettledThrough: postpaid.settled,
 }));
@@ -932,7 +933,7 @@ describe('AI use billed after the period (§144 t-1221)', () => {
     expect(mockCountMeter).not.toHaveBeenCalled();
   });
 
-  it('leaves a closed period uncounted until its charges are all in, then counts and sends it once', async () => {
+  it('leaves a closed period uncounted until its charges are all in, then counts it up to a cutoff a minute back, once', async () => {
     record({ planKey: 'postpaid' });
     postpaid.count.mockResolvedValue(1_873);
     postpaid.settled.mockResolvedValue(false);
@@ -941,7 +942,7 @@ describe('AI use billed after the period (§144 t-1221)', () => {
 
     expect(first).toMatchObject({ closed: 1, counted: 0, sent: 0, failed: 0 });
     expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'PENDING', used: null });
-    expect(postpaid.settled).toHaveBeenCalledWith(ORG, DEC);
+    expect(postpaid.settled).toHaveBeenCalledWith(ORG, { from: NOV, to: DEC }, NOW);
     expect(postpaid.count).not.toHaveBeenCalled();
     expect(provider.reportUsage).not.toHaveBeenCalled();
 
@@ -949,30 +950,38 @@ describe('AI use billed after the period (§144 t-1221)', () => {
     const second = await runUsageReports(NOW);
     await runUsageReports(new Date(NOW.getTime() + 60 * MINUTE));
 
+    const cutoff = new Date(NOW.getTime() - MINUTE);
     expect(second).toMatchObject({ counted: 1, sent: 1 });
+    // The cutoff is what the LATE rule compares with, so it is the countedAt.
+    expect(postpaid.count).toHaveBeenCalledWith(ORG, { from: NOV, to: DEC }, cutoff);
     expect(reportFor('ai_charge_minor')).toMatchObject({
       status: 'SENT',
       used: 1_873,
       quantity: 1_873,
+      countedAt: cutoff,
     });
     expect(sends()).toEqual([
       expect.objectContaining({ providerMeter: 'ai_charges', quantity: 1_873, final: true }),
     ]);
   });
 
-  it('warns once the wait runs past the provider’s default grace period', async () => {
+  it('counts what there is once the wait passes its limit, inside the provider’s default grace', async () => {
     record({ planKey: 'postpaid' });
+    postpaid.count.mockResolvedValue(40);
     postpaid.settled.mockResolvedValue(false);
 
-    await runUsageReports(NOW);
-    expect(logger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('still waits'),
-      expect.anything()
-    );
-    await runUsageReports(new Date(DEC.getTime() + 61 * MINUTE));
+    await runUsageReports(new Date(DEC.getTime() + 44 * MINUTE));
+    expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'PENDING' });
+
+    await runUsageReports(new Date(DEC.getTime() + 45 * MINUTE));
+    expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'SENT', quantity: 40 });
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('still waits'),
+      expect.stringContaining("counted before the org's calls are all charged"),
       expect.objectContaining({ orgId: ORG, periodEnd: DEC })
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("after the provider's default grace period"),
+      expect.anything()
     );
   });
 
@@ -999,6 +1008,8 @@ describe('AI use billed after the period (§144 t-1221)', () => {
 
     expect(await reportBeforeCancelling(provider, ORG, NOW)).toBe(1);
     expect(postpaid.settled).not.toHaveBeenCalled();
+    // All there is: the org's rows go with it.
+    expect(postpaid.count).toHaveBeenCalledWith(ORG, { from: NOV, to: DEC }, NOW);
     expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'SENT', quantity: 250 });
   });
 });

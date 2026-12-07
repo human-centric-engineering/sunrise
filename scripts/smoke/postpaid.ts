@@ -12,8 +12,8 @@
  *     and a call on the org's own key are not charged.
  *   • **The subscription's currency reaches the org's account.**
  *   • **A closed period waits for its charges**: §139's job leaves the
- *     `ai_charge_minor` report uncounted until the sweep's watermark is past
- *     the period's end, then counts it.
+ *     `ai_charge_minor` report uncounted while a call in it has no charge (its
+ *     inline charge was missed), and counts it once the sweep has charged it.
  *   • **One report, whose quantity is the hand-computed figure**: each call's
  *     charge by the spec's formula, summed in micros with an entry charged
  *     after the period before was counted, rounded half up to pence once.
@@ -347,6 +347,29 @@ async function main(): Promise<void> {
     const beforeCount = await countAiCharges(id, before);
     check(beforeCount === 0, `the period before does not count it again (${beforeCount})`);
 
+    // A call whose inline charge never happened (the process died between the
+    // cost row and its charge): written straight to the table, so only the
+    // sweep can charge it.
+    const missedUsd = 0.012345;
+    const missed = await runAsOrg(id, () =>
+      prisma.aiCostLog.create({
+        data: {
+          orgId: id,
+          model: 'claude-haiku-4-5',
+          provider: 'anthropic',
+          operation: 'chat',
+          inputTokens: 1_000,
+          outputTokens: 100,
+          inputCostUsd: missedUsd,
+          outputCostUsd: 0,
+          totalCostUsd: missedUsd,
+        },
+        select: { id: true },
+      })
+    );
+    costRowIds.push(missed.id);
+    charged += expectedCharge(missedUsd);
+
     console.log('\nThe period closes and waits for its charges');
     await sleep(Math.max(0, end.getTime() - Date.now()) + 1_000);
     const clock = new Date(end.getTime() + 6 * MINUTE);
@@ -366,7 +389,7 @@ async function main(): Promise<void> {
     const waiting = await report();
     check(
       waiting?.status === 'PENDING' && reports.length === 0,
-      `closed, and not counted while the sweep is behind the period's end (${waiting?.status})`
+      `closed, and not counted while a call in it waits for its charge (${waiting?.status})`
     );
 
     await runAsOrg(id, () => aiChargeSweep(new Date(end.getTime() + 65 * MINUTE)));
@@ -379,6 +402,16 @@ async function main(): Promise<void> {
     check(
       (watermark?.chargedThrough.getTime() ?? 0) >= end.getTime(),
       "the sweep's watermark is past the period's end"
+    );
+    const swept = await runAsOrg(id, () =>
+      prisma.billingLedgerEntry.findFirst({
+        where: { costLogId: missed.id, part: 0 },
+        select: { amountMicros: true },
+      })
+    );
+    check(
+      swept?.amountMicros === -expectedCharge(missedUsd),
+      `the sweep charged the missed call (${swept?.amountMicros} micros)`
     );
 
     console.log('\nOne report, of the hand-computed figure');
@@ -432,7 +465,7 @@ async function main(): Promise<void> {
       `the AI charges export's report row: ${thisReport?.chargesMicros} micros, used ${thisReport?.usedMinor}`
     );
     check(
-      behind.length === calls.length + 1 &&
+      behind.length === calls.length + 2 &&
         behind.reduce((sum, r) => sum - (r.amountMicros ?? 0n), 0n) === charged + LATE_MICROS,
       `${behind.length} entries behind it, summing to the report's micros`
     );
@@ -443,7 +476,7 @@ async function main(): Promise<void> {
     const ledger: LedgerExportRow[] = [];
     for await (const page of ledgerExportPages(range, charging, 2)) ledger.push(...page);
     check(
-      ledger.length === calls.length + 1 &&
+      ledger.length === calls.length + 2 &&
         ledger.every((r) => r.kind === 'USAGE' && r.lotId === null && r.unit === 'gbp'),
       `the ledger export lists the ${ledger.length} USAGE entries, in gbp, with no lot`
     );

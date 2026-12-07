@@ -119,11 +119,10 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
 7. **The invoice grace period** (Billing → Subscriptions and emails →
    invoices finalise after), if a plan has a soft cap: several hours rather
    than the default hour, so a maintenance tick that stalls briefly does not
-   miss the invoice. A report sent after it is logged. **Required, not just
-   recommended, for `ai_charge_minor`**: its report waits until the org's AI
-   calls up to the period's end are all charged, which is a little over an
-   hour after the end, so under the default hour every postpaid report
-   misses its invoice.
+   miss the invoice. A report sent after it is logged. For `ai_charge_minor` it matters
+   more: its report waits until the org's AI calls in the period are all
+   charged (usually a few minutes after the end, at most 45), so it goes out
+   later than the other meters.
 8. **AI use billed after the period** (`ai_charge_minor`, only when the app
    chose `setAiCharging({ way: 'postpaid' })`,
    [prepaid-balances.md](./prepaid-balances.md#postpaid)): a meter as in

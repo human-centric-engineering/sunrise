@@ -106,9 +106,16 @@ in config health; the billing page shows the meter in the org's currency.
 An entry is "late" when a counted `ai_charge_minor` report's period holds
 its `occurredAt` and was counted before its `createdAt`; it is counted in
 the window holding its `createdAt`, and the export marks it
-`counted_late`. The count waits about an hour past a period's end (the
-sweep's trail), so the provider's grace period must be longer than its
-default (`billing.md`, setup step 7).
+`counted_late`. "Charges caught up" is read without waiting out the
+sweep's hour of trail: the period counts once the watermark is past its end,
+or, a minute after it, once no chargeable cost row in the period still lacks
+its entry; and after 45 minutes it counts what there is, inside Stripe's
+default hour of grace, since a call charged later is billed in the next
+period. A period's count takes only entries written up to a cutoff a minute
+before it, which is stored as the report's `countedAt`, so the LATE rule and
+the count never both take an entry. Under postpaid the webhook takes the
+subscription's currency only if the app bills in it, and compares it with
+the app's first while the account has none.
 
 ## Owner rulings this spec is built on
 

@@ -541,6 +541,29 @@ describe('AI use billed after the period (§144 t-1221)', () => {
     expect(items[2]).toMatchObject({ used: 1873, allowance: 2000 });
   });
 
+  it('shows the other items when the org’s currency cannot be read, and only that item as not counted', async () => {
+    plans.list = [
+      {
+        key: 'pro',
+        meteredItems: {
+          leads: item('leads', 'warn'),
+          ai_charge_minor: item('ai_charge_minor', 'soft_cap', 2000),
+        },
+      },
+    ];
+    mockAiCharging.mockReturnValue(CHARGING);
+    mockPostpaidCurrency.mockRejectedValue(new Error('database gone'));
+    onPlan();
+    counts.set(`${ORG}:leads`, 9);
+
+    const items = await loadPlanAllowances(ORG, NOW);
+
+    expect(items.map((i) => [i.key, i.used])).toEqual([
+      ['leads', 9],
+      ['ai_charge_minor', null],
+    ]);
+  });
+
   it('does not read the AI charging config or the currency when the plan has no ai_charge_minor', async () => {
     onPlan();
 
