@@ -124,6 +124,9 @@ async function importClientWithEnv(opts: {
   // Reset the module registry and re-register mocks (vi.doMock is not hoisted)
   vi.resetModules();
 
+  // `tests/setup.ts` replaces this module with a database guard (#924); this
+  // file tests the real one.
+  vi.doUnmock('@/lib/db/client');
   vi.doMock('pg', () => ({ Pool: MockPool }));
   vi.doMock('@prisma/adapter-pg', () => ({ PrismaPg: MockPrismaPg }));
   vi.doMock('@prisma/client', () => ({ PrismaClient: MockPrismaClient }));
