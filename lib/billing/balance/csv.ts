@@ -127,7 +127,8 @@ export function csvStream<T>(
       }
     },
     async cancel() {
-      // The reader went away: stop paging.
+      // The reader went away: stop paging, and say how far it got.
+      logger.info('billing: a CSV export was cancelled by the client', { rows });
       await iterator.return?.();
     },
   });

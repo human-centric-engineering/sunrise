@@ -347,12 +347,13 @@ describe('postpaidCurrency', () => {
 describe('syncSubscriptionCurrency: the subscription’s currency reaches the account', () => {
   const tx = {
     billingLedgerEntry: { findFirst: vi.fn() },
-    orgBillingAccount: { update: vi.fn() },
+    orgBillingAccount: { update: vi.fn(), findUnique: vi.fn() },
   };
   const sync = (currency: string | null | undefined) =>
     syncSubscriptionCurrency(tx as never, ORG, currency, new Date('2026-12-07T00:00:00Z'));
 
   beforeEach(() => {
+    tx.orgBillingAccount.findUnique.mockResolvedValue(null);
     tx.billingLedgerEntry.findFirst.mockResolvedValue(null);
     tx.orgBillingAccount.update.mockResolvedValue({});
   });
@@ -367,7 +368,15 @@ describe('syncSubscriptionCurrency: the subscription’s currency reaches the ac
     });
   });
 
-  it('changes nothing when they agree', async () => {
+  it('changes nothing when they agree, without taking the account row every charge waits on', async () => {
+    tx.orgBillingAccount.findUnique.mockResolvedValue({ currency: 'gbp' });
+    expect(await sync('gbp')).toBe('unchanged');
+    expect(mockLockAccount).not.toHaveBeenCalled();
+    expect(tx.orgBillingAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('still answers unchanged when the currency was set between the read and the lock', async () => {
+    tx.orgBillingAccount.findUnique.mockResolvedValue({ currency: null });
     mockLockAccount.mockResolvedValue({ currency: 'gbp' });
     expect(await sync('gbp')).toBe('unchanged');
     expect(tx.orgBillingAccount.update).not.toHaveBeenCalled();

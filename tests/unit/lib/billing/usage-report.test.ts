@@ -1008,8 +1008,12 @@ describe('AI use billed after the period (§144 t-1221)', () => {
 
     expect(await reportBeforeCancelling(provider, ORG, NOW)).toBe(1);
     expect(postpaid.settled).not.toHaveBeenCalled();
-    // All there is: the org's rows go with it.
-    expect(postpaid.count).toHaveBeenCalledWith(ORG, { from: NOV, to: DEC }, NOW);
+    // Not waiting, but to the same cutoff: an erasure that fails leaves the org billing on.
+    expect(postpaid.count).toHaveBeenCalledWith(
+      ORG,
+      { from: NOV, to: DEC },
+      new Date(NOW.getTime() - MINUTE)
+    );
     expect(reportFor('ai_charge_minor')).toMatchObject({ status: 'SENT', quantity: 250 });
   });
 });

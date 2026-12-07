@@ -309,7 +309,8 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     applicable: () => aiCharging()?.way === 'postpaid',
     description:
       'An organisation was charged for AI use in the last 31 days and has no live subscription ' +
-      'at the payment provider in use, so its charges are recorded and nothing is billed.',
+      'at the payment provider in use on a plan that bills ai_charge_minor, so its charges are ' +
+      'recorded and nothing is billed.',
     remediation:
       'Have the organisation subscribe to a plan that bills ai_charge_minor, or check the ' +
       'payment provider (BILLING_PROVIDER) and its webhook.',
@@ -325,9 +326,10 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     severity: 'warning',
     applicable: () => aiCharging()?.way === 'postpaid',
     description:
-      "An organisation's subscription is in a currency other than its billing currency, and " +
-      'it has already been charged for AI use in that billing currency, so the charge is not ' +
-      'converted: the provider bills the reported minor units in the subscription’s currency.',
+      "An organisation's subscription is in a currency other than its billing currency: either " +
+      'it has already been charged for AI use in its billing currency, which is not converted, ' +
+      'or the app does not bill in the subscription’s currency. The provider bills the reported ' +
+      'minor units in the subscription’s currency.',
     remediation:
       'Move the subscription to a price in the billing currency at the provider, or settle the ' +
       "organisation's charges by hand.",

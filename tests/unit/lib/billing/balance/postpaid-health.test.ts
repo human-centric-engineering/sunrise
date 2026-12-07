@@ -22,7 +22,14 @@ const state = vi.hoisted(() => ({
 
 const mockQueryRaw = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db/client', () => ({ prisma: { $queryRaw: mockQueryRaw } }));
-vi.mock('@/lib/billing/plans', () => ({ aiCharging: () => state.charging }));
+vi.mock('@/lib/billing/plans', () => ({
+  aiCharging: () => state.charging,
+  // One plan bills the postpaid meter, one does not.
+  registeredPlans: () => [
+    { key: 'metered', meteredItems: { ai_charge_minor: {} } },
+    { key: 'flat', meteredItems: {} },
+  ],
+}));
 const mockRunAsSystem = vi.hoisted(() =>
   vi.fn(async (_reason: string, fn: () => Promise<unknown>) => fn())
 );
@@ -113,7 +120,8 @@ describe('postpaidOrgsNotBilled', () => {
 
     const [, ...values] = mockQueryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
     expect(POSTPAID_HEALTH_WINDOW_MS).toBe(31 * DAY_MS);
-    expect(values).toEqual([new Date(NOW.getTime() - 31 * DAY_MS), 'stripe']);
+    // Only a subscription on a plan billing ai_charge_minor counts as billing them.
+    expect(values).toEqual([new Date(NOW.getTime() - 31 * DAY_MS), 'stripe', ['metered']]);
   });
 
   it('passes no provider through as null, so no subscription can match', async () => {

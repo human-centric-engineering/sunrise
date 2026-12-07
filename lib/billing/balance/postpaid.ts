@@ -35,7 +35,7 @@ import { isExemptOrg } from '@/lib/billing/balance/gate';
 import { lockAccount } from '@/lib/billing/balance/ledger';
 import { minorUnitExponent } from '@/lib/billing/currency';
 import { AI_CHARGE_METER_KEY } from '@/lib/billing/overage';
-import { aiCharging } from '@/lib/billing/plans';
+import { aiCharging, registeredPlans } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
@@ -241,6 +241,13 @@ export async function syncSubscriptionCurrency(
   if (!charging || charging.way !== 'postpaid') return 'off';
   if (!currency) return 'none';
   const code = currency.toLowerCase();
+  // Most deliveries change nothing: say so without holding the account row,
+  // which every charge of the org waits on.
+  const held = await tx.orgBillingAccount.findUnique({
+    where: { orgId },
+    select: { currency: true },
+  });
+  if (held?.currency === code) return 'unchanged';
   const account = await lockAccount(tx, orgId, now);
   if (account.currency === code) return 'unchanged';
   // The price book prices only the app's currencies: an account moved to
@@ -255,8 +262,8 @@ export async function syncSubscriptionCurrency(
     return 'unsupported';
   }
   // While the account has none, its charges are priced in the app's first.
-  const held = account.currency ?? charging.currencies[0];
-  if (held !== code) {
+  const pricedIn = account.currency ?? charging.currencies[0];
+  if (pricedIn !== code) {
     const charged = await tx.billingLedgerEntry.findFirst({
       where: { orgId, kind: 'USAGE', amountMicros: { lt: 0n } },
       select: { id: true },
@@ -264,7 +271,7 @@ export async function syncSubscriptionCurrency(
     if (charged) {
       logger.error(
         "billing: the subscription's currency differs from the org's billing currency, and charges exist in it; not converted",
-        { orgId, accountCurrency: held, subscriptionCurrency: code }
+        { orgId, accountCurrency: pricedIn, subscriptionCurrency: code }
       );
       return 'mismatch';
     }
@@ -284,7 +291,8 @@ export const POSTPAID_HEALTH_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
 /**
  * Orgs charged under postpaid in the last 31 days whose subscription record
  * is not live at `provider` (none, ended, not yet paid for, or at another
- * provider): their charges are recorded and nothing is billed. Empty when
+ * provider), or is on a plan that does not bill `ai_charge_minor`: their
+ * charges are recorded and nothing is billed. Empty when
  * the app does not bill after the period.
  */
 export async function postpaidOrgsNotBilled(
@@ -293,6 +301,10 @@ export async function postpaidOrgsNotBilled(
 ): Promise<string[]> {
   const charging = aiCharging();
   if (!charging || charging.way !== 'postpaid') return [];
+  // A live subscription bills these charges only on a plan billing the meter.
+  const billing = registeredPlans()
+    .filter((plan) => AI_CHARGE_METER_KEY in plan.meteredItems)
+    .map((plan) => plan.key);
   const since = new Date(now.getTime() - POSTPAID_HEALTH_WINDOW_MS);
   const rows = await acrossOrgs(
     'billing: postpaid orgs with no live subscription',
@@ -310,6 +322,7 @@ export async function postpaidOrgsNotBilled(
             AND s."provider" = ${provider}
             AND s."status" IN ('ACTIVE', 'PAST_DUE')
             AND s."subscriptionRef" IS NOT NULL
+            AND s."planKey" = ANY(${billing})
         )
       ORDER BY e."orgId"
       `

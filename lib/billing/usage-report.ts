@@ -729,9 +729,9 @@ async function countReport(
   }
   // AI charges are counted up to a cutoff a minute back, kept as `countedAt`:
   // an entry written after it is billed in the next period (the LATE rule),
-  // and none is counted in both. An erasure's count takes all there is.
-  const countedAt =
-    aiCharges && waitForCharges ? new Date(now.getTime() - AI_CHARGE_COUNT_MARGIN_MS) : now;
+  // and none is counted in both. An erasure's count too, since an erasure
+  // that fails leaves the org billing on.
+  const countedAt = aiCharges ? new Date(now.getTime() - AI_CHARGE_COUNT_MARGIN_MS) : now;
   const used = aiCharges
     ? await countAiCharges(report.orgId, window, countedAt)
     : await countUsage(report.orgId, report.meterKey, window);
