@@ -352,12 +352,15 @@ export const PRIVACY_CONFIDENTIAL = 'privacy_confidential';
  * gate's `SpendCapExceededError` (`spend-caps.ts`), and the chat handler's own
  * refusal before a turn starts, which uses the same words for the same cap.
  * `agent` is the agent's own cap, which the gate enforces only for a chat turn
- * that holds paid calls for it (`withPaidCallHold`).
+ * that holds paid calls for it (`withPaidCallHold`). `balance` is an org's
+ * prepaid balance below the app's reserve (§144 t-1216), refused for new work
+ * only: work already admitted finishes.
  */
 export const SPEND_CAP_CODES = {
   agent: 'budget_exceeded',
   org: 'org_budget_exceeded',
   global: 'global_budget_exceeded',
+  balance: 'balance_too_low',
 } as const;
 
 /**

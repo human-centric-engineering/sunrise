@@ -41,6 +41,12 @@ const ERROR_MAP: Record<string, UserFacingError> = {
     message: 'Your organisation has reached its AI budget for this period.',
     action: 'Contact a platform admin to raise the limit or switch to a local model.',
   },
+  balance_too_low: {
+    title: 'Balance Too Low',
+    message: 'Your organisation’s balance is too low to start new AI work.',
+    action:
+      'An owner of the organisation can add to the balance, or the work can use a local model.',
+  },
   global_budget_exceeded: {
     title: 'Monthly Budget Reached',
     message: 'This platform has reached its monthly AI budget.',

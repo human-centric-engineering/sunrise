@@ -82,6 +82,7 @@ import { loadOrgQuotas } from '@/lib/tenancy/org-settings';
 import { registeredOrgBudgetWindow, type OrgBudgetWindow } from '@/lib/tenancy/entitlements';
 import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
 import { runAcrossOwners } from '@/lib/auth/subject-context';
+import { balanceShortfall, type BalanceShort } from '@/lib/billing/balance/gate';
 
 /** How long a month-to-date total is served from the cache. */
 export const SPEND_TOTAL_TTL_MS = 10_000;
@@ -564,6 +565,8 @@ const OPERATOR_MESSAGES: Record<SpendCap, string> = {
   org: "This organisation has reached its AI budget for this period, so the call to a paid provider was refused. A platform admin can raise the organisation's cap (PATCH /api/v1/admin/orgs/[id], settings.quotas), or the work can use a local model.",
   global:
     'This platform has reached its global monthly AI budget, so the call to a paid provider was refused. A platform admin can raise the global cap in the orchestration settings, or the work can use a local model.',
+  balance:
+    "This organisation's prepaid balance is below the reserve new work needs, so the call to a paid provider was refused. Work already running finishes. The balance grows with a grant or purchase (POST /api/v1/admin/orgs/[id]/balance/grants), or the work can use a local model.",
 };
 
 /**
@@ -572,12 +575,16 @@ const OPERATOR_MESSAGES: Record<SpendCap, string> = {
  * so it can pass over a refused paid one and reach a local one.
  *
  * The global cap is checked first, as in the chat handler's refusal: it is the
- * one nobody in the org can lift. Then the org's, then a hold the chat turn has
- * set for its agent's cap. A cap that cannot be read is skipped
+ * one nobody in the org can lift. Then the org's, then the org's prepaid
+ * balance (§144 t-1216: new work only, read only when the app chose a prepaid
+ * way and the call is outside admitted work), then a hold the chat turn has
+ * set for its agent's cap. Both monthly caps and the balance apply, and the
+ * first reached is the one named. A cap that cannot be read is skipped
  * ({@link globalCapStateOrSkip}).
  *
  * `ownKey`: the call goes out on the org's own key (`usesOrgOwnKey`). Only the
- * turn's hold for its agent's cap refuses it, and no cap is read.
+ * turn's hold for its agent's cap refuses it, and the balance when the app
+ * charges an own-key fee; no monthly cap is read.
  *
  * `quiet`: the caller is asking ahead of any call, as chat does before a turn
  * (§137 t-1057), so a refusal is not logged as a refused call.
@@ -590,6 +597,8 @@ export async function spendCapRefusal(
   if (isLocal) return null;
   const orgId = orgIdForCall();
   if (options.ownKey) {
+    const ownKeyShort = await balanceShortfall(orgId, { ownKey: true });
+    if (ownKeyShort) return refuseForBalance(providerSlug, orgId, ownKeyShort, options.quiet);
     const hold = paidCallHold.getStore();
     if (!hold?.agentCapReached && hold?.cap !== 'agent') return null;
     if (!options.quiet) {
@@ -604,6 +613,10 @@ export async function spendCapRefusal(
     globalCapStateOrSkip({ providerSlug }),
     orgCapStateOrSkip(orgId, { providerSlug }),
   ]);
+  if (!global?.exceeded && !org?.exceeded) {
+    const short = await balanceShortfall(orgId);
+    if (short) return refuseForBalance(providerSlug, orgId, short, options.quiet);
+  }
 
   const cap: SpendCap | null = global?.exceeded
     ? 'global'
@@ -624,6 +637,25 @@ export async function spendCapRefusal(
     });
   }
   return new SpendCapExceededError(cap, providerSlug);
+}
+
+/** The balance's refusal, logged unless the caller is asking ahead of any call. */
+function refuseForBalance(
+  providerSlug: string,
+  orgId: string | null,
+  short: BalanceShort,
+  quiet: boolean | undefined
+): SpendCapExceededError {
+  if (!quiet) {
+    logger.warn('Refusing a paid provider call: the prepaid balance is below the reserve', {
+      providerSlug,
+      cap: 'balance',
+      orgId,
+      balanceMicros: short.balanceMicros.toString(),
+      reserveMicros: short.reserveMicros.toString(),
+    });
+  }
+  return new SpendCapExceededError('balance', providerSlug);
 }
 
 /**
