@@ -93,6 +93,12 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
      `customer.subscription.resumed`
    - `checkout.session.completed`
    - `invoice.payment_failed`
+   - if the app sells prepaid packs
+     ([prepaid-balances.md](./prepaid-balances.md#buying-a-pack)):
+     `checkout.session.async_payment_succeeded`,
+     `checkout.session.async_payment_failed`, `payment_intent.succeeded`,
+     `payment_intent.payment_failed`, `charge.refunded`,
+     `charge.dispute.created` and `charge.dispute.closed`
 
    Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. Any
    API version works: the webhook reads only each event's id, type and
@@ -102,7 +108,9 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
 3. **The secret key** (`sk_test_…`, or a restricted key with read and write
    on customers, Checkout sessions, the customer portal, subscriptions and
    prices, read on customers' search, and write on meter events if a plan
-   has a soft cap) into `STRIPE_SECRET_KEY`.
+   has a soft cap) into `STRIPE_SECRET_KEY`. If the app sells prepaid packs,
+   a restricted key also needs read on payment intents, invoices, invoice
+   payments and disputes (**not verified** on a live account).
 4. **Failed payments** (Billing → Revenue recovery → Retries): choose to
    cancel the subscription, or mark it unpaid, once retries fail. Left as
    past due, the org keeps its plan for as long as Stripe keeps it there; the
@@ -144,10 +152,23 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
    warns), each price's tax behaviour, the seller details invoices show, and
    any exempt customers, as [Setting up Stripe Tax](#setting-up-stripe-tax)
    lists. Do it before choosing `provider`.
-10. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
+10. **A price for each pack**, only if the app sells prepaid packs: a
+    one-off price (not recurring) whose **lookup key** is the pack's
+    `priceLookupKey` in the price list, with an amount in **every currency
+    the pack lists** (`currency_options` on the price), each matching the
+    pack's `priceMinor` in that currency, and the tax behaviour matching
+    the price's `taxInclusive` (`inclusive` or `exclusive`). Each price list
+    version's packs need lookup keys of their own: a price is never edited.
+    **Keep a superseded version's pack prices active while any org is
+    pinned to that version**: a pinned org buys its version's packs, and a
+    checkout for an archived price is refused (`price_missing`). A paid amount that differs from the price list
+    is credited as the price list says and logged as an error.
+11. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
     overview says if either key is missing, if the install is not at `multi`,
-    if the app names no fallback plan, or if the app chose `provider` tax
-    with a provider that cannot calculate it (`billing_tax_unsupported`).
+    if the app names no fallback plan, if the app chose `provider` tax
+    with a provider that cannot calculate it (`billing_tax_unsupported`),
+    or if the price list sells packs and the provider cannot take a one-off
+    payment (`billing_packs_unsupported`).
 
 For local development, the Stripe CLI forwards test-mode events to your dev
 server and prints a signing secret for them:
@@ -535,8 +556,20 @@ customer's.
 
 **Events Stripe should send:** `customer.subscription.created`, `.updated`,
 `.deleted`, `.paused` and `.resumed`, `checkout.session.completed` and
-`invoice.payment_failed` ([Setting up Stripe](#setting-up-stripe)). Any other
-type is answered `200` and ignored.
+`invoice.payment_failed`, and for prepaid packs the seven payment events
+([Setting up Stripe](#setting-up-stripe)). Any other type is answered `200`
+and ignored.
+
+**A payment's events** (§144 t-1217) are one kind, `payment_changed`, with
+the payment's reference. They take the same steps with the payment in
+place of the subscription: the org is found by the customer, else by the
+org id in the payment's metadata (a dispute names no customer); under the
+lock the payment is fetched, and `reconcilePayment` takes the org's
+account row and brings the payment, its one lot, its refunds and its
+dispute up to the provider's state
+([prepaid-balances.md](./prepaid-balances.md#buying-a-pack)). One for a
+payment the platform did not start (a subscription's invoice) is recorded
+`no_payment` and changes nothing.
 
 **Ledger retention:** rows are kept at least 35 days. Nothing purges them
 yet, so today they are kept until the org is erased. Stripe retries for three

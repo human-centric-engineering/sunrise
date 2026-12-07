@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
       deleteMany: vi.fn(),
     },
     billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
+    billingPayment: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
   withAccountLock: vi.fn(),
   credit: vi.fn(),
@@ -138,6 +139,8 @@ beforeEach(() => {
   mocks.db.billingLot.findFirst.mockResolvedValue(null);
   mocks.db.billingLot.count.mockResolvedValue(0);
   mocks.db.billingLot.findMany.mockResolvedValue([]);
+  mocks.db.billingPayment.findMany.mockResolvedValue([]);
+  mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 0 });
   mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 0 });
   mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
   mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 0 });
@@ -511,8 +514,11 @@ describe('pruneDetachedFinancialRecords', () => {
     await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
       entriesDeleted: 0,
       lotsDeleted: 0,
+      paymentsDeleted: 0,
     });
 
+    expect(mocks.db.billingPayment.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingPayment.deleteMany).not.toHaveBeenCalled();
     expect(mocks.db.billingLedgerEntry.findMany).not.toHaveBeenCalled();
     expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
     expect(mocks.db.billingLot.findMany).not.toHaveBeenCalled();
@@ -574,6 +580,7 @@ describe('pruneDetachedFinancialRecords', () => {
     await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
       entriesDeleted: 0,
       lotsDeleted: 0,
+      paymentsDeleted: 0,
     });
     expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
   });
@@ -590,7 +597,7 @@ describe('pruneDetachedFinancialRecords', () => {
     expect(mocks.db.billingLot.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['lot-a', 'lot-b'] } },
     });
-    expect(result).toEqual({ entriesDeleted: 1, lotsDeleted: 2 });
+    expect(result).toEqual({ entriesDeleted: 1, lotsDeleted: 2, paymentsDeleted: 0 });
     // A lot becomes deletable only once its entries have gone.
     expect(mocks.db.billingLedgerEntry.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.db.billingLot.findMany.mock.invocationCallOrder[0] ?? 0
@@ -605,6 +612,62 @@ describe('pruneDetachedFinancialRecords', () => {
 
     // Whatever it asks to delete is limited to the (empty) ids it found.
     for (const [args] of mocks.db.billingLot.deleteMany.mock.calls) {
+      expect(args).toEqual({ where: { id: { in: [] } } });
+    }
+  });
+});
+
+describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
+  const CUTOFF = new Date('2019-12-07T10:00:00.000Z');
+
+  it('finds only detached payments older than the cutoff, a batch at a time', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.db.billingPayment.findMany).toHaveBeenCalledWith({
+      where: { orgId: null, createdAt: { lt: CUTOFF } },
+      select: { id: true },
+      take: RETENTION_BATCH,
+    });
+  });
+
+  it('deletes exactly the payments it found and counts them', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingPayment.findMany.mockResolvedValue([{ id: 'pay-a' }, { id: 'pay-b' }]);
+    mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 2 });
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.db.billingPayment.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['pay-a', 'pay-b'] } },
+    });
+    expect(result).toEqual({ entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 2 });
+  });
+
+  it('reports each of the three counts from its own delete', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
+    mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 4 });
+    mocks.db.billingLot.findMany.mockResolvedValue([{ id: 'lot-a' }]);
+    mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 5 });
+    mocks.db.billingPayment.findMany.mockResolvedValue([{ id: 'pay-a' }]);
+    mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 6 });
+
+    await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
+      entriesDeleted: 4,
+      lotsDeleted: 5,
+      paymentsDeleted: 6,
+    });
+  });
+
+  it('deletes no payment id when none is old enough', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(result.paymentsDeleted).toBe(0);
+    for (const [args] of mocks.db.billingPayment.deleteMany.mock.calls) {
       expect(args).toEqual({ where: { id: { in: [] } } });
     }
   });

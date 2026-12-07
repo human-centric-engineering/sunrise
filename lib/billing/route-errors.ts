@@ -6,6 +6,7 @@
 
 import { errorResponse } from '@/lib/api/responses';
 import type { BalanceError, BalanceErrorCode } from '@/lib/billing/balance/debit';
+import type { PackCheckoutError, PackCheckoutErrorCode } from '@/lib/billing/balance/packs';
 import type { BillingCheckoutError, BillingCheckoutErrorCode } from '@/lib/billing/checkout';
 import { aiCharging } from '@/lib/billing/plans';
 import type { PriceBookError, PriceBookErrorCode } from '@/lib/billing/price-book';
@@ -109,4 +110,41 @@ export function balanceErrorResponse(error: BalanceError): Response {
     });
   }
   return errorResponse(error.message, { code, status });
+}
+
+const PACK_ANSWER: Record<PackCheckoutErrorCode, { code: string; status: number }> = {
+  BILLING_OFF: { code: 'CONFLICT', status: 409 },
+  AI_CHARGING_OFF: { code: 'CONFLICT', status: 409 },
+  NOT_PREPAID: { code: 'CONFLICT', status: 409 },
+  PROVIDER_CANNOT: { code: 'CONFLICT', status: 409 },
+  ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  UNKNOWN_PACK: { code: 'VALIDATION_ERROR', status: 400 },
+  NOT_PURCHASABLE: { code: 'CONFLICT', status: 409 },
+  PRICE_MISSING: { code: 'CONFLICT', status: 409 },
+  TAX_UNSUPPORTED: { code: 'CONFLICT', status: 409 },
+  CHECKOUT_OPEN: { code: 'CONFLICT', status: 409 },
+};
+
+/**
+ * The HTTP answer for a refused pack checkout (§144 t-1217). An unknown pack
+ * names the `packKey` field; any other refusal says why in `details.reason`
+ * (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`,
+ * `not_purchasable`, `price_missing`, `tax_unsupported`, `checkout_open`),
+ * with a sentence the owner can act on.
+ */
+export function packCheckoutErrorResponse(error: PackCheckoutError): Response {
+  const { code, status } = PACK_ANSWER[error.code];
+  if (error.code === 'UNKNOWN_PACK') {
+    return errorResponse(error.message, {
+      code,
+      status,
+      details: { errors: [{ path: 'packKey', message: error.message }] },
+    });
+  }
+  if (error.code === 'ORG_NOT_FOUND') return errorResponse(error.message, { code, status });
+  return errorResponse(error.message, {
+    code,
+    status,
+    details: { reason: error.code.toLowerCase() },
+  });
 }

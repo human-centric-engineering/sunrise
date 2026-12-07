@@ -171,7 +171,13 @@ describe('createCheckout', () => {
   });
 
   it('expires the stored customer’s other open checkouts, so two tabs cannot both be paid', async () => {
-    calls.sessionsList.mockImplementation(() => sdk.pages([{ id: 'cs_tab1' }, { id: 'cs_done' }]));
+    calls.sessionsList.mockImplementation(() =>
+      sdk.pages([
+        { id: 'cs_tab1', mode: 'subscription' },
+        { id: 'cs_done', mode: 'subscription' },
+        { id: 'cs_pack', mode: 'payment' },
+      ])
+    );
     calls.sessionsExpire.mockImplementation(async (id: string) => {
       // Completed between the list and the expire: no longer open.
       if (id === 'cs_done') throw new sdk.StripeInvalidRequestError('checkout_session_not_open');
@@ -186,11 +192,26 @@ describe('createCheckout', () => {
       limit: 100,
     });
     expect(calls.sessionsExpire).toHaveBeenCalledWith('cs_tab1');
+    // A pack's page open in another tab is left to be paid (t-1217).
+    expect(calls.sessionsExpire).not.toHaveBeenCalledWith('cs_pack');
     expect(calls.sessionsCreate).toHaveBeenCalled();
   });
 
+  it('expires every open page, a pack’s included, when asked for all (org erasure)', async () => {
+    calls.sessionsList.mockImplementation(() =>
+      sdk.pages([
+        { id: 'cs_sub', mode: 'subscription' },
+        { id: 'cs_pack', mode: 'payment' },
+      ])
+    );
+    await provider.expireOpenCheckouts('cus_old');
+    expect(calls.sessionsExpire.mock.calls.map((call) => call[0])).toEqual(['cs_sub', 'cs_pack']);
+  });
+
   it('does not make a checkout when an open one could not be expired for another reason', async () => {
-    calls.sessionsList.mockImplementation(() => sdk.pages([{ id: 'cs_tab1' }]));
+    calls.sessionsList.mockImplementation(() =>
+      sdk.pages([{ id: 'cs_tab1', mode: 'subscription' }])
+    );
     calls.sessionsExpire.mockRejectedValue(new Error('network'));
     await expect(provider.createCheckout({ ...input, customerRef: 'cus_old' })).rejects.toThrow(
       'network'
@@ -269,8 +290,12 @@ describe('createCheckout and tax (t-1210)', () => {
     return { ...params };
   }
 
-  it('declares that it calculates tax', () => {
-    expect(provider.capabilities).toEqual({ tax: 'calculates' });
+  it('declares that it calculates tax, sells packs and reports refunds (t-1217)', () => {
+    expect(provider.capabilities).toEqual({
+      tax: 'calculates',
+      oneOffCheckout: true,
+      refundEvents: true,
+    });
   });
 
   it('with no instruction, makes exactly today’s call', async () => {

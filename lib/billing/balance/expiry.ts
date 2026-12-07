@@ -181,16 +181,16 @@ export async function balanceExpiry(now: Date = new Date()): Promise<BalanceExpi
 }
 
 /**
- * Delete detached lots and entries (an erased org's) older than the
- * retention period, a batch at a time. A system job: a detached row is no
+ * Delete detached lots, entries and payments (an erased org's) older than
+ * the retention period, a batch at a time. A system job: a detached row is no
  * org's, so no org's scope can see it. An entry is deleted with the entry
  * reversing it, and a lot only once no entry names it. At rest (no way to
  * charge chosen) it makes no query, as every job here does.
  */
 export async function pruneDetachedFinancialRecords(
   now: Date = new Date()
-): Promise<{ entriesDeleted: number; lotsDeleted: number }> {
-  if (!aiCharging()) return { entriesDeleted: 0, lotsDeleted: 0 };
+): Promise<{ entriesDeleted: number; lotsDeleted: number; paymentsDeleted: number }> {
+  if (!aiCharging()) return { entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 0 };
   const cutoff = new Date(now);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - FINANCIAL_RECORD_RETENTION_YEARS);
   const old = { orgId: null, createdAt: { lt: cutoff } };
@@ -221,5 +221,23 @@ export async function pruneDetachedFinancialRecords(
       },
     },
   });
-  return { entriesDeleted: deletedEntries.count, lotsDeleted: lots.count };
+  // A payment's lot names it with SetNull, so the order does not matter (t-1217).
+  const payments = await prisma.billingPayment.deleteMany({
+    where: {
+      id: {
+        in: (
+          await prisma.billingPayment.findMany({
+            where: old,
+            select: { id: true },
+            take: RETENTION_BATCH,
+          })
+        ).map((payment) => payment.id),
+      },
+    },
+  });
+  return {
+    entriesDeleted: deletedEntries.count,
+    lotsDeleted: lots.count,
+    paymentsDeleted: payments.count,
+  };
 }

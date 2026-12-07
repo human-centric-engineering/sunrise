@@ -392,11 +392,11 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // org, so no org's scope can see it (§144 t-1216).
     scope: {
       system:
-        'financialRecordRetention: delete erased orgs’ billing lots and ledger entries past retention (t-1216)',
+        'financialRecordRetention: delete erased orgs’ billing lots, ledger entries and payments past retention (t-1216, t-1217)',
     },
     intervalMs: 24 * HOUR,
     run: () => pruneDetachedFinancialRecords(),
-    foundWork: (r) => r.entriesDeleted + r.lotsDeleted > 0,
+    foundWork: (r) => r.entriesDeleted + r.lotsDeleted + r.paymentsDeleted > 0,
   }),
 ];
 

@@ -14,6 +14,7 @@
  * `lib/app/config-health.ts`.
  */
 
+import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
 import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
 import {
   billingEnabled,
@@ -266,13 +267,36 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     description:
       'The app asks the payment provider to calculate tax at checkout, and the provider named ' +
       'in BILLING_PROVIDER cannot, so no organisation can start a checkout. The webhook, usage ' +
-      'reports and the portal keep running for organisations that already pay.',
+      'reports and the portal keep running for organisations that already pay. Or the provider ' +
+      'charges its own tax and the price list sells a pack taxed when spent, which cannot be ' +
+      'bought: tax would be charged twice.',
     remediation:
       'Use a provider that calculates tax (Stripe does), or declare tax: "calculates" or "own" ' +
       'on the provider registered in lib/app/billing.ts and on its capabilities, or choose ' +
-      "setBillingTax({ mode: 'none' }).",
+      "setBillingTax({ mode: 'none' }). Under a provider that charges its own tax, sell packs " +
+      "with taxAt: 'purchase'.",
     docsPath: '.context/billing/billing.md',
-    detect: (): boolean => billingProviderTaxCapability() !== undefined,
+    detect: async (): Promise<boolean> => {
+      const capability = billingProviderTaxCapability();
+      return capability !== undefined && !(await spendTaxedPackThroughOwnTax(capability));
+    },
+  },
+  // Packs (§144 t-1217): the price list sells one and the provider cannot
+  // take a one-off payment, so every pack checkout is refused.
+  {
+    key: 'billing_packs_unsupported',
+    label: 'Packs at checkout',
+    severity: 'warning',
+    applicable: () => billingEnabled() && aiCharging() !== null && aiCharging()?.way !== 'postpaid',
+    description:
+      'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
+      'take a one-off payment, so no organisation can buy one: every pack checkout is refused.',
+    remediation:
+      'Use a provider that sells packs (Stripe does), or declare oneOffCheckout: true on the ' +
+      'provider registered in lib/app/billing.ts and implement createPackCheckout and ' +
+      'fetchPayment on it.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: packsSellable,
   },
   // AI charging (§144 t-1215). Each applies only once the app chose a way to
   // charge (setAiCharging()), so an install that does not charge sees none.

@@ -273,7 +273,8 @@ describe('startCheckout', () => {
 
     await startCheckout(ORG, 'pro');
 
-    expect(provider.expireOpenCheckouts).toHaveBeenCalledWith('cus_a');
+    // Subscription pages only: a pack checkout in another tab stays (t-1217).
+    expect(provider.expireOpenCheckouts).toHaveBeenCalledWith('cus_a', { only: 'subscription' });
     expect(provider.expireOpenCheckouts.mock.invocationCallOrder[0]).toBeLessThan(
       provider.listLiveSubscriptions.mock.invocationCallOrder[0] ?? 0
     );

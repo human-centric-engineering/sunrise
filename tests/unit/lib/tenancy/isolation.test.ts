@@ -14,6 +14,7 @@ import {
   BYPASS_RLS_SETTING,
   CURRENT_ORG_SETTING,
   ORG_ISOLATION_POLICY,
+  BACKFILL_EXEMPTIONS,
   backfillNullOrgSql,
   orgIsolationPolicySql,
   ownerDsn,
@@ -108,6 +109,14 @@ describe('backfillNullOrgSql', () => {
   it('skips AiCostLog entirely — a detached (SetNull) row is no org’s, and interim rows are indistinguishable', () => {
     expect(backfillNullOrgSql('ai_cost_log')).toBeNull();
   });
+
+  it.each(['billing_lot', 'billing_ledger_entry', 'billing_payment'])(
+    'skips %s: a detached financial record is kept, no org’s, and binding it would join the install org’s history (§144 t-1217)',
+    (table) => {
+      expect(BACKFILL_EXEMPTIONS[table]).toBeNull();
+      expect(backfillNullOrgSql(table)).toBeNull();
+    }
+  );
 
   it('leaves a platform (admin-scoped) API key unbound — its NULL org is the point', () => {
     // The §106 backfill migration's own exemption; binding one would make

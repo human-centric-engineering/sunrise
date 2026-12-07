@@ -42,6 +42,42 @@ release process.
   built adapter whose `capabilities.tax` differs from its registration
   fails to build. A fork's provider that declares nothing is unaffected
   until its app chooses `provider` tax.
+- **Selling prepaid packs through any billing provider** (§144 t-1217):
+  `POST /api/v1/orgs/[id]/billing/packs/checkout` (`{ packKey }`, an org
+  OWNER acting in it) starts a hosted checkout for one pack of the org's
+  price list, in the org's billing currency, and answers `{ url, paymentId,
+  currency, priceMinor }`. One open pack checkout per org, until its page at
+  the provider expires (409 `checkout_open`, 35 minutes); a provider that cannot take a one-off payment is
+  409 `provider_cannot`, with a sentence, and config health shows
+  `billing_packs_unsupported`; a pack taxed when spent through a provider
+  whose tax is its `own` is 409 `tax_unsupported`, and
+  `billing_tax_unsupported` now covers it. The webhook's new
+  `payment_changed` event fetches the payment and adds exactly one lot per
+  paid payment, with its money value, tax and invoice reference, then takes
+  back each refund's share of the lot under the app's `refundRule` and a
+  lost dispute's rest by `claw_back`. `npm run smoke:packs` proves it on a
+  real database.
+- **The `BillingPayment` model** (§144 t-1217, migration
+  `20261207120000_billing_payment`): one row per pack checkout, with the
+  pack, the version, the currency, the price expected, what was paid and
+  the tax, what was refunded, the dispute and the provider's payment and
+  invoice references. `BillingLot.paymentId` is unique: one lot per
+  payment. A financial record, SetNull on the org, in the org export
+  (`billingPayments`).
+- **The provider interface for one-off payments** (§144 t-1217), all
+  optional so an adapter a fork already has keeps compiling:
+  `BillingCapabilities.oneOffCheckout`, `.refundEvents` and
+  `.chargeWithoutCustomer`; `BillingProvider.createPackCheckout`
+  (`PackCheckoutInput`) and `fetchPayment` (`ProviderPayment`); the
+  `payment_changed` kind of `BillingEvent` and its `paymentRef`; and
+  `oneOffCheckout` on `registerBillingProvider()`'s registration, read by
+  config health without building the adapter (a built adapter that differs,
+  or that declares it without both methods, fails to build); and an
+  optional `{ only: 'subscription' }` on `expireOpenCheckouts`, which a
+  subscription checkout now passes: an adapter that sells packs must then
+  leave a pack's open page alone. The Stripe adapter implements them: a payment-mode
+  Checkout Session with an invoice, and seven more webhook events (see
+  `.context/billing/billing.md#setting-up-stripe`).
 - **AI use billed after the period** (§144 t-1221): the platform meter
   `ai_charge_minor` (`AI_CHARGE_METER_KEY` in `lib/billing/overage.ts`), an
   org's priced AI use in the period in minor units of its billing currency,
