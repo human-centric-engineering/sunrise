@@ -71,6 +71,8 @@ vi.mock('@/lib/logging', () => ({ logger: mockLog }));
 vi.mock('@/lib/billing/plans', () => ({
   planOf: (key: string) =>
     key === 'pro' ? { key: 'pro', label: 'Pro', priceLookupKey: 'pro_monthly' } : undefined,
+  // The shipped tax mode: checkout passes no instruction (t-1210).
+  billingTaxMode: () => 'none',
 }));
 
 const provider = vi.hoisted(() => ({
