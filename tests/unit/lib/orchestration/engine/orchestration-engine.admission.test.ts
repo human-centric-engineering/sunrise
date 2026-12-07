@@ -195,10 +195,33 @@ describe('a workflow execution’s admission (§144 t-1216)', () => {
     expect(await stepWasAdmitted()).toBe(false);
   });
 
-  it('admits a resumed execution without asking: it was admitted when it started', async () => {
+  it.each(['running', 'paused_for_approval'])(
+    'admits a resumed %s execution without asking: it was admitted when it started',
+    async (status) => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue({
+        ...ROW,
+        status,
+      } as never);
+      expect(await stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).toBe(true);
+      expect(mayStartWork).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks again for any other resume, so retrying a refused run cannot admit it', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
-    expect(await stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).toBe(true);
-    expect(mayStartWork).not.toHaveBeenCalled();
+    // A retried step resets the row to pending before resuming it.
+    vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue({
+      ...ROW,
+      status: 'pending',
+    } as never);
+    vi.mocked(mayStartWork).mockResolvedValue({
+      allowed: false,
+      cap: 'balance',
+      code: 'balance_too_low',
+    });
+    expect(await stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).toBe(false);
+    expect(mayStartWork).toHaveBeenCalledTimes(1);
   });
 
   it('belongs to the admitted work it starts in, without asking', async () => {

@@ -40,7 +40,7 @@ interface MockDb {
   aiApiKey: { findFirst: Mock; update: Mock };
   orgSupportGrant: { findFirst: Mock };
   orgBillingAccount: { findUnique: Mock };
-  billingLot: { findMany: Mock };
+  billingLot: { findMany: Mock; aggregate: Mock };
   billingLedgerEntry: { findMany: Mock };
 }
 const mockDb = vi.hoisted((): MockDb => ({
@@ -49,7 +49,7 @@ const mockDb = vi.hoisted((): MockDb => ({
   aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
   orgSupportGrant: { findFirst: vi.fn() },
   orgBillingAccount: { findUnique: vi.fn() },
-  billingLot: { findMany: vi.fn() },
+  billingLot: { findMany: vi.fn(), aggregate: vi.fn() },
   billingLedgerEntry: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
@@ -162,6 +162,7 @@ function entryRow(id: string, kind = 'ACTIVITY') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockDb.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: null } });
   __resetAuthorizationPolicyForTests();
   for (const key of Object.keys(envOverrides)) delete envOverrides[key];
   envOverrides.TENANCY_MODE = 'multi';

@@ -323,8 +323,19 @@ export async function orgBalanceView(orgId: string, page: EntryPage): Promise<Or
       where: { orgId },
       select: { currency: true, balanceMicros: true },
     });
+    // What the org can spend: lots past their date that no writer has lapsed
+    // yet are left out of both, as the reserve check leaves them out.
+    const now = new Date();
+    const lapsed = await prisma.billingLot.aggregate({
+      where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
+      _sum: { remainingMicros: true },
+    });
     const lots = await prisma.billingLot.findMany({
-      where: { orgId, remainingMicros: { gt: 0n } },
+      where: {
+        orgId,
+        remainingMicros: { gt: 0n },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -350,7 +361,7 @@ export async function orgBalanceView(orgId: string, page: EntryPage): Promise<Or
       unit: charging.unit ? { ...charging.unit } : null,
       currency:
         account?.currency ?? (charging.way === 'prepaid_money' ? charging.currencies[0] : null),
-      balanceMicros: account?.balanceMicros ?? 0n,
+      balanceMicros: (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n),
       reserveMicros: charging.reserveMicros,
       lots,
       entries: rows.map((row) => ({

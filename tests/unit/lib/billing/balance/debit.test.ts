@@ -176,6 +176,19 @@ describe('debitBalance', () => {
     await expect(debit('x', M)).rejects.toThrow('db down');
   });
 
+  it('answers ORG_NOT_FOUND for an org that does not exist, debit and refund alike', async () => {
+    await expect(
+      debitBalance('org_gone', { activity: 'x', amountMicros: M, idempotencyKey: 'k', reason: 'r' })
+    ).rejects.toMatchObject({ code: 'ORG_NOT_FOUND' });
+    await expect(refundDebit('org_gone', { entryId: 'e' })).rejects.toMatchObject({
+      code: 'ORG_NOT_FOUND',
+    });
+  });
+
+  it('names the limit when an amount is over it', async () => {
+    await expect(debit('huge', 10n ** 19n)).rejects.toThrow(/at most/);
+  });
+
   it('works the same on a money balance', async () => {
     state.charging = charging({ way: 'prepaid_money', unit: null, reserveMicros: M });
     await grant(10n * M);

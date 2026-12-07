@@ -404,6 +404,28 @@ describe('aiChargeSweep', () => {
   });
 });
 
+describe('aiChargeSweep past rows settled with no entry', () => {
+  it('moves past a full batch of them within the trail, so rows behind it are reached', async () => {
+    state.charging = charging({ ownKeyFee: true });
+    // Own-key rows with no fee rate in the version: settled, no entry, so the
+    // query finds them again every tick.
+    await openAccount(new Date(NOW.getTime() - 3 * SWEEP_TRAIL_MS));
+    const base = NOW.getTime() - 2 * SWEEP_TRAIL_MS;
+    for (let i = 0; i < SWEEP_BATCH; i++) {
+      state.costRows.push(costRow({ ownKey: true, createdAt: new Date(base + i) }));
+    }
+    const paid = costRow({ createdAt: new Date(base + SWEEP_BATCH + 10) });
+    state.costRows.push(paid);
+
+    const first = await aiChargeSweep(NOW);
+    const second = await aiChargeSweep(NOW);
+
+    expect(first.settled).toBe(SWEEP_BATCH);
+    expect(second.charged).toBe(1);
+    expect(entriesFor(paid.id)).toHaveLength(1);
+  });
+});
+
 describe('the cost row as pricing reads it', () => {
   it('takes the row’s own fields and the activity from its metadata', () => {
     const row = costRow({ metadata: { activity: 'x', other: 1 } });

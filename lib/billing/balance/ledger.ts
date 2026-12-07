@@ -172,6 +172,8 @@ export class LockedLedger {
   private moved = 0n;
   /** How many lots this transaction lapsed. */
   lapsedLots = 0;
+  /** What lapsing them took off the balance (a negative amount, or zero). */
+  private lapsedMoved = 0n;
 
   constructor(
     readonly tx: Prisma.TransactionClient,
@@ -192,6 +194,15 @@ export class LockedLedger {
   /** The balance change this transaction made, for the gate's cache. */
   get movedMicros(): bigint {
     return this.moved;
+  }
+
+  /**
+   * What the gate's cache should move by: every change but the lapses. The
+   * gate's read already leaves out lots past their date, so counting their
+   * lapse again would take them off twice.
+   */
+  get spendableMovedMicros(): bigint {
+    return this.moved - this.lapsedMoved;
   }
 
   private async writeEntry(
@@ -245,6 +256,7 @@ export class LockedLedger {
     const written: WrittenEntry[] = [];
     this.lapsedLots += due.length;
     for (const lot of due) {
+      this.lapsedMoved -= lot.remainingMicros;
       await this.tx.billingLot.update({ where: { id: lot.id }, data: { remainingMicros: 0n } });
       written.push(
         await this.writeEntry(
@@ -450,7 +462,7 @@ export async function withAccountLock<T>(
         await ledger.lapseDueLots();
         const value = await fn(ledger);
         await ledger.commit();
-        return { result: value, moved: ledger.movedMicros };
+        return { result: value, moved: ledger.spendableMovedMicros };
       },
       { maxWait: 10_000, timeout: 20_000 }
     )

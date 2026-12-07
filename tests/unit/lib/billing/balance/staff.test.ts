@@ -13,7 +13,7 @@ import type { AiCharging } from '@/lib/billing/ai-charging';
 const mockPrisma = vi.hoisted(() => ({
   org: { findUnique: vi.fn() },
   orgBillingAccount: { findUnique: vi.fn() },
-  billingLot: { findMany: vi.fn() },
+  billingLot: { findMany: vi.fn(), aggregate: vi.fn() },
   billingLedgerEntry: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
@@ -91,6 +91,7 @@ beforeEach(() => {
   mockPrepaidCharging.mockReturnValue(charging());
   mockAiCharging.mockReturnValue(charging());
   mockPrisma.org.findUnique.mockResolvedValue({ id: ORG });
+  mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: null } });
   mockLedger.balanceMicros = 1_000n;
   mockLedger.account = { currency: 'gbp' };
   mockLedger.credit.mockResolvedValue({ lotId: 'lot1', entries: WRITTEN });
@@ -516,11 +517,34 @@ describe('orgBalanceView', () => {
     expect(lotSelect).not.toHaveProperty('reference');
   });
 
-  it('reads only lots with something left', async () => {
+  it('reads only lots with something left that have not passed their date', async () => {
     await orgBalanceView(ORG, { limit: 10 });
 
     expect(mockPrisma.billingLot.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { orgId: ORG, remainingMicros: { gt: 0n } } })
+      expect.objectContaining({
+        where: {
+          orgId: ORG,
+          remainingMicros: { gt: 0n },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
+        },
+      })
+    );
+  });
+
+  it('shows what can be spent: the counter less lots past their date not yet lapsed', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      currency: 'gbp',
+      balanceMicros: 100n,
+    });
+    mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: 40n } });
+
+    const view = await orgBalanceView(ORG, { limit: 10 });
+
+    expect(view.balanceMicros).toBe(60n);
+    expect(mockPrisma.billingLot.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ expiresAt: { lte: expect.any(Date) } }),
+      })
     );
   });
 

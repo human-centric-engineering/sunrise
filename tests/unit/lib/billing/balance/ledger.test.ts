@@ -262,6 +262,33 @@ describe('withAccountLock', () => {
     expectInvariants();
   });
 
+  it('leaves a lapse out of what it tells listeners: the gate already left the lot out', async () => {
+    const heard: bigint[] = [];
+    onBalanceMoved((orgId, moved) => {
+      if (orgId === ORG) heard.push(moved);
+    });
+    const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000);
+    await withAccountLock(
+      ORG,
+      (ledger) =>
+        ledger.credit('GRANT', 'GRANT', 40n * M, { expiresAt: new Date(NOW.getTime() - 1) }, {}),
+      yesterday
+    );
+    await withAccountLock(
+      ORG,
+      (ledger) => ledger.credit('GRANT', 'GRANT', 60n * M, {}, {}),
+      yesterday
+    );
+    heard.length = 0;
+
+    // The lock lapses the 40 and the draw takes 1: the counter moves by -41,
+    // and listeners hear only the -1.
+    await withAccountLock(ORG, (ledger) => ledger.draw('USAGE', M, {}), NOW);
+
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(59n * M);
+    expect(heard).toEqual([-M]);
+  });
+
   it('tells its listeners what a commit moved, and nothing when it moved nothing', async () => {
     const heard: [string, bigint][] = [];
     onBalanceMoved((orgId, moved) => heard.push([orgId, moved]));

@@ -407,14 +407,31 @@ export class OrchestrationEngine {
   /**
    * The execution's admission marker (§144 t-1216), or `null` when it runs
    * inside work already admitted. At rest, and under postpaid, no balance
-   * applies, so every execution is admitted without a read.
+   * applies, so every execution is admitted without a read. A resume of an
+   * execution that was running (the orphan sweep) or paused for an approval
+   * continues admitted work; any other resume (a retried step, a pending run
+   * that never started) is asked again, so a run the balance refused cannot be
+   * made admitted by retrying it.
    */
   private async admissionFor(options: ExecuteOptions): Promise<WorkAdmission | null> {
     const marker = newWorkAdmission();
     if (marker === null) return null;
-    if (options.resumeFromExecutionId || prepaidCharging() === null) {
+    if (prepaidCharging() === null) {
       marker.admitted = true;
       return marker;
+    }
+    if (options.resumeFromExecutionId) {
+      const row = await prisma.aiWorkflowExecution.findUnique({
+        where: { id: options.resumeFromExecutionId },
+        select: { status: true },
+      });
+      if (
+        row?.status === WorkflowStatus.RUNNING ||
+        row?.status === WorkflowStatus.PAUSED_FOR_APPROVAL
+      ) {
+        marker.admitted = true;
+        return marker;
+      }
     }
     marker.admitted = (await mayStartWork(orgIdForCall())).allowed;
     return marker;

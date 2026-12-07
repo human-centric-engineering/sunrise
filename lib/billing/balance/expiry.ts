@@ -52,8 +52,10 @@ export function utcMonthPeriod(now: Date): AllowancePeriod {
 
 /**
  * The period an org on a plan is in: its subscription's at the provider while
- * the provider holds one that has not ended, else the UTC month (a plan
- * assigned by hand).
+ * the provider holds it, else the UTC month (a plan assigned by hand). `null`
+ * while a provider subscription's period has ended and the renewal has not
+ * reached us yet: the month would be another period start, and a second
+ * allowance for the same weeks.
  */
 export function allowancePeriodOf(
   subscription: {
@@ -62,10 +64,10 @@ export function allowancePeriodOf(
     periodEnd: Date | null;
   },
   now: Date
-): AllowancePeriod {
+): AllowancePeriod | null {
   const { periodStart, periodEnd } = subscription;
+  if (!subscription.providerLive) return utcMonthPeriod(now);
   if (
-    subscription.providerLive &&
     periodStart !== null &&
     periodEnd !== null &&
     periodStart.getTime() <= now.getTime() &&
@@ -73,7 +75,7 @@ export function allowancePeriodOf(
   ) {
     return { start: periodStart, end: periodEnd };
   }
-  return utcMonthPeriod(now);
+  return null;
 }
 
 /** What one org's run did. */
@@ -105,6 +107,7 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
   if (subscription.status === 'ENDED' || subscription.status === 'INCOMPLETE') return false;
   const planKey = subscription.planKey;
   const period = allowancePeriodOf(subscription, now);
+  if (period === null) return false;
 
   const made = await prisma.billingLot.findFirst({
     where: { orgId, planKey, periodStart: period.start },

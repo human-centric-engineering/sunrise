@@ -271,8 +271,13 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
   // The watermark passes settled rows only, and trails the newest row looked
   // at by an hour. A full batch may have more behind it, so it stops at the
   // last row the batch reached; an empty or short one has looked up to `newest`.
-  const reached = rows.length === SWEEP_BATCH ? rows[rows.length - 1].createdAt : newest;
+  const full = rows.length === SWEEP_BATCH;
+  const reached = full ? rows[rows.length - 1].createdAt : newest;
   let candidate = new Date(reached.getTime() - SWEEP_TRAIL_MS);
+  // A full batch whose rows all fall within the trail would never pass them:
+  // rows settled with no entry (an own-key call with no fee rate, say) are
+  // found again every tick, and rows behind them never reached. Pass them.
+  if (full && candidate.getTime() < rows[0].createdAt.getTime()) candidate = reached;
   if (firstUnsettled !== null && firstUnsettled.getTime() - 1 < candidate.getTime()) {
     candidate = new Date(firstUnsettled.getTime() - 1);
   }

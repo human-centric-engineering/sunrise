@@ -20,7 +20,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prepaidCharging } from '@/lib/billing/balance/gate';
-import { Movement, withAccountLock } from '@/lib/billing/balance/ledger';
+import { AccountOrgMissingError, Movement, withAccountLock } from '@/lib/billing/balance/ledger';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 
 /** Why a balance operation was refused before it touched anything. */
@@ -63,7 +63,11 @@ const debitInputSchema = z.object({
     .regex(ENTITLEMENT_KEY_PATTERN, 'Must be a lower-case key such as "export_pdf"'),
   amountMicros: z
     .bigint()
-    .refine((value) => value > 0n && value <= MAX_MOVEMENT_MICROS, 'Must be more than zero'),
+    .refine((value) => value > 0n, 'Must be more than zero')
+    .refine(
+      (value) => value <= MAX_MOVEMENT_MICROS,
+      `Must be at most ${MAX_MOVEMENT_MICROS.toString()} micros`
+    ),
   idempotencyKey: z.string().trim().min(1).max(200),
   reason: z.string().trim().min(1).max(500),
 });
@@ -79,6 +83,10 @@ function requirePrepaid() {
   return charging;
 }
 
+function orgNotFound(): BalanceError {
+  return new BalanceError('ORG_NOT_FOUND', 'Organisation not found');
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
@@ -89,7 +97,8 @@ function isUniqueViolation(error: unknown): boolean {
  * below the app's reserve (`below_reserve`). A debit spanning lots is one
  * entry per lot; the first carries the key and its id is the one answered.
  *
- * @throws {BalanceError} `NOT_PREPAID`, or `INVALID` naming what is wrong.
+ * @throws {BalanceError} `NOT_PREPAID`, `INVALID` naming what is wrong, or
+ *   `ORG_NOT_FOUND`.
  */
 export async function debitBalance(
   orgId: string,
@@ -138,6 +147,7 @@ export async function debitBalance(
   try {
     return await attempt();
   } catch (error) {
+    if (error instanceof AccountOrgMissingError) throw orgNotFound();
     // Two first calls with one key, from two processes: the index refuses the
     // second, which then answers what the first did.
     if (!isUniqueViolation(error)) throw error;
@@ -157,8 +167,8 @@ export type RefundDebitResult =
  * when the lot has not lapsed, else as a new grant lot that never expires,
  * which, like any new lot, settles a shortfall first.
  *
- * @throws {BalanceError} `NOT_PREPAID`, or `NOT_FOUND` when the entry is not
- *   one of this org's ACTIVITY entries.
+ * @throws {BalanceError} `NOT_PREPAID`, `NOT_FOUND` when the entry is not
+ *   one of this org's ACTIVITY entries, or `ORG_NOT_FOUND`.
  */
 export async function refundDebit(
   orgId: string,
@@ -221,6 +231,7 @@ export async function refundDebit(
   try {
     return await attempt();
   } catch (error) {
+    if (error instanceof AccountOrgMissingError) throw orgNotFound();
     if (!isUniqueViolation(error)) throw error;
     return { status: 'already_refunded' };
   }

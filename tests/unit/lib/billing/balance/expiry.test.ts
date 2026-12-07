@@ -196,12 +196,12 @@ describe('allowancePeriodOf', () => {
     ['a period that has ended', { periodEnd: new Date('2026-12-05T00:00:00.000Z') }],
     ['a period ending at this instant', { periodEnd: NOW }],
     ['a period that has not started', { periodStart: new Date('2026-12-08T00:00:00.000Z') }],
-  ])('falls back to the UTC month with %s', (_label, override) => {
-    expect(allowancePeriodOf({ ...providerPeriod, ...override }, NOW)).toEqual({
-      start: DEC_START,
-      end: JAN_START,
-    });
-  });
+  ])(
+    'answers no period with %s, rather than the month: that would be a second allowance',
+    (_label, override) => {
+      expect(allowancePeriodOf({ ...providerPeriod, ...override }, NOW)).toBeNull();
+    }
+  );
 
   it('uses a provider period that starts at this very instant', () => {
     const period = { ...providerPeriod, periodStart: NOW };
@@ -211,6 +211,21 @@ describe('allowancePeriodOf', () => {
 });
 
 describe('ensurePlanAllowance', () => {
+  it('makes no allowance while a provider period has ended and the renewal has not arrived', async () => {
+    seedAllowance({
+      subscription: {
+        providerLive: true,
+        periodStart: new Date('2026-11-15T10:00:00.000Z'),
+        periodEnd: new Date('2026-12-07T10:00:00.000Z'),
+      },
+    });
+
+    await expect(ensurePlanAllowance(ORG, new Date('2026-12-07T10:30:00.000Z'))).resolves.toBe(
+      false
+    );
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
   it('makes nothing at rest, and reads nothing', async () => {
     mocks.prepaidCharging.mockReturnValue(null);
 

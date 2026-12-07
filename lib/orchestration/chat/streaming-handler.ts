@@ -776,7 +776,10 @@ export class StreamingChatHandler {
           const target = (await getOrchestrationSettings()).confidentialModel ?? null;
           if (target === null || (await capRefusalFor(target.providerSlug))) {
             yield errorEvent(refusal.code, refusal.message);
-            notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            // The balance is not a budget: no budget_exceeded webhook names it (§144 t-1216).
+            if (refusal.cap !== 'balance') {
+              notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            }
             return;
           }
         }
@@ -802,7 +805,9 @@ export class StreamingChatHandler {
           const refusal = await capRefusalFor(binding.providerSlug);
           if (refusal) {
             yield errorEvent(refusal.code, refusal.message);
-            notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            if (refusal.cap !== 'balance') {
+              notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            }
             return true;
           }
         } else if (prepaidCharging() !== null) {

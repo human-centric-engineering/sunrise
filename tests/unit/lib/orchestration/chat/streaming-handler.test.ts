@@ -631,6 +631,28 @@ describe('StreamingChatHandler', () => {
       expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
     });
 
+    it('sends no budget_exceeded webhook when the balance stops a turn past the agent cap', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () => ({
+        balanceMicros: 0n,
+        reserveMicros: 5_000_000n,
+      }));
+      // The agent's own cap is reached too, so the turn is asked before routing.
+      (checkBudget as ReturnType<typeof vi.fn>).mockResolvedValue({
+        withinBudget: false,
+        spent: 11,
+        limit: 10,
+        remaining: 0,
+        agentCapExceeded: true,
+      });
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events[0]).toMatchObject({ type: 'error', code: 'balance_too_low' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+    });
+
     // Which limit is named when the monthly caps and the balance are both
     // reached is the gate's order, pinned in spend-caps.test.ts.
 
