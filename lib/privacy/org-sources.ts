@@ -40,6 +40,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { toWire } from '@/lib/billing/balance/wire';
 import type { SourceDisposition, AttributionRow } from '@/lib/privacy/export-sources';
 import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { toSafeHook, type SafeHook } from '@/lib/orchestration/hooks/serialize';
@@ -823,6 +824,54 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
         omit: { bps: true },
         orderBy: [{ effectiveFrom: 'asc' }, { createdAt: 'asc' }],
       }),
+  },
+  {
+    model: 'OrgBillingAccount',
+    section: 'billingAccount',
+    disposition: 'export',
+    description:
+      'The organisation’s prepaid account: its billing currency, its balance, and its automatic top-up settings.',
+    // §144 t-1216. `orgId` is required, so there is no NULL-org row; it names
+    // no person. Erased with the org by the cascade: the counter is live
+    // state, and the lots and ledger it sums are kept (below).
+    // Amounts are `bigint`, which JSON cannot carry: decimal strings, as the
+    // balance routes send them.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.orgBillingAccount.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
+  {
+    model: 'BillingLot',
+    section: 'billingLots',
+    disposition: 'export',
+    description:
+      'Each amount that came into the organisation’s balance (a purchase, a plan’s allowance, a grant), what was paid for it, what is left of it, and when it lapses. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1216. SetNull on the org, as `AiCostLog` is: erasing the org
+    // detaches its lots rather than deleting them, and the retention job
+    // deletes them after FINANCIAL_RECORD_RETENTION_YEARS. So the read is
+    // strict (`where: { orgId }`, never `ownedBy`): a NULL-org lot is an
+    // erased org's, and must never land in the install org's export. Names
+    // no person; the admin audit log says who granted it.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.billingLot.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
+  {
+    model: 'BillingLedgerEntry',
+    section: 'billingLedger',
+    disposition: 'export',
+    description:
+      'Every movement of the organisation’s balance: each charge for AI use and anything else sold from it, each purchase, grant, adjustment and lapse, with the balance after it. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1216. Retained and read as `BillingLot` above. `markupBps` is
+    // left out: the org never sees a markup (owner ruling, 2026-12-06); the
+    // version, rule and tier that priced each charge are still the org's to
+    // see. Names no person.
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.billingLedgerEntry.findMany({
+          where: { orgId },
+          omit: { markupBps: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      ),
   },
 ];
 

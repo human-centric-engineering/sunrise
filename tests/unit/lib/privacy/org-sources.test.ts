@@ -472,6 +472,36 @@ describe('org-data source manifest', () => {
     });
   });
 
+  describe('the prepaid balance sources (§144 t-1216)', () => {
+    it.each([
+      ['OrgBillingAccount', 'orgBillingAccount', { balanceMicros: 5_000_000n }],
+      [
+        'BillingLot',
+        'billingLot',
+        { amountMicros: 7n, remainingMicros: 3n, moneyValueMinor: 900n },
+      ],
+      ['BillingLedgerEntry', 'billingLedgerEntry', { amountMicros: -2n, settledMicros: null }],
+    ])(
+      'sends %s amounts as decimal strings, so the export can be serialised',
+      async (model, delegate, row) => {
+        const source = ORG_DATA_SOURCES.find((s) => s.model === model);
+        prismaMock[delegate].findMany.mockResolvedValue([{ id: 'r1', ...row }]);
+
+        const rows = await source?.fetch({ orgId: 'org_1' });
+
+        expect(() => JSON.stringify(rows)).not.toThrow();
+        expect(rows?.[0]).toEqual(
+          Object.fromEntries(
+            Object.entries({ id: 'r1', ...row }).map(([k, v]) => [
+              k,
+              typeof v === 'bigint' ? v.toString() : v,
+            ])
+          )
+        );
+      }
+    );
+  });
+
   describe('what the sources ask Prisma for', () => {
     /**
      * Sources whose rows carry a secret column withheld with `omit`.
@@ -486,6 +516,8 @@ describe('org-data source manifest', () => {
       // Not a credential: a markup or fee rate, which the org never sees
       // (§144 owner ruling). Withheld the same way, by name.
       OrgPricingTerm: 'bps',
+      // Likewise the markup a charge was priced at (§144 t-1216).
+      BillingLedgerEntry: 'markupBps',
     };
     const MAPPED_SOURCES = new Set(['AiEventHook']);
     const lowerFirst = (name: string) => name[0].toLowerCase() + name.slice(1);

@@ -46,6 +46,15 @@
  * run's step ids and counts.
  */
 
+import {
+  balanceShortfall,
+  newWorkAdmission,
+  prepaidCharging,
+  withWorkAdmission,
+  type WorkAdmission,
+} from '@/lib/billing/balance/gate';
+import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
+import { orgIdForCall } from '@/lib/tenancy/context';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { createLogger, type Logger } from '@/lib/logging';
@@ -309,6 +318,11 @@ export class OrchestrationEngine {
       userId: options.userId ?? undefined,
     });
 
+    // §144 t-1216: this execution runs as admitted work, which the balance
+    // never stops part way. A new one below the reserve never starts: the
+    // refusal is thrown here, before it does anything.
+    const admission = await this.admissionFor(options);
+
     // --------------------------------------------------------------
     // 1. Row creation / resume
     // --------------------------------------------------------------
@@ -353,35 +367,74 @@ export class OrchestrationEngine {
         },
         currentPrivacyScope()
       );
-      yield* withPrivacyScope(
-        privacyScope,
-        withSpanGenerator(
-          SPAN_WORKFLOW_EXECUTE,
-          {
-            [SUNRISE_EXECUTION_ID]: executionId,
-            [SUNRISE_WORKFLOW_ID]: workflow.id,
-            [SUNRISE_USER_ID]: options.userId ?? '',
-          },
-          (workflowSpan) =>
-            this.executeInner(
-              workflowSpan,
-              workflow,
-              lease,
-              trace,
-              budgetLimitUsd,
-              ctx,
-              resumeAfterStepId,
-              baseLogger,
-              options,
-              resumePosition ?? null,
-              resumeUntaken ?? []
-            ),
-          { manualStatus: true }
+      yield* withWorkAdmission(
+        admission,
+        withPrivacyScope(
+          privacyScope,
+          withSpanGenerator(
+            SPAN_WORKFLOW_EXECUTE,
+            {
+              [SUNRISE_EXECUTION_ID]: executionId,
+              [SUNRISE_WORKFLOW_ID]: workflow.id,
+              [SUNRISE_USER_ID]: options.userId ?? '',
+            },
+            (workflowSpan) =>
+              this.executeInner(
+                workflowSpan,
+                workflow,
+                lease,
+                trace,
+                budgetLimitUsd,
+                ctx,
+                resumeAfterStepId,
+                baseLogger,
+                options,
+                resumePosition ?? null,
+                resumeUntaken ?? []
+              ),
+            { manualStatus: true }
+          )
         )
       );
     } finally {
       stopHeartbeat();
     }
+  }
+
+  /**
+   * The execution's admission marker (§144 t-1216), or `null` when it runs
+   * inside work already admitted. At rest, and under postpaid, no balance
+   * applies, so every execution is admitted without a read.
+   *
+   * A new execution is asked the balance and, below the reserve, never starts:
+   * this throws the refusal (`SpendCapExceededError`, cap `balance`). The
+   * monthly caps are left to the per-call gate, as before. A run the scheduler,
+   * a webhook or an inbound trigger made as a PENDING row with nothing done
+   * yet is new too, though it arrives as a resume. Any other resume (the
+   * orphan sweep, an approval, a retried step) continues an execution that
+   * did work, so was admitted, and stays admitted.
+   */
+  private async admissionFor(options: ExecuteOptions): Promise<WorkAdmission | null> {
+    const marker = newWorkAdmission();
+    if (marker === null) return null;
+    if (prepaidCharging() !== null && (await this.startsNewWork(options))) {
+      if (await balanceShortfall(orgIdForCall())) {
+        throw new SpendCapExceededError('balance', 'workflow');
+      }
+    }
+    marker.admitted = true;
+    return marker;
+  }
+
+  /** Whether this run starts work: not a resume, or the first run of a pre-made PENDING row. */
+  private async startsNewWork(options: ExecuteOptions): Promise<boolean> {
+    if (!options.resumeFromExecutionId) return true;
+    const row = await prisma.aiWorkflowExecution.findUnique({
+      where: { id: options.resumeFromExecutionId },
+      select: { status: true, executionTrace: true },
+    });
+    if (row?.status !== WorkflowStatus.PENDING) return false;
+    return !Array.isArray(row.executionTrace) || row.executionTrace.length === 0;
   }
 
   /**

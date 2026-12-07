@@ -197,10 +197,13 @@ describe('PLATFORM_JOB_NAMES', () => {
       'signupPlans',
       'usageReports',
       'usageNotices',
+      'aiChargeSweep',
+      'balanceExpiry',
+      'financialRecordRetention',
     ]);
   });
 
-  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep and the usage-report and usage-notice jobs run as system (§108)', () => {
+  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep, the usage-report and usage-notice jobs and the financial-record prune run as system (§108)', () => {
     // Every task that touches a tenant-owned table is per-org: under the
     // system scope nothing is stamped, and the reaper, recovery, the scheduler
     // and the evaluation worker all CREATE rows. The system tasks are the
@@ -211,7 +214,8 @@ describe('PLATFORM_JOB_NAMES', () => {
     // orgs a failed signup left, one DELETE over the org table (t-1062); and
     // the signup-plan sweep, one select of the few orgs waiting on one (t-1096);
     // and the usage-report and usage-notice jobs, which select the few
-    // records with something to do and act as each org (t-1097).
+    // records with something to do and act as each org (t-1097); and the
+    // prune of an erased org's financial records, which have no org (t-1216).
     const scopes = PLATFORM_JOBS.map((job) => [job.name, job.scope] as const);
 
     expect(scopes).toEqual([
@@ -232,6 +236,9 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['signupPlans', { system: expect.stringContaining('signupPlans') }],
       ['usageReports', { system: expect.stringContaining('usageReports') }],
       ['usageNotices', { system: expect.stringContaining('usageNotices') }],
+      ['aiChargeSweep', 'per-org'],
+      ['balanceExpiry', 'per-org'],
+      ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
     ]);
   });
 
@@ -247,6 +254,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'hookRetries',
       'evaluationRuns',
       'pendingErasures',
+      'aiChargeSweep',
     ]);
   });
 });

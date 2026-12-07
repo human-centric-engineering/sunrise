@@ -1,0 +1,611 @@
+/**
+ * Unit Tests: plan allowances, lots lapsing and the end of a detached record
+ * (§144 t-1216)
+ *
+ * The hourly per-org `balanceExpiry` job makes the org's plan allowance for the
+ * period it is in (once) and counts the lots due to lapse; the system job
+ * `pruneDetachedFinancialRecords` deletes an erased org's records after the
+ * retention period. The ledger is faked at `withAccountLock`: the lock's own
+ * lapse-then-write order is the ledger's tests.
+ *
+ * @see lib/billing/balance/expiry.ts
+ * @see .context/billing/prepaid-balances.md#expiry
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  db: {
+    orgBillingSubscription: { findUnique: vi.fn() },
+    orgBillingAccount: { findUnique: vi.fn() },
+    billingLot: {
+      findFirst: vi.fn(),
+      count: vi.fn(),
+      findMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
+  },
+  withAccountLock: vi.fn(),
+  credit: vi.fn(),
+  txFindFirst: vi.fn(),
+  prepaidCharging: vi.fn(),
+  isExemptOrg: vi.fn(),
+  aiCharging: vi.fn(),
+  resolveOrgPricing: vi.fn(),
+  orgIdForCall: vi.fn(),
+}));
+
+vi.mock('@/lib/db/client', () => ({ prisma: mocks.db }));
+vi.mock('@/lib/billing/balance/ledger', () => ({ withAccountLock: mocks.withAccountLock }));
+vi.mock('@/lib/billing/balance/gate', () => ({
+  prepaidCharging: mocks.prepaidCharging,
+  isExemptOrg: mocks.isExemptOrg,
+}));
+vi.mock('@/lib/billing/plans', () => ({ aiCharging: mocks.aiCharging }));
+vi.mock('@/lib/billing/price-book', () => ({
+  resolveOrgPricing: mocks.resolveOrgPricing,
+  balanceKeyOf: (charging: { way: string; currencies: string[] }, currency?: string | null) =>
+    charging.way === 'prepaid_unit' ? 'unit' : (currency ?? charging.currencies[0]),
+}));
+vi.mock('@/lib/tenancy/context', () => ({ orgIdForCall: mocks.orgIdForCall }));
+
+import type { AiCharging, AiChargingWay } from '@/lib/billing/ai-charging';
+import {
+  FINANCIAL_RECORD_RETENTION_YEARS,
+  RETENTION_BATCH,
+  allowancePeriodOf,
+  balanceExpiry,
+  ensurePlanAllowance,
+  pruneDetachedFinancialRecords,
+  utcMonthPeriod,
+} from '@/lib/billing/balance/expiry';
+import { uniqueViolationError } from '@/tests/helpers/prisma-errors';
+
+const ORG = 'cmorg0000000000000000orga';
+const NOW = new Date('2026-12-07T10:00:00.000Z');
+const DEC_START = new Date('2026-12-01T00:00:00.000Z');
+const JAN_START = new Date('2027-01-01T00:00:00.000Z');
+const VERSION_ID = 'pbv-3';
+
+function chargingFor(way: AiChargingWay): AiCharging {
+  return {
+    way,
+    unit: way === 'prepaid_unit' ? { key: 'credits', singular: 'credit', plural: 'credits' } : null,
+    currencies: ['gbp', 'usd'],
+    rule: 'cost_plus_markup',
+    reserveMicros: 0n,
+    ownKeyFee: false,
+    refundRule: 'claw_back',
+    topUpMaximumIncludesTax: true,
+    exempt: () => false,
+  };
+}
+
+/** The ledger as `withAccountLock` hands it to the callback. */
+const fakeLedger = {
+  credit: mocks.credit,
+  tx: { billingLot: { findFirst: mocks.txFindFirst } },
+  lapsedLots: 0,
+};
+
+/** An org on a hand-assigned plan with an allowance, in the one state that makes a lot. */
+function seedAllowance(
+  options: {
+    way?: AiChargingWay;
+    amount?: bigint;
+    subscription?: Record<string, unknown>;
+    currency?: string | null;
+  } = {}
+): AiCharging {
+  const charging = chargingFor(options.way ?? 'prepaid_money');
+  mocks.prepaidCharging.mockReturnValue(charging);
+  mocks.db.orgBillingSubscription.findUnique.mockResolvedValue({
+    planKey: 'pro',
+    status: 'ACTIVE',
+    providerLive: false,
+    periodStart: null,
+    periodEnd: null,
+    ...options.subscription,
+  });
+  mocks.db.orgBillingAccount.findUnique.mockResolvedValue({
+    currency: options.currency === undefined ? 'gbp' : options.currency,
+  });
+  mocks.resolveOrgPricing.mockResolvedValue({
+    version: {
+      id: VERSION_ID,
+      content: {
+        planAllowances: {
+          pro: { gbp: options.amount ?? 500_000_000n, usd: 111n, unit: 222n },
+          free: { gbp: 0n },
+        },
+      },
+    },
+  });
+  return charging;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fakeLedger.lapsedLots = 0;
+  mocks.prepaidCharging.mockReturnValue(null);
+  mocks.isExemptOrg.mockReturnValue(false);
+  mocks.aiCharging.mockReturnValue(null);
+  mocks.orgIdForCall.mockReturnValue(ORG);
+  mocks.resolveOrgPricing.mockResolvedValue(null);
+  mocks.db.orgBillingSubscription.findUnique.mockResolvedValue(null);
+  mocks.db.orgBillingAccount.findUnique.mockResolvedValue(null);
+  mocks.db.billingLot.findFirst.mockResolvedValue(null);
+  mocks.db.billingLot.count.mockResolvedValue(0);
+  mocks.db.billingLot.findMany.mockResolvedValue([]);
+  mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
+  mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.txFindFirst.mockResolvedValue(null);
+  mocks.credit.mockResolvedValue({ lotId: 'lot-1', entries: [] });
+  mocks.withAccountLock.mockImplementation(
+    (_orgId: string, fn: (ledger: typeof fakeLedger) => Promise<unknown>) => fn(fakeLedger)
+  );
+});
+
+describe('utcMonthPeriod', () => {
+  it('is the UTC calendar month holding the date', () => {
+    expect(utcMonthPeriod(NOW)).toEqual({ start: DEC_START, end: JAN_START });
+  });
+
+  it('puts the first instant of a month in that month, and the last in the one before', () => {
+    expect(utcMonthPeriod(new Date('2027-01-01T00:00:00.000Z')).start).toEqual(JAN_START);
+    expect(utcMonthPeriod(new Date('2026-12-31T23:59:59.999Z'))).toEqual({
+      start: DEC_START,
+      end: JAN_START,
+    });
+  });
+
+  it('rolls December into January of the next year, and handles a short month', () => {
+    expect(utcMonthPeriod(new Date('2027-02-15T00:00:00Z'))).toEqual({
+      start: new Date('2027-02-01T00:00:00.000Z'),
+      end: new Date('2027-03-01T00:00:00.000Z'),
+    });
+  });
+});
+
+describe('allowancePeriodOf', () => {
+  const providerPeriod = {
+    providerLive: true,
+    periodStart: new Date('2026-11-20T00:00:00.000Z'),
+    periodEnd: new Date('2026-12-20T00:00:00.000Z'),
+  };
+
+  it('is the provider’s period while the provider holds a live subscription and it is current', () => {
+    expect(allowancePeriodOf(providerPeriod, NOW)).toEqual({
+      start: providerPeriod.periodStart,
+      end: providerPeriod.periodEnd,
+    });
+  });
+
+  it('is the UTC month for a plan assigned by hand, whatever dates it carries', () => {
+    expect(allowancePeriodOf({ ...providerPeriod, providerLive: false }, NOW)).toEqual({
+      start: DEC_START,
+      end: JAN_START,
+    });
+  });
+
+  it.each([
+    ['no period start', { periodStart: null }],
+    ['no period end', { periodEnd: null }],
+    ['a period that has ended', { periodEnd: new Date('2026-12-05T00:00:00.000Z') }],
+    ['a period ending at this instant', { periodEnd: NOW }],
+    ['a period that has not started', { periodStart: new Date('2026-12-08T00:00:00.000Z') }],
+  ])(
+    'answers no period with %s, rather than the month: that would be a second allowance',
+    (_label, override) => {
+      expect(allowancePeriodOf({ ...providerPeriod, ...override }, NOW)).toBeNull();
+    }
+  );
+
+  it('uses a provider period that starts at this very instant', () => {
+    const period = { ...providerPeriod, periodStart: NOW };
+
+    expect(allowancePeriodOf(period, NOW)).toEqual({ start: NOW, end: period.periodEnd });
+  });
+});
+
+describe('ensurePlanAllowance', () => {
+  it('makes no allowance while a provider period has ended and the renewal has not arrived', async () => {
+    seedAllowance({
+      subscription: {
+        providerLive: true,
+        periodStart: new Date('2026-11-15T10:00:00.000Z'),
+        periodEnd: new Date('2026-12-07T10:00:00.000Z'),
+      },
+    });
+
+    await expect(ensurePlanAllowance(ORG, new Date('2026-12-07T10:30:00.000Z'))).resolves.toBe(
+      false
+    );
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing at rest, and reads nothing', async () => {
+    mocks.prepaidCharging.mockReturnValue(null);
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.db.orgBillingSubscription.findUnique).not.toHaveBeenCalled();
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing for an exempt org, and reads nothing', async () => {
+    const charging = seedAllowance();
+    mocks.isExemptOrg.mockReturnValue(true);
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+
+    expect(mocks.isExemptOrg).toHaveBeenCalledWith(charging, ORG);
+    expect(mocks.db.orgBillingSubscription.findUnique).not.toHaveBeenCalled();
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing for an org with no subscription', async () => {
+    seedAllowance();
+    mocks.db.orgBillingSubscription.findUnique.mockResolvedValue(null);
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing for an org on no plan', async () => {
+    seedAllowance({ subscription: { planKey: null } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.resolveOrgPricing).not.toHaveBeenCalled();
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it.each(['ENDED', 'INCOMPLETE'])('makes nothing for a %s subscription', async (status) => {
+    seedAllowance({ subscription: { status } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.db.billingLot.findFirst).not.toHaveBeenCalled();
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'PAST_DUE'])('makes the lot for a %s subscription', async (status) => {
+    seedAllowance({ subscription: { status } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(true);
+    expect(mocks.credit).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes nothing when the period’s lot already exists, and prices nothing', async () => {
+    seedAllowance();
+    mocks.db.billingLot.findFirst.mockResolvedValue({ id: 'lot-existing' });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+
+    // Asked for this org, this plan and this period start: not any lot of the org's.
+    expect(mocks.db.billingLot.findFirst).toHaveBeenCalledWith({
+      where: { orgId: ORG, planKey: 'pro', periodStart: DEC_START },
+      select: { id: true },
+    });
+    expect(mocks.resolveOrgPricing).not.toHaveBeenCalled();
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing when no price book version is published', async () => {
+    seedAllowance();
+    mocks.resolveOrgPricing.mockResolvedValue(null);
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing when the version has no allowance for the plan', async () => {
+    seedAllowance({ subscription: { planKey: 'unlisted' } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing when the plan’s allowance is not in the org’s balance key', async () => {
+    // `free` lists gbp only; this org is billed in usd.
+    seedAllowance({ subscription: { planKey: 'free' }, currency: 'usd' });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing for an allowance of zero', async () => {
+    seedAllowance({ subscription: { planKey: 'free' } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('makes one ALLOWANCE lot for the UTC month, priced by the version at the period start', async () => {
+    seedAllowance();
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(true);
+
+    // Priced as of the period's start, not as of now.
+    expect(mocks.resolveOrgPricing).toHaveBeenCalledWith(ORG, DEC_START);
+    expect(mocks.withAccountLock).toHaveBeenCalledWith(ORG, expect.any(Function), NOW);
+    expect(mocks.credit).toHaveBeenCalledTimes(1);
+    expect(mocks.credit).toHaveBeenCalledWith(
+      'ALLOWANCE',
+      'ALLOWANCE',
+      500_000_000n,
+      {
+        planKey: 'pro',
+        periodStart: DEC_START,
+        expiresAt: JAN_START,
+        priceBookVersionId: VERSION_ID,
+      },
+      { priceBookVersionId: VERSION_ID }
+    );
+  });
+
+  it('takes the allowance in the org’s billing currency under prepaid_money', async () => {
+    seedAllowance({ way: 'prepaid_money', currency: 'usd' });
+
+    await ensurePlanAllowance(ORG, NOW);
+
+    expect(mocks.credit.mock.calls[0]?.[2]).toBe(111n);
+  });
+
+  it('takes the allowance in the first listed currency when the org has none set yet', async () => {
+    seedAllowance({ way: 'prepaid_money', currency: null });
+
+    await ensurePlanAllowance(ORG, NOW);
+
+    expect(mocks.credit.mock.calls[0]?.[2]).toBe(500_000_000n);
+  });
+
+  it('takes the allowance in the app’s unit under prepaid_unit, whatever the org’s currency', async () => {
+    seedAllowance({ way: 'prepaid_unit', currency: 'gbp' });
+
+    await ensurePlanAllowance(ORG, NOW);
+
+    expect(mocks.credit.mock.calls[0]?.[2]).toBe(222n);
+  });
+
+  it('makes the lot for the provider’s period, and prices it as of that period’s start', async () => {
+    const periodStart = new Date('2026-11-20T00:00:00.000Z');
+    const periodEnd = new Date('2026-12-20T00:00:00.000Z');
+    seedAllowance({ subscription: { providerLive: true, periodStart, periodEnd } });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(true);
+
+    expect(mocks.db.billingLot.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { orgId: ORG, planKey: 'pro', periodStart } })
+    );
+    expect(mocks.resolveOrgPricing).toHaveBeenCalledWith(ORG, periodStart);
+    expect(mocks.credit).toHaveBeenCalledWith(
+      'ALLOWANCE',
+      'ALLOWANCE',
+      500_000_000n,
+      expect.objectContaining({ periodStart, expiresAt: periodEnd }),
+      expect.anything()
+    );
+  });
+
+  it('a second call, with the lot now made, makes none and credits nothing more', async () => {
+    seedAllowance();
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(true);
+    mocks.db.billingLot.findFirst.mockResolvedValue({ id: 'lot-1' });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+
+    expect(mocks.credit).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks again under the lock, and credits nothing when another run made it meanwhile', async () => {
+    seedAllowance();
+    mocks.txFindFirst.mockResolvedValue({ id: 'lot-by-other-instance' });
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+
+    expect(mocks.txFindFirst).toHaveBeenCalledWith({
+      where: { orgId: ORG, planKey: 'pro', periodStart: DEC_START },
+      select: { id: true },
+    });
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+
+  it('answers false when the unique key refuses a second lot (P2002 from the lock)', async () => {
+    seedAllowance();
+    mocks.withAccountLock.mockRejectedValue(
+      uniqueViolationError({ index: 'billing_lot_allowance_key', modelName: 'BillingLot' })
+    );
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+  });
+
+  it('rethrows any other failure from the lock', async () => {
+    seedAllowance();
+    mocks.withAccountLock.mockRejectedValue(new Error('deadlock'));
+
+    await expect(ensurePlanAllowance(ORG, NOW)).rejects.toThrow('deadlock');
+  });
+});
+
+describe('balanceExpiry', () => {
+  it('makes no query at rest', async () => {
+    mocks.prepaidCharging.mockReturnValue(null);
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
+
+    expect(mocks.db.orgBillingSubscription.findUnique).not.toHaveBeenCalled();
+    expect(mocks.db.billingLot.count).not.toHaveBeenCalled();
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('makes no query when the job visits no org', async () => {
+    seedAllowance();
+    mocks.orgIdForCall.mockReturnValue(null);
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
+    expect(mocks.db.billingLot.count).not.toHaveBeenCalled();
+  });
+
+  it('makes no query for an exempt org', async () => {
+    seedAllowance();
+    mocks.isExemptOrg.mockReturnValue(true);
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
+    expect(mocks.db.billingLot.count).not.toHaveBeenCalled();
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('takes no lock when no lot is due, asking only about this org’s lots past their date', async () => {
+    mocks.prepaidCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLot.count.mockResolvedValue(0);
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
+
+    expect(mocks.db.billingLot.count).toHaveBeenCalledWith({
+      where: { orgId: ORG, remainingMicros: { gt: 0n }, expiresAt: { lte: NOW } },
+    });
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+  });
+
+  it('takes the lock when lots are due, and answers what the lock lapsed', async () => {
+    mocks.prepaidCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLot.count.mockResolvedValue(5);
+    // The lock is what lapses them; the count is only the reason to take it.
+    fakeLedger.lapsedLots = 2;
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 2, allowances: 0 });
+
+    expect(mocks.withAccountLock).toHaveBeenCalledTimes(1);
+    expect(mocks.withAccountLock).toHaveBeenCalledWith(ORG, expect.any(Function), NOW);
+  });
+
+  it('counts the allowance it made, and lapses what is due, in the same run', async () => {
+    seedAllowance();
+    mocks.db.billingLot.count.mockResolvedValue(1);
+    fakeLedger.lapsedLots = 1;
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 1, allowances: 1 });
+
+    // One lock for the allowance, one for the lapse.
+    expect(mocks.withAccountLock).toHaveBeenCalledTimes(2);
+    expect(mocks.credit).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts no allowance when the period’s lot is already made', async () => {
+    seedAllowance();
+    mocks.db.billingLot.findFirst.mockResolvedValue({ id: 'lot-existing' });
+
+    await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
+    expect(mocks.credit).not.toHaveBeenCalled();
+  });
+});
+
+describe('pruneDetachedFinancialRecords', () => {
+  const CUTOFF = new Date('2019-12-07T10:00:00.000Z');
+
+  it('makes no query at rest', async () => {
+    mocks.aiCharging.mockReturnValue(null);
+
+    await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
+      entriesDeleted: 0,
+      lotsDeleted: 0,
+    });
+
+    expect(mocks.db.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingLot.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingLot.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps records for seven years, and looks only at detached rows older than that', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    const before = NOW.getTime();
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(FINANCIAL_RECORD_RETENTION_YEARS).toBe(7);
+    expect(NOW.getTime()).toBe(before);
+    const entryQuery = mocks.db.billingLedgerEntry.findMany.mock.calls[0]?.[0];
+    expect(entryQuery.where.orgId).toBeNull();
+    expect(entryQuery.where.createdAt).toEqual({ lt: CUTOFF });
+    expect(entryQuery.take).toBe(RETENTION_BATCH);
+    expect(mocks.db.billingLot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { orgId: null, createdAt: { lt: CUTOFF }, entries: { none: {} } },
+        take: RETENTION_BATCH,
+      })
+    );
+  });
+
+  it('holds back an entry whose reversal is not itself past the cutoff', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    const entryQuery = mocks.db.billingLedgerEntry.findMany.mock.calls[0]?.[0];
+    expect(entryQuery.where.OR).toEqual([
+      { reversedBy: { is: null } },
+      { reversedBy: { is: { createdAt: { lt: CUTOFF } } } },
+    ]);
+  });
+
+  it('deletes an entry together with the entry reversing it, only among detached rows', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([
+      { id: 'e1', reversedBy: { id: 'r1' } },
+      { id: 'e2', reversedBy: null },
+    ]);
+    mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 3 });
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.db.billingLedgerEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['e1', 'r1', 'e2'] }, orgId: null },
+    });
+    expect(result.entriesDeleted).toBe(3);
+  });
+
+  it('deletes no entry when none is old enough', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
+
+    await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
+      entriesDeleted: 0,
+      lotsDeleted: 0,
+    });
+    expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes only the lots found with no entry naming them, after the entries are gone', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
+    mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 1 });
+    mocks.db.billingLot.findMany.mockResolvedValue([{ id: 'lot-a' }, { id: 'lot-b' }]);
+    mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 2 });
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.db.billingLot.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['lot-a', 'lot-b'] } },
+    });
+    expect(result).toEqual({ entriesDeleted: 1, lotsDeleted: 2 });
+    // A lot becomes deletable only once its entries have gone.
+    expect(mocks.db.billingLedgerEntry.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.db.billingLot.findMany.mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
+  it('deletes no lot when none is found', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.db.billingLot.findMany.mockResolvedValue([]);
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    // Whatever it asks to delete is limited to the (empty) ids it found.
+    for (const [args] of mocks.db.billingLot.deleteMany.mock.calls) {
+      expect(args).toEqual({ where: { id: { in: [] } } });
+    }
+  });
+});

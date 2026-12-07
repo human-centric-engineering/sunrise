@@ -23,35 +23,37 @@ the per-admin export sub-cap noted below.
 
 ## Who may call what
 
-| Route                                        | Guard           | Admitted                                                                                                                                               |
-| -------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/orgs`                           | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                      |
-| `POST /api/v1/orgs/switch`                   | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                              |
-| `GET /api/v1/orgs/[id]`                      | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                         |
-| `GET/POST /api/v1/orgs/[id]/members`         | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people). |
-| `PATCH/DELETE …/members/[userId]`            | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                     |
-| `PUT …/members/[userId]/tiers`               | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                   |
-| `PUT /api/v1/orgs/[id]/locale`               | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
-| `GET /api/v1/orgs/[id]/audit-log`            | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
-| `POST /api/v1/orgs/[id]/invitations`         | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
-| `GET /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                  |
-| `DELETE …/invitations/[email]`               | `withAuth`      | As above. Withdrawing an `OWNER` invitation needs an OWNER (or platform admin). Browser session only.                                                  |
-| `POST /api/v1/invitations/accept`            | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
-| `POST /api/v1/invitations/decline`           | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
-| `GET/POST /api/v1/admin/orgs`                | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET /api/v1/admin/orgs/[id]/export`         | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                    |
-| `GET/PUT /api/v1/admin/orgs/[id]/providers`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PUT /api/v1/admin/orgs/[id]/privacy`    | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE …/orgs/[id]/entitlements`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH …/orgs/[id]/meters`               | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH …/orgs/[id]/plan`                 | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/POST …/orgs/[id]/pricing-terms`         | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET /api/v1/orgs/[id]/billing`              | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
-| `POST /api/v1/orgs/[id]/billing/checkout`    | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
-| `POST /api/v1/orgs/[id]/billing/portal`      | `withAuth`      | As above.                                                                                                                                              |
-| `POST /api/v1/orgs/[id]/billing/signup-plan` | `withAuth`      | As above.                                                                                                                                              |
-| `POST /api/v1/billing/webhook/[provider]`    | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
+| Route                                         | Guard           | Admitted                                                                                                                                               |
+| --------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/orgs`                            | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                      |
+| `POST /api/v1/orgs/switch`                    | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                              |
+| `GET /api/v1/orgs/[id]`                       | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                         |
+| `GET/POST /api/v1/orgs/[id]/members`          | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people). |
+| `PATCH/DELETE …/members/[userId]`             | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                     |
+| `PUT …/members/[userId]/tiers`                | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                   |
+| `PUT /api/v1/orgs/[id]/locale`                | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
+| `GET /api/v1/orgs/[id]/audit-log`             | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
+| `POST /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
+| `GET /api/v1/orgs/[id]/invitations`           | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                  |
+| `DELETE …/invitations/[email]`                | `withAuth`      | As above. Withdrawing an `OWNER` invitation needs an OWNER (or platform admin). Browser session only.                                                  |
+| `POST /api/v1/invitations/accept`             | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
+| `POST /api/v1/invitations/decline`            | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
+| `GET/POST /api/v1/admin/orgs`                 | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`    | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET /api/v1/admin/orgs/[id]/export`          | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                    |
+| `GET/PUT /api/v1/admin/orgs/[id]/providers`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PUT /api/v1/admin/orgs/[id]/privacy`     | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH/DELETE …/orgs/[id]/entitlements`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH …/orgs/[id]/meters`                | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/PATCH …/orgs/[id]/plan`                  | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET/POST …/orgs/[id]/pricing-terms`          | `withAdminAuth` | Platform admins.                                                                                                                                       |
+| `GET …/orgs/[id]/balance`, `POST …/balance/*` | `withAdminAuth` | Platform admins; writes from the install org only.                                                                                                     |
+| `GET /api/v1/orgs/[id]/billing/balance`       | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin.                                                                             |
+| `GET /api/v1/orgs/[id]/billing`               | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
+| `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
+| `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                              |
+| `POST /api/v1/orgs/[id]/billing/signup-plan`  | `withAuth`      | As above.                                                                                                                                              |
+| `POST /api/v1/billing/webhook/[provider]`     | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
 
 "While acting in it" is t-671's rule: the policy compares the org the guard
 _entered_ for the request — the session's active org, or the proxy's
@@ -823,6 +825,55 @@ term cannot take, naming the field) · `403 FORBIDDEN` (a write from a
 customer's org, `details.reason: shared_settings_install_org_only`) ·
 `404 NOT_FOUND` (no such org) · `409 CONFLICT` (`details.reason:
 ai_charging_off` until the app chooses a way to charge).
+
+### An org's prepaid balance, for staff
+
+```
+GET  /api/v1/admin/orgs/[id]/balance?limit=&cursor=
+POST /api/v1/admin/orgs/[id]/balance/grants
+POST /api/v1/admin/orgs/[id]/balance/adjustments
+POST /api/v1/admin/orgs/[id]/balance/offline-purchases
+```
+
+The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-balances.md#grants-adjustments-and-offline-purchases)).
+Every amount is a decimal string of micros (a millionth of the balance's
+unit). `GET` returns `{ orgId, account, lots, entries, nextCursor, mayChange }`:
+the account (`currency`, `balanceMicros`, `chargedThrough`), every lot, and a
+page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
+entry id), each with how it was priced. The writes take a `reason`:
+
+- **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
+- **adjustments**: `{ amountMicros, reason }`, signed: up makes a lot, down
+  draws from lots in debit order and cannot pass the balance;
+- **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
+reason?, expiresAt? }`; the currency must be the org's billing currency (an
+  account with none takes this one).
+
+Each answers `201 { lotId, entryIds, balanceAfterMicros }` and writes an audit
+row (`org.balance.grant`, `org.balance.adjust`, `org.balance.offline_purchase`).
+A new lot settles a negative balance first.
+
+**Error Responses**: `400 VALIDATION_ERROR` · `403 FORBIDDEN` (a write from a
+customer's org) · `404 NOT_FOUND` · `409 CONFLICT` (`details.reason:
+ai_charging_off` until the app chooses a way to charge, `not_prepaid` under
+postpaid).
+
+### An org's prepaid balance, for its own admins
+
+```
+GET /api/v1/orgs/[id]/billing/balance?limit=&cursor=
+```
+
+`{ way, unit, currency, balanceMicros, reserveMicros, lots, entries,
+nextCursor }`: how the app charges (`prepaid_unit` with the unit's names, or
+`prepaid_money` with the currency), the balance and the reserve new work
+needs, the lots with something left (`kind`, `amountMicros`,
+`remainingMicros`, `expiresAt`), and a page of entries (`kind`,
+`amountMicros`, `balanceAfterMicros`, `label`, `reason`, `occurredAt`). The
+label is the app's activity key, else the call's operation, else the kind;
+`reason` is shown only on an app's debit and its refund. **It never carries
+vendor cost, a markup, a tier's rate or `microsPerUsd`.** Same errors as
+above, bar 403 for a write.
 
 ### An org's billing, for its own admins
 

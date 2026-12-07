@@ -5,7 +5,9 @@
  */
 
 import { errorResponse } from '@/lib/api/responses';
+import type { BalanceError, BalanceErrorCode } from '@/lib/billing/balance/debit';
 import type { BillingCheckoutError, BillingCheckoutErrorCode } from '@/lib/billing/checkout';
+import { aiCharging } from '@/lib/billing/plans';
 import type { PriceBookError, PriceBookErrorCode } from '@/lib/billing/price-book';
 
 const ANSWER: Record<BillingCheckoutErrorCode, { code: string; status: number }> = {
@@ -69,4 +71,40 @@ export function priceBookErrorResponse(error: PriceBookError): Response {
     status,
     details: { reason: error.code.toLowerCase() },
   });
+}
+
+const BALANCE_ANSWER: Record<BalanceErrorCode, { code: string; status: number }> = {
+  NOT_PREPAID: { code: 'CONFLICT', status: 409 },
+  INVALID: { code: 'VALIDATION_ERROR', status: 400 },
+  NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+};
+
+/**
+ * The HTTP answer for a refused balance operation (§144 t-1216). With no way
+ * to charge chosen it is 409 `ai_charging_off`, as every price book route
+ * answers; under postpaid, 409 `not_prepaid`, since there is no balance.
+ */
+export function balanceErrorResponse(error: BalanceError): Response {
+  const { code, status } = BALANCE_ANSWER[error.code];
+  if (error.code === 'INVALID') {
+    const [path, ...rest] = error.message.split(': ');
+    return errorResponse(error.message, {
+      code,
+      status,
+      details: {
+        errors: [
+          rest.length > 0 ? { path, message: rest.join(': ') } : { path: '', message: path },
+        ],
+      },
+    });
+  }
+  if (error.code === 'NOT_PREPAID') {
+    return errorResponse(error.message, {
+      code,
+      status,
+      details: { reason: aiCharging() ? 'not_prepaid' : 'ai_charging_off' },
+    });
+  }
+  return errorResponse(error.message, { code, status });
 }

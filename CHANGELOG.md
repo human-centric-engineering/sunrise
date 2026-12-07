@@ -49,6 +49,38 @@ release process.
   A15, A16). A term is org-owned and append-only. `PriceBookVersion` adds a
   `User` back-relation (`priceBookVersionsPublished`) and `OrgPricingTerm` an
   `Org` one (`pricingTerms`).
+- **An org's prepaid balance** (§144 t-1216). `debitBalance(orgId, { activity,
+  amountMicros, idempotencyKey, reason })` and `refundDebit(orgId, { entryId })`
+  in `lib/billing/balance` debit the balance for anything else an app sells,
+  idempotently, refused below the reserve; `mayStartWork(orgId)` answers
+  whether new paid work may start, naming the limit reached first (the global
+  or org monthly cap, then the balance); `withAdmittedWork(fn)` runs work that
+  passed its check, so the balance never stops it part way. AI use is charged
+  by the platform: `logCost` charges each cost row once, after it commits, and
+  the `aiChargeSweep` job catches one it missed. Nothing changes until the app
+  calls `setAiCharging()` with a prepaid way.
+- **`LogCostParams.activity`** (§144 t-1216): an optional key an app names a
+  call by (`report_draft`), stored in the cost row's metadata and on the
+  ledger entry that charges it.
+- **Spend-cap code `balance_too_low`** (§144 t-1216): `SPEND_CAP_CODES.balance`,
+  the gate's fourth cap, after the global and org caps and before a chat
+  turn's hold. It refuses new work below the reserve; admitted work finishes.
+  In the user-facing error registry as "Balance Too Low".
+- **Balance routes** (§144 t-1216): `GET /api/v1/admin/orgs/[id]/balance` and
+  `POST …/balance/grants`, `…/balance/adjustments` and
+  `…/balance/offline-purchases` (platform admin only, from the install org,
+  each audited); `GET /api/v1/orgs/[id]/billing/balance` (the org's OWNER and
+  ADMIN; never cost, markup or `microsPerUsd`). 409 `ai_charging_off` at rest,
+  `not_prepaid` under postpaid.
+- **Models `OrgBillingAccount`, `BillingLot` and `BillingLedgerEntry`** (§144
+  t-1216, migration `20261207100000_billing_ledger`). The account cascades
+  with its org; lots and entries are financial records, `onDelete: SetNull`,
+  kept when the org is erased and listed in `BACKFILL_EXEMPTIONS`. A trigger
+  makes the ledger append-only (drift probe A17). `Org` gains
+  `billingAccount`, `billingLots` and `billingLedgerEntries`;
+  `PriceBookVersion` gains `billingLots` and `billingEntries`. Three
+  maintenance jobs are appended: `aiChargeSweep`, `balanceExpiry` and
+  `financialRecordRetention`.
 
 ## [0.24.0] — 2026-12-05
 

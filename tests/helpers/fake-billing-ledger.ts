@@ -1,0 +1,361 @@
+/**
+ * An in-memory stand-in for the slice of Prisma the prepaid ledger uses
+ * (§144 t-1216): the account row, lots and entries, with the queries
+ * `lib/billing/balance/ledger.ts`, `debit.ts` and `charge.ts` make. Enough to
+ * run the ledger's real arithmetic in a unit test and read the three
+ * invariants off the result; the database's own guarantees (the lock, the
+ * trigger, the unique keys under concurrency) are `npm run smoke:credits`'s.
+ *
+ * Unique keys it enforces as Postgres would, throwing a P2002-shaped error:
+ * `(costLogId, part)`, `(orgId, activityKey, idempotencyKey)` with nulls
+ * distinct, and `reversesEntryId`.
+ */
+
+import { Prisma } from '@prisma/client';
+
+export interface FakeLot {
+  id: string;
+  kind: string;
+  amountMicros: bigint;
+  remainingMicros: bigint;
+  moneyValueMinor: bigint;
+  currency: string | null;
+  expiresAt: Date | null;
+  priceBookVersionId: string | null;
+  planKey: string | null;
+  periodStart: Date | null;
+  reference: string | null;
+  reason: string | null;
+  orgId: string | null;
+  createdAt: Date;
+}
+
+export interface FakeEntry {
+  id: string;
+  kind: string;
+  amountMicros: bigint;
+  balanceAfterMicros: bigint;
+  movementId: string;
+  part: number;
+  lotId: string | null;
+  settledMicros: bigint | null;
+  costLogId: string | null;
+  activityKey: string | null;
+  operation: string | null;
+  idempotencyKey: string | null;
+  reason: string | null;
+  reversesEntryId: string | null;
+  priceBookVersionId: string | null;
+  ruleKey: string | null;
+  tierKey: string | null;
+  markupBps: number | null;
+  usedFallback: boolean;
+  lateVersion: boolean;
+  ownKey: boolean;
+  notCharged: string | null;
+  occurredAt: Date;
+  orgId: string | null;
+  createdAt: Date;
+}
+
+export interface FakeAccount {
+  id: string;
+  orgId: string;
+  currency: string | null;
+  balanceMicros: bigint;
+  chargedThrough: Date;
+}
+
+type Where = Record<string, unknown>;
+
+function uniqueViolation(target: string): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError(`Unique constraint failed on ${target}`, {
+    code: 'P2002',
+    clientVersion: 'test',
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !(value instanceof Date);
+}
+
+/** Whether `row` matches a Prisma-style `where` (the operators the ledger uses). */
+function matches(row: Record<string, unknown>, where: Where | undefined): boolean {
+  if (!where) return true;
+  for (const [key, condition] of Object.entries(where)) {
+    if (key === 'OR') {
+      const options = condition as Where[];
+      if (!options.some((option) => matches(row, option))) return false;
+      continue;
+    }
+    const value = row[key];
+    if (isRecord(condition) && !(typeof condition === 'bigint')) {
+      for (const [op, operand] of Object.entries(condition)) {
+        if (
+          op === 'gt' &&
+          !(value !== null && (value as bigint | Date) > (operand as bigint | Date))
+        )
+          return false;
+        if (
+          op === 'lte' &&
+          !(value !== null && (value as bigint | Date) <= (operand as bigint | Date))
+        )
+          return false;
+        if (
+          op === 'lt' &&
+          !(value !== null && (value as bigint | Date) < (operand as bigint | Date))
+        )
+          return false;
+        if (op === 'not' && value === operand) return false;
+        if (op === 'in' && !(operand as unknown[]).includes(value)) return false;
+      }
+      continue;
+    }
+    if (condition instanceof Date) {
+      if (!(value instanceof Date) || value.getTime() !== condition.getTime()) return false;
+      continue;
+    }
+    if (value !== condition) return false;
+  }
+  return true;
+}
+
+function pick<T extends Record<string, unknown>>(row: T, select: unknown): Partial<T> {
+  if (!isRecord(select)) return { ...row };
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(select)) if (key in row) out[key] = row[key];
+  return out as Partial<T>;
+}
+
+/** The fake database: its rows, and a Prisma-like client over them. */
+export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
+  const orgs = new Set(options.orgs ?? []);
+  const accounts = new Map<string, FakeAccount>();
+  const lots: FakeLot[] = [];
+  const entries: FakeEntry[] = [];
+  let seq = 0;
+  let clock = 0;
+  const nextId = (prefix: string) => `${prefix}${(++seq).toString().padStart(6, '0')}`;
+  // Strictly increasing creation times, so "older first" is well defined.
+  const created = () => new Date(Date.UTC(2026, 11, 1) + ++clock);
+
+  function entryView(entry: FakeEntry, select: unknown) {
+    const base = pick(entry as unknown as Record<string, unknown>, select);
+    if (isRecord(select) && 'reversedBy' in select) {
+      const reversal = entries.find((e) => e.reversesEntryId === entry.id);
+      base.reversedBy = reversal ? { id: reversal.id } : null;
+    }
+    if (isRecord(select) && 'lot' in select) {
+      const lot = lots.find((l) => l.id === entry.lotId);
+      base.lot = lot ? { id: lot.id, expiresAt: lot.expiresAt } : null;
+    }
+    return base;
+  }
+
+  const tx = {
+    org: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        orgs.has(where.id) ? { id: where.id } : null,
+    },
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?');
+      if (sql.includes('INSERT INTO "org_billing_account"')) {
+        const [id, orgId, chargedThrough] = values as [string, string, Date];
+        if (!accounts.has(orgId)) {
+          accounts.set(orgId, { id, orgId, currency: null, balanceMicros: 0n, chargedThrough });
+        }
+        return 1;
+      }
+      throw new Error(`fake ledger: unexpected $executeRaw ${sql}`);
+    },
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?');
+      if (sql.includes('FROM "org_billing_account"') && sql.includes('FOR UPDATE')) {
+        const account = accounts.get(values[0] as string);
+        return account ? [{ ...account }] : [];
+      }
+      throw new Error(`fake ledger: unexpected $queryRaw ${sql}`);
+    },
+    orgBillingAccount: {
+      findUnique: async ({ where, select }: { where: { orgId: string }; select?: unknown }) => {
+        const account = accounts.get(where.orgId);
+        return account ? pick(account as unknown as Record<string, unknown>, select) : null;
+      },
+      update: async ({ where, data }: { where: { orgId: string }; data: Partial<FakeAccount> }) => {
+        const account = accounts.get(where.orgId);
+        if (!account) throw new Error('fake ledger: no account');
+        Object.assign(account, data);
+        return { ...account };
+      },
+      updateMany: async ({ where, data }: { where: Where; data: Partial<FakeAccount> }) => {
+        let count = 0;
+        for (const account of accounts.values()) {
+          if (matches(account as unknown as Record<string, unknown>, where)) {
+            Object.assign(account, data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+    billingLot: {
+      findMany: async ({ where, select }: { where?: Where; select?: unknown }) =>
+        lots
+          .filter((lot) => matches(lot as unknown as Record<string, unknown>, where))
+          .map((lot) => pick(lot as unknown as Record<string, unknown>, select)),
+      findFirst: async ({ where, select }: { where?: Where; select?: unknown }) => {
+        const lot = lots.find((l) => matches(l as unknown as Record<string, unknown>, where));
+        return lot ? pick(lot as unknown as Record<string, unknown>, select) : null;
+      },
+      create: async ({ data }: { data: Partial<FakeLot> }) => {
+        if (
+          data.planKey != null &&
+          data.periodStart != null &&
+          lots.some(
+            (l) =>
+              l.orgId === data.orgId &&
+              l.planKey === data.planKey &&
+              l.periodStart?.getTime() === data.periodStart?.getTime()
+          )
+        ) {
+          throw uniqueViolation('(orgId, planKey, periodStart)');
+        }
+        const lot: FakeLot = {
+          id: nextId('lot'),
+          kind: data.kind ?? 'GRANT',
+          amountMicros: data.amountMicros ?? 0n,
+          remainingMicros: data.remainingMicros ?? 0n,
+          moneyValueMinor: data.moneyValueMinor ?? 0n,
+          currency: data.currency ?? null,
+          expiresAt: data.expiresAt ?? null,
+          priceBookVersionId: data.priceBookVersionId ?? null,
+          planKey: data.planKey ?? null,
+          periodStart: data.periodStart ?? null,
+          reference: data.reference ?? null,
+          reason: data.reason ?? null,
+          orgId: data.orgId ?? null,
+          createdAt: created(),
+        };
+        lots.push(lot);
+        return { id: lot.id };
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: { remainingMicros: bigint | { decrement?: bigint; increment?: bigint } };
+      }) => {
+        const lot = lots.find((l) => l.id === where.id);
+        if (!lot) throw new Error('fake ledger: no lot');
+        const change = data.remainingMicros;
+        if (typeof change === 'bigint') lot.remainingMicros = change;
+        else if (change.decrement !== undefined) lot.remainingMicros -= change.decrement;
+        else if (change.increment !== undefined) lot.remainingMicros += change.increment;
+        return { ...lot };
+      },
+    },
+    billingLedgerEntry: {
+      create: async ({ data, select }: { data: Partial<FakeEntry>; select?: unknown }) => {
+        if (
+          data.costLogId != null &&
+          entries.some((e) => e.costLogId === data.costLogId && e.part === (data.part ?? 0))
+        ) {
+          throw uniqueViolation('(costLogId, part)');
+        }
+        if (
+          data.activityKey != null &&
+          data.idempotencyKey != null &&
+          entries.some(
+            (e) =>
+              e.orgId === data.orgId &&
+              e.activityKey === data.activityKey &&
+              e.idempotencyKey === data.idempotencyKey
+          )
+        ) {
+          throw uniqueViolation('(orgId, activityKey, idempotencyKey)');
+        }
+        if (
+          data.reversesEntryId != null &&
+          entries.some((e) => e.reversesEntryId === data.reversesEntryId)
+        ) {
+          throw uniqueViolation('reversesEntryId');
+        }
+        const entry: FakeEntry = {
+          id: nextId('ent'),
+          kind: data.kind ?? 'USAGE',
+          amountMicros: data.amountMicros ?? 0n,
+          balanceAfterMicros: data.balanceAfterMicros ?? 0n,
+          movementId: data.movementId ?? '',
+          part: data.part ?? 0,
+          lotId: data.lotId ?? null,
+          settledMicros: data.settledMicros ?? null,
+          costLogId: data.costLogId ?? null,
+          activityKey: data.activityKey ?? null,
+          operation: data.operation ?? null,
+          idempotencyKey: data.idempotencyKey ?? null,
+          reason: data.reason ?? null,
+          reversesEntryId: data.reversesEntryId ?? null,
+          priceBookVersionId: data.priceBookVersionId ?? null,
+          ruleKey: data.ruleKey ?? null,
+          tierKey: data.tierKey ?? null,
+          markupBps: data.markupBps ?? null,
+          usedFallback: data.usedFallback ?? false,
+          lateVersion: data.lateVersion ?? false,
+          ownKey: data.ownKey ?? false,
+          notCharged: data.notCharged ?? null,
+          occurredAt: data.occurredAt ?? created(),
+          orgId: data.orgId ?? null,
+          createdAt: created(),
+        };
+        entries.push(entry);
+        return entryView(entry, select);
+      },
+      findUnique: async ({
+        where,
+        select,
+      }: {
+        where: { costLogId_part: { costLogId: string; part: number } };
+        select?: unknown;
+      }) => {
+        const { costLogId, part } = where.costLogId_part;
+        const entry = entries.find((e) => e.costLogId === costLogId && e.part === part);
+        return entry ? entryView(entry, select) : null;
+      },
+      findFirst: async ({ where, select }: { where?: Where; select?: unknown }) => {
+        const entry = entries.find((e) => matches(e as unknown as Record<string, unknown>, where));
+        return entry ? entryView(entry, select) : null;
+      },
+      findMany: async ({ where, select }: { where?: Where; select?: unknown }) =>
+        entries
+          .filter((e) => matches(e as unknown as Record<string, unknown>, where))
+          .sort((a, b) => a.part - b.part)
+          .map((e) => entryView(e, select)),
+    },
+  };
+
+  const client = {
+    ...tx,
+    $transaction: async <T>(fn: (client: typeof tx) => Promise<T>): Promise<T> => fn(tx),
+  };
+
+  /** The three invariants (prepaid-balances.md#the-live-balance), as a test reads them. */
+  function invariants(orgId: string) {
+    const balance = accounts.get(orgId)?.balanceMicros ?? 0n;
+    const mine = entries.filter((e) => e.orgId === orgId);
+    const entrySum = mine.reduce((sum, e) => sum + e.amountMicros, 0n);
+    const orgLots = lots.filter((l) => l.orgId === orgId);
+    const lotRemainder = orgLots.reduce((sum, l) => sum + l.remainingMicros, 0n);
+    return {
+      balance,
+      entrySum,
+      lotRemainder,
+      anyLotLeft: orgLots.some((l) => l.remainingMicros !== 0n),
+      anyLotNegative: orgLots.some((l) => l.remainingMicros < 0n),
+    };
+  }
+
+  return { client, tx, accounts, lots, entries, orgs, invariants };
+}
+
+export type FakeLedgerDb = ReturnType<typeof createFakeLedgerDb>;

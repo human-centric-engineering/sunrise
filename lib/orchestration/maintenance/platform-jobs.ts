@@ -61,6 +61,8 @@ import { sweepAbandonedSignupOrgs } from '@/lib/tenancy/signup-org';
 import { applyWaitingFreeSignupPlans } from '@/lib/billing/signup-plan';
 import { runUsageReports } from '@/lib/billing/usage-report';
 import { runUsageNotices } from '@/lib/billing/usage-notices';
+import { aiChargeSweep } from '@/lib/billing/balance/charge';
+import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -154,6 +156,9 @@ function job<T, R = undefined>(spec: {
  * | `signupPlans`             | 15 min   | system  | applies a free signup plan once its org's setup hooks are done      |
  * | `usageReports`            | 5 min    | system  | a closed period settles for 5 min; running totals in a last period  |
  * | `usageNotices`            | 15 min   | system  | tells an org near or at a warn item's allowance, once per window    |
+ * | `aiChargeSweep`           | every    | per-org | charges a cost row the inline charge missed within a tick or two   |
+ * | `balanceExpiry`           | 1 hour   | per-org | lapses lots past their date; makes a period's plan allowance once  |
+ * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after 7 years            |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -359,6 +364,39 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // Counting is not work, or the gate could never arm while any org is on
     // such a plan; a notice sent is.
     foundWork: (r) => r.notified > 0,
+  }),
+  job({
+    name: 'aiChargeSweep',
+    // §144 t-1216: per org, as the org, so it reads the org's cost rows and
+    // ledger through the row policy. At rest (no way to charge chosen) and
+    // for an exempt org it makes no query.
+    scope: 'per-org',
+    intervalMs: 0,
+    run: () => aiChargeSweep(),
+    // A row that keeps failing is not work, as for orgCreatedHooks; a row
+    // charged may mean more behind a batch.
+    foundWork: (r) => r.charged > 0,
+  }),
+  job({
+    name: 'balanceExpiry',
+    // §144 t-1216: the backstop for an org with no activity (every writer
+    // lapses what is due before it draws), and a period's plan allowance.
+    scope: 'per-org',
+    intervalMs: HOUR,
+    run: () => balanceExpiry(),
+    foundWork: (r) => r.lapsed + r.allowances > 0,
+  }),
+  job({
+    name: 'financialRecordRetention',
+    // Once, not once per org: a detached record (an erased org's) has no
+    // org, so no org's scope can see it (§144 t-1216).
+    scope: {
+      system:
+        'financialRecordRetention: delete erased orgs’ billing lots and ledger entries past retention (t-1216)',
+    },
+    intervalMs: 24 * HOUR,
+    run: () => pruneDetachedFinancialRecords(),
+    foundWork: (r) => r.entriesDeleted + r.lotsDeleted > 0,
   }),
 ];
 
