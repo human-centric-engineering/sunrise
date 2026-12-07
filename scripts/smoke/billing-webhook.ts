@@ -241,6 +241,41 @@ async function stripeMockSection(url: string): Promise<void> {
       tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
     })
   );
+  // A pack, paid once (§144 t-1217).
+  await run('pack checkout (price by lookup key, customer, payment-mode session)', () => {
+    if (!adapter.createPackCheckout) throw new Error('the adapter has no createPackCheckout');
+    return adapter.createPackCheckout({
+      orgId: 'org_smoke',
+      orgName: 'Smoke',
+      customerRef: 'cus_1',
+      purchaseId: 'pay_smoke',
+      priceLookupKey: 'pack_10',
+      currency: 'gbp',
+      savePaymentMethod: false,
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+      successUrl: 'https://app.test/s',
+      cancelUrl: 'https://app.test/c',
+    });
+  });
+  await run('pack checkout saving the card (setup_future_usage)', () => {
+    if (!adapter.createPackCheckout) throw new Error('the adapter has no createPackCheckout');
+    return adapter.createPackCheckout({
+      orgId: 'org_smoke',
+      orgName: 'Smoke',
+      customerRef: null,
+      purchaseId: 'pay_smoke',
+      priceLookupKey: 'pack_10',
+      currency: 'gbp',
+      savePaymentMethod: true,
+      successUrl: 'https://app.test/s',
+      cancelUrl: 'https://app.test/c',
+    });
+  });
+  await run('payment (intent, its session, invoice, disputes)', async () => {
+    if (!adapter.fetchPayment) throw new Error('the adapter has no fetchPayment');
+    const payment = await adapter.fetchPayment('pi_1');
+    if (!payment || typeof payment.amountMinor !== 'bigint') throw new Error('did not map');
+  });
   await run('customer search by org', () => adapter.findCustomerRefs('org_smoke'));
   await run('meter event', () =>
     adapter.reportUsage({
