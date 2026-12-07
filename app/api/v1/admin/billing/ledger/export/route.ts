@@ -42,10 +42,10 @@ export const GET = withAdminAuth(async (request, session) => {
       )
     );
   }
+  const query = validateQueryParams(new URL(request.url).searchParams, billingExportQuerySchema);
+  // After the query is valid, so a mistyped date does not spend the cap.
   const rl = exportLimiter.check(`export:ledger:user:${session.user.id}`);
   if (!rl.success) return createRateLimitResponse(rl);
-
-  const query = validateQueryParams(new URL(request.url).searchParams, billingExportQuerySchema);
   const filter = {
     from: query.from,
     to: query.to,

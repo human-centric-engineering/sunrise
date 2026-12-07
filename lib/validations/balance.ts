@@ -87,8 +87,23 @@ const exportInstant = z
     /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/,
     'Must be a date (2026-12-01) or a date and time with its zone (2026-12-01T00:00:00Z)'
   )
+  // A date that is not on the calendar (2026-02-30) would roll over into
+  // March and move the range: refused, as is an unparseable one.
+  .refine((value) => {
+    const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }, 'Not a date on the calendar')
   .transform((value) => new Date(value))
   .refine((date) => !Number.isNaN(date.getTime()), 'Not a date');
+
+function isDate(value: unknown): value is Date {
+  return value instanceof Date && !Number.isNaN(value.getTime());
+}
 
 /**
  * `GET /api/v1/admin/billing/ledger/export` and `…/ai-charges/export`: the
@@ -100,7 +115,9 @@ export const billingExportQuerySchema = z
     to: exportInstant,
     orgId: orgIdSchema.optional(),
   })
-  .refine((query) => query.to.getTime() > query.from.getTime(), {
+  // Zod runs this even when a field failed: a bad date is reported as its
+  // own field's issue, not thrown from here.
+  .refine((query) => !isDate(query.from) || !isDate(query.to) || query.to > query.from, {
     message: 'Must be after from',
     path: ['to'],
   });
