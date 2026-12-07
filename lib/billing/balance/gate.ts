@@ -21,6 +21,11 @@
  * nothing: it subtracts the remainder of lots past their date from the
  * counter it read.
  *
+ * **An unrated model** (t-1224). Under per native token with no fallback
+ * markup, a call on a model the org's version has no rate for has no price,
+ * so {@link unratedModel} refuses it before it is made, inside admitted work
+ * too. Its read of the org's pricing is cached as the balance is.
+ *
  * **At rest** (no way to charge chosen, or `postpaid`) nothing here reads a
  * balance: {@link prepaidCharging} answers null and every check passes.
  *
@@ -34,6 +39,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AiCharging } from '@/lib/billing/ai-charging';
 import { onBalanceMoved } from '@/lib/billing/balance/ledger';
 import { aiCharging } from '@/lib/billing/plans';
+import { balanceKeyOf, resolveOrgPricing } from '@/lib/billing/price-book';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { runAsOrg } from '@/lib/tenancy/context';
@@ -255,4 +261,117 @@ async function madeAllowance(orgId: string): Promise<boolean> {
     });
     return false;
   }
+}
+
+/** What the unrated-model check needs of an org's pricing: whether a model has a rate. */
+interface RatedModels {
+  /** The version's `fallbackMarkupBps` is null: a model with no rate has no price. */
+  refusesUnrated: boolean;
+  /** The models the version rates in the org's balance key. */
+  rated: ReadonlySet<string>;
+  priceBookVersionId: string;
+}
+
+interface RatedEntry {
+  cachedAt: number;
+  value: Promise<RatedModels | null>;
+}
+
+const ratedEntries = new Map<string, RatedEntry>();
+
+/**
+ * The org's version as the unrated-model check reads it, now, in its balance
+ * key; null when no version is published (the price book check says why).
+ */
+async function readRatedModels(
+  charging: AiCharging,
+  orgId: string,
+  now: Date
+): Promise<RatedModels | null> {
+  const pricing = await resolveOrgPricing(orgId, now);
+  if (!pricing) return null;
+  const account = await runAsOrg(orgId, () =>
+    prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { currency: true } })
+  );
+  const balanceKey = balanceKeyOf(charging, account?.currency ?? null);
+  const { content } = pricing.version;
+  const rated = new Set<string>();
+  for (const [model, rates] of Object.entries(content.tokenRates)) {
+    if (rates[balanceKey] !== undefined) rated.add(model);
+  }
+  return {
+    refusesUnrated: content.fallbackMarkupBps === null,
+    rated,
+    priceBookVersionId: pricing.version.id,
+  };
+}
+
+/** {@link readRatedModels}, cached per org for {@link BALANCE_TTL_MS}. A failed read is not kept. */
+function cachedRatedModels(charging: AiCharging, orgId: string): Promise<RatedModels | null> {
+  const current = ratedEntries.get(orgId);
+  if (current && Date.now() - current.cachedAt < BALANCE_TTL_MS) return current.value;
+  const entry: RatedEntry = {
+    cachedAt: Date.now(),
+    value: readRatedModels(charging, orgId, new Date()),
+  };
+  ratedEntries.set(orgId, entry);
+  entry.value.catch(() => {
+    if (ratedEntries.get(orgId) === entry) ratedEntries.delete(orgId);
+  });
+  return entry.value;
+}
+
+/**
+ * Drop the cached pricing the unrated-model check reads (tests). Nothing else
+ * calls it: a new version or term is seen within {@link BALANCE_TTL_MS}, in
+ * every process alike.
+ */
+export function forgetRatedModels(orgId?: string): void {
+  if (orgId === undefined) ratedEntries.clear();
+  else ratedEntries.delete(orgId);
+}
+
+/** Why a call on a model is refused: the org's version has no rate for it and no fallback. */
+export interface UnratedModel {
+  model: string;
+  priceBookVersionId: string;
+}
+
+/**
+ * Whether a paid call by `orgId` on `model` has no price, so is refused
+ * before it is made (t-1224): under a prepaid way and per native token, on
+ * the platform's key, when the org's version has no rate for the model in
+ * its balance key and no fallback markup. Null when it may go. Inside
+ * admitted work too: there is no price to charge the call at.
+ *
+ * Passes at rest, under postpaid, under any other rule, with a fallback
+ * markup, for no org, an exempt org, a call on the org's own key (priced by
+ * the own-key fee, never a token rate) and a call whose model is not known
+ * (the gate cannot tell; the cost row is then recorded `refused_unpriced`).
+ * With no version published it passes: the price book check says so, and
+ * nothing is charged. A pricing read that fails is skipped and logged, as a
+ * balance that cannot be read is.
+ */
+export async function unratedModel(
+  orgId: string | null,
+  model: string | undefined,
+  options: { ownKey?: boolean } = {}
+): Promise<UnratedModel | null> {
+  const charging = prepaidCharging();
+  if (!charging || charging.rule !== 'per_native_token') return null;
+  if (orgId === null || model === undefined || options.ownKey) return null;
+  if (isExemptOrg(charging, orgId)) return null;
+  let pricing: RatedModels | null;
+  try {
+    pricing = await cachedRatedModels(charging, orgId);
+  } catch (error) {
+    logger.warn("Spend caps: the org's price list could not be read, so the model is not checked", {
+      orgId,
+      model,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+  if (!pricing || !pricing.refusesUnrated || pricing.rated.has(model)) return null;
+  return { model, priceBookVersionId: pricing.priceBookVersionId };
 }

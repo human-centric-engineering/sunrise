@@ -506,6 +506,10 @@ model OrgBillingAccount {
   balanceMicros            BigInt    @default(0)
   /// The sweep's watermark: every cost row created at or before it is settled.
   chargedThrough           DateTime
+  /// When the AI charge sweep began failing for this org (t-1224): set on the
+  /// first failed run, kept until a run succeeds, which clears it. Config
+  /// health lists the org once it is 24 hours old.
+  chargeSweepFailingSince  DateTime?
   /// Automatic top-up (t-1218): whether it is on, the balance that triggers a
   /// charge (micros), the pack, and the most charged in a UTC month (minor units).
   topUpEnabled             Boolean   @default(false)

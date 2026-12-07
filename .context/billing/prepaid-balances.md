@@ -24,6 +24,7 @@ Each section describes the design whether or not its task has merged.
 | This spec                                                             | t-1214 | **Built** |
 | Price lists, pricing rules, an org's pricing terms                    | t-1215 | **Built** |
 | The ledger, lots, the live balance, debits, the reserve check, expiry | t-1216 | **Built** |
+| Refusing an unrated model; listing a failing sweep                    | t-1224 | **Built** |
 | Buying a pack; refunds and disputes                                   | t-1217 | **Built** |
 | Automatic top-up                                                      | t-1218 | Not built |
 | The org billing page and the staff org page                           | t-1219 | Not built |
@@ -72,7 +73,21 @@ new; a chat turn let in on a local or own-key provider is not admitted work;
 reserve; an adjustment down cannot pass the balance, and a balance holds at
 most 4 × 10¹⁸ micros; the gate does not yet refuse a per-token call on an
 unrated model before it is made, and config health does not yet list a
-failing sweep.
+failing sweep (both built by t-1224, below).
+
+**What t-1224 built.** The `unrated` cap (`model_unrated`): `unratedModel()`
+in `gate.ts`, asked by `spendCapRefusal` with the call's `model`, which the
+provider manager passes for every gated method that names one; and
+`OrgBillingAccount.chargeSweepFailingSince` (migration
+`20261207140000_charge_sweep_failure`), written by `aiChargeSweep` and read
+by `failingChargeSweeps()` (`charge.ts`) for the config-health check
+`ai_charging_sweep_failing`. Calls recorded on t-1224: the refusal is a
+spend cap, so it reaches chat, workflows and the API as the balance's does;
+it is named after the monthly caps and before the balance; it applies under
+the prepaid ways only; a run fails when it throws or leaves a row it could
+not charge; the check is critical; a lone row failing until it ages out of
+the day's look-back clears the record before it reaches 24 hours (asked of
+the owner).
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -392,9 +407,14 @@ cacheWriteTokens`, never below zero. Charging `inputTokens` at the input
   on the charge.
 - **With no fallback markup in the version, a call on a model with no rate
   is refused before it is made** ([The reserve check](#the-reserve-check)
-  runs the same lookup), and a call that slipped through (a rate removed by
-  a new version mid-call) is recorded with `notCharged: 'refused_unpriced'`
-  and charged nothing.
+  runs the same lookup), and a call that slipped through is recorded with
+  `notCharged: 'refused_unpriced'` and charged nothing. What slips through:
+  a rate removed, or the version changed, between the gate and the cost
+  row (the gate's read is cached for ten seconds); a call whose model the
+  gate could not see (the deprecated `embed()`, a cost row an app writes
+  for a call outside the provider manager); a gate whose price list read
+  failed (skipped and logged, as the balance is); and a version with no
+  conversion for the balance's key, which no rule can price.
 - **A model with a rate, on a call with parts that are not tokens, and no
   fallback markup**: the tokens are charged at the rate and the other parts
   are charged nothing. It is not refused: the org's price for the model is
@@ -525,7 +545,7 @@ All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 | -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
 | `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
-| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`                                                                     |
+| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`                                          |
 | `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
 | `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
 | `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up                                                                                      |
@@ -719,7 +739,16 @@ never stalls an org's sweep.
   wait.
 - **Any other failure** (the database, a bug) leaves the row for the next
   tick and is logged; after it has failed for 24 hours config health lists
-  the org.
+  the org (`ai_charging_sweep_failing`, critical). A run that throws, or
+  leaves a row it could not charge, sets the account's
+  `chargeSweepFailingSince` when it is not set; a run that does neither
+  clears it. Rows waiting for a price book are not a failure. The write is
+  its own statement after the run, never inside a charge's transaction, so
+  a failing charge cannot take the record with it; a write that fails is
+  logged; a failure before the org has an account opens one with the record
+  set. The check leaves out exempt and suspended orgs, which the sweep does
+  not visit, and names nothing but each org's id and name
+  (`failingChargeSweeps()`), and no amount.
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the
 inline debit and the sweep can both try, and the second is a no-op.
@@ -826,7 +855,15 @@ nothing.
 
 **Under per native token with no fallback markup**, the same gate refuses a
 call on a model the org's version has no rate for, inside admitted work too:
-there is no price to charge it at.
+there is no price to charge it at. It is the `unrated` cap (`model_unrated`,
+"Model Not Priced"), named after the monthly caps and before the balance,
+since a top-up would not make the call priced. Under a prepaid way only, on
+the platform's key only (an own-key call is priced by the own-key fee, never
+a token rate; a local call costs nothing). The provider manager passes the
+call's model (`chat`, `chatStream`, `embedMany`, `transcribe`,
+`transcribeStream`); no other cap reads it. The org's version and balance
+key are read as of now and cached per org for ten seconds, as the balance
+is.
 
 **The gate's read is cached**, as the caps' totals are: the balance per org
 for `SPEND_TOTAL_TTL_MS`, reduced in-process by each debit this process

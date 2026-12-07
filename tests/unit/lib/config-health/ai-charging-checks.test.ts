@@ -34,6 +34,9 @@ vi.mock('@/lib/billing/price-book', () => ({
   modelsWithoutTokenRate: vi.fn(async () => state.unrated),
 }));
 
+const mockFailingSweeps = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/charge', () => ({ failingChargeSweeps: mockFailingSweeps }));
+
 const mockNotBilled = vi.hoisted(() => vi.fn());
 const mockMismatches = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/postpaid', () => ({
@@ -67,6 +70,8 @@ beforeEach(() => {
   state.provider = { on: true, providerKey: 'stripe' };
   mockNotBilled.mockReset();
   mockNotBilled.mockImplementation(async () => state.notBilled);
+  mockFailingSweeps.mockReset();
+  mockFailingSweeps.mockResolvedValue([]);
   mockMismatches.mockReset();
   mockMismatches.mockImplementation(async () => state.mismatches);
 });
@@ -74,6 +79,7 @@ beforeEach(() => {
 describe('AI charging config-health checks', () => {
   it('none applies while the app charges nothing', async () => {
     expect((await check('ai_charging_unrated_model')).applicable).toBe(false);
+    expect((await check('ai_charging_sweep_failing')).applicable).toBe(false);
     expect((await check('ai_charging_price_book')).applicable).toBe(false);
     expect((await check('ai_charging_missing_tier')).applicable).toBe(false);
     expect((await check('ai_charging_postpaid_unbilled')).applicable).toBe(false);
@@ -152,5 +158,27 @@ describe('AI charging config-health checks', () => {
     });
     state.mismatches = [{ orgId: 'org_a', accountCurrency: 'usd', subscriptionCurrency: 'gbp' }];
     expect((await check('ai_charging_currency_mismatch')).present).toBe(false);
+  });
+
+  it('ai_charging_sweep_failing (t-1224): critical while an org’s charge sweep has failed for a day', async () => {
+    state.charging = { way: 'prepaid_unit' };
+    expect(await check('ai_charging_sweep_failing')).toEqual({
+      applicable: true,
+      present: true,
+      severity: 'critical',
+    });
+    mockFailingSweeps.mockResolvedValue([{ orgId: 'org_a', orgName: 'Alpha' }]);
+    expect((await check('ai_charging_sweep_failing')).present).toBe(false);
+  });
+
+  it('ai_charging_sweep_failing applies under postpaid too: its charges are swept the same way', async () => {
+    state.charging = { way: 'postpaid' };
+    expect((await check('ai_charging_sweep_failing')).applicable).toBe(true);
+  });
+
+  it('ai_charging_sweep_failing says nothing of amounts: presence only', () => {
+    const found = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'ai_charging_sweep_failing');
+    expect(found?.description).toContain('24 hours');
+    expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
   });
 });

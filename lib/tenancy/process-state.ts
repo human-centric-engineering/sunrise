@@ -233,10 +233,10 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/billing/balance/gate.ts',
-    holders: ['balanceEntries'],
+    holders: ['balanceEntries', 'ratedEntries'],
     posture: 'row-keyed',
     keyedBy: 'org id',
-    why: "Each org's spendable prepaid balance as the reserve check reads it (§144 t-1216), filled by a `findUnique` and an `aggregate` on that org id run as that org, so an entry is that org's whatever scope filled it. Each balance change this process commits moves it; the 10-second TTL is how long another process's debit or grant can go unseen, the trade the spend caps make.",
+    why: "Each org's spendable prepaid balance as the reserve check reads it (§144 t-1216), filled by a `findUnique` and an `aggregate` on that org id run as that org, so an entry is that org's whatever scope filled it. Each balance change this process commits moves it; the 10-second TTL is how long another process's debit or grant can go unseen, the trade the spend caps make. `ratedEntries` holds, per org, which models the org's price list version rates in its balance key (§144 t-1224), filled from that org's pricing terms and account read as that org and the install-wide published version; its 10-second TTL is how long a new version or term can go unseen by the unrated-model check.",
   },
   {
     file: 'lib/security/org-request-cap.ts',
