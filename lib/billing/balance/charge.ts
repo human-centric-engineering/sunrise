@@ -121,8 +121,8 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
   if (neverCharged(charging, row) || isExemptOrg(charging, orgId)) return 'not_charged';
 
   // Priced before the account row is taken, so the lock is held for a few
-  // statements, not for the price book reads. The currency is fixed once and
-  // never changes back, so reading it unlocked is safe.
+  // statements, not for the price book reads. The currency read here is
+  // checked again under the lock, since it can be fixed meanwhile.
   const account = await runAsOrg(orgId, () =>
     prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { currency: true } })
   );
@@ -166,6 +166,14 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
         select: { id: true },
       });
       if (done) return 'already_charged';
+      // Priced unlocked, in the currency the account held then. A webhook may
+      // have fixed another since (an account with no currency, no charge yet):
+      // this charge is left to the sweep, which prices it again.
+      if (ledger.account.currency !== (account?.currency ?? null)) {
+        throw new Error(
+          "The org's billing currency changed while the call was priced; the sweep prices it again"
+        );
+      }
       if (charging.way === 'postpaid') {
         await ledger.record('USAGE', -charge.chargeMicros, fields);
       } else {

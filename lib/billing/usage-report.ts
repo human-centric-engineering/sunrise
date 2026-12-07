@@ -51,7 +51,18 @@ import type { BillingUsageReport, Prisma, PrismaClient } from '@prisma/client';
 
 import { runAcrossOwners } from '@/lib/auth/subject-context';
 import { billingProvider } from '@/lib/billing/config';
-import { AI_SPEND_METER_KEY, excessOver, type MeteredItem } from '@/lib/billing/overage';
+import {
+  AI_CHARGE_COUNT_MARGIN_MS,
+  AI_CHARGE_WAIT_MAX_MS,
+  aiChargesSettledThrough,
+  countAiCharges,
+} from '@/lib/billing/balance/postpaid';
+import {
+  AI_CHARGE_METER_KEY,
+  AI_SPEND_METER_KEY,
+  excessOver,
+  type MeteredItem,
+} from '@/lib/billing/overage';
 import { billingPlansEnabled, planOf, registeredPlans } from '@/lib/billing/plans';
 import type { BillingProvider, ProviderSubscription } from '@/lib/billing/provider';
 import { prisma } from '@/lib/db/client';
@@ -118,7 +129,9 @@ function billedPlanKeys(): string[] {
 /**
  * How much of one metered item an org used within `[from, to)`. AI spend is
  * the org's AI cost leaving out calls on its own key, summed and then rounded
- * to whole cents once; anything else is the meter's count. Throws when it
+ * to whole cents once; AI charges (postpaid, §144 t-1221) are the org's
+ * priced AI use in minor units of its currency, summed in micros and rounded
+ * once (`countAiCharges`); anything else is the meter's count. Throws when it
  * cannot be counted: a bill must not be built on a count that failed.
  */
 export async function countUsage(
@@ -126,6 +139,7 @@ export async function countUsage(
   meterKey: string,
   window: { from: Date; to: Date }
 ): Promise<number> {
+  if (meterKey === AI_CHARGE_METER_KEY) return countAiCharges(orgId, window);
   if (meterKey !== AI_SPEND_METER_KEY) return countMeterWithin(orgId, meterKey, window);
   const total = await runAcrossOwners(
     "billing: an org's AI spend is counted across its members",
@@ -690,15 +704,37 @@ async function countSettled(
   );
 }
 
-/** @returns the status it was counted to, or `null` when another instance counted it first. */
+/**
+ * @returns the status it was counted to, or `null` when another instance
+ *   counted it first, or it waits: an AI charges report is not counted until
+ *   the org's calls in the period are all charged, or for at most
+ *   `AI_CHARGE_WAIT_MAX_MS` past its end (§144 t-1221), unless
+ *   `waitForCharges` is false (an erasure, whose rows go with it).
+ */
 async function countReport(
   report: BillingUsageReport,
-  now: Date
+  now: Date,
+  waitForCharges = true
 ): Promise<'COUNTED' | 'NONE' | 'LATE' | null> {
-  const used = await countUsage(report.orgId, report.meterKey, {
-    from: report.periodStart,
-    to: report.periodEnd,
-  });
+  const window = { from: report.periodStart, to: report.periodEnd };
+  const aiCharges = report.meterKey === AI_CHARGE_METER_KEY;
+  if (aiCharges && waitForCharges && !(await aiChargesSettledThrough(report.orgId, window, now))) {
+    // Past the wait, what there is is counted: a call charged after the count
+    // is billed in the next period, so waiting longer only risks the invoice.
+    if (now.getTime() < report.periodEnd.getTime() + AI_CHARGE_WAIT_MAX_MS) return null;
+    logger.warn(
+      "billing: an AI charges report is counted before the org's calls are all charged; the rest is billed in the next period",
+      { orgId: report.orgId, reportId: report.id, periodEnd: report.periodEnd }
+    );
+  }
+  // AI charges are counted up to a cutoff a minute back, kept as `countedAt`:
+  // an entry written after it is billed in the next period (the LATE rule),
+  // and none is counted in both. An erasure's count too, since an erasure
+  // that fails leaves the org billing on.
+  const countedAt = aiCharges ? new Date(now.getTime() - AI_CHARGE_COUNT_MARGIN_MS) : now;
+  const used = aiCharges
+    ? await countAiCharges(report.orgId, window, countedAt)
+    : await countUsage(report.orgId, report.meterKey, window);
   const quantity = excessOver(report, used);
   // A last period is invoiced already: its excess is recorded, not sent.
   // Nothing over the allowance is nothing lost.
@@ -707,7 +743,7 @@ async function countReport(
     prisma.billingUsageReport.updateMany({
       // Only the first count is kept.
       where: { id: report.id, status: 'PENDING' },
-      data: { status, used, quantity, countedAt: now },
+      data: { status, used, quantity, countedAt },
     })
   );
   if (written.count === 0) return null;
@@ -831,7 +867,7 @@ export async function reportBeforeCancelling(
       if (report.status === 'PENDING') {
         // Counted now rather than after settling: the org's rows go with it.
         // Whoever counted it, the row says where it is now.
-        await countReport(report, now);
+        await countReport(report, now, false);
         counted = await prisma.billingUsageReport.findUnique({ where: { id: report.id } });
       }
       if (counted === null || counted.status !== 'COUNTED') continue;

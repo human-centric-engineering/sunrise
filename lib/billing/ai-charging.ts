@@ -152,9 +152,16 @@ export interface RegisteredPricingRule {
 interface AiChargingState {
   charging: AiCharging | null;
   rules: Map<string, RegisteredPricingRule>;
+  /**
+   * Asked before a way is chosen, so a choice that a plan already registered
+   * cannot bill under is refused (a plan naming `ai_charge_minor` needs
+   * `postpaid`, t-1221). Wired once by `lib/billing/plans.ts`, which holds the
+   * plans; not registration state, so not in the init gate's snapshot.
+   */
+  wayGuard: ((way: AiChargingWay) => void) | null;
 }
 
-const state: AiChargingState = { charging: null, rules: new Map() };
+const state: AiChargingState = { charging: null, rules: new Map(), wayGuard: null };
 
 /**
  * The registration's live state, for the billing init gate's snapshot and
@@ -281,6 +288,7 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     throw new Error('AI charging exempt must be a function of { orgId }');
   }
 
+  state.wayGuard?.(chosenWay);
   state.charging = Object.freeze({
     way: chosenWay,
     unit,

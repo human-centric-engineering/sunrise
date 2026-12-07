@@ -251,6 +251,11 @@ model OrgBillingSubscription {
   /// When `planKey`'s entitlements were last written to the org. null while
   /// a write has not finished, which re-assigning the plan heals.
   planAppliedAt     DateTime?
+  /// The subscription's currency, lower-case ISO 4217, as the provider last
+  /// reported it (§144 t-1221); null when the adapter reports none. Under
+  /// postpaid AI charging it is written to the org's billing account, and
+  /// config health compares the two.
+  currency          String?
 
   orgId String @unique
   org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -643,6 +648,8 @@ model BillingLedgerEntry {
   @@unique([costLogId, part])
   @@unique([orgId, activityKey, idempotencyKey])
   @@index([orgId, occurredAt])
+  /// The ledger export's keyset across every org (t-1222): `occurredAt`, then `id`.
+  @@index([occurredAt, id])
   @@index([lotId])
   @@index([movementId])
   @@index([priceBookVersionId])

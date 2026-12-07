@@ -26,6 +26,7 @@ import { initAppBilling } from '@/lib/app/billing';
 import { initAppEntitlements } from '@/lib/app/entitlements';
 import {
   __resetBillingPlansForTests,
+  aiCharging,
   billingPlansEnabled,
   billingPlansFailed,
   fallbackPlan,
@@ -36,6 +37,7 @@ import {
   appUsageNoticeHandler,
   type PlanDefinition,
 } from '@/lib/billing/plans';
+import { setAiCharging, type AiChargingDefinition } from '@/lib/billing/ai-charging';
 import { setUsageNoticeHandler } from '@/lib/billing/overage';
 import {
   __resetEntitlementRegistryForTests,
@@ -341,6 +343,114 @@ describe('metered items (t-1097)', () => {
     const handler = vi.fn();
     appRegisters(() => setUsageNoticeHandler(handler));
     expect(appUsageNoticeHandler()).toBe(handler);
+  });
+});
+
+describe('the postpaid AI meter (§144 t-1221)', () => {
+  const POSTPAID: AiChargingDefinition = {
+    way: 'postpaid',
+    currencies: ['gbp'],
+    rule: 'cost_plus_markup',
+  };
+  const BILLS_AI = {
+    ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' },
+  } as const;
+
+  function failedWith(message: RegExp) {
+    expect(registeredPlans()).toEqual([]);
+    expect(billingPlansFailed()).toBe(true);
+    expect(aiCharging()).toBeNull();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('billing: initAppBilling'),
+      expect.objectContaining({ error: expect.stringMatching(message) })
+    );
+  }
+
+  it('registers a plan billing ai_charge_minor once the app chose postpaid, with no meter limit', () => {
+    appRegisters(() => {
+      setAiCharging(POSTPAID);
+      registerPlan({ ...PRO, meteredItems: BILLS_AI });
+    });
+
+    expect(planOf('pro')?.meteredItems.ai_charge_minor).toEqual({
+      meterKey: 'ai_charge_minor',
+      overage: 'soft_cap',
+      allowance: 0,
+      providerMeter: 'ai_charges',
+      warnAtPercent: null,
+    });
+    expect(planOf('pro')?.meterLimits).not.toHaveProperty('ai_charge_minor');
+    expect(aiCharging()?.way).toBe('postpaid');
+  });
+
+  it('refuses it when the app chose no way to charge', () => {
+    appRegisters(() => registerPlan({ ...PRO, meteredItems: BILLS_AI }));
+    failedWith(/offered only when the app chose to: call setAiCharging\(\{ way: 'postpaid'/);
+  });
+
+  it.each(['prepaid_unit', 'prepaid_money'] as const)('refuses it under %s', (way) => {
+    appRegisters(() => {
+      setAiCharging(
+        way === 'prepaid_unit'
+          ? { ...POSTPAID, way, unit: { key: 'credits', singular: 'credit', plural: 'credits' } }
+          : { ...POSTPAID, way }
+      );
+      registerPlan({ ...PRO, meteredItems: BILLS_AI });
+    });
+    failedWith(new RegExp(`the app chose ${way}`));
+  });
+
+  it('refuses it when the plan registers before the way is chosen', () => {
+    appRegisters(() => {
+      registerPlan({ ...PRO, meteredItems: BILLS_AI });
+      setAiCharging(POSTPAID);
+    });
+    failedWith(/call setAiCharging/);
+  });
+
+  it('refuses choosing another way while a plan bills it', () => {
+    appRegisters(() => {
+      setAiCharging(POSTPAID);
+      registerPlan({ ...PRO, meteredItems: BILLS_AI });
+      setAiCharging({ ...POSTPAID, way: 'prepaid_money' });
+    });
+    failedWith(/prepaid_money leaves plan\(s\) "pro" billing "ai_charge_minor"/);
+  });
+
+  it('lets another way be chosen while no plan bills it', () => {
+    appRegisters(() => {
+      setAiCharging(POSTPAID);
+      registerPlan(PRO);
+      setAiCharging({ ...POSTPAID, way: 'prepaid_money' });
+    });
+    expect(aiCharging()?.way).toBe('prepaid_money');
+    expect(registeredPlans().map((p) => p.key)).toEqual(['pro']);
+  });
+
+  it.each([
+    [
+      'warned on',
+      { overage: 'warn', allowance: 500 } as const,
+      /is a warn; "ai_charge_minor" can only be billed/,
+    ],
+    ['hard-capped', { overage: 'hard_cap', allowance: 500 } as const, /is a hard_cap/],
+  ])('refuses it %s', (_name, item, message) => {
+    appRegisters(() => {
+      setAiCharging(POSTPAID);
+      registerPlan({ ...PRO, meteredItems: { ai_charge_minor: item } });
+    });
+    failedWith(message);
+  });
+
+  it.each([
+    ['billed', { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_spend' } as const],
+    ['warned on', { overage: 'warn', allowance: 500 } as const],
+  ])('refuses a plan that also names ai_spend_cents (%s)', (_name, spend) => {
+    appRegisters(() => {
+      setAiCharging(POSTPAID);
+      registerPlan({ ...PRO, meteredItems: { ...BILLS_AI, ai_spend_cents: spend } });
+    });
+    failedWith(/names both "ai_spend_cents" and "ai_charge_minor"/);
   });
 });
 

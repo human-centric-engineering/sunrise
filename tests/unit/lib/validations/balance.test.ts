@@ -10,6 +10,7 @@ import { MAX_MOVEMENT_MICROS } from '@/lib/billing/balance/debit';
 import {
   adjustBalanceSchema,
   balancePageQuerySchema,
+  billingExportQuerySchema,
   grantBalanceSchema,
   offlinePurchaseSchema,
 } from '@/lib/validations/balance';
@@ -280,5 +281,32 @@ describe('balancePageQuerySchema', () => {
     expect(balancePageQuerySchema.safeParse({ cursor: '' }).success).toBe(false);
     expect(balancePageQuerySchema.safeParse({ cursor: 'x'.repeat(65) }).success).toBe(false);
     expect(balancePageQuerySchema.safeParse({ cursor: 'x'.repeat(64) }).success).toBe(true);
+  });
+});
+
+describe('billingExportQuerySchema', () => {
+  it('takes a date as midnight UTC and a date-time with its zone', () => {
+    expect(
+      billingExportQuerySchema.parse({ from: '2026-11-01', to: '2026-11-15T12:00:00+01:00' })
+    ).toEqual({
+      from: new Date('2026-11-01T00:00:00Z'),
+      to: new Date('2026-11-15T11:00:00Z'),
+    });
+  });
+
+  it.each([
+    ['a date not on the calendar', { from: '2026-02-30', to: '2026-03-31' }],
+    ['a month that is not one', { from: '2026-13-01', to: '2027-01-01' }],
+    ['a time with no zone', { from: '2026-11-01T00:00:00', to: '2026-12-01' }],
+    ['to not after from', { from: '2026-11-01', to: '2026-11-01' }],
+    ['an org id that is not one', { from: '2026-11-01', to: '2026-12-01', orgId: '../x' }],
+  ])('refuses %s', (_name, query) => {
+    expect(billingExportQuerySchema.safeParse(query).success).toBe(false);
+  });
+
+  it('takes the last day of February in a leap year', () => {
+    expect(
+      billingExportQuerySchema.safeParse({ from: '2028-02-29', to: '2028-03-01' }).success
+    ).toBe(true);
   });
 });

@@ -18,6 +18,39 @@ release process.
 
 ### Added
 
+- **AI use billed after the period** (§144 t-1221): the platform meter
+  `ai_charge_minor` (`AI_CHARGE_METER_KEY` in `lib/billing/overage.ts`), an
+  org's priced AI use in the period in minor units of its billing currency,
+  summed in micros and rounded half up once. Offered only when the app chose
+  `setAiCharging({ way: 'postpaid' })` **before** registering the plan; a
+  plan naming it otherwise is refused, as is a warn or hard cap on it, a plan
+  that also names `ai_spend_cents`, and a later `setAiCharging()` away from
+  postpaid while a plan bills it. A period's report waits until the org's
+  calls up to its end are charged. Bill it as
+  `ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: … }`.
+  `npm run smoke:postpaid` checks it against the dev database.
+- **`ProviderSubscription.currency`** (§144 t-1221): optional, lower-case
+  ISO 4217. The Stripe adapter fills it; the webhook stores it on
+  `OrgBillingSubscription.currency` (migration
+  `20261207110000_ai_charge_meter`) and, under postpaid, writes it to the
+  org's billing account. A fork's adapter that leaves it out still compiles
+  and changes no account. `PlanAllowance` gains an optional `currency` for
+  the billing page.
+- **The AI charges export** (§144 t-1221):
+  `GET /api/v1/admin/billing/ai-charges/export?from=&to=[&orgId=]`, platform
+  admin only and audited (`billing.ai_charges.export`): per org and period,
+  what was reported for `ai_charge_minor` and the entries behind it, as a
+  streamed CSV. Two config-health checks, `ai_charging_postpaid_unbilled`
+  and `ai_charging_currency_mismatch`.
+- **The prepaid ledger as a CSV** (§144 t-1222):
+  `GET /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]`, platform
+  admin only and audited (`billing.ledger.export`), streams every ledger
+  entry in a UTC range, for every org or one, with the lot each drew from or
+  made (its amount, money value, currency, expiry and reference), how a call
+  was priced, and a `unit` column. Text cells are made safe for a
+  spreadsheet; amounts stay numbers. The spec's "Reading the ledger export"
+  shows how to read amount owed, value used and value lapsed from it.
+
 - **Charging for AI use: the seam** (§144 t-1215). `setAiCharging()` chooses,
   from `initAppBilling()` in `lib/app/billing.ts`, how orgs pay for AI use
   (`prepaid_unit`, `prepaid_money` or `postpaid`), the currencies they may be

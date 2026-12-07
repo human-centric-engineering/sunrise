@@ -286,6 +286,24 @@ describe('chargeCostRow', () => {
     expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
   });
 
+  it('leaves a call to the sweep when the billing currency was fixed while it was priced (t-1221)', async () => {
+    state.charging = charging({ way: 'postpaid', unit: null });
+    // The account exists with no currency; while the call is being priced (in
+    // the app's first), a subscription's webhook fixes another.
+    await withAccountLock(ORG, () => Promise.resolve(null));
+    vi.mocked(resolveOrgPricing).mockImplementationOnce(() => {
+      const account = db().accounts.get(ORG);
+      if (account) account.currency = 'usd';
+      return Promise.resolve(state.pricing);
+    });
+    const row = costRow();
+
+    await expect(chargeCostRow(row)).rejects.toThrow(/currency changed/);
+    expect(entriesFor(row.id)).toHaveLength(0);
+    // The sweep's attempt prices it in the currency the account holds now.
+    expect(await chargeCostRow(row)).toBe('charged');
+  });
+
   it('takes a debit past the balance into a shortfall: running work is never stopped', async () => {
     await grant(M);
     await chargeCostRow(costRow());

@@ -14,6 +14,7 @@
  * `lib/app/config-health.ts`.
  */
 
+import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
 import { billingEnabled, billingProviderState } from '@/lib/billing/config';
 import { aiCharging, fallbackPlan } from '@/lib/billing/plans';
 import {
@@ -299,6 +300,41 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       const charging = aiCharging();
       return charging === null || (await modelsWithoutTokenRate(charging)).length === 0;
     },
+  },
+  // Billing AI use after the period (§144 t-1221). Only under postpaid.
+  {
+    key: 'ai_charging_postpaid_unbilled',
+    label: 'AI use recorded and not billed',
+    severity: 'warning',
+    applicable: () => aiCharging()?.way === 'postpaid',
+    description:
+      'An organisation was charged for AI use in the last 31 days and has no live subscription ' +
+      'at the payment provider in use on a plan that bills ai_charge_minor, so its charges are ' +
+      'recorded and nothing is billed.',
+    remediation:
+      'Have the organisation subscribe to a plan that bills ai_charge_minor, or check the ' +
+      'payment provider (BILLING_PROVIDER) and its webhook.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => {
+      const state = billingProviderState();
+      return (await postpaidOrgsNotBilled(state.on ? state.providerKey : null)).length === 0;
+    },
+  },
+  {
+    key: 'ai_charging_currency_mismatch',
+    label: 'Subscription in another currency than the AI charges',
+    severity: 'warning',
+    applicable: () => aiCharging()?.way === 'postpaid',
+    description:
+      "An organisation's subscription is in a currency other than its billing currency: either " +
+      'it has already been charged for AI use in its billing currency, which is not converted, ' +
+      'or the app does not bill in the subscription’s currency. The provider bills the reported ' +
+      'minor units in the subscription’s currency.',
+    remediation:
+      'Move the subscription to a price in the billing currency at the provider, or settle the ' +
+      "organisation's charges by hand.",
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await postpaidCurrencyMismatches()).length === 0,
   },
   {
     key: 'db_pooler',

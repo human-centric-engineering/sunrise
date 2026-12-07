@@ -28,8 +28,8 @@ Each section describes the design whether or not its task has merged.
 | Automatic top-up                                                      | t-1218 | Not built |
 | The org billing page and the staff org page                           | t-1219 | Not built |
 | The price list page for staff                                         | t-1223 | Not built |
-| Billing AI use after the period                                       | t-1221 | Not built |
-| The ledger as a CSV                                                   | t-1222 | Not built |
+| Billing AI use after the period                                       | t-1221 | **Built** |
+| The ledger as a CSV                                                   | t-1222 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -73,6 +73,49 @@ reserve; an adjustment down cannot pass the balance, and a balance holds at
 most 4 × 10¹⁸ micros; the gate does not yet refuse a per-token call on an
 unrated model before it is made, and config health does not yet list a
 failing sweep.
+
+**What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
+(`lib/billing/balance/ledger-export.ts`), streamed through the billing
+exports' CSV writer (`lib/billing/balance/csv.ts`), and the guide
+[Reading the ledger export](#reading-the-ledger-export). Calls recorded on
+t-1222: dates are UTC and the file is named for its scope and UTC dates;
+the all-orgs file includes erased orgs' entries; the range has no cap. The
+"provider's payment and invoice reference" is the lot's `reference` until
+t-1217 adds `BillingPayment`.
+
+**What t-1221 built.** The meter `ai_charge_minor`: `countAiCharges()` and
+`aiChargesSettledThrough()` (`lib/billing/balance/postpaid.ts`), joined to
+§139's report in `countUsage` and `countReport` (`lib/billing/usage-report.ts`),
+checked in `checkMeteredItems` (`lib/billing/overage.ts`); the subscription's
+currency (`ProviderSubscription.currency`, `OrgBillingSubscription.currency`,
+migration `20261207110000_ai_charge_meter`, `syncSubscriptionCurrency()` from
+the webhook); two config-health checks (`ai_charging_postpaid_unbilled`,
+`ai_charging_currency_mismatch`); the AI charges export
+(`GET /api/v1/admin/billing/ai-charges/export`,
+`lib/billing/balance/ai-charges-export.ts`, on t-1222's CSV writer); and
+`npm run smoke:postpaid`. The postpaid write itself was t-1216's
+(`ledger.record`), checked against the section below and unchanged. Where it
+chose what the section leaves open, the call is recorded on t-1221:
+`ai_charge_minor` is billed only, as a soft cap (no warn notices, no hard
+cap); the app must call `setAiCharging({ way: 'postpaid' })` before
+registering a plan that names it, since the seam test pins the billing init
+to the shared gate unwrapped; a plan naming both AI meters is refused
+whatever their rules; an org whose subscription currency differs once a
+charge exists is reported in the account's minor units meanwhile, and shown
+in config health; the billing page shows the meter in the org's currency.
+An entry is "late" when a counted `ai_charge_minor` report's period holds
+its `occurredAt` and was counted before its `createdAt`; it is counted in
+the window holding its `createdAt`, and the export marks it
+`counted_late`. "Charges caught up" is read without waiting out the
+sweep's hour of trail: the period counts once the watermark is past its end,
+or, a minute after it, once no chargeable cost row in the period still lacks
+its entry; and after 45 minutes it counts what there is, inside Stripe's
+default hour of grace, since a call charged later is billed in the next
+period. A period's count takes only entries written up to a cutoff a minute
+before it, which is stored as the report's `countedAt`, so the LATE rule and
+the count never both take an entry. Under postpaid the webhook takes the
+subscription's currency only if the app bills in it, and compares it with
+the app's first while the account has none.
 
 ## Owner rulings this spec is built on
 
@@ -1129,6 +1172,99 @@ and the operator sets the provider's price to match.
 The platform never calculates tax. Under `spend`, it reports value used and
 the accountant applies the rate; a report line that does it is Financial
 period reporting's, deferred.
+
+## Reading the ledger export
+
+Until reporting by financial period is built, platform staff download the
+raw record and the accountant works from it (t-1222):
+
+```
+GET /api/v1/admin/billing/ledger/export?from=2026-11-01&to=2026-12-01[&orgId=…]
+```
+
+Every ledger entry whose `occurred_at_utc` is in `[from, to)`, oldest first,
+for every org or the one `orgId` names. `from` and `to` are a date (midnight
+UTC) or a date and time with its zone; every date in the file is UTC. The
+all-orgs file includes the entries of erased orgs, with `org_id` and
+`org_name` blank: they are still the operator's record. The file is
+streamed, so any range can be asked for; each download is in the admin
+audit log (`billing.ledger.export`: who, the range, all orgs or which).
+Platform admin only.
+
+### The columns
+
+| Column                                   | Holds                                                                                                                  |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `occurred_at_utc`                        | When the thing happened: the AI call's time for `USAGE`, the write's otherwise. The range filters on this              |
+| `recorded_at_utc`                        | When the entry was written. Later than `occurred_at_utc` only for a call the sweep charged late                        |
+| `entry_id`, `movement_id`, `part`        | The entry; the entries one movement wrote (a debit spanning lots) share a movement and are numbered from 0             |
+| `org_id`, `org_name`                     | Blank for an erased org                                                                                                |
+| `kind`                                   | One of the kinds in [The models](#the-models)                                                                          |
+| `unit`                                   | What a micro is a millionth of: the app's unit (`credits`) under `prepaid_unit`, else the currency (`gbp`)             |
+| `amount_micros`, `balance_after_micros`  | Signed whole micros of `unit`; the balance after the entry. Under postpaid the balance does not move                   |
+| `settled_micros`                         | `SHORTFALL_SETTLED` only: how much of the lot went to the earlier shortfall (its `amount_micros` is 0)                 |
+| `lot_id`, `lot_kind`                     | The lot the entry drew from or made; blank for a debit past the last lot (a shortfall) and under postpaid              |
+| `lot_amount_micros`                      | What the lot added                                                                                                     |
+| `lot_money_value_minor`, `lot_currency`  | What was paid for the lot, before tax, in whole minor units (pence, cents) of its currency; 0 for a grant or allowance |
+| `lot_expires_at_utc`                     | When what is left of the lot lapses; blank for never                                                                   |
+| `payment_reference`                      | The payment or invoice reference of the lot: today an offline purchase's, as staff wrote it                            |
+| `price_book_version`, `rule`, `tier`     | How a `USAGE` entry was priced: the version's number, the rule and the org's tier                                      |
+| `markup_bps`, `used_fallback`, `own_key` | The markup applied in basis points; whether the fallback markup priced it; whether it was a fee on the org's own key   |
+| `not_charged`, `late_version`            | Why a call that should be charged was charged nothing; whether it was priced by a version published after it           |
+| `activity`, `reason`                     | What the org is shown it was for (the app's activity, else the AI operation); why, as staff or the app wrote it        |
+| `cost_log_id`, `reverses_entry_id`       | The AI cost row a `USAGE` entry charges; the entry an `ACTIVITY_REVERSED` gives back                                   |
+
+Text someone typed (an org's name, a reason, a reference, an activity) is
+made safe for a spreadsheet: a cell starting with `=`, `+`, `-` or `@` gets
+a leading `'`. Number columns are never changed, so a negative amount stays
+a number.
+
+**A pack's payment.** A lot bought through the provider will carry the
+provider's payment and invoice references once packs are built (t-1217,
+`BillingPayment`); today only an offline purchase has a reference.
+
+### Three figures, worked from the file
+
+Each figure values micros at what was paid for the lot they came from:
+`micros × lot_money_value_minor ÷ lot_amount_micros`, a fraction of a
+minor unit. **Add the exact fractions up, and round the total once**, half
+up, to whole minor units; per currency (`lot_currency`). A grant's or an
+allowance's micros are worth 0.
+
+1. **Value used in a period.** Export the period. For each row whose `kind`
+   is `USAGE`, `ACTIVITY` or `ACTIVITY_REVERSED` and that has a `lot_id`:
+   `−amount_micros × lot_money_value_minor ÷ lot_amount_micros` (a
+   reversal's amount is positive, so it takes value back). For each
+   `SHORTFALL_SETTLED` row: `settled_micros × lot_money_value_minor ÷
+lot_amount_micros`. Add them up. A debit past the last lot (no `lot_id`)
+   is valued when the next lot settles it, in the period of that
+   `SHORTFALL_SETTLED` row.
+2. **Value lapsed in a period.** Export the period. For each `EXPIRY` row:
+   `−amount_micros × lot_money_value_minor ÷ lot_amount_micros`. Add them up.
+3. **Amount still owed to customers at a date `D`.** Export from the first
+   entry up to `D` (`to=D`), and keep the rows whose `recorded_at_utc` is
+   before `D` (the balance moved when the entry was written). For each
+   `lot_id`, what was left of it at `D` is the sum of its rows'
+   `amount_micros` less the sum of its rows' `settled_micros`. Value each
+   lot's remainder as above and add them up. A lot past its expiry by `D`
+   whose `EXPIRY` row is later than `D` is still counted: it had not lapsed
+   in the ledger yet.
+
+The three reconcile: what was paid for lots equals value used, plus value
+lapsed, plus what is still owed, plus refunds and disputes (t-1217), over
+the same span.
+
+**`taxAt: spend`.** For a pack taxed when spent, tax is owed on **value
+used** (figure 1) in the period, so the rate applies to that figure, from
+the rows whose lot was such a pack; never to `amount_micros`, which is in
+the balance's unit, and never to `lot_money_value_minor` as a whole, which
+is what was paid, used or not. Under `taxAt: purchase` the provider charged
+tax at purchase and the file needs nothing more for it. Which packs are
+which is in the price book version the lot was read from.
+
+**Postpaid.** Every `USAGE` row has no lot: its `amount_micros` is the
+charge in micros of the currency, and what was invoiced for a period is in
+the AI charges export (t-1221).
 
 ## Who may do what
 

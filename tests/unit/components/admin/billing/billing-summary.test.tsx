@@ -427,6 +427,85 @@ describe('what the plan includes (§139 t-1097)', () => {
     expect(within(docs).getByText(/Nothing more can be added/)).toBeInTheDocument();
   });
 
+  it('shows an allowance with a currency as money in it, from minor units', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          allowances: [
+            allowance({
+              key: 'ai_charge_minor',
+              label: 'AI use',
+              overage: 'soft_cap',
+              currency: 'gbp',
+              allowance: 2000,
+              used: 1873,
+            }),
+          ],
+        })}
+      />
+    );
+
+    const row = screen.getByRole('row', { name: /AI use/ });
+    expect(within(row).getByText('£18.73')).toBeInTheDocument();
+    expect(within(row).getByText('£20.00')).toBeInTheDocument();
+  });
+
+  it('reads minor units by the currency’s own exponent: 500 yen is ¥500, not ¥5', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          allowances: [
+            allowance({
+              key: 'ai_charge_minor',
+              label: 'AI use',
+              overage: 'soft_cap',
+              currency: 'jpy',
+              allowance: 2000,
+              used: 500,
+            }),
+          ],
+        })}
+      />
+    );
+
+    const row = screen.getByRole('row', { name: /AI use/ });
+    expect(within(row).getByText('¥500')).toBeInTheDocument();
+    expect(within(row).getByText('¥2,000')).toBeInTheDocument();
+  });
+
+  it('prefers the item’s currency to US dollars, and keeps dollars from cents when it has none', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          allowances: [
+            allowance({
+              key: 'both',
+              label: 'Both',
+              money: true,
+              currency: 'gbp',
+              allowance: 5000,
+              used: 1250,
+            }),
+            allowance({
+              key: 'ai_spend_cents',
+              label: 'AI spend',
+              money: true,
+              allowance: 5000,
+              used: 1250,
+            }),
+          ],
+        })}
+      />
+    );
+
+    const both = screen.getByRole('row', { name: /Both/ });
+    expect(within(both).getByText('£12.50')).toBeInTheDocument();
+    expect(within(both).queryByText('$12.50')).not.toBeInTheDocument();
+    const dollars = screen.getByRole('row', { name: /AI spend/ });
+    expect(within(dollars).getByText('$12.50')).toBeInTheDocument();
+    expect(within(dollars).getByText('$50.00')).toBeInTheDocument();
+  });
+
   it('says use past a soft cap is not billed when no subscription bills it', () => {
     render(
       <BillingSummary
