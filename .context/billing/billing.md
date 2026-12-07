@@ -30,7 +30,7 @@ table says what exists.
 | Choosing a plan at signup                                                     | t-1096 | **Built** |
 | Usage reported each period; the overage rule                                  | t-1097 | **Built** |
 | Tax at checkout: this page's [section](#tax-at-checkout)                      | t-1209 | **Built** |
-| The tax mode, the instruction, the capability and Stripe's mapping            | t-1210 | Not built |
+| The tax mode, the instruction, the capability and Stripe's mapping            | t-1210 | **Built** |
 
 ## Who owns what
 
@@ -136,9 +136,18 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
    billing currency, which the webhook takes from the subscription: so an
    org must subscribe to a price in the currency it is charged in. An
    allowance above 0 is AI included in the plan, in minor units.
-9. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
-   overview says if either key is missing, if the install is not at `multi`,
-   or if the app names no fallback plan.
+9. **Stripe Tax**, only when the app chose
+   `setBillingTax({ mode: 'provider' })` ([Tax at checkout](#tax-at-checkout)):
+   the tax settings (head office address, preset product tax code, default
+   tax behaviour), a registration for each country or state you are
+   registered in (with none, every checkout calculates zero and nothing
+   warns), each price's tax behaviour, the seller details invoices show, and
+   any exempt customers, as [Setting up Stripe Tax](#setting-up-stripe-tax)
+   lists. Do it before choosing `provider`.
+10. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
+    overview says if either key is missing, if the install is not at `multi`,
+    if the app names no fallback plan, or if the app chose `provider` tax
+    with a provider that cannot calculate it (`billing_tax_unsupported`).
 
 For local development, the Stripe CLI forwards test-mode events to your dev
 server and prints a signing secret for them:
@@ -1217,26 +1226,34 @@ tax?: 'calculates' | 'own'; // left out: 'none'
 The Stripe adapter always creates the customer before the session and
 passes it, which decides two of the rows.
 
-| The instruction               | Checkout Session parameter                           | Why                                                                                                                       |
-| ----------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `calculate: true`             | `automatic_tax: { enabled: true }`                   | Stripe Tax works out the tax from the customer's address and the operator's registrations                                 |
-| `collectTaxId: true`          | `tax_id_collection: { enabled: true }`               | Checkout asks a business for its tax ID and saves it on the customer                                                      |
-| `collectBillingAddress: true` | `billing_address_collection: 'required'`             | Left at `auto`, Checkout collects only the fields tax needs; an invoice to a business needs the whole address             |
-| Any of the three              | `customer_update: { address: 'auto', name: 'auto' }` | With an existing customer, Stripe keeps what Checkout collected only when told to; tax ID collection needs `name: 'auto'` |
-| Left out, or all three false  | None of the four keys                                | Today's call                                                                                                              |
+| The instruction               | Checkout Session parameter               | Why                                                                                                           |
+| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `calculate: true`             | `automatic_tax: { enabled: true }`       | Stripe Tax works out the tax from the customer's address and the operator's registrations                     |
+| `collectTaxId: true`          | `tax_id_collection: { enabled: true }`   | Checkout asks a business for its tax ID and saves it on the customer                                          |
+| `collectBillingAddress: true` | `billing_address_collection: 'required'` | Left at `auto`, Checkout collects only the fields tax needs; an invoice to a business needs the whole address |
+| Any of the three              | `customer_update: { address: 'auto' }`   | With an existing customer, Stripe keeps what Checkout collected only when told to                             |
+| `collectTaxId: true`, as well | `customer_update.name: 'auto'`           | Tax ID collection needs it; sent only then, since it can replace the org's name at Stripe (below)             |
+| Left out, or all three false  | None of the four keys                    | Today's call                                                                                                  |
 
 - **`name: 'auto'` lets Checkout change the customer's name at Stripe**
   (the org's name, set when the customer was made). **Not verified** which
   field a business name entered at checkout lands in (the customer has a
   separate `business_name`), nor whether a card payer's own name can
-  replace the org's. t-1210 finds out and says so in its PR; if the org's
-  name can be lost, it sends `name: 'auto'` only with `collectTaxId`, which
-  needs it. The org's name in the platform is never changed.
+  replace the org's. **What t-1210 found** (from the `stripe` package's
+  types, 23.1.0; no account): `customer_update.name: 'auto'` "saves the
+  name onto `customer.name`", and the session reports a `business_name`
+  and an `individual_name` apart from `name`, so the org's name at Stripe
+  can be replaced. **So the adapter sends `name: 'auto'` only with
+  `collectTaxId`**, which needs it, and `address: 'auto'` with any of the
+  three. Which entered name lands in `customer.name` is still to be seen
+  on a test account. The org's name in the platform is never changed.
 - **A subscription's renewals are taxed too.** A session in subscription
   mode with automatic tax makes a subscription with automatic tax, so every
   later invoice is calculated the same way. **Not verified** without an
-  account; t-1210 reads it from the session `stripe-mock` returns where it
-  can, and says in its PR if it cannot.
+  account: `stripe-mock` was not in t-1210's environment, and it answers
+  fixtures rather than what a request asked for, so it could not show it
+  either. The package's types do say a `Subscription` carries its own
+  `automatic_tax`, which is where a test account shows it.
 - **A subscription made before the app chose `provider` is not changed.**
   It keeps renewing without tax until the operator turns automatic tax on
   for it in the Dashboard. The platform does not reach back.
@@ -1252,8 +1269,8 @@ passes it, which decides two of the rows.
 ### Setting up Stripe Tax
 
 In the Stripe Dashboard, in test mode and again in live mode, before
-choosing `provider`. t-1210 adds these to
-[Setting up Stripe](#setting-up-stripe) as a step.
+choosing `provider`. [Setting up Stripe](#setting-up-stripe) step 9 points
+here.
 
 1. **Tax settings** (Settings → Tax): the head office address, the preset
    product tax code (a software-as-a-service code, for most apps here) and
@@ -1275,7 +1292,10 @@ choosing `provider`. t-1210 adds these to
    applied by Stripe and needs no marking.
 6. **The restricted key**, if one is used: **not verified** which
    permission automatic tax on a Checkout Session needs beyond those in
-   Setting up Stripe. t-1210 says what it found.
+   Setting up Stripe. t-1210 could not settle it: the `stripe` package's
+   types name no permissions, and only a restricted key on a real account
+   shows whether a session with `automatic_tax` is refused. Check it in
+   test mode before going live; the secret key needs nothing more.
 
 ### What a payment record keeps
 

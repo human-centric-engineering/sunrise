@@ -44,6 +44,7 @@ import {
   type MeteredItemDefinition,
 } from '@/lib/billing/overage';
 import { billingProviderRegistry } from '@/lib/billing/provider';
+import { billingTaxSlot, type BillingTaxMode } from '@/lib/billing/tax';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
 import {
   entitlementSwitchesFailed,
@@ -331,7 +332,7 @@ const appInit = createAppInitGate({
   label: 'billing: initAppBilling',
   // Half an app's plans registered would let staff assign some and not
   // others, and a lapsed org could fall back to a plan that is not there.
-  subject: 'app billing plans, payment providers and AI charging',
+  subject: 'app billing plans, payment providers, AI charging and the tax mode',
   init: initAppBilling,
   // The providers an app registers (t-1094) are in the snapshot too: one left
   // behind by an init that threw would be selectable by BILLING_PROVIDER while
@@ -341,6 +342,9 @@ const appInit = createAppInitGate({
   // So are the way to charge for AI use and the pricing rules (§144 t-1215):
   // a way chosen by an init that threw would start charging every org while
   // the log said nothing registered.
+  // So is the tax mode (t-1210): `provider` chosen by an init that threw
+  // would refuse every checkout through an adapter that cannot calculate tax,
+  // while the log said nothing registered.
   snapshot: () => ({
     plans: new Map(plans),
     fallbackKey,
@@ -348,6 +352,7 @@ const appInit = createAppInitGate({
     noticeHandler: usageNoticeHandlerSlot().handler,
     aiCharging: aiChargingSlot().charging,
     pricingRules: new Map(aiChargingSlot().rules),
+    taxMode: billingTaxSlot().mode,
   }),
   restore: (before) => {
     restoreMap(plans, before.plans);
@@ -356,6 +361,7 @@ const appInit = createAppInitGate({
     usageNoticeHandlerSlot().handler = before.noticeHandler;
     aiChargingSlot().charging = before.aiCharging;
     restoreMap(aiChargingSlot().rules, before.pricingRules);
+    billingTaxSlot().mode = before.taxMode;
   },
 });
 
@@ -398,6 +404,17 @@ export function appUsageNoticeHandler(): ReturnType<typeof usageNoticeHandlerSlo
 export function aiCharging(): AiCharging | null {
   appInit.ensure();
   return aiChargingSlot().charging;
+}
+
+/**
+ * Whether the payment provider calculates tax at checkout (`setBillingTax()`,
+ * t-1210): `none`, the shipped state, under which every checkout sends what
+ * it sent before; or `provider`. Runs the app's init first. Also `none` when
+ * the init threw, since the gate rolled the choice back.
+ */
+export function billingTaxMode(): BillingTaxMode {
+  appInit.ensure();
+  return billingTaxSlot().mode;
 }
 
 /** A pricing rule the app registered (`registerPricingRule()`), by key; `undefined` for none. */
@@ -444,5 +461,6 @@ export function __resetBillingPlansForTests(): void {
   usageNoticeHandlerSlot().handler = null;
   aiChargingSlot().charging = null;
   aiChargingSlot().rules.clear();
+  billingTaxSlot().mode = 'none';
   appInit.reset();
 }

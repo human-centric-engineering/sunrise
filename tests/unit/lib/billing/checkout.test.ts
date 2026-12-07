@@ -6,7 +6,10 @@
  * org" rule (any live one of the customer is refused, stored or not; an
  * incomplete, paused or unpaid one does not stop it and is left for the
  * webhook to cancel; another provider's live one is refused), that the customer is created once and stored,
- * the refusals, and where the provider sends the owner back to.
+ * the refusals, and where the provider sends the owner back to. And tax
+ * (t-1210): no instruction under `none`, the subscription's under `provider`
+ * to an adapter that calculates, none to one whose tax is its own, and a 409
+ * `tax_unsupported` before anything is created for one that cannot.
  *
  * @see lib/billing/checkout.ts
  */
@@ -23,8 +26,10 @@ const plans = vi.hoisted(() => ({
   free: { key: 'free', label: 'Free', priceLookupKey: null },
   pro: { key: 'pro', label: 'Pro', priceLookupKey: 'pro_monthly' },
 }));
+const tax = vi.hoisted((): { mode: string } => ({ mode: 'none' }));
 vi.mock('@/lib/billing/plans', () => ({
   planOf: (key: string) => (plans as Record<string, unknown>)[key],
+  billingTaxMode: () => tax.mode,
 }));
 
 interface Row {
@@ -108,6 +113,7 @@ function sub(overrides: Partial<ProviderSubscription>): ProviderSubscription {
 
 const provider = {
   key: 'stripe',
+  capabilities: undefined as { tax?: 'calculates' | 'own' } | undefined,
   createCheckout: vi.fn(),
   openPortal: vi.fn(),
   listLiveSubscriptions: vi.fn(),
@@ -126,6 +132,8 @@ beforeEach(() => {
   db.orgs = new Set([ORG]);
   db.records = new Map();
   fake.provider = provider;
+  tax.mode = 'none';
+  provider.capabilities = { tax: 'calculates' };
   provider.createCheckout.mockImplementation(async (input: { customerRef: string | null }) => ({
     url: 'https://checkout.test/s',
     customerRef: input.customerRef ?? 'cus_created',
@@ -294,6 +302,55 @@ describe('startCheckout', () => {
 
   it('refuses an org that does not exist', async () => {
     expect(await refusal(startCheckout('org_none', 'pro'))).toBe('ORG_NOT_FOUND');
+  });
+});
+
+describe('startCheckout and tax (t-1210)', () => {
+  it('passes no instruction under none, even to an adapter that calculates', async () => {
+    await startCheckout(ORG, 'pro');
+    expect(provider.createCheckout.mock.calls[0]?.[0]).not.toHaveProperty('tax');
+  });
+
+  it('passes the subscription’s instruction under provider to an adapter that calculates', async () => {
+    tax.mode = 'provider';
+    await startCheckout(ORG, 'pro');
+    expect(provider.createCheckout).toHaveBeenCalledWith({
+      orgId: ORG,
+      orgName: 'Acme',
+      customerRef: null,
+      priceLookupKey: 'pro_monthly',
+      successUrl: 'https://app.test/admin/billing?checkout=success',
+      cancelUrl: 'https://app.test/admin/billing?checkout=cancelled',
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+    });
+  });
+
+  it('passes nothing under provider to a merchant of record, and the checkout starts', async () => {
+    tax.mode = 'provider';
+    provider.capabilities = { tax: 'own' };
+    expect(await startCheckout(ORG, 'pro')).toEqual({ url: 'https://checkout.test/s' });
+    expect(provider.createCheckout.mock.calls[0]?.[0]).not.toHaveProperty('tax');
+  });
+
+  it('under provider, an adapter that cannot calculate tax starts no checkout and touches nothing', async () => {
+    tax.mode = 'provider';
+    for (const capabilities of [undefined, {}]) {
+      provider.capabilities = capabilities;
+      const error = await startCheckout(ORG, 'pro').catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BillingCheckoutError);
+      expect(error).toMatchObject({ code: 'TAX_UNSUPPORTED' });
+      expect((error as Error).message).toMatch(/cannot calculate tax/);
+      expect((error as Error).message).toContain('"stripe"');
+    }
+    expect(provider.createCheckout).not.toHaveBeenCalled();
+    expect(provider.expireOpenCheckouts).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(db.records.size).toBe(0);
+  });
+
+  it('under none, an adapter that cannot calculate tax checks out as before', async () => {
+    provider.capabilities = undefined;
+    expect(await startCheckout(ORG, 'pro')).toEqual({ url: 'https://checkout.test/s' });
   });
 });
 

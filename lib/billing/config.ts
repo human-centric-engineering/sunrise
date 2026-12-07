@@ -23,8 +23,10 @@
 import {
   billingProviderRegistry,
   STRIPE_PROVIDER_KEY,
+  STRIPE_TAX_CAPABILITY,
   type BillingProvider,
 } from '@/lib/billing/provider';
+import type { BillingTaxCapability } from '@/lib/billing/tax';
 import { billingPlansFailed, ensureAppBillingInit } from '@/lib/billing/plans';
 import { env } from '@/lib/env';
 import { isMultiTenant } from '@/lib/tenancy/context';
@@ -81,6 +83,20 @@ export function billingEnabled(): boolean {
   return billingProviderState().on;
 }
 
+/**
+ * What the provider `BILLING_PROVIDER` names can do about tax, read from its
+ * registration (or, for `stripe`, known), so nothing is built to ask (t-1210).
+ * `undefined` when it cannot calculate tax, or no provider is named or
+ * registered under that key.
+ */
+export function billingProviderTaxCapability(): BillingTaxCapability | undefined {
+  const providerKey = env.BILLING_PROVIDER;
+  if (!providerKey) return undefined;
+  if (providerKey === STRIPE_PROVIDER_KEY) return STRIPE_TAX_CAPABILITY;
+  ensureAppBillingInit();
+  return billingProviderRegistry().get(providerKey)?.tax;
+}
+
 /** What a caller is told when billing is off. */
 export const BILLING_OFF_MESSAGE = 'Billing is not switched on for this install';
 
@@ -110,13 +126,36 @@ async function buildProvider(key: string): Promise<BillingProvider> {
     const secretKey = env.STRIPE_SECRET_KEY;
     const webhookSecret = env.STRIPE_WEBHOOK_SECRET;
     if (!secretKey || !webhookSecret) throw new Error('Stripe is not configured');
-    return createStripeProvider({ secretKey, webhookSecret });
+    return checkTaxCapability(
+      createStripeProvider({ secretKey, webhookSecret }),
+      key,
+      STRIPE_TAX_CAPABILITY
+    );
   }
   const registration = billingProviderRegistry().get(key);
   if (!registration) throw new Error(`No billing provider is registered as "${key}"`);
   const provider = await registration.create();
   if (provider.key !== key) {
     throw new Error(`Billing provider registered as "${key}" reports its key as "${provider.key}"`);
+  }
+  return checkTaxCapability(provider, key, registration.tax);
+}
+
+/**
+ * A built adapter must declare the tax capability its registration does:
+ * config health and checkout read the registration, and an adapter that
+ * cannot honour an instruction it is passed would sell untaxed (t-1210).
+ */
+function checkTaxCapability(
+  provider: BillingProvider,
+  key: string,
+  registered: BillingTaxCapability | undefined
+): BillingProvider {
+  const built = provider.capabilities?.tax;
+  if (built !== registered) {
+    throw new Error(
+      `Billing provider "${key}" is registered with tax ${registered ?? 'none'} and declares capabilities.tax ${built ?? 'none'}`
+    );
   }
   return provider;
 }

@@ -20,9 +20,10 @@
  * again while a paid plan waits.
  *
  * Only the org's OWNER, acting in it, in a browser session, as for a checkout
- * (`lib/billing/org-access.ts`). Refused: billing off (409 `billing_off`), and
- * a checkout the provider refuses (409 `price_missing`, as the checkout
- * route). A checkout started is audited (`org.billing.checkout`, with
+ * (`lib/billing/org-access.ts`). Refused: billing off (409 `billing_off`), a
+ * checkout the provider refuses (409 `price_missing`, as the checkout route),
+ * and, when the app chose provider-calculated tax, a provider that cannot
+ * calculate it (409 `tax_unsupported`, t-1210). A checkout started is audited (`org.billing.checkout`, with
  * `source: 'signup'`), a plan applied as `org.plan.assign`.
  */
 

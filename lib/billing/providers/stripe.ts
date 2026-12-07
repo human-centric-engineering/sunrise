@@ -29,10 +29,12 @@ import {
   BillingPriceMissingError,
   BillingSignatureError,
   STRIPE_PROVIDER_KEY,
+  STRIPE_TAX_CAPABILITY,
   type BillingEvent,
   type BillingProvider,
   type ProviderSubscription,
 } from '@/lib/billing/provider';
+import type { TaxInstruction } from '@/lib/billing/tax';
 
 /** The Stripe API version every request is made at. Move it deliberately. */
 export const STRIPE_API_VERSION = '2026-10-28.endive';
@@ -172,6 +174,34 @@ export function toBillingEvent(event: Stripe.Event): BillingEvent {
   }
 }
 
+/** The Checkout Session parameters that carry a tax instruction. */
+type StripeTaxParams = Pick<
+  Stripe.Checkout.SessionCreateParams,
+  'automatic_tax' | 'tax_id_collection' | 'billing_address_collection' | 'customer_update'
+>;
+
+/**
+ * A neutral {@link TaxInstruction} as Checkout Session parameters (the
+ * spec's mapping table). Left out, or all three false: none of the keys, so
+ * the session is today's call.
+ *
+ * The adapter always passes an existing customer, so Stripe keeps what
+ * Checkout collected only when `customer_update` says so: the address on
+ * any of the three, and the name only with tax ID collection, which
+ * requires it. `name: 'auto'` saves the name entered at checkout onto
+ * `customer.name`, replacing the org's name there, so it is not sent when
+ * nothing needs it (t-1210's call).
+ */
+export function stripeTaxParams(tax: TaxInstruction | undefined): StripeTaxParams {
+  if (!tax || (!tax.calculate && !tax.collectTaxId && !tax.collectBillingAddress)) return {};
+  return {
+    ...(tax.calculate ? { automatic_tax: { enabled: true } } : {}),
+    ...(tax.collectTaxId ? { tax_id_collection: { enabled: true } } : {}),
+    ...(tax.collectBillingAddress ? { billing_address_collection: 'required' as const } : {}),
+    customer_update: tax.collectTaxId ? { address: 'auto', name: 'auto' } : { address: 'auto' },
+  };
+}
+
 function isMissing(error: unknown): boolean {
   return (
     error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing'
@@ -230,6 +260,7 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
 
   return {
     key: STRIPE_PROVIDER_KEY,
+    capabilities: { tax: STRIPE_TAX_CAPABILITY },
 
     async createCheckout(input) {
       const prices = await stripe.prices.list({
@@ -262,6 +293,8 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
         cancel_url: input.cancelUrl,
         metadata,
         subscription_data: { metadata },
+        // Nothing without an instruction: today's call (t-1210).
+        ...stripeTaxParams(input.tax),
       });
       if (!session.url) throw new Error('Stripe returned a checkout session with no URL');
       return { url: session.url, customerRef };

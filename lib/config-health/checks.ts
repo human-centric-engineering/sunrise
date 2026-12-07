@@ -15,8 +15,12 @@
  */
 
 import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
-import { billingEnabled, billingProviderState } from '@/lib/billing/config';
-import { aiCharging, fallbackPlan } from '@/lib/billing/plans';
+import {
+  billingEnabled,
+  billingProviderState,
+  billingProviderTaxCapability,
+} from '@/lib/billing/config';
+import { aiCharging, billingTaxMode, fallbackPlan } from '@/lib/billing/plans';
 import {
   hasPublishedPriceBook,
   modelsWithoutTokenRate,
@@ -251,6 +255,24 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'Name a plan with no price as the fallback, with setFallbackPlan() in lib/app/billing.ts.',
     docsPath: '.context/billing/billing.md',
     detect: (): boolean => fallbackPlan() !== null,
+  },
+  // Tax at checkout (t-1210). Only once billing is on and the app chose
+  // provider-calculated tax (setBillingTax({ mode: 'provider' })).
+  {
+    key: 'billing_tax_unsupported',
+    label: 'Tax at checkout',
+    severity: 'critical',
+    applicable: () => billingEnabled() && billingTaxMode() === 'provider',
+    description:
+      'The app asks the payment provider to calculate tax at checkout, and the provider named ' +
+      'in BILLING_PROVIDER cannot, so no organisation can start a checkout. The webhook, usage ' +
+      'reports and the portal keep running for organisations that already pay.',
+    remediation:
+      'Use a provider that calculates tax (Stripe does), or declare tax: "calculates" or "own" ' +
+      'on the provider registered in lib/app/billing.ts and on its capabilities, or choose ' +
+      "setBillingTax({ mode: 'none' }).",
+    docsPath: '.context/billing/billing.md',
+    detect: (): boolean => billingProviderTaxCapability() !== undefined,
   },
   // AI charging (§144 t-1215). Each applies only once the app chose a way to
   // charge (setAiCharging()), so an install that does not charge sees none.

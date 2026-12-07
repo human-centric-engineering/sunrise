@@ -241,6 +241,121 @@ describe('createCheckout', () => {
   });
 });
 
+describe('createCheckout and tax (t-1210)', () => {
+  const input = {
+    orgId: 'org_a',
+    orgName: 'Acme',
+    customerRef: 'cus_old',
+    priceLookupKey: 'pro_monthly',
+    successUrl: 'https://app.test/s',
+    cancelUrl: 'https://app.test/c',
+  };
+  // Exactly what the adapter sent on feature/prepaid-balances before t-1210,
+  // written from that code: no instruction must still send this, byte for byte.
+  const todaysCall = {
+    mode: 'subscription',
+    customer: 'cus_old',
+    client_reference_id: 'org_a',
+    line_items: [{ price: 'price_1', quantity: 1 }],
+    success_url: 'https://app.test/s',
+    cancel_url: 'https://app.test/c',
+    metadata: { sunrise_org_id: 'org_a' },
+    subscription_data: { metadata: { sunrise_org_id: 'org_a' } },
+  };
+
+  function sessionParams(): Record<string, unknown> {
+    const params: unknown = calls.sessionsCreate.mock.calls[0]?.[0];
+    if (typeof params !== 'object' || params === null) throw new Error('no session created');
+    return { ...params };
+  }
+
+  it('declares that it calculates tax', () => {
+    expect(provider.capabilities).toEqual({ tax: 'calculates' });
+  });
+
+  it('with no instruction, makes exactly today’s call', async () => {
+    await provider.createCheckout(input);
+    expect(sessionParams()).toStrictEqual(todaysCall);
+  });
+
+  it('with all three false, makes exactly today’s call', async () => {
+    await provider.createCheckout({
+      ...input,
+      tax: { calculate: false, collectTaxId: false, collectBillingAddress: false },
+    });
+    expect(sessionParams()).toStrictEqual(todaysCall);
+  });
+
+  it('a subscription’s full instruction adds the four keys, as the spec’s table', async () => {
+    await provider.createCheckout({
+      ...input,
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+    });
+    expect(sessionParams()).toStrictEqual({
+      ...todaysCall,
+      automatic_tax: { enabled: true },
+      tax_id_collection: { enabled: true },
+      billing_address_collection: 'required',
+      customer_update: { address: 'auto', name: 'auto' },
+    });
+  });
+
+  it('a pack taxed when spent: no automatic tax, the tax ID and address still collected', async () => {
+    await provider.createCheckout({
+      ...input,
+      tax: { calculate: false, collectTaxId: true, collectBillingAddress: true },
+    });
+    expect(sessionParams()).toStrictEqual({
+      ...todaysCall,
+      tax_id_collection: { enabled: true },
+      billing_address_collection: 'required',
+      customer_update: { address: 'auto', name: 'auto' },
+    });
+  });
+
+  it('keeps the address, and leaves the org’s name alone, when no tax ID is collected', async () => {
+    await provider.createCheckout({
+      ...input,
+      tax: { calculate: true, collectTaxId: false, collectBillingAddress: false },
+    });
+    expect(sessionParams()).toStrictEqual({
+      ...todaysCall,
+      automatic_tax: { enabled: true },
+      customer_update: { address: 'auto' },
+    });
+  });
+
+  it('the billing address alone is required and kept on the customer', async () => {
+    await provider.createCheckout({
+      ...input,
+      tax: { calculate: false, collectTaxId: false, collectBillingAddress: true },
+    });
+    expect(sessionParams()).toStrictEqual({
+      ...todaysCall,
+      billing_address_collection: 'required',
+      customer_update: { address: 'auto' },
+    });
+  });
+
+  it('passes the instruction for a customer it has just created too', async () => {
+    await provider.createCheckout({
+      ...input,
+      customerRef: null,
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+    });
+    expect(sessionParams()).toMatchObject({
+      customer: 'cus_new',
+      automatic_tax: { enabled: true },
+      customer_update: { address: 'auto', name: 'auto' },
+    });
+    // The customer is still made with the org's name; tax adds nothing to it.
+    expect(calls.customersCreate).toHaveBeenCalledWith({
+      name: 'Acme',
+      metadata: { sunrise_org_id: 'org_a' },
+    });
+  });
+});
+
 describe('openPortal', () => {
   it('opens the customer’s portal with the return URL', async () => {
     const result = await provider.openPortal({

@@ -18,6 +18,8 @@ const ANSWER: Record<BillingCheckoutErrorCode, { code: string; status: number }>
   ALREADY_SUBSCRIBED: { code: 'CONFLICT', status: 409 },
   NO_CUSTOMER: { code: 'CONFLICT', status: 409 },
   ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  // details.reason: `tax_unsupported` (t-1210).
+  TAX_UNSUPPORTED: { code: 'CONFLICT', status: 409 },
 };
 
 export function billingErrorResponse(error: BillingCheckoutError): Response {

@@ -19,6 +19,13 @@
  * @see .context/billing/billing.md#the-adapter — the interface, and why it is shaped so
  */
 
+import {
+  BILLING_TAX_CAPABILITIES,
+  isBillingTaxCapability,
+  type BillingTaxCapability,
+  type TaxInstruction,
+} from '@/lib/billing/tax';
+
 /** What the adapter says changed. It never carries state: the caller fetches that. */
 export interface BillingEvent {
   /** The provider's event id: the ledger key. */
@@ -62,10 +69,29 @@ export interface ProviderSubscription {
   currency?: string | null;
 }
 
+/**
+ * What an adapter can do beyond subscriptions. Each field left out means it
+ * cannot. t-1210 introduces it with `tax`; §144's later tasks add to it.
+ */
+export interface BillingCapabilities {
+  /**
+   * `calculates`: it honours a {@link TaxInstruction}. `own`: a merchant of
+   * record, whose tax is its own. Left out: it cannot calculate tax, and
+   * under the `provider` tax mode no checkout starts.
+   */
+  readonly tax?: BillingTaxCapability;
+}
+
 /** The interface every payment provider implements. See the spec for each method's contract. */
 export interface BillingProvider {
   /** The value of `BILLING_PROVIDER` that selects it: `'stripe'`. */
   readonly key: string;
+
+  /**
+   * What it can do beyond subscriptions (t-1210). Left out: none of it.
+   * Must match what its registration declares, or it fails to build.
+   */
+  readonly capabilities?: BillingCapabilities;
 
   /**
    * A hosted checkout for one plan. Creates the org's customer on first use,
@@ -83,6 +109,11 @@ export interface BillingProvider {
     priceLookupKey: string;
     successUrl: string;
     cancelUrl: string;
+    /**
+     * What to do about tax (t-1210). Left out: no tax, exactly as before. Passed
+     * only to an adapter whose `capabilities.tax` is `calculates`.
+     */
+    tax?: TaxInstruction;
   }): Promise<{ url: string; customerRef: string }>;
 
   /**
@@ -192,7 +223,17 @@ export interface BillingProviderRegistration {
    * only, never a value. Left out, it counts as configured.
    */
   configured?: () => boolean;
+  /**
+   * What the adapter `create()` builds declares as `capabilities.tax`, so
+   * config health can say whether it can calculate tax without loading its
+   * SDK (t-1210). Left out: it cannot. A built adapter whose
+   * `capabilities.tax` differs fails to build.
+   */
+  tax?: BillingTaxCapability;
 }
+
+/** The Stripe adapter's tax capability, known without building it. */
+export const STRIPE_TAX_CAPABILITY: BillingTaxCapability = 'calculates';
 
 const PROVIDER_KEY_PATTERN = /^[a-z][a-z0-9_-]{0,39}$/;
 
@@ -218,6 +259,12 @@ export function registerBillingProvider(registration: BillingProviderRegistratio
   }
   if (typeof registration.create !== 'function') {
     throw new Error(`Billing provider "${key}" needs a create() function`);
+  }
+  const tax: unknown = registration.tax;
+  if (tax !== undefined && !isBillingTaxCapability(tax)) {
+    throw new Error(
+      `Billing provider "${key}" declares tax ${JSON.stringify(tax)}; it must be ${BILLING_TAX_CAPABILITIES.join(' or ')}, or left out`
+    );
   }
   providers.set(key, Object.freeze({ ...registration }));
 }

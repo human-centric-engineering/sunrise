@@ -18,6 +18,30 @@ release process.
 
 ### Added
 
+- **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
+  `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
+  default: every checkout sends exactly what it sent before) or `provider`,
+  under which subscription checkout asks the payment provider to calculate
+  and collect tax and to collect a tax ID and the billing address. Read with
+  `billingTaxMode()` in `lib/billing/plans.ts`; held in the billing init
+  gate's snapshot, so an init that throws leaves `none`. Under `provider`,
+  a provider that cannot calculate tax starts no checkout: 409 with
+  `details.reason` `tax_unsupported`, while the webhook, usage reports and
+  portal keep running; config health shows `billing_tax_unsupported`. The
+  Stripe adapter maps the instruction to `automatic_tax`,
+  `tax_id_collection`, `billing_address_collection: 'required'` and
+  `customer_update`. See `.context/billing/billing.md#tax-at-checkout`.
+- **`BillingProvider.createCheckout`'s optional `tax` input**
+  (`TaxInstruction`: `calculate`, `collectTaxId`, `collectBillingAddress`;
+  t-1210). Left out, no tax, as before; an adapter a fork already has keeps
+  compiling.
+- **`BillingProvider.capabilities`** (`BillingCapabilities`, introduced
+  with the one field `tax`: `calculates`, `own`, or left out for none;
+  t-1210), and the same value as `tax` on `registerBillingProvider()`'s
+  registration, so config health reads it without building the adapter. A
+  built adapter whose `capabilities.tax` differs from its registration
+  fails to build. A fork's provider that declares nothing is unaffected
+  until its app chooses `provider` tax.
 - **AI use billed after the period** (§144 t-1221): the platform meter
   `ai_charge_minor` (`AI_CHARGE_METER_KEY` in `lib/billing/overage.ts`), an
   org's priced AI use in the period in minor units of its billing currency,
