@@ -246,21 +246,23 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
 
   // What the run read of the record, so a run that succeeds writes only when
   // there is something to clear.
-  const seen: SweepSeen = { failingSince: null };
+  const seen: SweepSeen = { read: false, failingSince: null };
   let result: ChargeSweepResult;
   try {
     result = await sweepOrg(charging, orgId, now, seen);
   } catch (error) {
-    await recordSweepOutcome(orgId, false, now);
+    await recordSweepOutcome(orgId, false, now, seen);
     throw error;
   }
-  if (result.failed > 0) await recordSweepOutcome(orgId, false, now);
-  else if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now);
+  if (result.failed > 0) await recordSweepOutcome(orgId, false, now, seen);
+  else if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now, seen);
   return result;
 }
 
 /** What one run read of the account's failure record. */
 interface SweepSeen {
+  /** Whether the run read the account row (it existed). */
+  read: boolean;
   failingSince: Date | null;
 }
 
@@ -271,7 +273,14 @@ interface SweepSeen {
  * one with the record set, so it is not lost. Never throws: a record that
  * cannot be written is logged, and the sweep's own answer (or error) stands.
  */
-async function recordSweepOutcome(orgId: string, succeeded: boolean, now: Date): Promise<void> {
+async function recordSweepOutcome(
+  orgId: string,
+  succeeded: boolean,
+  now: Date,
+  seen: SweepSeen
+): Promise<void> {
+  // Already failing: the time it began is kept, and nothing is written.
+  if (!succeeded && seen.failingSince !== null) return;
   try {
     if (succeeded) {
       await prisma.orgBillingAccount.updateMany({
@@ -284,9 +293,9 @@ async function recordSweepOutcome(orgId: string, succeeded: boolean, now: Date):
       where: { orgId, chargeSweepFailingSince: null },
       data: { chargeSweepFailingSince: now },
     });
-    if (count === 0) {
-      // Already set, or no account: opened as the ledger opens one, watermark
-      // an hour back. An existing row is left as it is.
+    if (count === 0 && !seen.read) {
+      // No account read: opened as the ledger opens one, watermark an hour
+      // back. One that exists after all is left as it is.
       await prisma.orgBillingAccount.upsert({
         where: { orgId },
         create: {
@@ -353,6 +362,7 @@ async function sweepOrg(
     where: { orgId },
     select: { chargedThrough: true, chargeSweepFailingSince: true },
   });
+  seen.read = account !== null;
   seen.failingSince = account?.chargeSweepFailingSince ?? null;
   // No account yet: open one, whose watermark starts an hour back, so a row
   // whose inline charge failed before the account existed is still swept.

@@ -539,8 +539,14 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
       throw new Error('query failed');
     };
 
+    const updateMany = vi.spyOn(db().client.orgBillingAccount, 'updateMany');
+    const upsert = vi.spyOn(db().client.orgBillingAccount, 'upsert');
+
     await expect(aiChargeSweep(NOW)).rejects.toThrow('query failed');
     expect(failingSince()).toEqual(earlier);
+    // Already failing: nothing is written.
+    expect(updateMany).not.toHaveBeenCalled(); // test-review:accept no_arg_called — no write while already failing
+    expect(upsert).not.toHaveBeenCalled(); // test-review:accept no_arg_called — no write while already failing
   });
 
   it('writes nothing on a run that succeeds with no failure to clear', async () => {

@@ -1240,7 +1240,7 @@ describe('StreamingChatHandler', () => {
     expect(events.at(-1)).toMatchObject({
       type: 'error',
       code: 'model_unrated',
-      message: expect.stringContaining('no price in your price list'),
+      message: expect.stringContaining('has no price set'),
     });
     expect(persistedErrorMarker()).toMatchObject({
       metadata: { error: true, errorCode: 'model_unrated' },

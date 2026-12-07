@@ -48,8 +48,8 @@ const ERROR_MAP: Record<string, UserFacingError> = {
   },
   model_unrated: {
     title: 'Model Not Priced',
-    message: 'This AI model has no price in your price list, so it cannot be used.',
-    action: 'Ask a platform admin to price the model, or switch to another model.',
+    message: 'This AI model has no price set, so it cannot be used right now.',
+    action: 'Contact an administrator, or switch to another model.',
   },
   global_budget_exceeded: {
     title: 'Monthly Budget Reached',

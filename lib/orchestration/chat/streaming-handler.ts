@@ -2221,7 +2221,7 @@ export class StreamingChatHandler {
                         : null;
                       if (refusal) {
                         capRefusal = refusal;
-                        log.warn('Skipping fallback provider — a monthly spend cap refuses it', {
+                        log.warn('Skipping fallback provider — the spend gate refuses it', {
                           agentSlug: request.agentSlug,
                           provider: candidate,
                           cap: refusal.cap,
