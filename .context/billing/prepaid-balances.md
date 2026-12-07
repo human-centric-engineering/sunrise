@@ -62,10 +62,15 @@ offline purchases and the two reads (`staff.ts`, routes under
 `/api/v1/admin/orgs/[id]/balance` and `/api/v1/orgs/[id]/billing/balance`);
 and `npm run smoke:credits`. Where it differs from the text below, or chose
 what the text leaves open, the call is recorded on t-1216: a plan allowance
-is made by the hourly job for both kinds of period (not by the webhook); a
-new account's sweep watermark starts an hour back; `debitBalance` refuses a
-debit that would take the balance below the reserve; an adjustment down
-cannot pass the balance; the gate does not yet refuse a per-token call on an
+is made by the hourly job for both kinds of period, and by the reserve check
+when the balance is short (not by the webhook); a new account's sweep
+watermark starts an hour back, and the sweep never looks back more than a
+day; a new workflow execution below the reserve never starts (the engine
+throws the refusal), and a pending row a schedule or trigger made counts as
+new; a chat turn let in on a local or own-key provider is not admitted work;
+`debitBalance` refuses a debit that would take the balance below the
+reserve; an adjustment down cannot pass the balance, and a balance holds at
+most 4 × 10¹⁸ micros; the gate does not yet refuse a per-token call on an
 unrated model before it is made, and config health does not yet list a
 failing sweep.
 
