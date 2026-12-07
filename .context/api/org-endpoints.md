@@ -52,6 +52,7 @@ the per-admin export sub-cap noted below.
 | `GET /api/v1/orgs/[id]/billing`               | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
 | `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
 | `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                              |
+| `POST …/billing/packs/checkout`               | `withAuth`      | As above.                                                                                                                                              |
 | `POST /api/v1/orgs/[id]/billing/signup-plan`  | `withAuth`      | As above.                                                                                                                                              |
 | `POST /api/v1/billing/webhook/[provider]`     | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
 
@@ -966,6 +967,29 @@ API key, a support session) · `404 ORG_NOT_FOUND` · `409 CONFLICT` with
 key); `already_subscribed` (the org has a live subscription: change plan in
 the portal); `no_customer` (portal only: the org has never been through a
 checkout); `install_org`.
+
+### Buy a prepaid pack
+
+```
+POST /api/v1/orgs/[id]/billing/packs/checkout   { "packKey": "pack_10" }
+```
+
+A hosted checkout for one pack of the org's price list, in the org's
+billing currency, paid once (§144 t-1217,
+[Buying a pack](../billing/prepaid-balances.md#buying-a-pack)). Answers
+`{ url, paymentId, currency, priceMinor }`, `priceMinor` a decimal string;
+the browser goes to `url`. The balance gains the pack's lot from the
+webhook once the provider says it is paid, never from this route. Each
+checkout started writes an `org.billing.pack_checkout` audit row.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a pack the
+org's price list does not hold, on `packKey`) · `403 FORBIDDEN` (as for
+checkout) · `404 NOT_FOUND` · `409 CONFLICT` with `details.reason` and a
+sentence: `billing_off`; `ai_charging_off`; `not_prepaid` (AI billed after
+the period); `provider_cannot` (the provider cannot take a one-off
+payment); `not_purchasable` (no price list, or no price in the org's
+currency); `price_missing`; `tax_unsupported`; `checkout_open` (a pack
+checkout of the org's opened in the last thirty minutes is unpaid).
 
 ### The plan chosen at signup
 
