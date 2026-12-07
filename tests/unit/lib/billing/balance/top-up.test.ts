@@ -1,0 +1,1000 @@
+/**
+ * Unit Tests: automatic top-up's settings and consent (§144 t-1218)
+ *
+ * The real arithmetic, terms, `setTopUp()`, `turnOffTopUp()`, `endTopUp()`,
+ * `stopTopUpForErasure()`, `topUpView()` and `topUpChargeable()` over mocked
+ * collaborators: the provider, the app's charging choice, the price list, the
+ * billing lock and the Prisma delegates. The catalogue and number formatting
+ * are real, so the terms text is the text an owner would read.
+ *
+ * @see lib/billing/balance/top-up.ts
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/logging', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+const fake = vi.hoisted((): { provider: unknown; charging: unknown; chargesWithout: boolean } => ({
+  provider: null,
+  charging: null,
+  chargesWithout: false,
+}));
+const mockAiCharging = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/config', () => ({
+  billingProvider: async () => fake.provider,
+  billingProviderChargesWithoutCustomer: () => fake.chargesWithout,
+}));
+vi.mock('@/lib/billing/plans', () => ({ aiCharging: mockAiCharging }));
+vi.mock('@/lib/billing/balance/gate', () => ({ prepaidCharging: () => fake.charging }));
+vi.mock('@/lib/billing/balance/debit', () => ({ MAX_BALANCE_MICROS: 4_000_000_000_000_000_000n }));
+
+const mockOrgCurrency = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/packs', () => ({ orgCurrency: mockOrgCurrency }));
+const mockLockAccount = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/ledger', () => ({ lockAccount: mockLockAccount }));
+
+const mockResolveOrgPricing = vi.hoisted(() => vi.fn());
+const mockPriceBookVersionAt = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/price-book', () => ({
+  resolveOrgPricing: mockResolveOrgPricing,
+  priceBookVersionAt: mockPriceBookVersionAt,
+}));
+
+const mockLock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/subscriptions', () => ({ lockOrgBilling: mockLock }));
+vi.mock('@/lib/tenancy/context', () => ({
+  runAsOrg: <T>(_orgId: string, fn: () => Promise<T>) => fn(),
+}));
+
+const mockPrisma = vi.hoisted(() => {
+  const client = {
+    org: { findUnique: vi.fn() },
+    orgBillingAccount: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    topUpConsent: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+    billingPayment: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
+  };
+  client.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn(client)
+  );
+  return client;
+});
+vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
+
+import {
+  TOP_UP_COUNTED,
+  TOP_UP_IN_FLIGHT,
+  TopUpError,
+  chargesWithoutCustomer,
+  countedMinor,
+  endTopUp,
+  estimatedTaxMinor,
+  monthChargedMinor,
+  setTopUp,
+  stopTopUpForErasure,
+  termsDigest,
+  topUpChargeable,
+  topUpProviderCannotMessage,
+  topUpTerms,
+  topUpView,
+  turnOffTopUp,
+  utcMonthOf,
+  wouldPassMaximum,
+  type CountedTopUp,
+} from '@/lib/billing/balance/top-up';
+import type { BillingProvider } from '@/lib/billing/provider';
+
+const ORG = 'org_a';
+const USER = 'user_1';
+const NOW = new Date('2026-12-07T12:00:00.000Z');
+const SETTINGS = { thresholdMicros: 5_000_000n, packKey: 'starter', monthlyMaximumMinor: 5000n };
+
+const chargeForPack = vi.fn();
+const fetchPayment = vi.fn();
+interface TestProvider {
+  key: string;
+  capabilities?: { chargeWithoutCustomer?: boolean };
+  chargeForPack?: typeof chargeForPack;
+  fetchPayment?: typeof fetchPayment;
+}
+const provider: TestProvider = { key: 'stripe' };
+
+const USD = { priceMinor: 1000n, taxInclusive: false, taxAt: 'purchase', micros: 10_000_000n };
+const EUR = { priceMinor: 900n, taxInclusive: true, taxAt: 'purchase', micros: 9_000_000n };
+
+function setPricing(prices: Record<string, unknown> = { usd: USD, eur: EUR }): void {
+  mockResolveOrgPricing.mockResolvedValue({
+    version: {
+      id: 'ver_1',
+      content: {
+        packs: [{ key: 'starter', label: 'Starter', priceLookupKey: 'starter_pack', prices }],
+      },
+    },
+  });
+}
+
+async function refusal(promise: Promise<unknown>): Promise<TopUpError> {
+  const error = await promise.catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(TopUpError);
+  return error as TopUpError;
+}
+
+function counted(over: Partial<CountedTopUp> = {}): CountedTopUp {
+  return { expectedMinor: 1000n, taxInclusive: false, amountMinor: null, taxMinor: null, ...over };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  provider.key = 'stripe';
+  provider.capabilities = { chargeWithoutCustomer: true };
+  provider.chargeForPack = chargeForPack;
+  provider.fetchPayment = fetchPayment;
+  fake.provider = provider;
+  fake.chargesWithout = false;
+  fake.charging = {
+    way: 'prepaid_money',
+    currencies: ['usd', 'eur'],
+    topUpMaximumIncludesTax: true,
+  };
+  mockAiCharging.mockReturnValue(fake.charging);
+  setPricing();
+  mockOrgCurrency.mockResolvedValue('usd');
+  mockLock.mockResolvedValue(true);
+  mockLockAccount.mockResolvedValue({ id: 'acct_1' });
+  mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn(mockPrisma)
+  );
+  mockPrisma.org.findUnique.mockResolvedValue({ id: ORG });
+  mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+  mockPrisma.orgBillingAccount.update.mockResolvedValue({});
+  mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 0 });
+  mockPrisma.topUpConsent.findFirst.mockResolvedValue(null);
+  mockPrisma.topUpConsent.update.mockResolvedValue({});
+  mockPrisma.topUpConsent.create.mockResolvedValue({ id: 'consent_new' });
+  mockPrisma.billingPayment.findFirst.mockResolvedValue(null);
+  mockPrisma.billingPayment.findMany.mockResolvedValue([]);
+  mockPrisma.billingPayment.updateMany.mockResolvedValue({ count: 0 });
+});
+
+describe('constants', () => {
+  it('in flight is PENDING and NEEDS_CUSTOMER; counted adds PAID and REFUNDED', () => {
+    expect([...TOP_UP_IN_FLIGHT]).toEqual(['PENDING', 'NEEDS_CUSTOMER']);
+    expect([...TOP_UP_COUNTED]).toEqual(['PENDING', 'NEEDS_CUSTOMER', 'PAID', 'REFUNDED']);
+  });
+
+  it('the provider-cannot sentence names the provider', () => {
+    expect(topUpProviderCannotMessage('paddle')).toContain('("paddle")');
+  });
+});
+
+describe('utcMonthOf', () => {
+  it('is the first instant of the UTC month to the first instant of the next', () => {
+    const { from, to } = utcMonthOf(new Date('2026-12-07T12:00:00.000Z'));
+    // Not December in the test's local zone: the bounds are UTC.
+    expect(from.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(to.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+  });
+
+  it('rolls December into January of the next year, and keeps a mid-year month', () => {
+    expect(utcMonthOf(new Date('2026-06-30T23:59:59.999Z')).to.toISOString()).toBe(
+      '2026-07-01T00:00:00.000Z'
+    );
+    expect(utcMonthOf(new Date('2026-12-31T23:59:59.999Z')).to.toISOString()).toBe(
+      '2027-01-01T00:00:00.000Z'
+    );
+  });
+
+  it('puts the first instant of a month in that month', () => {
+    const { from, to } = utcMonthOf(new Date('2027-01-01T00:00:00.000Z'));
+    expect(from.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    expect(to.toISOString()).toBe('2027-02-01T00:00:00.000Z');
+  });
+});
+
+describe('estimatedTaxMinor', () => {
+  it('scales the price by the last payment’s tax rate, rounding up', () => {
+    // 333 * 7 / 100 = 23.31 -> 24
+    expect(estimatedTaxMinor(333n, { amountMinor: 100n, taxMinor: 7n })).toBe(24n);
+  });
+
+  it('is exact when the division is exact', () => {
+    expect(estimatedTaxMinor(1000n, { amountMinor: 1000n, taxMinor: 200n })).toBe(200n);
+  });
+
+  it('is zero with no last payment', () => {
+    expect(estimatedTaxMinor(1000n, null)).toBe(0n);
+  });
+
+  it('is zero when the last payment carried no tax', () => {
+    expect(estimatedTaxMinor(1000n, { amountMinor: 1000n, taxMinor: 0n })).toBe(0n);
+  });
+
+  it('is zero when the last payment’s amount is zero (no division by zero)', () => {
+    expect(estimatedTaxMinor(1000n, { amountMinor: 0n, taxMinor: 5n })).toBe(0n);
+  });
+});
+
+describe('countedMinor', () => {
+  const rate = { amountMinor: 1000n, taxMinor: 200n };
+
+  it('a paid top-up counts what was charged, with its tax when the maximum includes tax', () => {
+    const paid = counted({ amountMinor: 1000n, taxMinor: 200n });
+    expect(countedMinor(paid, true, rate)).toBe(1200n);
+    expect(countedMinor(paid, false, rate)).toBe(1000n);
+  });
+
+  it('a paid top-up with no tax figure counts its amount alone', () => {
+    expect(countedMinor(counted({ amountMinor: 1000n, taxMinor: null }), true, rate)).toBe(1000n);
+  });
+
+  it('a paid top-up counts what was charged, not what was expected', () => {
+    const paid = counted({ expectedMinor: 1000n, amountMinor: 1100n, taxMinor: 0n });
+    expect(countedMinor(paid, false, null)).toBe(1100n);
+  });
+
+  it('an unpaid exclusive price counts the estimated tax when the maximum includes tax', () => {
+    expect(countedMinor(counted(), true, rate)).toBe(1200n);
+  });
+
+  it('an unpaid exclusive price counts alone when the maximum is before tax', () => {
+    expect(countedMinor(counted(), false, rate)).toBe(1000n);
+  });
+
+  it('an unpaid exclusive price with no rate known counts alone even when tax is included', () => {
+    expect(countedMinor(counted(), true, null)).toBe(1000n);
+  });
+
+  it('an unpaid inclusive price counts whole, with no tax added, either way', () => {
+    const inclusive = counted({ expectedMinor: 900n, taxInclusive: true });
+    expect(countedMinor(inclusive, true, rate)).toBe(900n);
+    expect(countedMinor(inclusive, false, rate)).toBe(900n);
+  });
+});
+
+describe('monthChargedMinor', () => {
+  it('sums each top-up as it counts, paid and in flight', () => {
+    const topUps = [
+      counted({ amountMinor: 1000n, taxMinor: 200n }), // 1200 with tax
+      counted(), // 1000 + 200 estimated
+    ];
+    expect(monthChargedMinor(topUps, true, { amountMinor: 1000n, taxMinor: 200n })).toBe(2400n);
+    expect(monthChargedMinor(topUps, false, { amountMinor: 1000n, taxMinor: 200n })).toBe(2000n);
+  });
+
+  it('is zero for no top-ups', () => {
+    expect(monthChargedMinor([], true, null)).toBe(0n);
+  });
+});
+
+describe('wouldPassMaximum', () => {
+  const rate = { amountMinor: 1000n, taxMinor: 200n };
+  const input = {
+    chargedMinor: 1200n, // one paid top-up of 1000 + 200 tax, counted with tax
+    next: counted(),
+    maximumMinor: 2000n,
+    estimatedTaxRate: rate,
+  };
+
+  it('passes with tax: 1200 + (1000 + 200) = 2400 > 2000', () => {
+    expect(wouldPassMaximum({ ...input, includesTax: true })).toBe(true);
+  });
+
+  it('does not pass without tax: 1000 + 1000 = 2000 is not over 2000 (equality is allowed)', () => {
+    expect(wouldPassMaximum({ ...input, chargedMinor: 1000n, includesTax: false })).toBe(false);
+  });
+
+  it('passes by one unit over the maximum', () => {
+    expect(wouldPassMaximum({ ...input, chargedMinor: 1001n, includesTax: false })).toBe(true);
+  });
+});
+
+describe('termsDigest', () => {
+  it('is the 64-hex SHA-256, stable for the same locale and text', () => {
+    const digest = termsDigest('en', 'text');
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(termsDigest('en', 'text')).toBe(digest);
+  });
+
+  it('changes with the locale or the text', () => {
+    const base = termsDigest('en', 'text');
+    expect(termsDigest('fr', 'text')).not.toBe(base);
+    expect(termsDigest('en', 'text2')).not.toBe(base);
+  });
+});
+
+describe('chargesWithoutCustomer', () => {
+  const base = { key: 'x' } as unknown as BillingProvider;
+  const methods = { chargeForPack: vi.fn(), fetchPayment: vi.fn() };
+  const cap = { capabilities: { chargeWithoutCustomer: true } };
+
+  it('needs the capability and both methods', () => {
+    expect(chargesWithoutCustomer({ ...base, ...cap, ...methods })).toBe(true);
+    expect(chargesWithoutCustomer({ ...base, ...methods })).toBe(false);
+    expect(
+      chargesWithoutCustomer({
+        ...base,
+        capabilities: { chargeWithoutCustomer: false },
+        ...methods,
+      })
+    ).toBe(false);
+    expect(chargesWithoutCustomer({ ...base, ...cap, chargeForPack: methods.chargeForPack })).toBe(
+      false
+    );
+    expect(chargesWithoutCustomer({ ...base, ...cap, fetchPayment: methods.fetchPayment })).toBe(
+      false
+    );
+  });
+});
+
+describe('topUpTerms', () => {
+  it('is five paragraphs joined by a blank line, rendering threshold, pack, price and maximum', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+
+    const paragraphs = terms.text.split('\n\n');
+    expect(paragraphs).toHaveLength(5);
+    expect(paragraphs[0]).toBe(
+      'When this organisation’s balance falls below $5.00, the Starter pack is bought automatically for $10.00 plus any tax due.'
+    );
+    expect(paragraphs[1]).toMatch(/^The pack’s price can change\./);
+    expect(paragraphs[2]).toMatch(/^At most \$50\.00 is charged in a calendar month \(UTC\)/);
+    expect(paragraphs[3]).toMatch(/^Each top-up is charged without you present/);
+    expect(paragraphs[4]).toMatch(/^You can turn automatic top-up off at any time/);
+  });
+
+  it('answers what the owner agrees to, and a digest of exactly the locale and text', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+
+    expect(terms).toMatchObject({
+      locale: 'en',
+      packKey: 'starter',
+      packLabel: 'Starter',
+      currency: 'usd',
+      priceMinor: 1000n,
+      taxInclusive: false,
+      maximumIncludesTax: true,
+      priceBookVersionId: 'ver_1',
+    });
+    expect(terms.digest).toBe(termsDigest('en', terms.text));
+  });
+
+  it('says "including tax" when the maximum includes tax, and "before tax" when it does not', async () => {
+    const withTax = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(withTax.text).toContain('(UTC), including tax.');
+    expect(withTax.text).not.toContain('before tax');
+
+    fake.charging = { way: 'prepaid_money', currencies: ['usd'], topUpMaximumIncludesTax: false };
+    const without = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(without.text).toContain('(UTC), before tax.');
+    expect(without.text).not.toContain('including tax');
+    expect(without.maximumIncludesTax).toBe(false);
+    expect(without.digest).not.toBe(withTax.digest);
+  });
+
+  it('says "tax included" for an inclusive price, in the org’s currency', async () => {
+    mockOrgCurrency.mockResolvedValue('eur');
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(terms.currency).toBe('eur');
+    expect(terms.priceMinor).toBe(900n);
+    expect(terms.taxInclusive).toBe(true);
+    expect(terms.text.split('\n\n')[0]).toContain('for €9.00, tax included.');
+  });
+
+  it('renders the threshold in the app’s unit under a prepaid-unit balance', async () => {
+    fake.charging = {
+      way: 'prepaid_unit',
+      currencies: ['usd'],
+      unit: { singular: 'credit', plural: 'credits' },
+      topUpMaximumIncludesTax: true,
+    };
+    const terms = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 1_000_000n }, 'en', NOW);
+    expect(terms.text.split('\n\n')[0]).toContain('falls below 1 credit,');
+
+    const plural = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 2_500_000n }, 'en', NOW);
+    expect(plural.text.split('\n\n')[0]).toContain('falls below 2.5 credits,');
+  });
+
+  it('is signed with the locale it was rendered in', async () => {
+    const en = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    const fr = await topUpTerms(ORG, SETTINGS, 'fr', NOW);
+    expect(fr.locale).toBe('fr');
+    expect(fr.digest).toBe(termsDigest('fr', fr.text));
+    expect(fr.digest).not.toBe(en.digest);
+  });
+
+  describe('refusals', () => {
+    it('BILLING_OFF when there is no provider', async () => {
+      fake.provider = null;
+      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('BILLING_OFF');
+      expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('AI_CHARGING_OFF when the app chose no way to charge', async () => {
+      fake.charging = null;
+      mockAiCharging.mockReturnValue(null);
+      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('AI_CHARGING_OFF');
+    });
+
+    it('NOT_PREPAID when the app bills after the period', async () => {
+      fake.charging = null;
+      mockAiCharging.mockReturnValue({ way: 'postpaid', currencies: ['usd'] });
+      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('NOT_PREPAID');
+    });
+
+    it.each([
+      ['no capability', undefined, true, true],
+      ['capability off', { chargeWithoutCustomer: false }, true, true],
+      ['no chargeForPack', { chargeWithoutCustomer: true }, false, true],
+      ['no fetchPayment', { chargeWithoutCustomer: true }, true, false],
+    ])(
+      'PROVIDER_CANNOT with the provider named: %s',
+      async (_n, capabilities, hasCharge, hasFetch) => {
+        provider.key = 'paddle';
+        provider.capabilities = capabilities;
+        if (!hasCharge) delete provider.chargeForPack;
+        if (!hasFetch) delete provider.fetchPayment;
+
+        const error = await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW));
+
+        expect(error.code).toBe('PROVIDER_CANNOT');
+        expect(error.message).toBe(topUpProviderCannotMessage('paddle'));
+        expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
+      }
+    );
+
+    it('ORG_NOT_FOUND when the org does not exist', async () => {
+      mockPrisma.org.findUnique.mockResolvedValue(null);
+      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('ORG_NOT_FOUND');
+      expect(mockPrisma.org.findUnique).toHaveBeenCalledWith({
+        where: { id: ORG },
+        select: { id: true },
+      });
+    });
+
+    it('NOT_PURCHASABLE when no price list is published', async () => {
+      mockResolveOrgPricing.mockResolvedValue(null);
+      const error = await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW));
+      expect(error.code).toBe('NOT_PURCHASABLE');
+      expect(error.message).toContain('No price list');
+    });
+
+    it('UNKNOWN_PACK on the packKey field, naming the key', async () => {
+      const error = await refusal(topUpTerms(ORG, { ...SETTINGS, packKey: 'gold' }, 'en', NOW));
+      expect(error.code).toBe('UNKNOWN_PACK');
+      expect(error.field).toBe('packKey');
+      expect(error.message).toContain('gold');
+    });
+
+    it('NOT_PURCHASABLE when the pack has no price in the org’s currency', async () => {
+      setPricing({ eur: EUR });
+      const error = await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW));
+      expect(error.code).toBe('NOT_PURCHASABLE');
+      expect(error.message).toContain('USD');
+      expect(error.message).toContain('Starter');
+    });
+
+    it('INVALID on thresholdMicros when negative', async () => {
+      const error = await refusal(
+        topUpTerms(ORG, { ...SETTINGS, thresholdMicros: -1n }, 'en', NOW)
+      );
+      expect(error.code).toBe('INVALID');
+      expect(error.field).toBe('thresholdMicros');
+    });
+
+    it('INVALID on thresholdMicros above what a balance can hold, but a zero threshold is fine', async () => {
+      const error = await refusal(
+        topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 4_000_000_000_000_000_001n }, 'en', NOW)
+      );
+      expect(error.field).toBe('thresholdMicros');
+      await expect(
+        topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 0n }, 'en', NOW)
+      ).resolves.toMatchObject({ packKey: 'starter' });
+    });
+
+    it('INVALID on monthlyMaximumMinor below the pack price, but equal to it is allowed', async () => {
+      const error = await refusal(
+        topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 999n }, 'en', NOW)
+      );
+      expect(error.code).toBe('INVALID');
+      expect(error.field).toBe('monthlyMaximumMinor');
+      expect(error.message).toContain('Starter');
+      await expect(
+        topUpTerms(ORG, { ...SETTINGS, monthlyMaximumMinor: 1000n }, 'en', NOW)
+      ).resolves.toMatchObject({ priceMinor: 1000n });
+    });
+  });
+});
+
+describe('setTopUp', () => {
+  async function agreedDigest(): Promise<string> {
+    return (await topUpTerms(ORG, SETTINGS, 'en', NOW)).digest;
+  }
+  async function set(over: { agreedDigest?: string } = {}) {
+    return setTopUp({
+      orgId: ORG,
+      userId: USER,
+      settings: SETTINGS,
+      locale: 'en',
+      agreedDigest: over.agreedDigest ?? (await agreedDigest()),
+      now: NOW,
+    });
+  }
+
+  it('refuses TERMS_CHANGED when the digest differs, writing nothing', async () => {
+    const error = await refusal(set({ agreedDigest: 'f'.repeat(64) }));
+
+    expect(error.code).toBe('TERMS_CHANGED');
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.topUpConsent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses TERMS_CHANGED when the price moved after the terms were shown', async () => {
+    const digest = await agreedDigest();
+    setPricing({ usd: { ...USD, priceMinor: 1100n }, eur: EUR });
+
+    expect((await refusal(set({ agreedDigest: digest }))).code).toBe('TERMS_CHANGED');
+    expect(mockPrisma.topUpConsent.create).not.toHaveBeenCalled();
+  });
+
+  it('writes the consent with exactly the text, settings, price and version agreed to', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+
+    await set();
+
+    expect(mockPrisma.topUpConsent.create).toHaveBeenCalledWith({
+      data: {
+        orgId: ORG,
+        userId: USER,
+        text: terms.text,
+        locale: 'en',
+        thresholdMicros: 5_000_000n,
+        packKey: 'starter',
+        currency: 'usd',
+        priceMinor: 1000n,
+        monthlyMaximumMinor: 5000n,
+        maximumIncludesTax: true,
+        priceBookVersionId: 'ver_1',
+        agreedAt: NOW,
+      },
+      select: { id: true },
+    });
+    expect(mockPrisma.$transaction.mock.calls[0]?.[1]).toMatchObject({
+      isolationLevel: 'ReadCommitted',
+    });
+    expect(mockLock).toHaveBeenCalledWith(mockPrisma, ORG);
+  });
+
+  it('ends the open consent at now, before writing the new one', async () => {
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
+
+    const result = await set();
+
+    expect(mockPrisma.topUpConsent.update).toHaveBeenCalledWith({
+      where: { id: 'consent_old' },
+      data: { endedAt: NOW },
+    });
+    expect(mockPrisma.topUpConsent.update.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.topUpConsent.create.mock.invocationCallOrder[0] ?? 0
+    );
+    expect(result).toEqual({
+      consentId: 'consent_new',
+      endedConsentId: 'consent_old',
+      cardNeeded: true,
+    });
+  });
+
+  it('ends nothing when there is no open consent', async () => {
+    const result = await set();
+    expect(mockPrisma.topUpConsent.update).not.toHaveBeenCalled();
+    expect(result.endedConsentId).toBeNull();
+    expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
+      where: { orgId: ORG, endedAt: null },
+      select: { id: true },
+    });
+  });
+
+  it('turns it on and clears the marks, with the saved card present so it is not paused', async () => {
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+
+    const result = await set();
+
+    expect(result.cardNeeded).toBe(false);
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith({
+      where: { id: 'acct_1' },
+      data: {
+        topUpEnabled: true,
+        topUpThresholdMicros: 5_000_000n,
+        topUpPackKey: 'starter',
+        topUpMonthlyMaximumMinor: 5000n,
+        topUpPausedAt: null,
+        topUpDueAt: null,
+        topUpMaximumNotifiedAt: null,
+      },
+    });
+    expect(mockPrisma.billingPayment.findFirst).toHaveBeenCalledWith({
+      where: {
+        orgId: ORG,
+        provider: 'stripe',
+        status: { in: ['PAID', 'REFUNDED'] },
+        OR: [{ savesPaymentMethod: true }, { topUp: true }],
+      },
+      select: { id: true },
+    });
+  });
+
+  it('answers cardNeeded and pauses at now when no card is saved', async () => {
+    const result = await set();
+
+    expect(result.cardNeeded).toBe(true);
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ topUpPausedAt: NOW }) })
+    );
+  });
+
+  it('keeps an already-paused enabled account paused at its original time', async () => {
+    const earlier = new Date('2026-12-01T00:00:00.000Z');
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpEnabled: true,
+      topUpPausedAt: earlier,
+    });
+    // A card is saved: changing a setting still does not lift a pause.
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+
+    const result = await set();
+
+    expect(result.cardNeeded).toBe(false);
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ topUpPausedAt: earlier }) })
+    );
+  });
+
+  it('does not keep an old pause when the account is off', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpEnabled: false,
+      topUpPausedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+
+    await set();
+
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ topUpPausedAt: null }) })
+    );
+  });
+
+  it('refuses ORG_NOT_FOUND when the billing lock finds no org, writing nothing', async () => {
+    mockLock.mockResolvedValue(false);
+
+    expect((await refusal(set())).code).toBe('ORG_NOT_FOUND');
+    expect(mockPrisma.topUpConsent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('turnOffTopUp and endTopUp', () => {
+  it('ends the open consent at now and turns the account off, clearing pause and mark', async () => {
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
+    mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await turnOffTopUp(ORG, NOW);
+
+    expect(result).toEqual({ endedConsentId: 'consent_old', wasOn: true });
+    expect(mockPrisma.topUpConsent.update).toHaveBeenCalledWith({
+      where: { id: 'consent_old' },
+      data: { endedAt: NOW },
+    });
+    expect(mockPrisma.orgBillingAccount.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, topUpEnabled: true },
+      data: { topUpEnabled: false, topUpPausedAt: null, topUpDueAt: null },
+    });
+  });
+
+  it('reports nothing was on when there was no consent and no enabled account', async () => {
+    const result = await turnOffTopUp(ORG, NOW);
+    expect(result).toEqual({ endedConsentId: null, wasOn: false });
+    expect(mockPrisma.topUpConsent.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses ORG_NOT_FOUND when the lock finds no org, ending nothing', async () => {
+    mockLock.mockResolvedValue(false);
+    expect((await refusal(turnOffTopUp(ORG, NOW))).code).toBe('ORG_NOT_FOUND');
+    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('turns off even when the provider cannot charge without the customer', async () => {
+    provider.capabilities = undefined;
+    mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
+    expect((await turnOffTopUp(ORG, NOW)).wasOn).toBe(true);
+  });
+
+  it('endTopUp works on the transaction it is given', async () => {
+    const result = await endTopUp(mockPrisma as never, ORG, NOW);
+    expect(result).toEqual({ endedConsentId: null, wasOn: false });
+  });
+});
+
+describe('stopTopUpForErasure', () => {
+  it('ends consent, turns off and fails in-flight top-ups that have no lot', async () => {
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
+    mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.billingPayment.updateMany.mockResolvedValue({ count: 2 });
+
+    expect(await stopTopUpForErasure(ORG, NOW)).toBe(true);
+
+    expect(mockPrisma.topUpConsent.update).toHaveBeenCalledWith({
+      where: { id: 'consent_old' },
+      data: { endedAt: NOW },
+    });
+    expect(mockPrisma.billingPayment.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, topUp: true, status: { in: ['PENDING', 'NEEDS_CUSTOMER'] }, lot: null },
+      data: { status: 'FAILED' },
+    });
+  });
+
+  it('is true when only an in-flight top-up was failed', async () => {
+    mockPrisma.billingPayment.updateMany.mockResolvedValue({ count: 1 });
+    expect(await stopTopUpForErasure(ORG, NOW)).toBe(true);
+  });
+
+  it('is true when only a consent was ended', async () => {
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
+    expect(await stopTopUpForErasure(ORG, NOW)).toBe(true);
+  });
+
+  it('is false when there was nothing to stop', async () => {
+    expect(await stopTopUpForErasure(ORG, NOW)).toBe(false);
+  });
+
+  it('is false, touching nothing, when the lock finds no org', async () => {
+    mockLock.mockResolvedValue(false);
+    expect(await stopTopUpForErasure(ORG, NOW)).toBe(false);
+    expect(mockPrisma.billingPayment.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('topUpView', () => {
+  const ON = {
+    topUpEnabled: true,
+    topUpThresholdMicros: 5_000_000n,
+    topUpPackKey: 'starter',
+    topUpMonthlyMaximumMinor: 5000n,
+    topUpPausedAt: null,
+    topUpDueAt: null,
+    topUpMaximumNotifiedAt: null,
+  };
+  const CONSENT = {
+    id: 'consent_1',
+    agreedAt: NOW,
+    userId: USER,
+    text: 'terms',
+    locale: 'en',
+  };
+
+  function account(over: Partial<typeof ON> = {}): void {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ON, ...over });
+  }
+
+  it('is off with no account, listing the packs in the org’s currency', async () => {
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.state).toBe('off');
+    expect(view.available).toBe(true);
+    expect(view.unavailable).toBeNull();
+    expect(view.currency).toBe('usd');
+    expect(view.packs).toEqual([
+      {
+        key: 'starter',
+        label: 'Starter',
+        currency: 'usd',
+        priceMinor: 1000n,
+        taxInclusive: false,
+        micros: 10_000_000n,
+      },
+    ]);
+    expect(view.settings).toEqual({
+      enabled: false,
+      thresholdMicros: null,
+      packKey: null,
+      monthlyMaximumMinor: null,
+      maximumIncludesTax: true,
+      pausedAt: null,
+      dueAt: null,
+    });
+    expect(view.month.from.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(view.month.to.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    expect(view.month.maximumMinor).toBeNull();
+    expect(view.inFlight).toBeNull();
+    expect(view.consent).toBeNull();
+  });
+
+  it('leaves out a pack with no price in the org’s currency', async () => {
+    setPricing({ eur: EUR });
+    expect((await topUpView(ORG, NOW)).packs).toEqual([]);
+  });
+
+  it('is on, waiting for the balance to fall, with its settings and consent', async () => {
+    account({ topUpDueAt: NOW });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.state).toBe('on');
+    expect(view.settings).toMatchObject({
+      enabled: true,
+      thresholdMicros: 5_000_000n,
+      packKey: 'starter',
+      monthlyMaximumMinor: 5000n,
+      dueAt: NOW,
+    });
+    expect(view.month.maximumMinor).toBe(5000n);
+    expect(view.consent).toEqual(CONSENT);
+  });
+
+  it('is in_flight while a PENDING top-up is with the provider', async () => {
+    account();
+    const createdAt = new Date('2026-12-07T11:00:00.000Z');
+    mockPrisma.billingPayment.findFirst.mockResolvedValueOnce({
+      id: 'pay_1',
+      status: 'PENDING',
+      createdAt,
+    });
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.state).toBe('in_flight');
+    expect(view.inFlight).toEqual({ paymentId: 'pay_1', status: 'PENDING', createdAt });
+  });
+
+  it('is needs_customer while the bank wants the cardholder', async () => {
+    account();
+    mockPrisma.billingPayment.findFirst.mockResolvedValueOnce({
+      id: 'pay_1',
+      status: 'NEEDS_CUSTOMER',
+      createdAt: NOW,
+    });
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.state).toBe('needs_customer');
+    expect(view.inFlight?.status).toBe('NEEDS_CUSTOMER');
+  });
+
+  it('is card_needed when paused and no card is saved', async () => {
+    account({ topUpPausedAt: NOW });
+    expect((await topUpView(ORG, NOW)).state).toBe('card_needed');
+  });
+
+  it('is paused when paused with a saved card', async () => {
+    account({ topUpPausedAt: NOW });
+    // No top-up in flight; the saved-card lookup (the one with an OR) finds a payment.
+    mockPrisma.billingPayment.findFirst.mockImplementation(async (args: { where: object }) =>
+      'OR' in args.where ? { id: 'pay_card' } : null
+    );
+
+    expect((await topUpView(ORG, NOW)).state).toBe('paused');
+  });
+
+  it('a pause outranks the maximum mark', async () => {
+    account({ topUpPausedAt: NOW, topUpMaximumNotifiedAt: NOW });
+    expect((await topUpView(ORG, NOW)).state).toBe('card_needed');
+  });
+
+  it('is at_maximum when the owners were told of the maximum this month', async () => {
+    account({ topUpMaximumNotifiedAt: new Date('2026-12-02T00:00:00.000Z') });
+    expect((await topUpView(ORG, NOW)).state).toBe('at_maximum');
+  });
+
+  it('is on, not at_maximum, when the notice was last month', async () => {
+    account({ topUpMaximumNotifiedAt: new Date('2026-11-30T23:59:59.999Z') });
+    expect((await topUpView(ORG, NOW)).state).toBe('on');
+  });
+
+  it('is off when the account has top-up off, whatever marks remain', async () => {
+    account({ topUpEnabled: false, topUpMaximumNotifiedAt: NOW, topUpPausedAt: NOW });
+    expect((await topUpView(ORG, NOW)).state).toBe('off');
+  });
+
+  it('counts this month’s top-ups against the maximum, with tax when the maximum includes it', async () => {
+    account();
+    mockPrisma.billingPayment.findMany.mockResolvedValue([
+      { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 200n },
+    ]);
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.month.chargedMinor).toBe(1200n);
+    expect(mockPrisma.billingPayment.findMany).toHaveBeenCalledWith({
+      where: {
+        orgId: ORG,
+        topUp: true,
+        status: { in: ['PENDING', 'NEEDS_CUSTOMER', 'PAID', 'REFUNDED'] },
+        createdAt: {
+          gte: new Date('2026-12-01T00:00:00.000Z'),
+          lt: new Date('2027-01-01T00:00:00.000Z'),
+        },
+      },
+      select: { expectedMinor: true, taxInclusive: true, amountMinor: true, taxMinor: true },
+    });
+  });
+
+  it('counts without tax when the maximum is before tax', async () => {
+    fake.charging = { way: 'prepaid_money', currencies: ['usd'], topUpMaximumIncludesTax: false };
+    account();
+    mockPrisma.billingPayment.findMany.mockResolvedValue([
+      { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 200n },
+    ]);
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.month.chargedMinor).toBe(1000n);
+    expect(view.settings.maximumIncludesTax).toBe(false);
+  });
+
+  it('is unavailable with reason provider_cannot and the sentence, still showing the settings in force', async () => {
+    provider.key = 'paddle';
+    provider.capabilities = undefined;
+    account();
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.available).toBe(false);
+    expect(view.unavailable).toEqual({
+      reason: 'provider_cannot',
+      message: topUpProviderCannotMessage('paddle'),
+    });
+    expect(view.settings.enabled).toBe(true);
+    expect(view.currency).toBeNull();
+    expect(view.packs).toEqual([]);
+    expect(mockResolveOrgPricing).not.toHaveBeenCalled();
+  });
+
+  it('is unavailable with reason billing_off when there is no provider', async () => {
+    fake.provider = null;
+    const view = await topUpView(ORG, NOW);
+    expect(view.unavailable?.reason).toBe('billing_off');
+    expect(view.state).toBe('off');
+  });
+
+  it('is unavailable with reason not_prepaid for a postpaid app, defaulting to include tax', async () => {
+    fake.charging = null;
+    mockAiCharging.mockReturnValue({ way: 'postpaid', currencies: ['usd'] });
+    const view = await topUpView(ORG, NOW);
+    expect(view.unavailable?.reason).toBe('not_prepaid');
+    expect(view.settings.maximumIncludesTax).toBe(true);
+  });
+
+  it('rethrows an error that is not a refusal', async () => {
+    fake.provider = {
+      get key(): string {
+        throw new Error('boom');
+      },
+    };
+    await expect(topUpView(ORG, NOW)).rejects.toThrow('boom');
+  });
+});
+
+describe('topUpChargeable', () => {
+  it('is true when the provider charges without the customer, without reading the price list', async () => {
+    fake.chargesWithout = true;
+    expect(await topUpChargeable()).toBe(true);
+    expect(mockPriceBookVersionAt).not.toHaveBeenCalled();
+  });
+
+  it('is true when no price list is in force', async () => {
+    mockPriceBookVersionAt.mockResolvedValue(null);
+    expect(await topUpChargeable()).toBe(true);
+  });
+
+  it('is true when the price list sells no packs', async () => {
+    mockPriceBookVersionAt.mockResolvedValue({ content: { packs: [] } });
+    expect(await topUpChargeable()).toBe(true);
+  });
+
+  it('is false when packs are on sale and the provider cannot charge without the customer', async () => {
+    mockPriceBookVersionAt.mockResolvedValue({ content: { packs: [{ key: 'starter' }] } });
+    expect(await topUpChargeable()).toBe(false);
+  });
+});
