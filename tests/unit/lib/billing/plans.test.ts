@@ -430,10 +430,10 @@ describe('the postpaid AI meter (§144 t-1221)', () => {
   it.each([
     [
       'warned on',
-      { overage: 'warn', allowance: 500 },
+      { overage: 'warn', allowance: 500 } as const,
       /is a warn; "ai_charge_minor" can only be billed/,
     ],
-    ['hard-capped', { overage: 'hard_cap', allowance: 500 }, /is a hard_cap/],
+    ['hard-capped', { overage: 'hard_cap', allowance: 500 } as const, /is a hard_cap/],
   ])('refuses it %s', (_name, item, message) => {
     appRegisters(() => {
       setAiCharging(POSTPAID);
@@ -443,8 +443,8 @@ describe('the postpaid AI meter (§144 t-1221)', () => {
   });
 
   it.each([
-    ['billed', { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_spend' }],
-    ['warned on', { overage: 'warn', allowance: 500 }],
+    ['billed', { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_spend' } as const],
+    ['warned on', { overage: 'warn', allowance: 500 } as const],
   ])('refuses a plan that also names ai_spend_cents (%s)', (_name, spend) => {
     appRegisters(() => {
       setAiCharging(POSTPAID);
