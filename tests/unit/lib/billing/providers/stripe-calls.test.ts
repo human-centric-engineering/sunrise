@@ -269,8 +269,12 @@ describe('createCheckout and tax (t-1210)', () => {
     return { ...params };
   }
 
-  it('declares that it calculates tax', () => {
-    expect(provider.capabilities).toEqual({ tax: 'calculates' });
+  it('declares that it calculates tax, sells packs and reports refunds (t-1217)', () => {
+    expect(provider.capabilities).toEqual({
+      tax: 'calculates',
+      oneOffCheckout: true,
+      refundEvents: true,
+    });
   });
 
   it('with no instruction, makes exactly today’s call', async () => {
