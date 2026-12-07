@@ -1151,9 +1151,11 @@ through a pack checkout with `savePaymentMethod` first.
 
 ## Tax
 
-§145 owns tax (t-1209, t-1210): the provider calculates it, and Sunrise
-switches it on and passes a neutral `TaxInstruction` at checkout. This
-feature adds two things, and **does not assume tax is charged at purchase**.
+[`billing.md`](./billing.md#tax-at-checkout) specifies tax (§145's design;
+t-1209, t-1210, built on this feature's branch): the provider calculates it,
+and Sunrise switches it on and passes a neutral `TaxInstruction` at checkout.
+`BillingCapabilities` gains `tax` there. This feature adds two things, and
+**does not assume tax is charged at purchase**.
 
 In the UK and EU a prepaid balance may count as a voucher that can be spent
 on things taxed differently, in which case tax is due when it is spent, not
