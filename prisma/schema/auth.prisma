@@ -107,6 +107,7 @@ model User {
   aiProviderConfigs                 AiProviderConfig[]                 @relation("AiProviderConfigCreator")
   aiOrgProviderKeysSaved            AiOrgProviderKey[]                 @relation("AiOrgProviderKeySavedBy")
   priceBookVersionsPublished        PriceBookVersion[]                 @relation("PriceBookVersionPublishedBy")
+  topUpConsents                     TopUpConsent[]                     @relation("TopUpConsentAgreedBy")
   aiWebhookSubscriptions            AiWebhookSubscription[]            @relation("AiWebhookUser")
   aiInviteTokens                    AiAgentInviteToken[]               @relation("InviteTokenCreator")
   aiAgentVersions                   AiAgentVersion[]                   @relation("AgentVersionCreator")

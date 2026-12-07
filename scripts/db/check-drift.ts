@@ -252,6 +252,48 @@ const DRIFT_OBJECTS: DriftObject[] = [
     ),
   },
   {
+    // Never two top-ups in flight for one org (§144 t-1218): two ticks racing
+    // would otherwise both charge the card. Unique, and partial on the
+    // in-flight statuses: a plain index would refuse every second top-up.
+    name: 'A19 billing_payment_one_top_up_in_flight',
+    kind: 'partial unique index',
+    table: 'billing_payment',
+    probe: async () => {
+      const unique = await indexExists(
+        'billing_payment_one_top_up_in_flight',
+        'CREATE UNIQUE INDEX'
+      )();
+      if (!unique.ok) return unique;
+      return indexExists(
+        'billing_payment_one_top_up_in_flight',
+        `WHERE ("topUp" AND (status = ANY (ARRAY['PENDING'::"BillingPaymentStatus", 'NEEDS_CUSTOMER'::"BillingPaymentStatus"])))`
+      )();
+    },
+  },
+  {
+    // At most one open top-up consent per org (§144 t-1218): the record of
+    // what the org agreed to is never ambiguous.
+    name: 'A20 top_up_consent_one_open',
+    kind: 'partial unique index',
+    table: 'top_up_consent',
+    probe: async () => {
+      const unique = await indexExists('top_up_consent_one_open', 'CREATE UNIQUE INDEX')();
+      if (!unique.ok) return unique;
+      return indexExists('top_up_consent_one_open', 'WHERE ("endedAt" IS NULL)')();
+    },
+  },
+  {
+    // A consent's amounts are sane (§144 t-1218).
+    name: 'A21 top_up_consent_amounts',
+    kind: 'CHECK constraint',
+    table: 'top_up_consent',
+    probe: tableConstraintExists(
+      'top_up_consent',
+      'top_up_consent_amounts',
+      'CHECK ((("thresholdMicros" >= 0) AND ("priceMinor" > 0) AND ("monthlyMaximumMinor" > 0)))'
+    ),
+  },
+  {
     name: "Postgres 'english' tsearch configuration",
     kind: 'pg_ts_config row',
     table: '—',

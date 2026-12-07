@@ -518,6 +518,23 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     },
   },
   {
+    // `SetNull`: a consent is the org's record of what was agreed to, kept
+    // when the person is erased (§144 t-1218). It is also the subject's own
+    // act, so they receive it whole: the text they agreed to, in the locale
+    // shown, and the settings.
+    model: 'TopUpConsent',
+    section: 'topUpConsents',
+    disposition: 'export',
+    description:
+      "Agreements the subject gave, as an organisation's owner, to automatic top-up of its prepaid balance: the exact terms shown, the settings agreed to, and when each ended.",
+    fetch: ({ userId }) =>
+      prisma.topUpConsent.findMany({
+        where: { userId },
+        include: { org: { select: { id: true, slug: true, name: true } } },
+        orderBy: { agreedAt: 'asc' },
+      }),
+  },
+  {
     // `SetNull`: the key is the org's, not the person's (§137 t-1044). What
     // the subject receives is that they last saved it, never the key or its hint.
     model: 'AiOrgProviderKey',
