@@ -756,7 +756,15 @@ describe('stopTopUpForErasure', () => {
 });
 
 describe('topUpView', () => {
-  const ON = {
+  const ON: {
+    topUpEnabled: boolean;
+    topUpThresholdMicros: bigint;
+    topUpPackKey: string;
+    topUpMonthlyMaximumMinor: bigint;
+    topUpPausedAt: Date | null;
+    topUpDueAt: Date | null;
+    topUpMaximumNotifiedAt: Date | null;
+  } = {
     topUpEnabled: true,
     topUpThresholdMicros: 5_000_000n,
     topUpPackKey: 'starter',
