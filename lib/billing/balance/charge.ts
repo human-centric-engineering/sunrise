@@ -34,7 +34,7 @@ import { aiCharging } from '@/lib/billing/plans';
 import { AiPricingError, priceAiCall, type AiCharge } from '@/lib/billing/pricing-rules';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
-import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
+import { isMultiTenant, orgIdForCall, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 
 /** How old a cost row must be before the sweep charges it: the inline charge's window. */
 export const SWEEP_MIN_AGE_MS = 60 * 1000;
@@ -225,12 +225,100 @@ const EMPTY: ChargeSweepResult = { charged: 0, failed: 0, settled: 0, waiting: f
  * The per-org maintenance job behind the inline charge (`aiChargeSweep`).
  * Runs as the org the job visits. At rest, under no way to charge, and for an
  * exempt org it makes no query.
+ *
+ * **Whether it is failing** (t-1224). A run that throws, or leaves a row it
+ * could not charge (`failed`), is a failed run; one that does neither
+ * succeeded. A row waiting for a price book is neither: config health says
+ * that already. The first failed run sets the account's
+ * `chargeSweepFailingSince`, later ones keep it, and a run that succeeds
+ * clears it, each in a write of its own after the run, outside any charge's
+ * transaction, so a failing charge cannot take the record with it. Config
+ * health lists an org whose value is 24 hours old ({@link failingChargeSweeps}).
  */
 export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweepResult> {
   const charging = aiCharging();
   const orgId = orgIdForCall();
   if (!charging || orgId === null || isExemptOrg(charging, orgId)) return EMPTY;
 
+  let result: ChargeSweepResult;
+  try {
+    result = await sweepOrg(charging, orgId, now);
+  } catch (error) {
+    await recordSweepOutcome(orgId, false, now);
+    throw error;
+  }
+  await recordSweepOutcome(orgId, result.failed === 0, now);
+  return result;
+}
+
+/**
+ * Record whether an org's sweep run succeeded: a failure sets
+ * `chargeSweepFailingSince` when it is not set, a success clears it. Never
+ * throws: a record that cannot be written is logged, and the sweep's own
+ * answer (or error) stands.
+ */
+async function recordSweepOutcome(orgId: string, succeeded: boolean, now: Date): Promise<void> {
+  try {
+    if (succeeded) {
+      await prisma.orgBillingAccount.updateMany({
+        where: { orgId, chargeSweepFailingSince: { not: null } },
+        data: { chargeSweepFailingSince: null },
+      });
+    } else {
+      await prisma.orgBillingAccount.updateMany({
+        where: { orgId, chargeSweepFailingSince: null },
+        data: { chargeSweepFailingSince: now },
+      });
+    }
+  } catch (error) {
+    logger.error('billing: whether the charge sweep failed could not be recorded', {
+      orgId,
+      succeeded,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** How long an org's sweep must have been failing before config health lists it. */
+export const SWEEP_FAILING_ALERT_MS = 24 * 60 * 60 * 1000;
+
+/** An org whose charge sweep has failed for {@link SWEEP_FAILING_ALERT_MS} or more. */
+export interface FailingChargeSweep {
+  orgId: string;
+  orgName: string;
+}
+
+/**
+ * Orgs whose AI charge sweep has been failing for 24 hours or more, by id
+ * and name only, oldest failure first, at most 100. Exempt orgs are left out
+ * (the sweep no longer visits them, so their record would never clear).
+ * Empty when the app chose no way to charge.
+ */
+export async function failingChargeSweeps(now: Date = new Date()): Promise<FailingChargeSweep[]> {
+  const charging = aiCharging();
+  if (!charging) return [];
+  const before = new Date(now.getTime() - SWEEP_FAILING_ALERT_MS);
+  const read = () =>
+    prisma.orgBillingAccount.findMany({
+      where: { chargeSweepFailingSince: { lte: before } },
+      orderBy: [{ chargeSweepFailingSince: 'asc' }, { orgId: 'asc' }],
+      select: { orgId: true, org: { select: { name: true } } },
+    });
+  const rows = isMultiTenant()
+    ? await runAsSystem('billing: orgs whose charge sweep is failing', read)
+    : await read();
+  return rows
+    .filter((row) => !isExemptOrg(charging, row.orgId))
+    .slice(0, 100)
+    .map((row) => ({ orgId: row.orgId, orgName: row.org.name }));
+}
+
+/** One run of {@link aiChargeSweep} for `orgId`. Throws on a failure outside a row's charge. */
+async function sweepOrg(
+  charging: AiCharging,
+  orgId: string,
+  now: Date
+): Promise<ChargeSweepResult> {
   const account = await prisma.orgBillingAccount.findUnique({
     where: { orgId },
     select: { chargedThrough: true },

@@ -14,6 +14,7 @@
  * `lib/app/config-health.ts`.
  */
 
+import { failingChargeSweeps } from '@/lib/billing/balance/charge';
 import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
 import {
   billingEnabled,
@@ -322,6 +323,22 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       const charging = aiCharging();
       return charging === null || (await modelsWithoutTokenRate(charging)).length === 0;
     },
+  },
+  {
+    key: 'ai_charging_sweep_failing',
+    label: 'AI charges failing for a day',
+    severity: 'critical',
+    applicable: () => aiCharging() !== null,
+    description:
+      "An organisation's AI charge sweep has failed for 24 hours or more, so calls it could not " +
+      'charge in that time are past the one day the sweep looks back, and are never charged.',
+    remediation:
+      'Read the log for "the sweep could not charge a cost row" with the organisation\'s id, fix ' +
+      'the cause, and settle what went uncharged by hand ' +
+      '(POST /api/v1/admin/orgs/[id]/balance/adjustments). The warning clears when the sweep next ' +
+      'succeeds for the organisation (§144 t-1224).',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await failingChargeSweeps()).length === 0,
   },
   // Billing AI use after the period (§144 t-1221). Only under postpaid.
   {

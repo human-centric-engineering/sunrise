@@ -3474,8 +3474,14 @@ export class StreamingChatHandler {
         // contain internal details (env var names, provider slugs, base URLs)
         // that must not reach the browser.
         const safe = getUserFacingError(err.code, chatErrorWords);
-        // The balance is not a budget: no budget_exceeded webhook names it (§144 t-1216).
-        if (err instanceof SpendCapExceededError && budgetNotice && err.cap !== 'balance') {
+        // The balance is not a budget, nor is a model with no price: no
+        // budget_exceeded webhook names either (§144 t-1216, t-1224).
+        if (
+          err instanceof SpendCapExceededError &&
+          budgetNotice &&
+          err.cap !== 'balance' &&
+          err.cap !== 'unrated'
+        ) {
           notifyBudgetExceeded({ ...budgetNotice, cap: err.cap, request, conversationId });
         }
         // Same reason the generic path below does it. This branch returns

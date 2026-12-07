@@ -46,6 +46,11 @@ const ERROR_MAP: Record<string, UserFacingError> = {
     message: 'The prepaid balance is too low to start new AI work.',
     action: 'Add to the balance, or switch to a local model.',
   },
+  model_unrated: {
+    title: 'Model Not Priced',
+    message: 'This AI model has no price in your price list, so it cannot be used.',
+    action: 'Ask a platform admin to price the model, or switch to another model.',
+  },
   global_budget_exceeded: {
     title: 'Monthly Budget Reached',
     message: 'This platform has reached its monthly AI budget.',

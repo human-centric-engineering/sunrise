@@ -82,7 +82,12 @@ import { loadOrgQuotas } from '@/lib/tenancy/org-settings';
 import { registeredOrgBudgetWindow, type OrgBudgetWindow } from '@/lib/tenancy/entitlements';
 import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
 import { runAcrossOwners } from '@/lib/auth/subject-context';
-import { balanceShortfall, type BalanceShort } from '@/lib/billing/balance/gate';
+import {
+  balanceShortfall,
+  unratedModel,
+  type BalanceShort,
+  type UnratedModel,
+} from '@/lib/billing/balance/gate';
 
 /** How long a month-to-date total is served from the cache. */
 export const SPEND_TOTAL_TTL_MS = 10_000;
@@ -567,6 +572,8 @@ const OPERATOR_MESSAGES: Record<SpendCap, string> = {
     'This platform has reached its global monthly AI budget, so the call to a paid provider was refused. A platform admin can raise the global cap in the orchestration settings, or the work can use a local model.',
   balance:
     "This organisation's prepaid balance is below the reserve new work needs, so the call to a paid provider was refused. Work already running finishes. The balance grows with a grant or purchase (POST /api/v1/admin/orgs/[id]/balance/grants), or the work can use a local model.",
+  unrated:
+    "The organisation's price list has no token rate for this model and no fallback markup, so the call has no price and was refused before it was made. A platform admin can publish a price list version that rates the model or sets a fallback markup (POST /api/v1/admin/billing/price-book), or the work can use a rated or local model.",
 };
 
 /**
@@ -586,13 +593,20 @@ const OPERATOR_MESSAGES: Record<SpendCap, string> = {
  * turn's hold for its agent's cap refuses it, and the balance when the app
  * charges an own-key fee; no monthly cap is read.
  *
+ * `model`: the model the call is for, when the caller knows it (the provider
+ * manager's gate does). Under per native token with no fallback markup, a
+ * call on the platform's key on a model the org's price list has no rate for
+ * is refused (`unrated`, §144 t-1224), after the monthly caps and before the
+ * balance, inside admitted work too. Without it nothing else changes: no
+ * other cap reads it.
+ *
  * `quiet`: the caller is asking ahead of any call, as chat does before a turn
  * (§137 t-1057), so a refusal is not logged as a refused call.
  */
 export async function spendCapRefusal(
   providerSlug: string,
   isLocal: boolean,
-  options: { ownKey?: boolean; quiet?: boolean } = {}
+  options: { ownKey?: boolean; quiet?: boolean; model?: string } = {}
 ): Promise<SpendCapExceededError | null> {
   if (isLocal) return null;
   const orgId = orgIdForCall();
@@ -614,6 +628,8 @@ export async function spendCapRefusal(
     orgCapStateOrSkip(orgId, { providerSlug }),
   ]);
   if (!global?.exceeded && !org?.exceeded) {
+    const unrated = await unratedModel(orgId, options.model);
+    if (unrated) return refuseUnrated(providerSlug, orgId, unrated, options.quiet);
     const short = await balanceShortfall(orgId);
     if (short) return refuseForBalance(providerSlug, orgId, short, options.quiet);
   }
@@ -658,14 +674,34 @@ function refuseForBalance(
   return new SpendCapExceededError('balance', providerSlug);
 }
 
+/** The unrated model's refusal, logged unless the caller is asking ahead of any call. */
+function refuseUnrated(
+  providerSlug: string,
+  orgId: string | null,
+  unrated: UnratedModel,
+  quiet: boolean | undefined
+): SpendCapExceededError {
+  if (!quiet) {
+    logger.warn('Refusing a paid provider call: the price list has no rate for the model', {
+      providerSlug,
+      cap: 'unrated',
+      orgId,
+      model: unrated.model,
+      priceBookVersionId: unrated.priceBookVersionId,
+    });
+  }
+  return new SpendCapExceededError('unrated', providerSlug);
+}
+
 /**
  * The call-time spend gate: throws the {@link spendCapRefusal} for a paid
- * call, if there is one. Run by the provider manager before every vendor call.
+ * call, if there is one. Run by the provider manager before every vendor call,
+ * with the call's model when the method names one.
  */
 export async function assertWithinSpendCaps(
   providerSlug: string,
   isLocal: boolean,
-  options: { ownKey?: boolean } = {}
+  options: { ownKey?: boolean; model?: string } = {}
 ): Promise<void> {
   const refusal = await spendCapRefusal(providerSlug, isLocal, options);
   if (refusal) throw refusal;
