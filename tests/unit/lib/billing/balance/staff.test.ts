@@ -26,7 +26,10 @@ const mockLedger = vi.hoisted(() => ({
   tx: { orgBillingAccount: { update: vi.fn() } },
 }));
 const mockWithAccountLock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/balance/ledger', () => ({ withAccountLock: mockWithAccountLock }));
+vi.mock('@/lib/billing/balance/ledger', () => ({
+  withAccountLock: mockWithAccountLock,
+  AccountOrgMissingError: class AccountOrgMissingError extends Error {},
+}));
 
 const mockPrepaidCharging = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/gate', () => ({ prepaidCharging: mockPrepaidCharging }));
@@ -349,6 +352,21 @@ describe('the most a balance may hold', () => {
         reference: 'INV-1',
       })
     ).rejects.toMatchObject({ code: 'INVALID' });
+  });
+});
+
+describe('an org erased between the check and the lock', () => {
+  it('answers ORG_NOT_FOUND, not a server error', async () => {
+    const { AccountOrgMissingError } = await import('@/lib/billing/balance/ledger');
+    mockWithAccountLock.mockRejectedValue(new AccountOrgMissingError('gone'));
+    await expect(grantBalance(ORG, { amountMicros: 1n, reason: 'r' })).rejects.toMatchObject({
+      code: 'ORG_NOT_FOUND',
+    });
+  });
+
+  it('passes any other failure through', async () => {
+    mockWithAccountLock.mockRejectedValue(new Error('db down'));
+    await expect(grantBalance(ORG, { amountMicros: 1n, reason: 'r' })).rejects.toThrow('db down');
   });
 });
 

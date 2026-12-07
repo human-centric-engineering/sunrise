@@ -47,12 +47,12 @@
  */
 
 import {
+  balanceShortfall,
   newWorkAdmission,
   prepaidCharging,
   withWorkAdmission,
   type WorkAdmission,
 } from '@/lib/billing/balance/gate';
-import { mayStartWork } from '@/lib/billing/balance/start';
 import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { orgIdForCall } from '@/lib/tenancy/context';
 import { randomUUID } from 'node:crypto';
@@ -319,8 +319,8 @@ export class OrchestrationEngine {
     });
 
     // §144 t-1216: this execution runs as admitted work, which the balance
-    // never stops part way. A new one the balance (or a monthly cap) refuses
-    // never starts: the refusal is thrown here, before any row is made.
+    // never stops part way. A new one below the reserve never starts: the
+    // refusal is thrown here, before it does anything.
     const admission = await this.admissionFor(options);
 
     // --------------------------------------------------------------
@@ -404,21 +404,37 @@ export class OrchestrationEngine {
   /**
    * The execution's admission marker (§144 t-1216), or `null` when it runs
    * inside work already admitted. At rest, and under postpaid, no balance
-   * applies, so every execution is admitted without a read. A resume (the
-   * orphan sweep, pending recovery, an approval, a retried step) is admitted:
-   * an execution that exists was admitted when it started. A new one is asked
-   * `mayStartWork` and, refused, never starts: this throws the refusal
-   * (`SpendCapExceededError`, the limit reached first) before any row exists.
+   * applies, so every execution is admitted without a read.
+   *
+   * A new execution is asked the balance and, below the reserve, never starts:
+   * this throws the refusal (`SpendCapExceededError`, cap `balance`). The
+   * monthly caps are left to the per-call gate, as before. A run the scheduler,
+   * a webhook or an inbound trigger made as a PENDING row with nothing done
+   * yet is new too, though it arrives as a resume. Any other resume (the
+   * orphan sweep, an approval, a retried step) continues an execution that
+   * did work, so was admitted, and stays admitted.
    */
   private async admissionFor(options: ExecuteOptions): Promise<WorkAdmission | null> {
     const marker = newWorkAdmission();
     if (marker === null) return null;
-    if (!options.resumeFromExecutionId && prepaidCharging() !== null) {
-      const answer = await mayStartWork(orgIdForCall());
-      if (!answer.allowed) throw new SpendCapExceededError(answer.cap, 'workflow');
+    if (prepaidCharging() !== null && (await this.startsNewWork(options))) {
+      if (await balanceShortfall(orgIdForCall())) {
+        throw new SpendCapExceededError('balance', 'workflow');
+      }
     }
     marker.admitted = true;
     return marker;
+  }
+
+  /** Whether this run starts work: not a resume, or the first run of a pre-made PENDING row. */
+  private async startsNewWork(options: ExecuteOptions): Promise<boolean> {
+    if (!options.resumeFromExecutionId) return true;
+    const row = await prisma.aiWorkflowExecution.findUnique({
+      where: { id: options.resumeFromExecutionId },
+      select: { status: true, executionTrace: true },
+    });
+    if (row?.status !== WorkflowStatus.PENDING) return false;
+    return !Array.isArray(row.executionTrace) || row.executionTrace.length === 0;
   }
 
   /**

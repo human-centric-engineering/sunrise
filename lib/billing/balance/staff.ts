@@ -23,7 +23,12 @@ import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 
 import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { prepaidCharging } from '@/lib/billing/balance/gate';
-import { withAccountLock, type WrittenEntry } from '@/lib/billing/balance/ledger';
+import {
+  AccountOrgMissingError,
+  withAccountLock,
+  type LockedLedger,
+  type WrittenEntry,
+} from '@/lib/billing/balance/ledger';
 import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
 import { runAsOrg } from '@/lib/tenancy/context';
@@ -64,6 +69,18 @@ function refuseOverMaximum(balanceMicros: bigint, amountMicros: bigint): void {
   }
 }
 
+/** {@link withAccountLock}, answering ORG_NOT_FOUND for an org erased meanwhile. */
+async function locked<T>(orgId: string, fn: (ledger: LockedLedger) => Promise<T>): Promise<T> {
+  try {
+    return await withAccountLock(orgId, fn);
+  } catch (error) {
+    if (error instanceof AccountOrgMissingError) {
+      throw new BalanceError('ORG_NOT_FOUND', 'Organisation not found');
+    }
+    throw error;
+  }
+}
+
 function resultOf(lotId: string | null, entries: WrittenEntry[], balance: bigint): StaffActResult {
   return { lotId, entryIds: entries.map((e) => e.id), balanceAfterMicros: balance };
 }
@@ -75,7 +92,7 @@ export async function grantBalance(
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
-  return withAccountLock(orgId, async (ledger) => {
+  return locked(orgId, async (ledger) => {
     refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
     const { lotId, entries } = await ledger.credit(
       'GRANT',
@@ -99,7 +116,7 @@ export async function adjustBalance(
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
-  return withAccountLock(orgId, async (ledger) => {
+  return locked(orgId, async (ledger) => {
     if (input.amountMicros > 0n) {
       refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
       const { lotId, entries } = await ledger.credit(
@@ -147,7 +164,7 @@ export async function recordOfflinePurchase(
       `currency: the app does not bill in "${input.currency}" (it bills in ${charging.currencies.join(', ')})`
     );
   }
-  return withAccountLock(orgId, async (ledger) => {
+  return locked(orgId, async (ledger) => {
     const held = ledger.account.currency;
     if (held !== null && held !== input.currency) {
       throw new BalanceError(

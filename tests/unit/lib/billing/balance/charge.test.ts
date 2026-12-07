@@ -46,6 +46,7 @@ vi.mock('@/lib/logging', () => ({
 
 import {
   SWEEP_BATCH,
+  SWEEP_MAX_LOOKBACK_MS,
   SWEEP_TRAIL_MS,
   activityOf,
   aiChargeSweep,
@@ -423,6 +424,20 @@ describe('aiChargeSweep past rows settled with no entry', () => {
     expect(first.settled).toBe(SWEEP_BATCH);
     expect(second.charged).toBe(1);
     expect(entriesFor(paid.id)).toHaveLength(1);
+  });
+});
+
+describe('aiChargeSweep’s furthest look back', () => {
+  it('leaves rows older than a day uncharged, so time charging did not apply is not charged later', async () => {
+    // The watermark was left far behind (the org was exempt for a month).
+    await openAccount(new Date(NOW.getTime() - 30 * 24 * 3_600_000));
+    const old = costRow({ createdAt: new Date(NOW.getTime() - SWEEP_MAX_LOOKBACK_MS - 60_000) });
+    const recent = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(old, recent);
+
+    expect((await aiChargeSweep(NOW)).charged).toBe(1);
+    expect(entriesFor(old.id)).toHaveLength(0);
+    expect(entriesFor(recent.id)).toHaveLength(1);
   });
 });
 

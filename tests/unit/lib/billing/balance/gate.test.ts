@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   findAccount: vi.fn(),
   aggregateLots: vi.fn(),
   moved: { listener: null as null | ((orgId: string, movedMicros: bigint) => void) },
+  ensurePlanAllowance: vi.fn(),
+}));
+
+vi.mock('@/lib/billing/balance/expiry', () => ({
+  ensurePlanAllowance: mocks.ensurePlanAllowance,
 }));
 
 vi.mock('@/lib/billing/plans', () => ({ aiCharging: mocks.aiCharging }));
@@ -634,5 +639,49 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
       orgId: ORG,
       error: 'connection reset',
     });
+  });
+});
+
+describe('a plan allowance made at the reserve check', () => {
+  beforeEach(() => {
+    forgetBalances();
+    mocks.runAsOrg.mockImplementation((_orgId: string, fn: () => Promise<unknown>) => fn());
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n }));
+  });
+
+  it('makes the period’s allowance when the balance is short, and lets the work in', async () => {
+    seedBalance(0n);
+    mocks.ensurePlanAllowance.mockImplementation(async () => {
+      seedBalance(500_000_000n);
+      return true;
+    });
+
+    await expect(balanceShortfall(ORG)).resolves.toBeNull();
+    expect(mocks.ensurePlanAllowance).toHaveBeenCalledWith(ORG, expect.any(Date));
+  });
+
+  it('refuses as before when there is no allowance to make', async () => {
+    seedBalance(0n);
+    mocks.ensurePlanAllowance.mockResolvedValue(false);
+    await expect(balanceShortfall(ORG)).resolves.toEqual({
+      balanceMicros: 0n,
+      reserveMicros: 5_000_000n,
+    });
+  });
+
+  it('refuses, and says so, when making it fails', async () => {
+    seedBalance(0n);
+    mocks.ensurePlanAllowance.mockRejectedValue(new Error('db down'));
+    await expect(balanceShortfall(ORG)).resolves.not.toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(
+      'billing: making a plan allowance at the reserve check failed',
+      expect.objectContaining({ orgId: ORG, error: 'db down' })
+    );
+  });
+
+  it('asks nothing of the allowance when the balance is enough', async () => {
+    seedBalance(50_000_000n);
+    await expect(balanceShortfall(ORG)).resolves.toBeNull();
+    expect(mocks.ensurePlanAllowance).not.toHaveBeenCalled();
   });
 });

@@ -42,6 +42,13 @@ export const SWEEP_MIN_AGE_MS = 60 * 1000;
 /** How far behind the newest settled row the watermark stays. */
 export const SWEEP_TRAIL_MS = 60 * 60 * 1000;
 
+/**
+ * How far back the sweep ever looks: a day. Rows older than that are left
+ * uncharged, so time an org was exempt, or charging was off, is not charged
+ * when it ends (the watermark does not move while nothing is charged).
+ */
+export const SWEEP_MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
 /** The most cost rows one org's sweep charges in a tick. */
 export const SWEEP_BATCH = 200;
 
@@ -227,10 +234,12 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
     (await withAccountLock(orgId, (ledger) => Promise.resolve(ledger.account.chargedThrough), now));
 
   const newest = new Date(now.getTime() - SWEEP_MIN_AGE_MS);
+  const floor = new Date(now.getTime() - SWEEP_MAX_LOOKBACK_MS);
+  const after = watermark.getTime() > floor.getTime() ? watermark : floor;
   const rows = await prisma.$queryRaw<AiCostLog[]>`
     SELECT c.* FROM "ai_cost_log" c
     WHERE c."orgId" = ${orgId}
-      AND c."createdAt" > ${watermark}
+      AND c."createdAt" > ${after}
       AND c."createdAt" <= ${newest}
       AND c."isLocal" = false
       AND (${charging.ownKeyFee} OR c."ownKey" = false)

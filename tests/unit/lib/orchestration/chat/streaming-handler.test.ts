@@ -682,6 +682,39 @@ describe('StreamingChatHandler', () => {
       expect(isAdmittedWork()).toBe(false);
     });
 
+    it('lets a turn on a local model go below the reserve, but not as admitted work', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () =>
+        isAdmittedWork() ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+      );
+      vi.mocked(isLocalProvider).mockImplementation(async () => true);
+      const seen: boolean[] = [];
+      const provider = {
+        ...mockProvider([
+          [
+            { type: 'text', content: 'Local' },
+            { type: 'done', usage: { inputTokens: 1, outputTokens: 1 } },
+          ],
+        ]),
+        isLocal: true,
+      };
+      const stream = provider.chatStream;
+      provider.chatStream = vi.fn(async function* (...args: unknown[]) {
+        seen.push(isAdmittedWork());
+        yield* stream(...(args as []));
+      });
+      (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+        provider,
+        usedSlug: 'ollama',
+      });
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toContainEqual({ type: 'content', delta: 'Local' });
+      // A paid fallback or tool it reaches is still held to the balance.
+      expect(seen).toEqual([false]);
+    });
+
     it('asks nothing of the balance at rest', async () => {
       const events = await collect(streamChat(baseRequest));
       expect(events.find((e) => (e as { type: string }).type === 'error')).toBeUndefined();

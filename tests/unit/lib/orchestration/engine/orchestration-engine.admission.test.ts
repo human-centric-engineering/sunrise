@@ -96,8 +96,8 @@ vi.mock('@/lib/orchestration/engine/lease', () => ({
 vi.mock('@/lib/billing/balance/gate', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/gate')>()),
   prepaidCharging: vi.fn(() => null),
+  balanceShortfall: vi.fn(async () => null),
 }));
-vi.mock('@/lib/billing/balance/start', () => ({ mayStartWork: vi.fn() }));
 
 import { OrchestrationEngine } from '@/lib/orchestration/engine/orchestration-engine';
 import {
@@ -105,8 +105,12 @@ import {
   registerStepType,
 } from '@/lib/orchestration/engine/executor-registry';
 import { claimLease, startHeartbeat } from '@/lib/orchestration/engine/lease';
-import { isAdmittedWork, prepaidCharging, withAdmittedWork } from '@/lib/billing/balance/gate';
-import { mayStartWork } from '@/lib/billing/balance/start';
+import {
+  balanceShortfall,
+  isAdmittedWork,
+  prepaidCharging,
+  withAdmittedWork,
+} from '@/lib/billing/balance/gate';
 import { prisma } from '@/lib/db/client';
 import type { WorkflowDefinition } from '@/types/orchestration';
 
@@ -161,6 +165,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   __resetRegistryForTests();
   vi.mocked(prepaidCharging).mockImplementation(() => null);
+  vi.mocked(balanceShortfall).mockResolvedValue(null);
   vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue(ROW as never);
   vi.mocked(prisma.aiWorkflowExecution.create).mockResolvedValue(ROW as never);
   vi.mocked(prisma.aiWorkflowExecution.updateMany).mockResolvedValue({ count: 1 });
@@ -173,25 +178,22 @@ afterEach(() => {
 });
 
 describe('a workflow execution’s admission (§144 t-1216)', () => {
+  const SHORT = { balanceMicros: 0n, reserveMicros: 5_000_000n };
+
   it('admits every execution at rest, asking nothing', async () => {
     expect(await stepWasAdmitted()).toBe(true);
-    expect(mayStartWork).not.toHaveBeenCalled();
+    expect(balanceShortfall).not.toHaveBeenCalled();
   });
 
-  it('admits a new execution mayStartWork allows', async () => {
+  it('admits a new execution the balance allows', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
-    vi.mocked(mayStartWork).mockResolvedValue({ allowed: true });
     expect(await stepWasAdmitted()).toBe(true);
-    expect(mayStartWork).toHaveBeenCalledTimes(1);
+    expect(balanceShortfall).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses to start a new execution the balance refuses, before any row is made', async () => {
+  it('refuses to start a new execution below the reserve, before any row is made', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
-    vi.mocked(mayStartWork).mockResolvedValue({
-      allowed: false,
-      cap: 'balance',
-      code: 'balance_too_low',
-    });
+    vi.mocked(balanceShortfall).mockResolvedValue(SHORT);
     await expect(stepWasAdmitted()).rejects.toMatchObject({
       cap: 'balance',
       code: 'balance_too_low',
@@ -199,22 +201,41 @@ describe('a workflow execution’s admission (§144 t-1216)', () => {
     expect(prisma.aiWorkflowExecution.create).not.toHaveBeenCalled();
   });
 
-  it.each(['running', 'pending', 'paused_for_approval'])(
-    'admits a resumed %s execution without asking: it was admitted when it started',
-    async (status) => {
+  it('refuses the first run of a pending row a schedule or trigger made, which did nothing yet', async () => {
+    vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+    vi.mocked(balanceShortfall).mockResolvedValue(SHORT);
+    vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue({
+      ...ROW,
+      status: 'pending',
+      executionTrace: [],
+    } as never);
+    await expect(stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).rejects.toMatchObject({
+      cap: 'balance',
+    });
+  });
+
+  it.each([
+    ['running', []],
+    ['paused_for_approval', [{ stepId: 'x' }]],
+    // An approval or a retried step sets the row to pending; it has done work.
+    ['pending', [{ stepId: 'x' }]],
+  ])(
+    'admits a resumed %s execution that did work without asking the balance',
+    async (status, executionTrace) => {
       vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockResolvedValue(SHORT);
       vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue({
         ...ROW,
         status,
+        executionTrace,
       } as never);
       expect(await stepWasAdmitted({ resumeFromExecutionId: 'exec_test' })).toBe(true);
-      expect(mayStartWork).not.toHaveBeenCalled();
     }
   );
 
   it('belongs to the admitted work it starts in, without asking', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
     expect(await withAdmittedWork(() => stepWasAdmitted())).toBe(true);
-    expect(mayStartWork).not.toHaveBeenCalled();
+    expect(balanceShortfall).not.toHaveBeenCalled();
   });
 });

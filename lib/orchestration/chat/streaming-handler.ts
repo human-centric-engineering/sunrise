@@ -63,10 +63,12 @@ import { fallbackCallContext } from '@/lib/orchestration/llm/provider-eligibilit
 import { resolveAgentProviderAndModel } from '@/lib/orchestration/llm/agent-resolver';
 import {
   admitCurrentWork,
+  balanceShortfall,
   newWorkAdmission,
   prepaidCharging,
   withWorkAdmission,
 } from '@/lib/billing/balance/gate';
+import { orgIdForCall } from '@/lib/tenancy/context';
 import {
   keepFlaggedGroups,
   readFlaggedGroups,
@@ -825,8 +827,13 @@ export class StreamingChatHandler {
           }
         }
         // The turn passed its check: everything it does from here is admitted
-        // work, which the balance never stops part way (§144 t-1216).
-        admitCurrentWork();
+        // work, which the balance never stops part way (§144 t-1216). Only when
+        // the balance itself passed: a turn let in because its provider is
+        // local, or on the org's own key, is not admitted, so a paid fallback,
+        // tool or workflow it starts is still held to the balance call by call.
+        if (prepaidCharging() === null || (await balanceShortfall(orgIdForCall())) === null) {
+          admitCurrentWork();
+        }
 
         // Budget warning at 80%, for a turn that goes on with its agent's cap
         // not yet reached.

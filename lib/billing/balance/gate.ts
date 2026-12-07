@@ -226,7 +226,33 @@ export async function balanceShortfall(
     });
     return null;
   }
+  if (isBelowReserve(balanceMicros, charging.reserveMicros) && (await madeAllowance(orgId))) {
+    // A new period's allowance the hourly job has not made yet: made now, so
+    // an org on a plan is not refused for the hour after its period turns.
+    forgetBalances(orgId);
+    balanceMicros = await cachedSpendableBalance(orgId);
+  }
   return isBelowReserve(balanceMicros, charging.reserveMicros)
     ? { balanceMicros, reserveMicros: charging.reserveMicros }
     : null;
+}
+
+/**
+ * Make the org's allowance for the period it is in, if its plan has one not
+ * made yet; whether one was made. Only asked when the balance is short, so a
+ * gate that passes writes nothing. A failure is logged and answers no.
+ */
+async function madeAllowance(orgId: string): Promise<boolean> {
+  try {
+    // Imported when needed: expiry reads the price book and the ledger, which
+    // import this module.
+    const { ensurePlanAllowance } = await import('@/lib/billing/balance/expiry');
+    return await runAsOrg(orgId, () => ensurePlanAllowance(orgId, new Date()));
+  } catch (error) {
+    logger.warn('billing: making a plan allowance at the reserve check failed', {
+      orgId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
 }
