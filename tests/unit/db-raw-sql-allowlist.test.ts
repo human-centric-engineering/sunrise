@@ -96,6 +96,16 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'knowledge-graph adjacency aggregation',
   },
   {
+    file: 'lib/billing/balance/charge.ts',
+    calls: 1,
+    why: "the aiChargeSweep job (§144 t-1216): the org's cost rows after its watermark with no part-0 ledger entry (`NOT EXISTS` on `billing_ledger_entry` by `costLogId`, which is a plain column, not a relation Prisma can filter on). Runs as the org the job visits, filters on that `orgId` explicitly, and both tables carry org_isolation; every value is a bound parameter",
+  },
+  {
+    file: 'lib/billing/balance/ledger.ts',
+    calls: 2,
+    why: 'the balance\'s lock (§144 t-1216): `INSERT … ON CONFLICT ("orgId") DO NOTHING` so an org\'s first write has an account row to lock, and `SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Prisma has no call for either. Run as the org, inside its transaction, by the one org id; the table carries org_isolation',
+  },
+  {
     file: 'lib/billing/signup-plan.ts',
     calls: 1,
     why: "the signupPlans job (§139 t-1096): the select of the ACTIVE orgs with a registered free plan waiting from their signup (`settings->>'signupPlan' = ANY(…)`), not awaiting their founder (`settings ? …`) and owing no org-created hook this process runs (`settings->'orgCreated'->'owed' ?| …`): JSON key and array tests Prisma cannot express. Touches only `org`, a system table with no row policy; every value is a bound parameter, and the job runs once, not per org",

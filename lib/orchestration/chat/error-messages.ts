@@ -43,9 +43,8 @@ const ERROR_MAP: Record<string, UserFacingError> = {
   },
   balance_too_low: {
     title: 'Balance Too Low',
-    message: 'Your organisation’s balance is too low to start new AI work.',
-    action:
-      'An owner of the organisation can add to the balance, or the work can use a local model.',
+    message: 'The prepaid balance is too low to start new AI work.',
+    action: 'Add to the balance, or switch to a local model.',
   },
   global_budget_exceeded: {
     title: 'Monthly Budget Reached',

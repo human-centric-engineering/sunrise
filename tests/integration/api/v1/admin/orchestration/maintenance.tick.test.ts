@@ -256,6 +256,9 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'signupPlans',
       'usageReports',
       'usageNotices',
+      'aiChargeSweep',
+      'balanceExpiry',
+      'financialRecordRetention',
     ]);
     expect(body.data.durationMs).toEqual(expect.any(Number));
   });
