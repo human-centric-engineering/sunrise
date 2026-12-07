@@ -53,6 +53,11 @@ vi.mock('@/lib/waitlist/retention', () => ({ runWaitlistRetention: vi.fn() }));
 // The financial-record prune's result is what its foundWork reads (t-1217);
 // balanceExpiry stays real.
 const mockPruneFinancial = vi.hoisted(() => vi.fn());
+// The top-up job's result is what its foundWork reads (t-1218).
+const mockTopUps = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 })
+);
+vi.mock('@/lib/billing/balance/top-up-job', () => ({ balanceTopUps: mockTopUps }));
 vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
   pruneDetachedFinancialRecords: mockPruneFinancial,
@@ -138,6 +143,7 @@ function contextsSeenBy(task: (typeof ALL_TASKS)[number]): Array<string | null |
 /** Every task reporting "nothing found" — the idle deployment this feature targets. */
 function mockIdleTasks(): void {
   mockPruneFinancial.mockResolvedValue({ entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 0 });
+  mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -208,6 +214,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'aiChargeSweep',
       'balanceExpiry',
       'financialRecordRetention',
+      'balanceTopUps',
     ]);
   });
 
@@ -247,6 +254,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['aiChargeSweep', 'per-org'],
       ['balanceExpiry', 'per-org'],
       ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
+      ['balanceTopUps', 'per-org'],
     ]);
   });
 
@@ -263,6 +271,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'evaluationRuns',
       'pendingErasures',
       'aiChargeSweep',
+      'balanceTopUps',
     ]);
   });
 });
@@ -475,6 +484,18 @@ describe('runDuePlatformJobs — foundWork', () => {
           entriesDeleted: 0,
           lotsDeleted: 0,
           paymentsDeleted: 2,
+        }),
+    ],
+    [
+      // A top-up charged, asked again, fetched or failed is work (t-1218).
+      'balanceTopUps',
+      () =>
+        mockTopUps.mockResolvedValue({
+          charged: 1,
+          askedAgain: 0,
+          fetched: 0,
+          failed: 0,
+          atMaximum: 0,
         }),
     ],
     [

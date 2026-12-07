@@ -33,6 +33,10 @@ vi.mock('@/lib/billing/usage-report', () => ({
   reportBeforeCancelling: mockReportBeforeCancelling,
 }));
 
+// What stopping top-up writes is top-up.test.ts; here, that it comes first.
+const mockStopTopUp = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('@/lib/billing/balance/top-up', () => ({ stopTopUpForErasure: mockStopTopUp }));
+
 import { BillingErasureError, cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
 import { logger } from '@/lib/logging';
 
@@ -64,6 +68,32 @@ beforeEach(() => {
 });
 
 describe('cancelOrgSubscriptionsAtProvider', () => {
+  it('stops automatic top-up before it reports or cancels anything (t-1218)', async () => {
+    mockStopTopUp.mockResolvedValueOnce(true);
+
+    await cancelOrgSubscriptionsAtProvider(ORG);
+
+    expect(mockStopTopUp).toHaveBeenCalledWith(ORG);
+    expect(mockStopTopUp.mock.invocationCallOrder[0]).toBeLessThan(
+      mockReportBeforeCancelling.mock.invocationCallOrder[0]
+    );
+    expect(mockStopTopUp.mock.invocationCallOrder[0]).toBeLessThan(
+      provider.cancelSubscription.mock.invocationCallOrder[0]
+    );
+    expect(logger.info).toHaveBeenCalledWith('billing: automatic top-up stopped for org erasure', {
+      orgId: ORG,
+    });
+  });
+
+  it('stops automatic top-up even while billing is off', async () => {
+    fake.provider = null;
+    record.row = null;
+
+    await cancelOrgSubscriptionsAtProvider(ORG);
+
+    expect(mockStopTopUp).toHaveBeenCalledWith(ORG);
+  });
+
   it('reports the open period’s usage before it cancels anything (t-1097)', async () => {
     mockReportBeforeCancelling.mockResolvedValueOnce(2);
 

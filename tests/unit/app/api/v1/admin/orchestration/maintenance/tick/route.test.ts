@@ -577,6 +577,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'aiChargeSweep',
       'balanceExpiry',
       'financialRecordRetention',
+      'balanceTopUps',
     ]);
     expect(typeof body.data.durationMs).toBe('number');
     expect(body.data.durationMs).toBeGreaterThanOrEqual(0);
@@ -707,8 +708,9 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
     // waitlistRetention in §125 t-976/t-977, orgCreatedHooks in §134 t-1061,
     // abandonedSignupOrgs in §134 t-1062, signupPlans in §139 t-1096,
     // usageReports and usageNotices in §139 t-1097, aiChargeSweep,
-    // balanceExpiry and financialRecordRetention in §144 t-1216).
-    expect(body.data.backgroundTasks).toHaveLength(20);
+    // balanceExpiry and financialRecordRetention in §144 t-1216,
+    // balanceTopUps in §144 t-1218).
+    expect(body.data.backgroundTasks).toHaveLength(21);
   });
 
   it('returns a readable schedules.error when processDueSchedules rejects a non-Error', async () => {

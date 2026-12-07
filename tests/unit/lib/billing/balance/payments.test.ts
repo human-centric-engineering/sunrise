@@ -68,6 +68,9 @@ interface PaymentRowFake {
   disputeMicros: bigint | null;
   disputeAppliedAt: Date | null;
   paidAt: Date | null;
+  topUp: boolean;
+  savesPaymentMethod: boolean;
+  createdAt: Date;
 }
 
 let db: FakeLedgerDb;
@@ -154,6 +157,9 @@ function addPayment(over: Partial<PaymentRowFake> = {}): PaymentRowFake {
     disputeMicros: null,
     disputeAppliedAt: null,
     paidAt: null,
+    topUp: false,
+    savesPaymentMethod: false,
+    createdAt: new Date('2026-12-07T11:00:00Z'),
     ...over,
   };
   rows.push(row);
@@ -629,5 +635,84 @@ describe('reconcilePayment', () => {
     db.entries.push({ ...db.entries[0], id: 'spend', kind: 'USAGE', amountMicros: -LOT });
     await reconcile(provider(row, { refundedMinor: 1000n }));
     expect(balance()).toBe(-LOT);
+  });
+});
+
+describe('reconcilePayment and automatic top-up (§144 t-1218)', () => {
+  const PAUSED_AT = new Date('2026-12-07T10:00:00Z');
+
+  /** The org's account, on and paused since `pausedAt`. */
+  function pausedAccount(pausedAt: Date | null = PAUSED_AT) {
+    db.accounts.set(ORG, {
+      id: 'acc_1',
+      orgId: ORG,
+      currency: 'gbp',
+      balanceMicros: 0n,
+      chargedThrough: NOW,
+      topUpEnabled: true,
+      topUpPausedAt: pausedAt,
+    } as never);
+    return db.accounts.get(ORG) as unknown as { topUpPausedAt: Date | null };
+  }
+
+  it('resumes top-up when a pack whose checkout saved the card is paid after the pause began', async () => {
+    const account = pausedAccount();
+    const row = addPayment({ savesPaymentMethod: true });
+
+    await reconcile(provider(row));
+
+    expect(account.topUpPausedAt).toBeNull();
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      'billing: a pack bought with the card saved resumes automatic top-up',
+      { orgId: ORG }
+    );
+  });
+
+  it('does not resume for a pack whose checkout did not save the card', async () => {
+    const account = pausedAccount();
+    const row = addPayment({ savesPaymentMethod: false });
+
+    await reconcile(provider(row));
+
+    expect(account.topUpPausedAt).toEqual(PAUSED_AT);
+  });
+
+  it('does not resume for a saving checkout made before the pause (a card since declined)', async () => {
+    const account = pausedAccount(new Date('2026-12-07T11:30:00Z'));
+    const row = addPayment({ savesPaymentMethod: true });
+
+    await reconcile(provider(row));
+
+    expect(account.topUpPausedAt).toEqual(new Date('2026-12-07T11:30:00Z'));
+  });
+
+  it('does not resume on a paid top-up, only on a pack bought through checkout', async () => {
+    const account = pausedAccount();
+    const row = addPayment({ topUp: true, savesPaymentMethod: true });
+
+    await reconcile(provider(row));
+
+    expect(account.topUpPausedAt).toEqual(PAUSED_AT);
+  });
+
+  it('keeps a top-up waiting for its cardholder, and its reference, when the first attempt is reported failed', async () => {
+    const row = addPayment({ topUp: true, status: 'NEEDS_CUSTOMER', paymentRef: 'pi_first' });
+
+    await reconcile(provider(row, { ref: 'pi_other', status: 'failed' }));
+
+    expect(row.status).toBe('NEEDS_CUSTOMER');
+    expect(row.paymentRef).toBe('pi_first');
+    expect(db.lots).toHaveLength(0);
+  });
+
+  it('credits a top-up waiting for its cardholder once its payment succeeds, under the reference paid', async () => {
+    const row = addPayment({ topUp: true, status: 'NEEDS_CUSTOMER', paymentRef: 'pi_first' });
+
+    await reconcile(provider(row, { ref: 'pi_paid' }));
+
+    expect(row.status).toBe('PAID');
+    expect(row.paymentRef).toBe('pi_paid');
+    expect(balance()).toBe(LOT);
+    expectInvariants();
   });
 });

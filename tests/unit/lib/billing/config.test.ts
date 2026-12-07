@@ -47,6 +47,7 @@ import {
   __resetBillingProviderForTests,
   billingEnabled,
   billingProvider,
+  billingProviderChargesWithoutCustomer,
   billingProviderOneOffCheckout,
   billingProviderState,
   billingProviderTaxCapability,
@@ -507,5 +508,115 @@ describe('the provider’s missing-thing errors', () => {
     expect(error.name).toBe('BillingCustomerMissingError');
     expect(error.customerRef).toBe('cus_gone');
     expect(error.message).toContain('"cus_gone"');
+  });
+});
+
+/** An adapter that charges without the customer, with what it declares and implements. */
+function charger(key: string, declares: boolean, implement = declares): BillingProvider {
+  return {
+    key,
+    ...(declares ? { capabilities: { chargeWithoutCustomer: true } } : {}),
+    ...(implement ? { chargeForPack: vi.fn(), fetchPayment: vi.fn() } : {}),
+  } as unknown as BillingProvider;
+}
+
+describe('registerBillingProvider and chargeWithoutCustomer (§144 t-1218)', () => {
+  it.each([
+    ['a string', 'yes'],
+    ['a number', 1],
+    ['null', null],
+  ])('refuses %s, naming the key and the value', (_name, value) => {
+    expect(() =>
+      registerBillingProvider({
+        key: 'paddle',
+        create: () => fakeProvider('paddle'),
+        chargeWithoutCustomer: value as unknown as boolean,
+      })
+    ).toThrow(
+      `Billing provider "paddle" declares chargeWithoutCustomer ${JSON.stringify(value)}; it must be true, false, or left out`
+    );
+  });
+});
+
+describe('billingProviderChargesWithoutCustomer (§144 t-1218)', () => {
+  it('is false when no provider is named, without initialising the app', () => {
+    setEnv({});
+    expect(billingProviderChargesWithoutCustomer()).toBe(false);
+    expect(appBilling.init).not.toHaveBeenCalled();
+  });
+
+  it('is true for stripe without building it', () => {
+    loaded.stripe = false;
+    setEnv({ BILLING_PROVIDER: 'stripe' });
+    expect(billingProviderChargesWithoutCustomer()).toBe(true);
+    expect(loaded.stripe).toBe(false);
+  });
+
+  it('reads an app’s provider from its registration, without building it', () => {
+    const create = vi.fn(() => charger('topup', true));
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({ key: 'topup', create, chargeWithoutCustomer: true });
+      registerBillingProvider({ key: 'plain', create: () => fakeProvider('plain') });
+    });
+
+    setEnv({ BILLING_PROVIDER: 'topup' });
+    expect(billingProviderChargesWithoutCustomer()).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+
+    setEnv({ BILLING_PROVIDER: 'plain' });
+    expect(billingProviderChargesWithoutCustomer()).toBe(false);
+
+    setEnv({ BILLING_PROVIDER: 'nobody' });
+    expect(billingProviderChargesWithoutCustomer()).toBe(false);
+  });
+});
+
+describe('building an adapter against its chargeWithoutCustomer registration (§144 t-1218)', () => {
+  it('builds an adapter whose capability matches its registration', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'charges',
+        create: () => charger('charges', true),
+        chargeWithoutCustomer: true,
+      });
+    });
+    setEnv({ BILLING_PROVIDER: 'charges' });
+    expect((await billingProvider())?.key).toBe('charges');
+  });
+
+  it('refuses an adapter that declares it without chargeForPack and fetchPayment', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'half',
+        create: () => charger('half', true, false),
+        chargeWithoutCustomer: true,
+      });
+    });
+    setEnv({ BILLING_PROVIDER: 'half' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "half" declares chargeWithoutCustomer and must implement chargeForPack and fetchPayment'
+    );
+  });
+
+  it('refuses an adapter that differs from its registration, naming both', async () => {
+    appBilling.init.mockImplementation(() => {
+      registerBillingProvider({
+        key: 'under',
+        create: () => charger('under', false),
+        chargeWithoutCustomer: true,
+      });
+      registerBillingProvider({ key: 'over', create: () => charger('over', true) });
+    });
+
+    setEnv({ BILLING_PROVIDER: 'under' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "under" is registered with chargeWithoutCustomer true and declares capabilities.chargeWithoutCustomer false'
+    );
+
+    __resetBillingProviderForTests();
+    setEnv({ BILLING_PROVIDER: 'over' });
+    await expect(billingProvider()).rejects.toThrow(
+      'Billing provider "over" is registered with chargeWithoutCustomer false and declares capabilities.chargeWithoutCustomer true'
+    );
   });
 });

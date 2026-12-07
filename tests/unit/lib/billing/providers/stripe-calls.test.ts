@@ -295,6 +295,7 @@ describe('createCheckout and tax (t-1210)', () => {
       tax: 'calculates',
       oneOffCheckout: true,
       refundEvents: true,
+      chargeWithoutCustomer: true,
     });
   });
 

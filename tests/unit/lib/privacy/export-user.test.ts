@@ -1003,6 +1003,8 @@ describe('exportUserData', () => {
       OrgSubdomain: ['org'],
       // The org, and the provider row's name, of each key the subject last saved (§137).
       AiOrgProviderKey: ['org', 'providerConfig'],
+      // The name of the org each top-up consent the subject gave was for (§144 t-1218).
+      TopUpConsent: ['org'],
       // The messages and share link of the subject's own conversations.
       AiConversation: ['messages', 'share'],
     };
