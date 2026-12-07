@@ -230,6 +230,17 @@ async function stripeMockSection(url: string): Promise<void> {
       cancelUrl: 'https://app.test/c',
     })
   );
+  await run('checkout with the tax instruction (t-1210)', () =>
+    adapter.createCheckout({
+      orgId: 'org_smoke',
+      orgName: 'Smoke',
+      customerRef: 'cus_1',
+      priceLookupKey: 'pro_monthly',
+      successUrl: 'https://app.test/s',
+      cancelUrl: 'https://app.test/c',
+      tax: { calculate: true, collectTaxId: true, collectBillingAddress: true },
+    })
+  );
   await run('customer search by org', () => adapter.findCustomerRefs('org_smoke'));
   await run('meter event', () =>
     adapter.reportUsage({
