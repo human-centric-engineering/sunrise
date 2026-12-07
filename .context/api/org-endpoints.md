@@ -1007,16 +1007,17 @@ threshold (§144 t-1218,
 Amounts are decimal strings: the threshold in micros of the balance's unit,
 money in minor units of the org's currency. Each answers the view:
 
-| Field       | What                                                                                                                                              |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `available` | Whether top-up can be set here; when not, `unavailable: { reason, message }` (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`) |
-| `state`     | `off`, `on`, `in_flight`, `needs_customer`, `card_needed`, `paused` or `at_maximum`                                                               |
-| `settings`  | `enabled`, `thresholdMicros`, `packKey`, `monthlyMaximumMinor`, `maximumIncludesTax`, `pausedAt`, `dueAt`                                         |
-| `inFlight`  | The top-up the provider has not finished with: `paymentId`, `status` (`PENDING` or `NEEDS_CUSTOMER`), `createdAt`; else `null`                    |
-| `month`     | This UTC month: `from`, `to`, `chargedMinor` (what counts toward the maximum), `maximumMinor`                                                     |
-| `consent`   | The consent in force: `id`, `agreedAt`, `userId`, `text`, `locale`; else `null`                                                                   |
-| `packs`     | The packs on sale in the org's currency: `key`, `label`, `currency`, `priceMinor`, `taxInclusive`, `micros`                                       |
-| `terms`     | The text to agree to, for the query's settings (all three, or none for the settings in force): `text`, `locale`, `digest`, the pack and its price |
+| Field              | What                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `available`        | Whether top-up can be set here; when not, `unavailable: { reason, message }` (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`)   |
+| `state`            | `off`, `on`, `in_flight`, `needs_customer`, `card_needed`, `paused` or `at_maximum`                                                                 |
+| `settings`         | `enabled`, `thresholdMicros`, `packKey`, `monthlyMaximumMinor`, `maximumIncludesTax`, `pausedAt`, `dueAt`                                           |
+| `inFlight`         | The top-up the provider has not finished with: `paymentId`, `status` (`PENDING` or `NEEDS_CUSTOMER`), `createdAt`; else `null`                      |
+| `month`            | This UTC month: `from`, `to`, `chargedMinor` (what counts toward the maximum), `maximumMinor`                                                       |
+| `consent`          | The consent in force: `id`, `agreedAt`, `userId`, `text`, `locale`; else `null`                                                                     |
+| `packs`            | The packs on sale in the org's currency: `key`, `label`, `currency`, `priceMinor`, `taxInclusive`, `micros`                                         |
+| `terms`            | The text to agree to, for the query's settings (all three, or none for the settings in force): `text`, `locale`, `digest`, the pack and its price   |
+| `termsUnavailable` | When the settings in force no longer fit the price list (a pack withdrawn, a price above the maximum): `{ reason, message }`, and `terms` is `null` |
 
 `PUT` agrees to the terms whose `digest` `GET` gave for the same settings:
 it writes a `TopUpConsent` with that exact text and ends the earlier one,
