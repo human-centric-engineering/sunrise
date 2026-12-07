@@ -354,13 +354,17 @@ export const PRIVACY_CONFIDENTIAL = 'privacy_confidential';
  * `agent` is the agent's own cap, which the gate enforces only for a chat turn
  * that holds paid calls for it (`withPaidCallHold`). `balance` is an org's
  * prepaid balance below the app's reserve (§144 t-1216), refused for new work
- * only: work already admitted finishes.
+ * only: work already admitted finishes. `unrated` is a call on a model the
+ * org's price list has no rate for, charged per native token with no fallback
+ * markup, so the call has no price (§144 t-1224); refused inside admitted work
+ * too.
  */
 export const SPEND_CAP_CODES = {
   agent: 'budget_exceeded',
   org: 'org_budget_exceeded',
   global: 'global_budget_exceeded',
   balance: 'balance_too_low',
+  unrated: 'model_unrated',
 } as const;
 
 /**

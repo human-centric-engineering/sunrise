@@ -130,6 +130,8 @@ describe('ExecutorError — a spend-cap refusal in the cause chain (§110 t-788)
   it.each([
     ['org', 'org_budget_exceeded'],
     ['global', 'global_budget_exceeded'],
+    // §144 t-1224: a model with no price is refused the same on every retry.
+    ['unrated', 'model_unrated'],
   ] as const)('keeps the %s cap’s code and never retries it', (cap, code) => {
     // The cap is still reached on the next attempt, whatever executor wrapped it.
     const wrapped = new Error('planner failed', {

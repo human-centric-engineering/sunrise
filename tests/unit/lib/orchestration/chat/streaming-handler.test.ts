@@ -133,6 +133,7 @@ vi.mock('@/lib/billing/balance/gate', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/gate')>()),
   prepaidCharging: vi.fn(() => null),
   balanceShortfall: vi.fn(async () => null),
+  unratedModel: vi.fn(async () => null),
 }));
 
 vi.mock('@/lib/orchestration/llm/cost-tracker', () => ({
@@ -297,7 +298,7 @@ const { SpendCapExceededError, assertWithinSpendCaps } =
 const { ProviderCallRefusedError } = await import('@/lib/orchestration/llm/provider-eligibility');
 const { PrivacyRefusedError } = await import('@/lib/orchestration/llm/privacy-stage');
 const { getUserFacingError } = await import('@/lib/orchestration/chat/error-messages');
-const { prepaidCharging, balanceShortfall, isAdmittedWork, withAdmittedWork } =
+const { prepaidCharging, balanceShortfall, isAdmittedWork, unratedModel, withAdmittedWork } =
   await import('@/lib/billing/balance/gate');
 const {
   createPrivacyScope,
@@ -651,6 +652,25 @@ describe('StreamingChatHandler', () => {
       expect(events[0]).toMatchObject({ type: 'error', code: 'balance_too_low' });
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+    });
+
+    it('refuses a turn on a model the price list cannot price before anything is saved (t-1224)', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(unratedModel).mockImplementation(async (_orgId, model) =>
+        model === undefined ? null : { model, priceBookVersionId: 'cmversion0000000000000001' }
+      );
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: 'error', code: 'model_unrated' });
+      expect(
+        vi.mocked(unratedModel).mock.calls.some(([, model]) => model === makeAgent().model)
+      ).toBe(true);
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+      expect(prisma.aiMessage.create).not.toHaveBeenCalled();
+      expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+      vi.mocked(unratedModel).mockImplementation(async () => null);
     });
 
     // Which limit is named when the monthly caps and the balance are both
@@ -1193,6 +1213,39 @@ describe('StreamingChatHandler', () => {
     expect(persistedErrorMarker()).toMatchObject({
       metadata: { error: true, errorCode: 'budget_exceeded' },
     });
+  });
+
+  it('ends the turn with model_unrated when the gate refuses a model with no price (t-1224)', async () => {
+    // Per native token with no fallback markup: the provider gate refuses the
+    // call before the vendor is reached. The reader is told why, in the
+    // registry's words, and no budget_exceeded webhook names it: it is not a budget.
+    const paid = {
+      ...mockProvider([]),
+      chatStream: vi.fn(async function* () {
+        yield* [];
+        throw new SpendCapExceededError('unrated', 'anthropic');
+      }),
+    };
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: paid,
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<{
+      type: string;
+      code?: string;
+      message?: string;
+    }>;
+
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      code: 'model_unrated',
+      message: expect.stringContaining('has no price set'),
+    });
+    expect(persistedErrorMarker()).toMatchObject({
+      metadata: { error: true, errorCode: 'model_unrated' },
+    });
+    expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
   });
 
   it('fails over to a local fallback when a cap refuses the paid primary, without tripping its breaker', async () => {

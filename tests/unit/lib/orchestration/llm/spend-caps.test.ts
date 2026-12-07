@@ -36,8 +36,12 @@ const mockLogger = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
 // The prepaid balance (§144 t-1216) is the gate's own tests; here it is asked, and answers.
-const balance = vi.hoisted(() => ({ shortfall: vi.fn() }));
-vi.mock('@/lib/billing/balance/gate', () => ({ balanceShortfall: balance.shortfall }));
+// The unrated-model check (§144 t-1224) likewise: `unrated-model.test.ts` runs it for real.
+const balance = vi.hoisted(() => ({ shortfall: vi.fn(), unrated: vi.fn() }));
+vi.mock('@/lib/billing/balance/gate', () => ({
+  balanceShortfall: balance.shortfall,
+  unratedModel: balance.unrated,
+}));
 
 import {
   SPEND_TOTAL_TTL_MS,
@@ -82,6 +86,7 @@ beforeEach(() => {
   forgetSpendCaps();
   vi.clearAllMocks();
   balance.shortfall.mockResolvedValue(null);
+  balance.unrated.mockResolvedValue(null);
   mockMode.value = 'single';
   spendByOrg = {};
   settingsByOrg = {};
@@ -789,6 +794,39 @@ describe('the balance cap (§144 t-1216)', () => {
 
       expect(await drainOne(withPaidCallHold(hold, turn()))).toBe('agent');
     });
+  });
+});
+
+describe('the unrated-model cap (§144 t-1224)', () => {
+  const UNRATED = { model: 'some-new-model', priceBookVersionId: 'cmversion0000000000000001' };
+
+  it('asks about the call’s model, as the org the call runs as, and refuses with its code', async () => {
+    balance.unrated.mockResolvedValue(UNRATED);
+
+    const refused = await runAsOrg(ORG_A, () =>
+      spendCapRefusal('openai', false, { model: 'some-new-model' })
+    );
+
+    expect(balance.unrated).toHaveBeenCalledWith(ORG_A, 'some-new-model');
+    expect(refused).toMatchObject({ cap: 'unrated', code: 'model_unrated' });
+    // Named before the balance, which is then not asked.
+    expect(balance.shortfall).not.toHaveBeenCalled();
+  });
+
+  it('is not asked for an own-key call, whose model is never priced by a token rate', async () => {
+    balance.unrated.mockResolvedValue(UNRATED);
+
+    await expect(
+      spendCapRefusal('anthropic', false, { ownKey: true, model: 'some-new-model' })
+    ).resolves.toBeNull();
+    expect(balance.unrated).not.toHaveBeenCalled();
+  });
+
+  it('passes the call to the balance when the model has a rate', async () => {
+    await expect(spendCapRefusal('openai', false, { model: 'rated' })).resolves.toBeNull();
+
+    expect(balance.unrated).toHaveBeenCalledWith(INSTALL_ORG_ID, 'rated');
+    expect(balance.shortfall).toHaveBeenCalledWith(INSTALL_ORG_ID);
   });
 });
 

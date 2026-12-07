@@ -116,6 +116,7 @@ Set via `PATCH /api/v1/admin/orchestration/settings` with `{ "inputGuardMode": "
 | ------------------------- | ------------------------ |
 | `budget_exceeded`         | Monthly Budget Reached   |
 | `balance_too_low`         | Balance Too Low          |
+| `model_unrated`           | Model Not Priced         |
 | `all_providers_exhausted` | No Available Provider    |
 | `agent_not_found`         | Agent Not Found          |
 | `conversation_not_found`  | Conversation Not Found   |
@@ -141,6 +142,17 @@ gate reads no balance, so work already running finishes and may take the
 balance below zero. A refused new execution fails at its first paid call with
 the same code. The read is cached for `SPEND_TOTAL_TTL_MS`; a local call is
 never refused. At rest (no way to charge chosen) nothing here reads a balance.
+
+### The unrated-model refusal (`model_unrated`)
+
+Under per native token with no fallback markup (§144 t-1224), a fifth cap,
+`unrated`, refuses a call on the platform's key on a model the org's price
+list version has no rate for: the call has no price. It is named after the
+monthly caps and before the balance, and applies inside admitted work too.
+`spendCapRefusal` reads it only when given the call's `model`, which the
+provider manager's gate passes; own-key and local calls, a fallback markup,
+other rules and postpaid are not affected. See
+[`prepaid-balances.md`](../billing/prepaid-balances.md#the-reserve-check).
 
 ## Chat Rate Limiting
 
