@@ -45,11 +45,11 @@ export const POST = withAdminAuth<{ id: string }>(
         action: 'billing.price_book.publish',
         entityType: 'price_book_version',
         entityId: id,
-        entityName: `Version ${version.number ?? '?'}`,
+        entityName: `Version ${version.number}`,
         actingOrgId: null,
         metadata: {
           number: version.number,
-          effectiveFrom: version.effectiveFrom?.toISOString() ?? null,
+          effectiveFrom: version.effectiveFrom.toISOString(),
           note: version.note,
         },
         clientIp: getClientIP(request),
@@ -57,7 +57,7 @@ export const POST = withAdminAuth<{ id: string }>(
       log.info('Price book version published', {
         versionId: id,
         number: version.number,
-        effectiveFrom: version.effectiveFrom?.toISOString() ?? null,
+        effectiveFrom: version.effectiveFrom.toISOString(),
       });
       return successResponse(version);
     } catch (error) {

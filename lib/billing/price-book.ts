@@ -411,6 +411,12 @@ export type PriceBookVersionSummary = Prisma.PriceBookVersionGetPayload<{
 
 export type PriceBookVersionDetail = PriceBookVersionSummary & { content: Prisma.JsonValue };
 
+/** A version as publishing answers it: its number and date are set. */
+export type PublishedVersionDetail = PriceBookVersionDetail & {
+  number: number;
+  effectiveFrom: Date;
+};
+
 /** Every version, the draft first, then newest first. */
 export async function listPriceBookVersions(): Promise<PriceBookVersionSummary[]> {
   requireCharging();
@@ -541,7 +547,7 @@ export async function publishPriceBookDraft(
   input: { effectiveFrom?: Date; note: string },
   publishedById: string,
   now: Date = new Date()
-): Promise<PriceBookVersionDetail> {
+): Promise<PublishedVersionDetail> {
   const charging = requireCharging();
   const draft = await prisma.priceBookVersion.findFirst({
     where: { id, status: 'DRAFT' },
@@ -611,7 +617,8 @@ export async function publishPriceBookDraft(
     }
     throw error;
   }
-  return getPriceBookVersion(id);
+  const version = await getPriceBookVersion(id);
+  return { ...version, number, effectiveFrom };
 }
 
 // ─── Staff writes: an org's terms ────────────────────────────────────────────
