@@ -1195,6 +1195,39 @@ describe('StreamingChatHandler', () => {
     });
   });
 
+  it('ends the turn with model_unrated when the gate refuses a model with no price (t-1224)', async () => {
+    // Per native token with no fallback markup: the provider gate refuses the
+    // call before the vendor is reached. The reader is told why, in the
+    // registry's words, and no budget_exceeded webhook names it: it is not a budget.
+    const paid = {
+      ...mockProvider([]),
+      chatStream: vi.fn(async function* () {
+        yield* [];
+        throw new SpendCapExceededError('unrated', 'anthropic');
+      }),
+    };
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: paid,
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<{
+      type: string;
+      code?: string;
+      message?: string;
+    }>;
+
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      code: 'model_unrated',
+      message: expect.stringContaining('no price in your price list'),
+    });
+    expect(persistedErrorMarker()).toMatchObject({
+      metadata: { error: true, errorCode: 'model_unrated' },
+    });
+    expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+  });
+
   it('fails over to a local fallback when a cap refuses the paid primary, without tripping its breaker', async () => {
     // The org reached its cap part way through the month: the gate refuses the
     // paid primary, and a local fallback, which the caps never refuse, serves.
