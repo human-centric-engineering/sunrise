@@ -46,6 +46,42 @@ export const MAX_AI_CHARGING_CURRENCIES = 20;
 /** The most pricing rules an app may register. A sanity limit, not a design one. */
 export const MAX_PRICING_RULES = 50;
 
+/**
+ * The four sections of an org's billing page under a prepaid way, in the
+ * order Sunrise's page shows them (t-1219). Each is its own component, so a
+ * fork can also place one on a page of its own.
+ */
+export const BILLING_PAGE_SECTIONS = ['balance', 'packs', 'topUp', 'activity'] as const;
+export type BillingPageSection = (typeof BILLING_PAGE_SECTIONS)[number];
+
+/**
+ * What an org is shown of its balance, as an app declares it beside its way
+ * to charge (t-1219, `.context/billing/prepaid-balances.md#display-settings`).
+ * Every field is optional; Sunrise's default is in its comment.
+ */
+export interface AiChargingDisplayDefinition {
+  /** Whether the org sees what its balance is worth in money (`prepaid_unit` only). Default `true`. */
+  showWorth?: boolean;
+  /** Whether the org sees the reason staff gave for a grant. Default `true`. */
+  showGrantReason?: boolean;
+  /**
+   * The balance, in micros, below which the org is told its balance is low.
+   * Left out: twice `reserveMicros`. `null`: never.
+   */
+  lowBalanceMicros?: bigint | null;
+  /** Which sections the org's billing page shows. Default: all four. */
+  sections?: readonly BillingPageSection[];
+}
+
+/** The display settings, checked and frozen, with Sunrise's defaults filled in. */
+export interface AiChargingDisplay {
+  readonly showWorth: boolean;
+  readonly showGrantReason: boolean;
+  /** `null`: the org is never told its balance is low. */
+  readonly lowBalanceMicros: bigint | null;
+  readonly sections: readonly BillingPageSection[];
+}
+
 /** The app's own unit, under `prepaid_unit`. */
 export interface AiChargingUnit {
   /** Lower-case letters, digits and underscores: `credits`. */
@@ -73,6 +109,8 @@ export interface AiChargingDefinition {
   topUpMaximumIncludesTax?: boolean;
   /** Orgs never charged. Default: the install org, whose AI use is the operator's own. */
   exempt?: (org: { orgId: string }) => boolean;
+  /** What an org is shown of its balance (t-1219). Default: everything, as Sunrise draws it. */
+  display?: AiChargingDisplayDefinition;
 }
 
 /** The app's choice, checked and frozen, with its defaults filled in. */
@@ -86,6 +124,27 @@ export interface AiCharging {
   readonly refundRule: RefundRule;
   readonly topUpMaximumIncludesTax: boolean;
   readonly exempt: (org: { orgId: string }) => boolean;
+  /**
+   * What an org is shown of its balance (t-1219). Always set by
+   * {@link setAiCharging}; read it through {@link displayOf}, which also
+   * answers for a value built without it.
+   */
+  readonly display?: AiChargingDisplay;
+}
+
+/** Sunrise's display settings for a reserve: everything shown, low at twice the reserve. */
+export function defaultDisplay(reserveMicros: bigint): AiChargingDisplay {
+  return Object.freeze({
+    showWorth: true,
+    showGrantReason: true,
+    lowBalanceMicros: reserveMicros * 2n,
+    sections: BILLING_PAGE_SECTIONS,
+  });
+}
+
+/** The display settings of a choice, with Sunrise's defaults where it has none. */
+export function displayOf(charging: AiCharging): AiChargingDisplay {
+  return charging.display ?? defaultDisplay(charging.reserveMicros);
 }
 
 /**
@@ -288,6 +347,8 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     throw new Error('AI charging exempt must be a function of { orgId }');
   }
 
+  const display = checkDisplay(definition.display, reserve);
+
   state.wayGuard?.(chosenWay);
   state.charging = Object.freeze({
     way: chosenWay,
@@ -299,6 +360,65 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     refundRule: refundRule as RefundRule,
     topUpMaximumIncludesTax: includesTax,
     exempt: exempt as (org: { orgId: string }) => boolean,
+    display,
+  });
+}
+
+/** Check the display settings an init passed, filling in Sunrise's defaults. */
+function checkDisplay(raw: unknown, reserveMicros: bigint): AiChargingDisplay {
+  const defaults = defaultDisplay(reserveMicros);
+  if (raw === undefined) return defaults;
+  if (!isRecord(raw)) throw new Error('AI charging display must be an object');
+  const known = new Set(['showWorth', 'showGrantReason', 'lowBalanceMicros', 'sections']);
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) {
+      throw new Error(
+        `AI charging display has no setting ${JSON.stringify(key)}; it takes ${[...known].join(', ')}`
+      );
+    }
+  }
+  const showWorth: unknown = raw.showWorth ?? defaults.showWorth;
+  if (typeof showWorth !== 'boolean') {
+    throw new Error('AI charging display.showWorth must be true or false');
+  }
+  const showGrantReason: unknown = raw.showGrantReason ?? defaults.showGrantReason;
+  if (typeof showGrantReason !== 'boolean') {
+    throw new Error('AI charging display.showGrantReason must be true or false');
+  }
+  const low: unknown =
+    raw.lowBalanceMicros === undefined ? defaults.lowBalanceMicros : raw.lowBalanceMicros;
+  if (low !== null && (typeof low !== 'bigint' || low < 0n)) {
+    throw new Error(
+      'AI charging display.lowBalanceMicros must be a bigint of zero or more, or null for never'
+    );
+  }
+  const rawSections: unknown = raw.sections ?? defaults.sections;
+  if (!Array.isArray(rawSections)) {
+    throw new Error(
+      `AI charging display.sections must be a list of ${BILLING_PAGE_SECTIONS.join(', ')}`
+    );
+  }
+  const chosen = new Set<BillingPageSection>();
+  for (const section of rawSections) {
+    if (
+      typeof section !== 'string' ||
+      !(BILLING_PAGE_SECTIONS as readonly string[]).includes(section)
+    ) {
+      throw new Error(
+        `AI charging display section ${JSON.stringify(section)} must be one of ${BILLING_PAGE_SECTIONS.join(', ')}`
+      );
+    }
+    if (chosen.has(section as BillingPageSection)) {
+      throw new Error(`AI charging display lists section "${section}" twice`);
+    }
+    chosen.add(section as BillingPageSection);
+  }
+  return Object.freeze({
+    showWorth,
+    showGrantReason,
+    lowBalanceMicros: low,
+    // Sunrise's order, whatever order the fork listed them in.
+    sections: Object.freeze(BILLING_PAGE_SECTIONS.filter((s) => chosen.has(s))),
   });
 }
 

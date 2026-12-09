@@ -21,10 +21,18 @@
  * DELETE — turn top-up off: the consent ends at once. A charge already sent
  *     is not recalled.
  *
+ * Every answer also carries `mayChange` (t-1219): whether this viewer may
+ * set top-up (`assertMayChangeBilling()`'s answer), so the page shows its
+ * controls without testing a role; and `agreedBy`, the name of whoever
+ * agreed to the consent in force (null when none, or their account is gone).
+ *
  * Amounts are decimal strings (micros for the threshold, minor units of the
- * org's currency for money). Only the org's OWNER, acting in it, in a
- * browser session, and never in a support session or the install org
- * (`lib/billing/org-access.ts`), as the pack checkout. Refused with 409 and a
+ * org's currency for money). `GET` is anyone the policy admits to the org's
+ * billing (its OWNER and ADMIN, and a platform admin), so a viewer who may
+ * not change it still sees the settings, read-only (t-1219). `PUT` and
+ * `DELETE` are only the org's OWNER, acting in it, in a browser session, and
+ * never in a support session or the install org (`lib/billing/org-access.ts`),
+ * as the pack checkout. Refused with 409 and a
  * sentence: billing off (`billing_off`), no way to charge for AI chosen
  * (`ai_charging_off`), AI billed after the period (`not_prepaid`), a provider
  * that cannot charge without the customer (`provider_cannot`), no price list
@@ -49,6 +57,7 @@ import {
   TopUpError,
   type TopUpSettingsInput,
 } from '@/lib/billing/balance/top-up';
+import { consentAgreedBy, viewerMayChangeBilling } from '@/lib/billing/balance/viewer';
 import { toWire } from '@/lib/billing/balance/wire';
 import { assertMayChangeBilling, billingGuard } from '@/lib/billing/org-access';
 import { topUpErrorResponse } from '@/lib/billing/route-errors';
@@ -119,7 +128,8 @@ function querySettings(query: z.infer<typeof termsQuerySchema>): TopUpSettingsIn
 
 /** The view, and the terms for `settings` (or the settings in force), on the wire. */
 async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null) {
-  const view = await topUpView(orgId);
+  const base = await topUpView(orgId);
+  const view = { ...base, agreedBy: await consentAgreedBy(base.consent?.userId ?? null) };
   const shown =
     settings ??
     (view.settings.enabled &&
@@ -158,10 +168,14 @@ async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null)
 
 export const GET = withAuth<{ id: string }>(async (request, session, { params }) => {
   const { id } = validateQueryParams(new URLSearchParams(await params), orgIdParamSchema);
-  assertMayChangeBilling(session, id);
+  // Read-only for whoever may not change it (t-1219): the page asks, not a role.
+  const mayChange = viewerMayChangeBilling(session, id);
   const query = validateQueryParams(new URL(request.url).searchParams, termsQuerySchema);
   try {
-    return successResponse(toWire(await viewWithTerms(id, querySettings(query))));
+    return successResponse({
+      ...toWire(await viewWithTerms(id, querySettings(query))),
+      mayChange,
+    });
   } catch (error) {
     if (error instanceof TopUpError) return topUpErrorResponse(error);
     throw error;
@@ -209,9 +223,10 @@ export const PUT = withAuth<{ id: string }>(async (request, session, { params })
       cardNeeded: set.cardNeeded,
       userId: session.user.id,
     });
-    return successResponse(
-      toWire({ ...(await viewWithTerms(id, null)), cardNeeded: set.cardNeeded })
-    );
+    return successResponse({
+      ...toWire({ ...(await viewWithTerms(id, null)), cardNeeded: set.cardNeeded }),
+      mayChange: true,
+    });
   } catch (error) {
     if (error instanceof TopUpError) return topUpErrorResponse(error);
     throw error;
@@ -234,7 +249,7 @@ export const DELETE = withAuth<{ id: string }>(async (request, session, { params
       clientIp: getClientIP(request),
     });
     log.info('Automatic top-up turned off', { orgId: id, userId: session.user.id });
-    return successResponse(toWire(await viewWithTerms(id, null)));
+    return successResponse({ ...toWire(await viewWithTerms(id, null)), mayChange: true });
   } catch (error) {
     if (error instanceof TopUpError) return topUpErrorResponse(error);
     throw error;
