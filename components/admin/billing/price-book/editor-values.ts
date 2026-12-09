@@ -262,7 +262,14 @@ export function valuesToContent(
   for (const key of conversionKeysOf(charging)) {
     setOrDelete(microsPerUsd, key, scaled(values.conversion[key] ?? '', MICROS_DECIMALS));
   }
-  const unitValue: Record<string, string> = shown.unitValue ? { ...original.unitValue } : {};
+  // Only the app's currencies: a stale one has no field, and publishing refuses it.
+  const unitValue: Record<string, string> = shown.unitValue
+    ? Object.fromEntries(
+        Object.entries(original.unitValue).filter(([currency]) =>
+          charging.currencies.includes(currency)
+        )
+      )
+    : {};
   if (shown.unitValue) {
     for (const currency of charging.currencies) {
       setOrDelete(unitValue, currency, scaled(values.unitValue[currency] ?? '', MICROS_DECIMALS));
@@ -371,7 +378,8 @@ export type EditorErrorKey =
   | 'days'
   | 'priceDecimals'
   | 'bothOrNeither'
-  | 'needsMarkup';
+  | 'needsMarkup'
+  | 'duplicateModel';
 
 const DECIMAL = /^\d+(\.\d+)?$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
@@ -424,30 +432,47 @@ function buildEditorSchema(message: (key: EditorErrorKey) => string) {
       tiers: z.array(z.object({ key, label, markup: percent(true) })),
       defaultTier: z.string(),
       ownKeyFee: percent(false),
-      tokenRates: z.array(
-        z
-          .object({
-            model: z.string().trim().regex(MODEL, message('model')),
-            balanceKey: z.string(),
-            input: amount(false),
-            output: amount(false),
-            cacheRead: amount(false),
-            cacheWrite: amount(false),
-          })
-          // A model need not be rated in every currency: a row left blank is
-          // no rate, and is dropped. Half a rate is refused.
-          .superRefine((row, ctx) => {
-            const typed = [row.input, row.output, row.cacheRead, row.cacheWrite].map(
-              (value) => value.trim() !== ''
-            );
-            if (!typed.some(Boolean)) return;
-            for (const part of ['input', 'output'] as const) {
-              if (row[part].trim() === '') {
-                ctx.addIssue({ code: 'custom', path: [part], message: message('number') });
+      tokenRates: z
+        .array(
+          z
+            .object({
+              model: z.string().trim().regex(MODEL, message('model')),
+              balanceKey: z.string(),
+              input: amount(false),
+              output: amount(false),
+              cacheRead: amount(false),
+              cacheWrite: amount(false),
+            })
+            // A model need not be rated in every currency: a row left blank is
+            // no rate, and is dropped. Half a rate is refused.
+            .superRefine((row, ctx) => {
+              const typed = [row.input, row.output, row.cacheRead, row.cacheWrite].map(
+                (value) => value.trim() !== ''
+              );
+              if (!typed.some(Boolean)) return;
+              for (const part of ['input', 'output'] as const) {
+                if (row[part].trim() === '') {
+                  ctx.addIssue({ code: 'custom', path: [part], message: message('number') });
+                }
               }
+            })
+        )
+        .superRefine((rows, ctx) => {
+          // Two rows for one model in one currency would save as one, silently
+          // losing a rate: the later row is refused, naming its model.
+          const seen = new Set<string>();
+          rows.forEach((row, index) => {
+            const pair = `${row.model.trim()}\u0000${row.balanceKey}`;
+            if (row.model.trim() !== '' && seen.has(pair)) {
+              ctx.addIssue({
+                code: 'custom',
+                path: [index, 'model'],
+                message: message('duplicateModel'),
+              });
             }
-          })
-      ),
+            seen.add(pair);
+          });
+        }),
       fallback: z.enum(['refuse', 'charge']),
       fallbackMarkup: z.string(),
       packs: z.array(

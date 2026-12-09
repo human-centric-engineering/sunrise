@@ -31,8 +31,12 @@ const EXPECTED = [403, 409] as const;
  */
 async function draftChangeCount(draftId: string, latestId: string): Promise<number | null> {
   const [draft, latest] = await Promise.all([
-    loadServerData<PriceBookVersionView>(API.ADMIN.priceBookVersion(draftId)),
-    loadServerData<PriceBookVersionView>(API.ADMIN.priceBookVersion(latestId)),
+    loadServerData<PriceBookVersionView>(API.ADMIN.priceBookVersion(draftId), {
+      expected: EXPECTED,
+    }),
+    loadServerData<PriceBookVersionView>(API.ADMIN.priceBookVersion(latestId), {
+      expected: EXPECTED,
+    }),
   ]);
   if (!draft.ok || !latest.ok) return null;
   const after = readWireContent(draft.data.content);

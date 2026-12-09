@@ -2424,6 +2424,9 @@
           "markup": "Added on top of the AI provider's cost, as a percentage. 35 means a call costing us one dollar is charged as 1.35 dollars before conversion.",
           "defaultTier": "The tier an organisation with no tier of its own is charged at. A version needs one to be published.",
           "ownKeyFee": "Charged on calls an organisation makes on its own AI provider key, as a percentage of what that call cost.",
+          "rate": "What one million tokens cost an organisation, in the balance's unit, whatever the provider charges us. The tier's markup is not added to a published rate.",
+          "packAmount": "How much is added to the balance when the pack is bought.",
+          "packPrice": "What the organisation pays, in the currency's main unit (40.00 for forty pounds). Tick whether that price already includes tax.",
           "cache": "The rate for tokens read from, or written to, the provider's prompt cache. Left blank, the tokens-in rate applies.",
           "fallback": "What happens to a call on a model this version has no rate for: refused before it is made, or charged at the provider's cost plus a markup.",
           "allowance": "Added at the start of each billing period and lapsing at its end. Leave blank for none.",
@@ -2480,7 +2483,8 @@
           "days": "Enter a whole number of days from 1 to 3650, or leave blank for never.",
           "priceDecimals": "Enter a price with no more decimal places than the currency has.",
           "bothOrNeither": "Enter both the amount added and the price, or neither.",
-          "needsMarkup": "Enter the markup, or choose to refuse the call."
+          "needsMarkup": "Enter the markup, or choose to refuse the call.",
+          "duplicateModel": "This model already has a row in this currency."
         },
         "editor": {
           "title": "Draft price list",

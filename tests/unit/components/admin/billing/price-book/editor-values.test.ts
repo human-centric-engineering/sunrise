@@ -659,3 +659,25 @@ describe('a model rated in some currencies only', () => {
     expect(issuesOf(values)).toMatchObject({ 'tokenRates.0.input': 'E:number' });
   });
 });
+
+describe('review round 2', () => {
+  it('drops a unit value in a currency the app no longer bills in', () => {
+    const charging = chargingView();
+    const original = fullContent();
+    original.unitValue = { ...original.unitValue, eur: '90000' };
+    const values = contentToValues(original, charging);
+
+    const content = valuesToContent(values, original, charging);
+
+    expect(content.unitValue.eur).toBeUndefined();
+    expect(Object.keys(content.unitValue).sort()).toEqual([...charging.currencies].sort());
+  });
+
+  it('refuses a second row for the same model in the same currency, naming the later row', () => {
+    const values = baseValues();
+    const first = values.tokenRates[0];
+    values.tokenRates = [first, { ...first, input: '5' }];
+
+    expect(issuesOf(values)).toMatchObject({ 'tokenRates.1.model': 'E:duplicateModel' });
+  });
+});

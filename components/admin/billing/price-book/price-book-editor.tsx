@@ -471,7 +471,14 @@ export function PriceBookEditor({
                     {balanceKeys.length > 1 && (
                       <th className="px-3 py-2 font-medium">{t('fields.billedIn')}</th>
                     )}
-                    <th className="px-3 py-2 font-medium">{t('rates.input')}</th>
+                    <th className="px-3 py-2 font-medium">
+                      <span className="inline-flex items-center gap-1.5">
+                        {t('rates.input')}
+                        <FieldHelp title={t('rates.input')}>
+                          <p>{t('help.rate')}</p>
+                        </FieldHelp>
+                      </span>
+                    </th>
                     <th className="px-3 py-2 font-medium">{t('rates.output')}</th>
                     <th className="px-3 py-2 font-medium">
                       <span className="inline-flex items-center gap-1.5">
@@ -1035,11 +1042,23 @@ function PackCard({
                 <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-2 py-2 font-medium">{t('fields.billedIn')}</th>
                   <th className="px-2 py-2 font-medium">
-                    {unitKey
-                      ? t('fields.packAdds', { key: keyName(unitKey, charging) })
-                      : t('fields.packAddsMoney')}
+                    <span className="inline-flex items-center gap-1.5">
+                      {unitKey
+                        ? t('fields.packAdds', { key: keyName(unitKey, charging) })
+                        : t('fields.packAddsMoney')}
+                      <FieldHelp title={t('fields.packAddsMoney')}>
+                        <p>{t('help.packAmount')}</p>
+                      </FieldHelp>
+                    </span>
                   </th>
-                  <th className="px-2 py-2 font-medium">{t('packFields.priceMinor')}</th>
+                  <th className="px-2 py-2 font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      {t('packFields.priceMinor')}
+                      <FieldHelp title={t('packFields.priceMinor')}>
+                        <p>{t('help.packPrice')}</p>
+                      </FieldHelp>
+                    </span>
+                  </th>
                   <th className="px-2 py-2 font-medium">{t('packFields.taxInclusive')}</th>
                   <th className="px-2 py-2 font-medium">
                     <span className="inline-flex items-center gap-1.5">
