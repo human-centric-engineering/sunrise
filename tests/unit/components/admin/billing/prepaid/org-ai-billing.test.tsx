@@ -80,6 +80,25 @@ describe('OrgAiBilling', () => {
     expect(screen.queryByRole('link', { name: 'See the settings' })).not.toBeInTheDocument();
   });
 
+  it('says no low-balance notice and shows no top-up summary when top-up is on but its section is not shown', () => {
+    // Top-up on means the balance is topped up for them: "low" must stay quiet
+    // even with the section hidden, which is why the loaded top-up is still
+    // handed to the card.
+    renderPrepaid(makeBalance({ sections: ['balance'], balanceMicros: credits(1) }), makeTopUpOn());
+
+    expect(screen.getByTestId('prepaid-balance')).toBeInTheDocument();
+    expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Automatic top-up is/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'See the settings' })).not.toBeInTheDocument();
+  });
+
+  it('says the balance is low, with no top-up summary, when top-up is off and its section is not shown', () => {
+    renderPrepaid(makeBalance({ sections: ['balance'], balanceMicros: credits(1) }), makeTopUp());
+
+    expect(screen.getByText('Your balance is low: 1 credit')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'See the settings' })).not.toBeInTheDocument();
+  });
+
   it('links the balance to the top-up settings only while that section is shown', () => {
     renderPrepaid(makeBalance({ sections: ['balance', 'topUp'] }));
 

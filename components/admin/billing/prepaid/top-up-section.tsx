@@ -181,6 +181,9 @@ export function PrepaidTopUpSection({
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const pack = view.packs.find((p) => p.key === view.settings.packKey) ?? null;
   const mayChange = view.mayChange && view.available;
+  // Turning off is never refused for the provider: an owner can always end
+  // consent, even while top-up cannot be offered (review round 1).
+  const mayTurnOff = view.mayChange && view.settings.enabled;
   const shownTerms = query !== null ? terms : null;
 
   const change = (field: keyof Draft, value: string) => {
@@ -283,14 +286,18 @@ export function PrepaidTopUpSection({
               <Badge variant="secondary">{t(`tag.${view.state}`)}</Badge>
             )}
           </div>
-          {mayChange && !editing && view.state !== 'off' && (
+          {!editing && view.state !== 'off' && (mayChange || mayTurnOff) && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={open} disabled={saving}>
-                {t('change')}
-              </Button>
-              <Button variant="outline" onClick={() => void turnOff()} disabled={saving}>
-                {saving ? t('turningOff') : t('turnOff')}
-              </Button>
+              {mayChange && (
+                <Button variant="outline" onClick={open} disabled={saving}>
+                  {t('change')}
+                </Button>
+              )}
+              {mayTurnOff && (
+                <Button variant="outline" onClick={() => void turnOff()} disabled={saving}>
+                  {saving ? t('turningOff') : t('turnOff')}
+                </Button>
+              )}
             </div>
           )}
         </div>

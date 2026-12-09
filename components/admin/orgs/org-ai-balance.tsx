@@ -78,7 +78,7 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
   const amount = (micros: string) => balanceAmount(locale, micros, measure);
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const prepaid = balance.way !== 'postpaid';
-  const balanceMicros = balance.account?.balanceMicros ?? '0';
+  const balanceMicros = balance.spendableMicros;
   const pack = topUp?.packs.find((p) => p.key === topUp.settings.packKey) ?? null;
 
   const lotKind = (lot: StaffBalanceJson['lots'][number]): string => {

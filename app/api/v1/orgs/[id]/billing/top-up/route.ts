@@ -66,7 +66,7 @@ import { getClientIP } from '@/lib/security/ip';
 import { ENTITLEMENT_KEY_PATTERN, orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it reads or sets that org’s automatic top-up only.'
+  'The policy admitted the caller to the billing of the org the URL names; GET reads that org’s automatic top-up for anyone admitted, read-only, and PUT and DELETE narrow to its owner acting in it before setting it.'
 );
 
 /** A non-negative whole number as a decimal string: a `bigint` on the wire. */

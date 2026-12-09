@@ -196,6 +196,24 @@ describe('PrepaidTopUpSection', () => {
       }
     );
 
+    it('lets an owner turn top-up off, but not change it, while it is on and cannot be offered', () => {
+      renderSection(
+        makeTopUpOn({
+          available: false,
+          unavailable: { reason: 'x', message: 'Not here' },
+        })
+      );
+
+      expect(screen.getByRole('button', { name: 'Turn off' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Change settings' })).not.toBeInTheDocument();
+    });
+
+    it('gives a viewer who may not change top-up no Turn off, whatever its state', () => {
+      renderSection(makeTopUpOn({ available: false, mayChange: false }));
+
+      expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
+    });
+
     it('shows no controls when top-up is not available, even to a viewer who may change it', () => {
       renderSection(makeTopUp({ available: false, mayChange: true }));
 
@@ -500,6 +518,18 @@ describe('PrepaidTopUpSection', () => {
         'buys a pack for you when the balance runs low'
       );
       expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
+    });
+
+    it('sends DELETE even while top-up cannot be offered', async () => {
+      vi.mocked(apiClient.delete).mockResolvedValue(makeTopUp({ available: false }));
+      renderSection(makeTopUpOn({ available: false }));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+
+      expect(apiClient.delete).toHaveBeenCalledWith(URL);
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+      );
     });
 
     it('shows a failure beside the controls and stays on', async () => {

@@ -24,7 +24,7 @@ import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 import { displayOf, type BillingPageSection } from '@/lib/billing/ai-charging';
 import { unitWorthMinor } from '@/lib/billing/balance/amounts';
 import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
-import { isBelowReserve, prepaidCharging } from '@/lib/billing/balance/gate';
+import { isBelowReserve, isExemptOrg, prepaidCharging } from '@/lib/billing/balance/gate';
 import {
   AccountOrgMissingError,
   withAccountLock,
@@ -298,6 +298,12 @@ export interface StaffBalanceView {
     chargedThrough: Date;
     createdAt: Date;
   } | null;
+  /**
+   * What the org can spend: the account's balance less lots past their date
+   * that no writer has lapsed yet, as the org's own view and the reserve
+   * check read it. The account's `balanceMicros` is the raw counter.
+   */
+  spendableMicros: bigint;
   /** The org's billing currency: its account's, else what it would buy in; null when unknown. */
   currency: string | null;
   /** New work is refused below this balance (prepaid only). */
@@ -360,9 +366,22 @@ export async function staffBalanceView(
       : [];
     const { rows, more } = await entryPage(orgId, page, STAFF_ENTRY_SELECT);
     const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
-    const currency = account?.currency ?? shown?.currency ?? null;
+    // What the org can spend, as its own view reads it: lots past their date
+    // that no writer has lapsed yet are left out (review round 1).
+    const lapsed = prepaid
+      ? await prisma.billingLot.aggregate({
+          where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
+          _sum: { remainingMicros: true },
+        })
+      : null;
+    const spendableMicros = (account?.balanceMicros ?? 0n) - (lapsed?._sum.remainingMicros ?? 0n);
+    // Postpaid prices in the app's first currency until the account has one,
+    // as `postpaidCurrency()` does.
+    const currency =
+      account?.currency ?? (prepaid ? (shown?.currency ?? null) : (charging.currencies[0] ?? null));
     return {
       way: charging.way,
+      spendableMicros,
       unit: charging.unit ? { ...charging.unit } : null,
       account,
       currency,
@@ -373,11 +392,7 @@ export async function staffBalanceView(
           ? {
               currency,
               unitValueMicros: shown.unitValueMicros,
-              amountMinor: unitWorthMinor(
-                account?.balanceMicros ?? 0n,
-                shown.unitValueMicros,
-                currency
-              ),
+              amountMinor: unitWorthMinor(spendableMicros, shown.unitValueMicros, currency),
             }
           : null,
       lots,
@@ -592,6 +607,7 @@ export async function orgBalanceView(
   await requireOrg(orgId);
   const charging = requirePrepaid();
   const display = displayOf(charging);
+  const exempt = isExemptOrg(charging, orgId);
   const shown = await orgPriceListShown(orgId, charging, now);
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
@@ -643,8 +659,10 @@ export async function orgBalanceView(
       currency,
       balanceMicros,
       reserveMicros: charging.reserveMicros,
-      belowReserve: isBelowReserve(balanceMicros, charging.reserveMicros),
-      lowBalanceMicros: display.lowBalanceMicros,
+      // An org the app never charges is refused nothing, so it is told neither
+      // that work is paused nor that its balance is low (review round 1).
+      belowReserve: !exempt && isBelowReserve(balanceMicros, charging.reserveMicros),
+      lowBalanceMicros: exempt ? null : display.lowBalanceMicros,
       sections: [...display.sections],
       // Off means not sent at all, not sent and hidden (owner, 2026-12-09).
       ...(display.showWorth ? { worth } : {}),

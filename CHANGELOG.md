@@ -234,7 +234,8 @@ release process.
   adds `belowReserve`, `lowBalanceMicros`, `sections`, `worth` (left out
   when turned off), `packs`, each entry's `source`, a grant's `reason` and
   `mayChange`. `GET …/billing/top-up` adds `mayChange` and `agreedBy`, and
-  now answers the org's ADMIN read-only (`PUT` and `DELETE` stay owner-only).
+  now answers the org's ADMIN read-only (`PUT` and `DELETE` stay owner-only);
+  its `terms` no longer carry `priceBookVersionId`.
   New `GET /api/v1/orgs/[id]/billing/ai-use`: a postpaid org's charges this
   period (409 `not_postpaid` under a prepaid way). The staff
   `GET /api/v1/admin/orgs/[id]/balance` takes `group=`, adds `worth`, the

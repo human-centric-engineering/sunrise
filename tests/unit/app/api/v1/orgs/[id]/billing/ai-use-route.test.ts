@@ -36,14 +36,14 @@ interface MockDb {
   orgMembership: { findUnique: Mock };
   aiApiKey: { findFirst: Mock; update: Mock };
   orgSupportGrant: { findFirst: Mock };
-  billingLedgerEntry: { findMany: Mock };
+  $queryRaw: Mock;
 }
 const mockDb = vi.hoisted((): MockDb => ({
   org: { findUnique: vi.fn() },
   orgMembership: { findUnique: vi.fn() },
   aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
   orgSupportGrant: { findFirst: vi.fn() },
-  billingLedgerEntry: { findMany: vi.fn() },
+  $queryRaw: vi.fn(),
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
 
@@ -74,6 +74,8 @@ vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tenancy/context')>()),
   runAsOrg: (_orgId: string, fn: () => unknown) => fn(),
 }));
+
+import { Prisma } from '@prisma/client';
 
 import { GET } from '@/app/api/v1/orgs/[id]/billing/ai-use/route';
 import type { AiCharging } from '@/lib/billing/ai-charging';
@@ -127,16 +129,27 @@ interface Answer {
   };
   error?: { code: string; details?: { reason?: string } };
 }
+/** The rows query as Prisma flattens it. */
+function flattened(call: number) {
+  const [strings, ...values] = mockDb.$queryRaw.mock.calls[call] as [
+    TemplateStringsArray,
+    ...unknown[],
+  ];
+  return Prisma.sql(strings, ...values);
+}
+const sqlOf = (call: number) => flattened(call).sql;
+const takeOf = (call: number) => flattened(call).values.at(-1);
+
 async function json(res: Response) {
   return JSON.parse(await res.text()) as Answer;
 }
 
-/** A USAGE row as the database could return it: pricing and cost included. */
+/** A USAGE row as the raw query returns it (the amount a decimal string), with pricing columns it never selects. */
 function usage(id: string, amountMicros: bigint) {
   return {
     id,
     kind: 'USAGE',
-    amountMicros,
+    amountMicros: amountMicros.toString(),
     activityKey: 'chat',
     operation: 'chat_turn',
     occurredAt: new Date('2026-12-05T10:00:00.000Z'),
@@ -171,10 +184,7 @@ beforeEach(() => {
   });
   mockPostpaidCurrency.mockResolvedValue('gbp');
   mockChargeWithin.mockResolvedValue(18_734_480n);
-  mockDb.billingLedgerEntry.findMany.mockResolvedValue([
-    usage('u2', -30n),
-    usage('u1', -9_007_199_254_740_993n),
-  ]);
+  mockDb.$queryRaw.mockResolvedValue([usage('u2', -30n), usage('u1', -9_007_199_254_740_993n)]);
   actingAs(ORG_OWNER_ROLE);
 });
 
@@ -247,18 +257,15 @@ describe('the limit', () => {
   it('defaults to 20 charges, asking for one more to know whether there are more', async () => {
     await read();
 
-    expect(mockDb.billingLedgerEntry.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: 21, where: expect.objectContaining({ orgId: ORG }) })
-    );
+    expect(takeOf(0)).toBe(21);
+    expect(sqlOf(0)).toContain('billing_usage_report');
   });
 
   it('takes the limit from the query, up to 100', async () => {
     await read('?limit=100');
     await read('?limit=1');
 
-    const takes = mockDb.billingLedgerEntry.findMany.mock.calls.map(
-      (call) => (call[0] as { take: number }).take
-    );
+    const takes = [takeOf(0), takeOf(1)];
     expect(takes).toEqual([101, 2]);
   });
 
@@ -275,7 +282,7 @@ describe('the limit', () => {
       const res = await read(`?limit=${limit}`);
 
       expect(res.status).toBe(400);
-      expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+      expect(mockDb.$queryRaw).not.toHaveBeenCalled();
     }
   );
 });
@@ -287,7 +294,7 @@ describe('who may read', () => {
     const res = await read();
 
     expect([401, 403]).toContain(res.status);
-    expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('refuses the OWNER of another org, acting in it', async () => {
@@ -296,7 +303,7 @@ describe('who may read', () => {
     const res = await read();
 
     expect([401, 403, 404]).toContain(res.status);
-    expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('refuses a caller with no session', async () => {
@@ -305,7 +312,7 @@ describe('who may read', () => {
     const res = await read();
 
     expect(res.status).toBe(401);
-    expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 });
 
@@ -320,7 +327,7 @@ describe('refusals', () => {
 
     expect(res.status).toBe(404);
     expect((await json(res)).error?.code).toBe('NOT_FOUND');
-    expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('answers 409 ai_charging_off when the app chose no way to charge', async () => {
@@ -330,7 +337,7 @@ describe('refusals', () => {
 
     expect(res.status).toBe(409);
     expect((await json(res)).error?.details).toEqual({ reason: 'ai_charging_off' });
-    expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 
   it.each(['prepaid_unit', 'prepaid_money'] as const)(

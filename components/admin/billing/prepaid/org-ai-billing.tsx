@@ -84,7 +84,8 @@ export function OrgAiBilling({
       {shows.has('balance') && (
         <PrepaidBalanceCard
           balance={balance}
-          topUp={shows.has('topUp') ? topUp : null}
+          topUp={topUp}
+          showTopUpSummary={shows.has('topUp')}
           topUpHref={shows.has('topUp') ? '#top-up' : undefined}
           buyHref={buyHref}
         />

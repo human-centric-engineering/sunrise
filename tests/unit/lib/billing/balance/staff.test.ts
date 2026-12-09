@@ -51,6 +51,9 @@ vi.mock('@/lib/billing/balance/gate', () => ({
   prepaidCharging: mockPrepaidCharging,
   // The real rule (gate.ts): spendable at or below zero, or under the reserve, is refused.
   isBelowReserve: (balance: bigint, reserve: bigint) => balance <= 0n || balance < reserve,
+  // The real rule: the app's `exempt()` answering exactly `true` (a throw charges the org).
+  isExemptOrg: (choice: { exempt: (ctx: { orgId: string }) => boolean }, orgId: string) =>
+    choice.exempt({ orgId }) === true,
 }));
 
 const mockAiCharging = vi.hoisted(() => vi.fn());
@@ -1066,6 +1069,41 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
     });
   });
 
+  describe('an org the app exempts from charging', () => {
+    beforeEach(() => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: 0n,
+      });
+    });
+
+    it('is told neither that work is paused nor that its balance is low, though the balance is empty', async () => {
+      mockPrepaidCharging.mockReturnValue(
+        charging({ exempt: ({ orgId }) => orgId === ORG, reserveMicros: 500n })
+      );
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.balanceMicros).toBe(0n);
+      expect(view.belowReserve).toBe(false);
+      expect(view.lowBalanceMicros).toBeNull();
+    });
+
+    it('is told both for an org that is charged, on the same empty balance', async () => {
+      mockPrepaidCharging.mockReturnValue(
+        charging({
+          exempt: ({ orgId }) => orgId === 'cmsomeotherorg000000000',
+          reserveMicros: 500n,
+        })
+      );
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.belowReserve).toBe(true);
+      expect(view.lowBalanceMicros).toBe(1_000n);
+    });
+  });
+
   describe('where an entry’s balance came from', () => {
     it('names the plan and period for an allowance, and nothing of a payment', async () => {
       const periodStart = new Date('2026-12-01T00:00:00.000Z');
@@ -1282,10 +1320,70 @@ describe('staffBalanceView: the additions (t-1219)', () => {
       expect(mockResolveOrgPricing).not.toHaveBeenCalled();
     });
 
-    it('has no currency for an org with no account yet', async () => {
+    it('prices an org with no account yet in the app’s first currency', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBe('gbp');
+    });
+
+    it('has no currency when the app declares none and there is no account', async () => {
+      mockAiCharging.mockReturnValue(charging({ way: 'postpaid', currencies: [] }));
       mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
 
       expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBeNull();
+    });
+
+    it('does not aggregate lapsed lots, there being none', async () => {
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(mockPrisma.billingLot.aggregate).not.toHaveBeenCalled();
+      expect(view.spendableMicros).toBe(1_240_000_000n);
+    });
+  });
+
+  describe('what can be spent', () => {
+    beforeEach(() => {
+      appChooses(charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] }));
+      mockResolveOrgPricing.mockResolvedValue(pricing({ unitValue: { gbp: 80_000n } }));
+    });
+
+    it('is the counter less the lots past their date that no writer has lapsed yet', async () => {
+      mockPrisma.billingLot.aggregate.mockResolvedValue({
+        _sum: { remainingMicros: 240_000_000n },
+      });
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(view.spendableMicros).toBe(1_000_000_000n);
+      // The raw counter stays what it is.
+      expect(view.account?.balanceMicros).toBe(1_240_000_000n);
+      expect(mockPrisma.billingLot.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { orgId: ORG, remainingMicros: { gt: 0n }, expiresAt: { lte: NOW } },
+        })
+      );
+    });
+
+    it('is the whole counter when no lot has lapsed', async () => {
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).spendableMicros).toBe(1_240_000_000n);
+    });
+
+    it('is nothing for an org with no account yet', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).spendableMicros).toBe(0n);
+    });
+
+    it('is what the worth is worked out on, not the raw counter', async () => {
+      mockPrisma.billingLot.aggregate.mockResolvedValue({
+        _sum: { remainingMicros: 240_000_000n },
+      });
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      // 1,000,000,000 micros at 80,000 per unit, against 9,920 for the whole counter.
+      expect(view.worth?.amountMinor).toBeLessThan(9_920n);
+      expect(view.worth?.amountMinor).toBe(8_000n);
     });
   });
 

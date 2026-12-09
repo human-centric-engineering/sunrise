@@ -48,6 +48,7 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
       chargedThrough: '2026-12-01T00:00:00.000Z',
       createdAt: '2026-06-01T00:00:00.000Z',
     },
+    spendableMicros: '1240500000',
     currency: 'gbp',
     reserveMicros: '5000000',
     orgSeesGrantReason: true,
@@ -257,7 +258,9 @@ describe('OrgAiBalance: the balance card', () => {
   });
 
   it('shows zero for an org with no account yet', () => {
-    renderBalance({ balance: balance({ account: null, currency: null, worth: null }) });
+    renderBalance({
+      balance: balance({ account: null, spendableMicros: '0', currency: null, worth: null }),
+    });
 
     expect(screen.getByTestId('staff-balance-amount')).toHaveTextContent('0 credits');
     expect(screen.getByText(/Billed in/)).toBeInTheDocument();
@@ -275,6 +278,7 @@ describe('OrgAiBalance: the balance card', () => {
           chargedThrough: '2026-12-01T00:00:00.000Z',
           createdAt: '2026-06-01T00:00:00.000Z',
         },
+        spendableMicros: '99200000',
         reserveMicros: '1000000',
       }),
     });

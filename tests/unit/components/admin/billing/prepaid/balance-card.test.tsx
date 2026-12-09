@@ -156,6 +156,21 @@ describe('PrepaidBalanceCard', () => {
       expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
     });
 
+    it('shows no top-up summary when told not to, yet still counts top-up as on for the low notice', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ balanceMicros: credits(1) })}
+          topUp={makeTopUpOn()}
+          showTopUpSummary={false}
+          topUpHref="#top-up"
+        />
+      );
+
+      expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Automatic top-up is/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'See the settings' })).not.toBeInTheDocument();
+    });
+
     it('never says low when the app set no low level', () => {
       render(
         <PrepaidBalanceCard

@@ -10,10 +10,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+import { Prisma } from '@prisma/client';
+
 import { ConflictError } from '@/lib/api/errors';
 import type { AiCharging } from '@/lib/billing/ai-charging';
 
-const mockPrisma = vi.hoisted(() => ({ billingLedgerEntry: { findMany: vi.fn() } }));
+const mockPrisma = vi.hoisted(() => ({ $queryRaw: vi.fn() }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -56,17 +58,26 @@ function charging(overrides: Partial<AiCharging> = {}): AiCharging {
   };
 }
 
-/** A USAGE row as the database could return it, with pricing columns it must never be asked for. */
+/** A row as the raw query returns it: the amount a decimal string, no pricing column. */
 function usage(id: string, amountMicros: bigint, extra: Record<string, unknown> = {}) {
   return {
     id,
-    kind: 'USAGE',
-    amountMicros,
+    amountMicros: amountMicros.toString(),
     activityKey: null,
     operation: 'chat_turn',
     occurredAt: new Date('2026-12-05T10:00:00.000Z'),
     ...extra,
   };
+}
+
+/** The rows query as Prisma flattens it: its SQL text (the `chargedWithin` fragment inlined) and bound values. */
+function rowsQuery(call = 0): { text: string; values: unknown[] } {
+  const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[call] as [
+    TemplateStringsArray,
+    ...unknown[],
+  ];
+  const query = Prisma.sql(strings, ...values);
+  return { text: query.sql, values: query.values };
 }
 
 function subscription(periodStart: Date | null, periodEnd: Date | null) {
@@ -88,7 +99,7 @@ beforeEach(() => {
   mockLoadSubscription.mockResolvedValue(null);
   mockPostpaidCurrency.mockResolvedValue('gbp');
   mockChargeWithin.mockResolvedValue(0n);
-  mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
+  mockPrisma.$queryRaw.mockResolvedValue([]);
 });
 
 describe('refusals', () => {
@@ -98,7 +109,7 @@ describe('refusals', () => {
     const error = await refusal(orgPeriodChargesView(ORG, 20, NOW));
 
     expect(error.details).toEqual({ reason: 'ai_charging_off' });
-    expect(mockPrisma.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
     expect(mockChargeWithin).not.toHaveBeenCalled();
   });
 
@@ -110,7 +121,7 @@ describe('refusals', () => {
       const error = await refusal(orgPeriodChargesView(ORG, 20, NOW));
 
       expect(error.details).toEqual({ reason: 'not_postpaid' });
-      expect(mockPrisma.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
       expect(mockChargeWithin).not.toHaveBeenCalled();
     }
   );
@@ -126,11 +137,8 @@ describe('the period', () => {
 
     expect(view.period).toEqual({ from, to, fromSubscription: true });
     expect(mockChargeWithin).toHaveBeenCalledWith(ORG, { from, to });
-    expect(mockPrisma.billingLedgerEntry.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { orgId: ORG, kind: 'USAGE', occurredAt: { gte: from, lt: to } },
-      })
-    );
+    // The rows are read under the same window as the total.
+    expect(rowsQuery().values).toEqual(expect.arrayContaining([ORG, from, to]));
   });
 
   it('is this UTC calendar month, said not to be the subscription’s, when there is no subscription', async () => {
@@ -213,24 +221,33 @@ describe('the figure', () => {
 });
 
 describe('the recent charges', () => {
-  it('asks for the newest USAGE entries in the period, one more than the page, with no pricing column', async () => {
+  it('asks for the newest entries, one more than the page, ordered newest first, with no pricing column', async () => {
     await orgPeriodChargesView(ORG, 5, NOW);
 
-    const query = mockPrisma.billingLedgerEntry.findMany.mock.calls[0][0] as {
-      take: number;
-      orderBy: unknown;
-      select: Record<string, true>;
-    };
-    expect(query.take).toBe(6);
-    expect(query.orderBy).toEqual([{ occurredAt: 'desc' }, { id: 'desc' }]);
-    for (const key of ['markupBps', 'tierKey', 'ruleKey', 'costLogId', 'priceBookVersionId']) {
-      expect(query.select).not.toHaveProperty(key);
+    const { text, values } = rowsQuery();
+    expect(values[values.length - 1]).toBe(6);
+    expect(text).toContain('ORDER BY e."occurredAt" DESC, e."id" DESC');
+    expect(text).toContain('LIMIT');
+    for (const column of ['markupBps', 'tierKey', 'ruleKey', 'costLogId', 'priceBookVersionId']) {
+      expect(text).not.toContain(column);
     }
+  });
+
+  it('reads the rows under the same condition as the total, late charges included', async () => {
+    await orgPeriodChargesView(ORG, 5, NOW);
+
+    const { text } = rowsQuery();
+    // `chargedWithin()` moves a late charge to the period it was written in
+    // through a correlated EXISTS on the usage report; a bare occurredAt range
+    // would list rows the total does not sum.
+    expect(text).toContain('billing_usage_report');
+    expect(text).toContain('EXISTS');
+    expect(text).toContain(`e."kind" = 'USAGE'`);
   });
 
   it('turns each debit into a positive charge with the period’s total so far after it', async () => {
     mockChargeWithin.mockResolvedValue(100n);
-    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+    mockPrisma.$queryRaw.mockResolvedValue([
       usage('u3', -30n, { activityKey: 'summary' }),
       usage('u2', -20n),
       usage('u1', -10n, { operation: null }),
@@ -249,7 +266,7 @@ describe('the recent charges', () => {
 
   it('shows a reversed charge as a negative charge and raises the running total after it', async () => {
     mockChargeWithin.mockResolvedValue(60n);
-    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([usage('r1', 25n), usage('u1', -35n)]);
+    mockPrisma.$queryRaw.mockResolvedValue([usage('r1', 25n), usage('u1', -35n)]);
 
     const view = await orgPeriodChargesView(ORG, 20, NOW);
 
@@ -261,7 +278,7 @@ describe('the recent charges', () => {
 
   it('keeps the page to its limit and says there are more, dropping the extra row', async () => {
     mockChargeWithin.mockResolvedValue(60n);
-    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+    mockPrisma.$queryRaw.mockResolvedValue([
       usage('u3', -30n),
       usage('u2', -20n),
       usage('u1', -10n),
@@ -274,10 +291,7 @@ describe('the recent charges', () => {
   });
 
   it('says there are no more when exactly the limit come back', async () => {
-    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
-      usage('u2', -20n),
-      usage('u1', -10n),
-    ]);
+    mockPrisma.$queryRaw.mockResolvedValue([usage('u2', -20n), usage('u1', -10n)]);
 
     const view = await orgPeriodChargesView(ORG, 2, NOW);
 
@@ -289,9 +303,7 @@ describe('the recent charges', () => {
     await orgPeriodChargesView(ORG, 0, NOW);
     await orgPeriodChargesView(ORG, 100_000, NOW);
 
-    const takes = mockPrisma.billingLedgerEntry.findMany.mock.calls.map(
-      (call) => (call[0] as { take: number }).take
-    );
+    const takes = [0, 1].map((call) => rowsQuery(call).values.at(-1));
     expect(takes).toEqual([2, MAX_RECENT_CHARGES + 1]);
   });
 });

@@ -10,8 +10,8 @@
  * none to bill, so the page shows this UTC calendar month, says so
  * (`fromSubscription: false`) and names no invoice date.
  *
- * **Recent charges** are the newest `USAGE` entries that occurred in the
- * period, each with the period's total so far after it. Never cost, a
+ * **Recent charges** are the newest of the entries the figure sums (the same
+ * `chargedWithin()` condition), each with the period's total so far after it. Never cost, a
  * markup, a tier's rate or how cost converts (owner ruling, 2026-12-06): a
  * charge is its amount, a label and when.
  */
@@ -20,6 +20,7 @@ import { ConflictError } from '@/lib/api/errors';
 import { entryLabel } from '@/lib/billing/balance/staff';
 import {
   aiChargeMicrosWithin,
+  chargedWithin,
   microsToMinorHalfUp,
   postpaidCurrency,
 } from '@/lib/billing/balance/postpaid';
@@ -102,30 +103,36 @@ export async function orgPeriodChargesView(
       : utcMonth(now);
 
   const chargedMicros = await aiChargeMicrosWithin(orgId, period);
-  const rows = await runAsOrg(orgId, () =>
-    prisma.billingLedgerEntry.findMany({
-      where: { orgId, kind: 'USAGE', occurredAt: { gte: period.from, lt: period.to } },
-      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
-      take: take + 1,
-      select: {
-        id: true,
-        kind: true,
-        amountMicros: true,
-        activityKey: true,
-        operation: true,
-        occurredAt: true,
-      },
-    })
+  // The same entries the total takes (`chargedWithin`, late charges moved to
+  // the period they were written in), so each row's total so far adds up.
+  const rows = await runAsOrg(
+    orgId,
+    () =>
+      prisma.$queryRaw<
+        {
+          id: string;
+          activityKey: string | null;
+          operation: string | null;
+          amountMicros: string;
+          occurredAt: Date;
+        }[]
+      >`
+      SELECT e."id", e."activityKey", e."operation", e."amountMicros"::text AS "amountMicros",
+             e."occurredAt"
+      FROM "billing_ledger_entry" e
+      WHERE ${chargedWithin(orgId, period)}
+      ORDER BY e."occurredAt" DESC, e."id" DESC
+      LIMIT ${take + 1}`
   );
   const more = rows.length > take;
   let soFar = chargedMicros;
   const charges = (more ? rows.slice(0, take) : rows).map((row) => {
-    const charge = -row.amountMicros;
+    const charge = -BigInt(row.amountMicros);
     const after = soFar;
     soFar -= charge;
     return {
       id: row.id,
-      label: entryLabel(row),
+      label: entryLabel({ kind: 'USAGE', activityKey: row.activityKey, operation: row.operation }),
       chargeMicros: charge,
       periodSoFarMicros: after,
       occurredAt: row.occurredAt,

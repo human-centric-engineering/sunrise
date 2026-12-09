@@ -46,6 +46,7 @@ interface MockDb {
   billingPayment: { findFirst: Mock; findMany: Mock };
   topUpConsent: { findFirst: Mock };
   user: { findUnique: Mock };
+  $queryRaw: Mock;
 }
 const mockDb = vi.hoisted((): MockDb => ({
   org: { findUnique: vi.fn() },
@@ -58,6 +59,7 @@ const mockDb = vi.hoisted((): MockDb => ({
   billingPayment: { findFirst: vi.fn(), findMany: vi.fn() },
   topUpConsent: { findFirst: vi.fn() },
   user: { findUnique: vi.fn() },
+  $queryRaw: vi.fn(),
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
 
@@ -377,6 +379,9 @@ beforeEach(() => {
   mockLoadSubscription.mockResolvedValue(null);
   mockPostpaidCurrency.mockResolvedValue('gbp');
   mockChargeWithin.mockResolvedValue(18_734_480n);
+  // The period's recent charges, read raw: a row with pricing columns the
+  // query never selects, to prove none can reach the answer.
+  mockDb.$queryRaw.mockResolvedValue([{ ...pricedRow('e3', 'USAGE'), amountMicros: '-30' }]);
 });
 
 describe.each(combos())('display $name', ({ display }) => {

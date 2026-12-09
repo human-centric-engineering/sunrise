@@ -24,8 +24,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 export interface PrepaidBalanceCardProps {
   balance: OrgBalanceJson;
-  /** Automatic top-up, for the summary beside the balance; `null` to leave it out. */
+  /**
+   * Automatic top-up: decides whether "low" shows (only while it is off) and
+   * fills the summary beside the balance. `null` when it could not be read.
+   */
   topUp: TopUpJson | null;
+  /** Whether to show the top-up summary beside the balance. Default `true`. */
+  showTopUpSummary?: boolean;
   /** Where "See the settings" goes. */
   topUpHref?: string;
   /** Where a low balance's "buy" link goes; left out, or for a viewer who may not buy, no link. */
@@ -64,6 +69,7 @@ export function isLowBalance(balance: OrgBalanceJson, topUp: TopUpJson | null): 
 export function PrepaidBalanceCard({
   balance,
   topUp,
+  showTopUpSummary = true,
   topUpHref,
   buyHref,
 }: PrepaidBalanceCardProps) {
@@ -140,7 +146,7 @@ export function PrepaidBalanceCard({
             )}
           </div>
 
-          {topUp && (
+          {topUp && showTopUpSummary && (
             <div className="bg-muted/50 min-w-0 flex-[1_1_280px] space-y-2 rounded-md p-4 text-sm">
               {topUp.state === 'off' ? (
                 <>

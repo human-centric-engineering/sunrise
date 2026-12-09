@@ -838,6 +838,7 @@ describe('OrgPage', () => {
         chargedThrough: '2026-12-01T00:00:00.000Z',
         createdAt: '2026-06-01T10:00:00.000Z',
       },
+      spendableMicros: '1240500000',
       currency: 'gbp',
       reserveMicros: '5000000',
       orgSeesGrantReason: true,
@@ -1069,7 +1070,7 @@ describe('OrgPage', () => {
       expect(fetched().filter((path) => path.includes('/balance'))).toEqual([BALANCE_PATH]);
     });
 
-    it('links the CSV export for this org, from when its account began to tomorrow', async () => {
+    it('links the CSV export for this org, from the start, not its account’s creation which an earlier entry can precede, to tomorrow', async () => {
       charging.way = 'prepaid_unit';
       serve(prepaidBodies);
 
@@ -1078,7 +1079,7 @@ describe('OrgPage', () => {
       const href = screen.getByRole('link', { name: 'Download as CSV' }).getAttribute('href');
       expect(href).toMatch(
         new RegExp(
-          `^/api/v1/admin/billing/ledger/export\\?orgId=${ID}&from=2026-06-01&to=\\d{4}-\\d{2}-\\d{2}$`
+          `^/api/v1/admin/billing/ledger/export\\?orgId=${ID}&from=2000-01-01&to=\\d{4}-\\d{2}-\\d{2}$`
         )
       );
       const to = new Date(`${href?.split('to=')[1]}T00:00:00.000Z`).getTime();

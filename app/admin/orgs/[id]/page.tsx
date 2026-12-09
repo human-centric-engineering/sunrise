@@ -162,6 +162,9 @@ const versionTiersSchema = z.object({
   }),
 });
 
+/** Where the staff CSV link's range starts: before any ledger entry can be dated. */
+const LEDGER_EXPORT_FROM = '2000-01-01';
+
 /** The ledger's paging cursor in the URL: an entry id. */
 const CURSOR_PATTERN = /^[a-z0-9]{1,64}$/;
 
@@ -398,7 +401,10 @@ export default async function OrgPage({
                 newest: cursor ? ledgerHref(org.id, group, null) : null,
                 csv: `${API.ADMIN.BILLING_LEDGER_EXPORT}?${new URLSearchParams({
                   orgId: org.id,
-                  from: (ai.balance.account?.createdAt ?? '2000-01-01').slice(0, 10),
+                  // From the start: an entry's date can precede its account's
+                  // (the sweep opens it after the call), so the account's
+                  // creation would cut the first charges off (review round 1).
+                  from: LEDGER_EXPORT_FROM,
                   to: tomorrow,
                 }).toString()}`,
               }}
