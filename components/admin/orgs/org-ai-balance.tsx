@@ -128,7 +128,7 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
               </p>
             )}
             <p className="text-sm">
-              {t('currency', { currency: (balance.currency ?? t('noCurrency')).toUpperCase() })} ·{' '}
+              {t('currency', { currency: balance.currency?.toUpperCase() ?? t('noCurrency') })} ·{' '}
               {t('reserve', { reserve: amount(balance.reserveMicros) })}
             </p>
           </div>

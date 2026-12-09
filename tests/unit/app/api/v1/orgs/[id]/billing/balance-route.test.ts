@@ -122,6 +122,7 @@ interface Answer {
     lots: Record<string, unknown>[];
     entries: Record<string, unknown>[];
     nextCursor: string | null;
+    mayChange?: boolean;
   };
   error?: { code: string; details?: { reason?: string } };
 }
@@ -229,6 +230,7 @@ describe.each([
         balanceAfterMicros: '9007199254740993',
         label: 'chat',
         reason: 'Support chat',
+        source: null,
         occurredAt: '2026-12-05T10:00:00.000Z',
       },
       {
@@ -237,8 +239,9 @@ describe.each([
         amountMicros: '-30',
         balanceAfterMicros: '9007199254740993',
         label: 'chat',
-        // A staff-written reason is not the org's to read.
-        reason: null,
+        // A grant's reason is the org's to read unless the app turns that off (t-1219).
+        reason: 'Support chat',
+        source: null,
         occurredAt: '2026-12-05T10:00:00.000Z',
       },
     ]);
@@ -383,5 +386,119 @@ describe('refusals', () => {
     const res = await read();
 
     expect(res.status).toBe(500);
+  });
+});
+
+describe('mayChange: whether this viewer may buy packs and set top-up (t-1219)', () => {
+  it('is true for the OWNER acting in the org', async () => {
+    actingAs(ORG_OWNER_ROLE);
+
+    const body = await json(await read());
+
+    expect(body.data?.mayChange).toBe(true);
+  });
+
+  it('is false for an ADMIN of the org, who still reads the balance', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    const res = await read();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(body.data?.mayChange).toBe(false);
+    expect(body.data?.balanceMicros).toBe('9007199254740993');
+  });
+
+  it('is false for a platform admin acting in the install org, who reads another org’s balance', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN', INSTALL_ORG_ID));
+    mockDb.orgMembership.findUnique.mockResolvedValue({
+      role: ORG_OWNER_ROLE,
+      org: { status: 'ACTIVE' },
+    });
+
+    const res = await read();
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).data?.mayChange).toBe(false);
+  });
+});
+
+describe('the additions to the answer (t-1219)', () => {
+  it('says whether new work is refused, when low starts, and which sections the page shows', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockAiCharging.mockReturnValue(
+      charging({
+        reserveMicros: 9_007_199_254_740_999n,
+        display: {
+          showWorth: true,
+          showGrantReason: true,
+          lowBalanceMicros: 18_000_000_000_000_000n,
+          sections: ['balance', 'activity'],
+        },
+      })
+    );
+
+    const data = (await json(await read())).data as Record<string, unknown>;
+
+    // The balance (…993) is under the reserve (…999): refused, and under low.
+    expect(data.belowReserve).toBe(true);
+    expect(data.lowBalanceMicros).toBe('18000000000000000');
+    expect(data.sections).toEqual(['balance', 'activity']);
+  });
+
+  it('answers a low level of null as null: never told', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockAiCharging.mockReturnValue(
+      charging({
+        display: {
+          showWorth: true,
+          showGrantReason: true,
+          lowBalanceMicros: null,
+          sections: ['balance', 'packs', 'topUp', 'activity'],
+        },
+      })
+    );
+
+    const data = (await json(await read())).data as Record<string, unknown>;
+
+    expect(data.lowBalanceMicros).toBeNull();
+  });
+
+  it('leaves worth out of the text altogether when the app turns it off', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockAiCharging.mockReturnValue(
+      charging({
+        display: {
+          showWorth: false,
+          showGrantReason: true,
+          lowBalanceMicros: null,
+          sections: ['balance', 'packs', 'topUp', 'activity'],
+        },
+      })
+    );
+
+    const text = await (await read()).text();
+
+    expect(text).not.toContain('worth');
+  });
+
+  it('shows a grant’s reason, and hides it when the app turns that off', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    const reasonOf = async () =>
+      ((await json(await read())).data?.entries ?? []).find((e) => e.kind === 'GRANT')?.reason;
+
+    expect(await reasonOf()).toBe('Support chat');
+
+    mockAiCharging.mockReturnValue(
+      charging({
+        display: {
+          showWorth: true,
+          showGrantReason: false,
+          lowBalanceMicros: null,
+          sections: ['balance', 'packs', 'topUp', 'activity'],
+        },
+      })
+    );
+    expect(await reasonOf()).toBeNull();
   });
 });

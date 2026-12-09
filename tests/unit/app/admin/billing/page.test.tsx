@@ -29,6 +29,13 @@ vi.mock('@/lib/api/server-fetch', async (importOriginal) => ({
 const billing = vi.hoisted(() => ({ on: true }));
 vi.mock('@/lib/billing/config', () => ({ billingEnabled: () => billing.on }));
 
+// The app's chosen way to charge for AI (§144 t-1219): none unless a test sets it.
+const charging = vi.hoisted(() => ({ value: null as { way: string } | null }));
+vi.mock('@/lib/billing/plans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/plans')>()),
+  aiCharging: () => charging.value,
+}));
+
 const notFound = vi.hoisted(() =>
   vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
@@ -81,6 +88,13 @@ import { serverFetch } from '@/lib/api/server-fetch';
 import { logger } from '@/lib/logging';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import {
+  credits,
+  makeBalance,
+  makeCharges,
+  makeEntry,
+  makeTopUp,
+} from '@/tests/helpers/prepaid-billing';
 
 const ORG = { id: 'org-entered', name: 'Acme' };
 const BILLING = { orgId: ORG.id, plan: null, mayChange: true, signupPlan: null };
@@ -94,6 +108,7 @@ describe('BillingPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     billing.on = true;
+    charging.value = null;
     vi.mocked(requestActingOrg).mockResolvedValue(ORG);
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(BILLING));
   });
@@ -196,6 +211,7 @@ describe('BillingPage — a plan chosen at signup (§139 t-1096)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     billing.on = true;
+    charging.value = null;
     vi.mocked(requestActingOrg).mockResolvedValue(ORG);
   });
 
@@ -292,5 +308,246 @@ describe('BillingPage — a plan chosen at signup (§139 t-1096)', () => {
 
     expect(screen.getByRole(role)).toHaveTextContent(words);
     expect(screen.queryByTestId('signup-plan-take-up')).not.toBeInTheDocument();
+  });
+});
+
+describe('BillingPage — the AI balance (§144 t-1219)', () => {
+  const ROOT = '/api/v1/orgs/org-entered/billing';
+  const WITH_PLANS = {
+    ...BILLING,
+    plan: { key: 'pro', label: 'Pro' },
+    plans: [{ key: 'pro', label: 'Pro', description: '', current: true }],
+  };
+
+  /** Answers each route the page reads: billing, balance, top-up, ai-use. */
+  function answer(routes: { balance?: unknown; topUp?: unknown; aiUse?: unknown } = {}) {
+    vi.mocked(serverFetch).mockImplementation(async (path: string) => {
+      const route = path.split('?')[0];
+      if (route === ROOT) return apiSuccess(WITH_PLANS);
+      if (route === `${ROOT}/balance`) return apiSuccess(routes.balance ?? makeBalance());
+      if (route === `${ROOT}/top-up`) return apiSuccess(routes.topUp ?? makeTopUp());
+      if (route === `${ROOT}/ai-use`) return apiSuccess(routes.aiUse ?? makeCharges());
+      return apiFailure(404);
+    });
+  }
+  const fetched = () => vi.mocked(serverFetch).mock.calls.map((call) => call[0]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    billing.on = true;
+    charging.value = null;
+    vi.mocked(requestActingOrg).mockResolvedValue(ORG);
+  });
+
+  describe('with no way to charge for AI chosen', () => {
+    it('fetches exactly what it did before, and shows nothing of the AI balance', async () => {
+      answer();
+
+      render(await page());
+
+      expect(fetched()).toEqual([ROOT]);
+      expect(screen.getByTestId('billing-summary')).toBeInTheDocument();
+      for (const id of ['prepaid-balance', 'prepaid-packs', 'prepaid-top-up', 'prepaid-activity']) {
+        expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+      }
+      expect(screen.queryByTestId('postpaid-use')).not.toBeInTheDocument();
+    });
+
+    it('shows no pack notice for a return that has nothing to do with it', async () => {
+      answer();
+
+      render(await page({ pack: 'success' }));
+
+      expect(screen.queryByText(/What you bought is added/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/The payment was cancelled/)).not.toBeInTheDocument();
+      expect(fetched()).toEqual([ROOT]);
+    });
+  });
+
+  describe('under a prepaid way', () => {
+    beforeEach(() => {
+      charging.value = { way: 'prepaid_unit' };
+    });
+
+    it('reads the balance and top-up once each, and shows the four pieces below the summary', async () => {
+      answer();
+
+      render(await page());
+
+      expect(fetched()).toEqual([ROOT, `${ROOT}/balance`, `${ROOT}/top-up`]);
+      expect(screen.getByTestId('billing-summary')).toBeInTheDocument();
+      expect(screen.getByTestId('prepaid-balance-amount')).toHaveTextContent('1,240 credits');
+      expect(screen.getByTestId('prepaid-packs')).toBeInTheDocument();
+      expect(screen.getByTestId('prepaid-top-up')).toBeInTheDocument();
+      expect(screen.getByTestId('prepaid-activity')).toBeInTheDocument();
+      expect(fetched().some((path) => path.endsWith('/ai-use'))).toBe(false);
+    });
+
+    it('shows only the sections the balance says to', async () => {
+      answer({ balance: makeBalance({ sections: ['balance', 'activity'] }) });
+
+      render(await page());
+
+      expect(screen.getByTestId('prepaid-balance')).toBeInTheDocument();
+      expect(screen.getByTestId('prepaid-activity')).toBeInTheDocument();
+      expect(screen.queryByTestId('prepaid-packs')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('prepaid-top-up')).not.toBeInTheDocument();
+    });
+
+    it('shows no buy or top-up control when the server says the viewer may not change billing', async () => {
+      // The org read says the viewer may change billing; the balance read says not.
+      answer({
+        balance: makeBalance({ mayChange: false }),
+        topUp: makeTopUp({ mayChange: false }),
+      });
+
+      render(await page());
+
+      expect(screen.getByTestId('prepaid-balance')).toBeInTheDocument();
+      expect(screen.queryByTestId('prepaid-packs')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('names the plan in an allowance row from the plans the billing read carries', async () => {
+      answer({
+        balance: makeBalance({
+          entries: [
+            makeEntry({
+              kind: 'ALLOWANCE',
+              amountMicros: credits(100),
+              source: {
+                lotKind: 'ALLOWANCE',
+                planKey: 'pro',
+                periodStart: '2026-11-01T00:00:00.000Z',
+                packKey: null,
+                topUp: false,
+                paidMinor: null,
+                taxMinor: null,
+                currency: null,
+              },
+            }),
+          ],
+        }),
+      });
+
+      render(await page());
+
+      expect(screen.getByText('Included with your Pro plan for November 2026')).toBeInTheDocument();
+    });
+
+    it('passes a valid activity cursor on to the balance read, and links back to the newest', async () => {
+      answer();
+
+      render(await page({ activity: 'cm0abc123' }));
+
+      expect(fetched()).toContain(`${ROOT}/balance?cursor=cm0abc123`);
+      expect(screen.getByRole('link', { name: 'Back to the newest' })).toHaveAttribute(
+        'href',
+        '/admin/billing#activity'
+      );
+    });
+
+    it('ignores a cursor that is not an entry id, and reads the newest page', async () => {
+      answer();
+
+      render(await page({ activity: '../x?y=1' }));
+
+      expect(fetched()).toContain(`${ROOT}/balance`);
+      expect(fetched().some((path) => path.includes('cursor'))).toBe(false);
+      expect(screen.queryByRole('link', { name: 'Back to the newest' })).not.toBeInTheDocument();
+    });
+
+    it('links to older activity with the cursor the balance gives', async () => {
+      answer({ balance: makeBalance({ entries: [makeEntry()], nextCursor: 'cm0next' }) });
+
+      render(await page());
+
+      expect(screen.getByRole('link', { name: 'Show older activity' })).toHaveAttribute(
+        'href',
+        '/admin/billing?activity=cm0next#activity'
+      );
+    });
+
+    it('thanks the buyer back from a pack checkout, and says nothing was charged after a cancel', async () => {
+      answer();
+
+      const { unmount } = render(await page({ pack: 'success' }));
+      expect(
+        screen.getByText(/What you bought is added once the payment is confirmed/)
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Refresh' })).toHaveAttribute(
+        'href',
+        '/admin/billing'
+      );
+      unmount();
+
+      render(await page({ pack: 'cancelled' }));
+      expect(
+        screen.getByText('The payment was cancelled. Nothing was charged.')
+      ).toBeInTheDocument();
+    });
+
+    it('says the balance could not be loaded, rather than show an empty one, when its read fails', async () => {
+      vi.mocked(serverFetch).mockImplementation(async (path: string) => {
+        if (path === ROOT) return apiSuccess(WITH_PLANS);
+        if (path === `${ROOT}/balance`) return apiFailure(500);
+        return apiSuccess(makeTopUp());
+      });
+
+      render(await page());
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Your AI balance could not be loaded');
+      expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
+      expect(screen.getByTestId('billing-summary')).toBeInTheDocument();
+    });
+
+    it('reads nothing more in the install org', async () => {
+      vi.mocked(requestActingOrg).mockResolvedValue({ id: INSTALL_ORG_ID, name: 'Default' });
+      answer();
+
+      render(await page());
+
+      expect(serverFetch).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
+    });
+
+    it('reads nothing more when billing itself could not be loaded', async () => {
+      vi.mocked(serverFetch).mockResolvedValue(apiFailure(500));
+
+      render(await page());
+
+      expect(fetched()).toEqual([ROOT]);
+      expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('under postpaid', () => {
+    beforeEach(() => {
+      charging.value = { way: 'postpaid' };
+    });
+
+    it('reads the period’s charges, and neither a balance nor top-up', async () => {
+      answer();
+
+      render(await page());
+
+      expect(fetched()).toEqual([ROOT, `${ROOT}/ai-use`]);
+      expect(screen.getByTestId('postpaid-amount')).toHaveTextContent('£12.34');
+      expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('prepaid-packs')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('prepaid-top-up')).not.toBeInTheDocument();
+    });
+
+    it('says the period’s use could not be loaded when its read fails', async () => {
+      vi.mocked(serverFetch).mockImplementation(async (path: string) =>
+        path === ROOT ? apiSuccess(WITH_PLANS) : apiFailure(500)
+      );
+
+      render(await page());
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        "This period's AI use could not be loaded"
+      );
+    });
   });
 });

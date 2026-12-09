@@ -24,7 +24,7 @@ export type OrgBalanceJson = Json<OrgBalanceView> & { mayChange: boolean };
 
 /** `GET /api/v1/orgs/[id]/billing/top-up`. */
 export type TopUpJson = Json<TopUpView> & {
-  terms: Json<TopUpTerms> | null;
+  terms: Json<Omit<TopUpTerms, 'priceBookVersionId'>> | null;
   termsUnavailable: { reason: string; message: string } | null;
   agreedBy: string | null;
   mayChange: boolean;

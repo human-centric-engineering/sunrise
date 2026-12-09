@@ -147,11 +147,14 @@ async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null)
   // they cannot have (review round 3).
   if (!view.available) return { ...view, terms: null, termsUnavailable: view.unavailable };
   try {
-    return {
-      ...view,
-      terms: await topUpTerms(orgId, shown, await getLocale()),
-      termsUnavailable: null,
-    };
+    // The price list version stays on the server: the org is shown the terms,
+    // never which internal version priced them (t-1219).
+    const { priceBookVersionId: _version, ...terms } = await topUpTerms(
+      orgId,
+      shown,
+      await getLocale()
+    );
+    return { ...view, terms, termsUnavailable: null };
   } catch (error) {
     // Settings in force that the current price list no longer fits (a pack
     // withdrawn, a price above the maximum) still show the view, so the

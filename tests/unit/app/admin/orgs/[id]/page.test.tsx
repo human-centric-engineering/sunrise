@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 // Only the network is faked: the real parseApiResponse and server-load run.
 vi.mock('@/lib/api/server-fetch', async (importOriginal) => ({
@@ -45,6 +45,14 @@ const multi = vi.hoisted(() => ({ on: false }));
 vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tenancy/context')>()),
   isMultiTenant: () => multi.on,
+}));
+
+// No way of charging for AI unless a test chooses one (§144 t-1219): the page
+// as it was before the AI sections.
+const charging = vi.hoisted(() => ({ way: null as 'prepaid_unit' | 'postpaid' | null }));
+vi.mock('@/lib/billing/plans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/plans')>()),
+  aiCharging: () => (charging.way ? { way: charging.way } : null),
 }));
 
 vi.mock('next/link', () => ({
@@ -174,6 +182,7 @@ describe('OrgPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     multi.on = false;
+    charging.way = null;
   });
 
   it('renders the org and its approved providers for editing', async () => {
@@ -782,6 +791,393 @@ describe('OrgPage', () => {
       expect(vi.mocked(serverFetch).mock.calls.map(([path]) => path)).not.toContainEqual(
         expect.stringContaining('/api/v1/admin/subdomains')
       );
+    });
+  });
+
+  describe('AI pricing and balance (§144 t-1219)', () => {
+    const PRICING_PATH = `/api/v1/admin/orgs/${ID}/pricing-terms`;
+    const PRICE_BOOK_PATH = '/api/v1/admin/billing/price-book';
+    const VERSION_PATH = '/api/v1/admin/billing/price-book/ver-3';
+    const BALANCE_PATH = `/api/v1/admin/orgs/${ID}/balance`;
+    const TOP_UP_PATH = `/api/v1/orgs/${ID}/billing/top-up`;
+    const AI_USE_PATH = `/api/v1/orgs/${ID}/billing/ai-use`;
+
+    const PRICING = {
+      orgId: ID,
+      terms: [],
+      current: {
+        versionId: 'ver-3',
+        versionNumber: 3,
+        pinned: false,
+        lateVersion: false,
+        tierKey: 'standard',
+        missingTierKey: null,
+        markupBps: 2000,
+        markupOverridden: false,
+        ownKeyFeeBps: null,
+      },
+      mayChange: true,
+    };
+    const PRICE_BOOK = {
+      versions: [
+        { id: 'ver-3', number: 3, status: 'PUBLISHED' },
+        { id: 'ver-4', number: 4, status: 'DRAFT' },
+      ],
+    };
+    const VERSION = {
+      content: { tiers: [{ key: 'standard', label: 'Standard house tier', markupBps: 2000 }] },
+    };
+    const BALANCE = {
+      orgId: ID,
+      mayChange: true,
+      way: 'prepaid_unit',
+      unit: { key: 'credit', singular: 'credit', plural: 'credits' },
+      account: {
+        currency: 'gbp',
+        balanceMicros: '1240500000',
+        chargedThrough: '2026-12-01T00:00:00.000Z',
+        createdAt: '2026-06-01T10:00:00.000Z',
+      },
+      currency: 'gbp',
+      reserveMicros: '5000000',
+      orgSeesGrantReason: true,
+      worth: null,
+      lots: [],
+      entries: [],
+      nextCursor: null,
+    };
+    const TOP_UP = {
+      available: true,
+      unavailable: null,
+      state: 'off',
+      settings: {
+        enabled: false,
+        thresholdMicros: null,
+        packKey: null,
+        monthlyMaximumMinor: null,
+        maximumIncludesTax: false,
+        pausedAt: null,
+        dueAt: null,
+      },
+      inFlight: null,
+      month: { from: '2026-12-01', to: '2027-01-01', chargedMinor: '0', maximumMinor: null },
+      consent: null,
+      packs: [],
+      currency: 'gbp',
+      terms: null,
+      termsUnavailable: null,
+      agreedBy: null,
+      mayChange: true,
+    };
+    const CHARGES = {
+      way: 'postpaid',
+      currency: 'gbp',
+      period: {
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2027-01-01T00:00:00.000Z',
+        fromSubscription: true,
+      },
+      chargedMicros: '12340000',
+      chargedMinor: '1234',
+      charges: [],
+      more: false,
+    };
+    const PLAN_ON = {
+      ...NO_PLANS,
+      enabled: true,
+      multiTenant: true,
+      plans: [
+        {
+          key: 'pro',
+          label: 'Pro',
+          description: '',
+          priced: false,
+          switches: { reports: true },
+          meterLimits: { seats: 25 },
+          aiBudgetUsd: 100,
+          decidesAiBudget: true,
+        },
+      ],
+    };
+    const SWITCHES_ON = {
+      ...NO_SWITCHES,
+      nothingSet: false,
+      switches: [
+        {
+          key: 'reports',
+          label: 'Reports',
+          description: '',
+          whenNothingSet: false,
+          on: true,
+          atDefault: false,
+        },
+      ],
+    };
+
+    const BASE = { [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS };
+    const prepaidBodies = {
+      ...BASE,
+      [PRICING_PATH]: PRICING,
+      [PRICE_BOOK_PATH]: PRICE_BOOK,
+      [VERSION_PATH]: VERSION,
+      [BALANCE_PATH]: BALANCE,
+      [TOP_UP_PATH]: TOP_UP,
+    };
+
+    const fetched = () => vi.mocked(serverFetch).mock.calls.map((call) => call[0]);
+    const headings = () =>
+      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+
+    it('fetches nothing new and shows no AI section when the app chose no way to charge', async () => {
+      serve(BASE);
+
+      render(await OrgPage({ params }));
+
+      // The same requests as before this feature, and no others.
+      expect([...fetched()].sort()).toEqual(
+        [
+          ORG_PATH,
+          POLICY_PATH,
+          PROVIDERS_PATH,
+          USAGE_PATH,
+          PRIVACY_PATH,
+          ENTITLEMENTS_PATH,
+          METERS_PATH,
+          PLAN_PATH,
+        ].sort()
+      );
+      expect(screen.queryByRole('heading', { name: 'AI pricing' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'AI balance' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-pricing')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-balance')).not.toBeInTheDocument();
+    });
+
+    it('ignores the ledger query when the app chose no way to charge', async () => {
+      serve(BASE);
+
+      render(await OrgPage({ params, searchParams: Promise.resolve({ ledger: 'ai_use' }) }));
+
+      expect(fetched().some((path) => path.includes('balance'))).toBe(false);
+    });
+
+    it('shows both sections between Plan and Entitlements, and asks for what a prepaid org needs', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PLAN_PATH]: PLAN_ON, [ENTITLEMENTS_PATH]: SWITCHES_ON });
+
+      render(await OrgPage({ params }));
+
+      const shown = headings();
+      expect(shown.indexOf('Plan')).toBeGreaterThan(-1);
+      expect(shown.indexOf('AI pricing')).toBe(shown.indexOf('Plan') + 1);
+      expect(shown.indexOf('AI balance')).toBe(shown.indexOf('AI pricing') + 1);
+      expect(shown.indexOf('Entitlements')).toBe(shown.indexOf('AI balance') + 1);
+
+      expect(fetched()).toEqual(
+        expect.arrayContaining([
+          PRICING_PATH,
+          PRICE_BOOK_PATH,
+          VERSION_PATH,
+          BALANCE_PATH,
+          TOP_UP_PATH,
+        ])
+      );
+      // A prepaid org has no period's charges.
+      expect(fetched()).not.toContain(AI_USE_PATH);
+      // One request each, not one per row.
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
+
+      expect(screen.getByTestId('staff-balance-amount')).toHaveTextContent('1,240.5 credits');
+      expect(screen.getByTestId('staff-top-up-line')).toHaveTextContent('Automatic top-up is off.');
+      // The tier's label comes from the version the org is on.
+      expect(screen.getByText('Standard house tier, 20% markup')).toBeInTheDocument();
+    });
+
+    it('asks for a postpaid org’s period charges, not its top-up', async () => {
+      charging.way = 'postpaid';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: { ...BALANCE, way: 'postpaid', unit: null, account: null },
+        [AI_USE_PATH]: CHARGES,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(fetched()).toContain(AI_USE_PATH);
+      expect(fetched()).not.toContain(TOP_UP_PATH);
+      expect(screen.getByTestId('staff-postpaid')).toHaveTextContent('AI use this period');
+      expect(screen.getByTestId('staff-postpaid')).toHaveTextContent('£12.34');
+    });
+
+    it('filters and pages the movements from ?ledger= and ?ledgerBefore=', async () => {
+      charging.way = 'prepaid_unit';
+      const filtered = `${BALANCE_PATH}?group=ai_use&cursor=abc`;
+      serve({ ...prepaidBodies, [filtered]: { ...BALANCE, nextCursor: 'next1' } });
+
+      render(
+        await OrgPage({
+          params,
+          searchParams: Promise.resolve({ ledger: 'ai_use', ledgerBefore: 'abc' }),
+        })
+      );
+
+      expect(fetched()).toContain(filtered);
+      expect(fetched()).not.toContain(BALANCE_PATH);
+      const here = `/admin/orgs/${ID}`;
+      expect(screen.getByRole('link', { name: 'Older' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=ai_use&ledgerBefore=next1#ai-balance`
+      );
+      // Back to the first page keeps the filter.
+      expect(screen.getByRole('link', { name: 'Newest' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=ai_use#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute(
+        'href',
+        `${here}#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'Refunds and disputes' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=refunds_disputes#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'AI use' })).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('offers no Newest link on the first page, and no Older when there are no more', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      expect(screen.queryByRole('link', { name: 'Newest' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Older' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute('aria-current', 'true');
+    });
+
+    it.each([
+      ['an unknown ledger kind', { ledger: 'bogus' }],
+      ['a repeated ledger kind', { ledger: ['ai_use', 'expiry'] }],
+      ['a cursor that is not an entry id', { ledgerBefore: 'Bad Cursor!' }],
+      ['a repeated cursor', { ledgerBefore: ['abc', 'def'] }],
+      ['an over-long cursor', { ledgerBefore: 'a'.repeat(65) }],
+    ])('ignores %s', async (_name, searchParams) => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params, searchParams: Promise.resolve(searchParams) }));
+
+      expect(fetched().filter((path) => path.includes('/balance'))).toEqual([BALANCE_PATH]);
+    });
+
+    it('links the CSV export for this org, from when its account began to tomorrow', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      const href = screen.getByRole('link', { name: 'Download as CSV' }).getAttribute('href');
+      expect(href).toMatch(
+        new RegExp(
+          `^/api/v1/admin/billing/ledger/export\\?orgId=${ID}&from=2026-06-01&to=\\d{4}-\\d{2}-\\d{2}$`
+        )
+      );
+      const to = new Date(`${href?.split('to=')[1]}T00:00:00.000Z`).getTime();
+      expect(to).toBeGreaterThan(Date.now());
+      expect(to - Date.now()).toBeLessThanOrEqual(48 * 60 * 60 * 1000);
+    });
+
+    it('says the pricing could not be loaded, and still shows the balance', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PRICING_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(
+        screen.getByText("The org's AI pricing could not be loaded. Reload the page to try again.")
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-pricing')).not.toBeInTheDocument();
+      expect(screen.getByTestId('staff-balance-amount')).toBeInTheDocument();
+      expect(logger.error).toHaveBeenCalledWith(expect.any(String), undefined, {
+        path: PRICING_PATH,
+        status: 500,
+        code: 'INTERNAL_ERROR',
+      });
+    });
+
+    it('says the balance could not be loaded, and still shows the pricing', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [BALANCE_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(
+        screen.getByText("The org's AI balance could not be loaded. Reload the page to try again.")
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-balance')).not.toBeInTheDocument();
+      expect(screen.getByTestId('org-ai-pricing')).toBeInTheDocument();
+    });
+
+    it('shows the balance with a "could not be loaded" top-up line when only the top-up fails', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [TOP_UP_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('staff-top-up-line')).toHaveTextContent(
+        'Automatic top-up could not be loaded.'
+      );
+      expect(screen.getByTestId('staff-balance-amount')).toBeInTheDocument();
+    });
+
+    it('says the period’s charges could not be loaded when only they fail, under postpaid', async () => {
+      charging.way = 'postpaid';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: { ...BALANCE, way: 'postpaid', unit: null, account: null },
+        [AI_USE_PATH]: 500,
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        "This period's AI use could not be loaded."
+      );
+    });
+
+    it('names the tier by its key when the version’s tiers could not be loaded', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [VERSION_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText('standard, 20% markup')).toBeInTheDocument();
+    });
+
+    it('does not ask for the version’s tiers when the org has no current version', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PRICING_PATH]: { ...PRICING, current: null } });
+
+      render(await OrgPage({ params }));
+
+      expect(fetched()).not.toContain(VERSION_PATH);
+      expect(screen.getAllByText('No price list is published yet')).toHaveLength(4);
+    });
+
+    it('offers only published versions to pin to', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      const pin = within(screen.getByTestId('pricing-row-version_pin')).getByRole('button', {
+        name: 'Pin to a version',
+      });
+      fireEvent.click(pin);
+      const options = within(screen.getByRole('dialog'))
+        .getAllByRole('option')
+        .map((option) => option.textContent);
+      // Version 4 is a draft.
+      expect(options).toEqual(['Follow the current version', 'Version 3']);
     });
   });
 });

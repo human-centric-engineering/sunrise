@@ -1,0 +1,267 @@
+// @vitest-environment happy-dom
+
+/**
+ * PrepaidBalanceCard (§144 t-1219, design A1 and A3).
+ *
+ * Pinned: the balance in the app's unit or in money, the worth line only when
+ * the server sent `worth`, the next expiry summing the lots that lapse on the
+ * same day, the paused notice over the low one, the low notice only while
+ * automatic top-up is not on, and the buy link only for a viewer the server
+ * says may buy. The card is given everything: it makes no request.
+ *
+ * @see components/admin/billing/prepaid/balance-card.tsx
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+
+vi.mock('@/lib/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/client')>()),
+  apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}));
+
+import {
+  PrepaidBalanceCard,
+  isLowBalance,
+  measureOf,
+} from '@/components/admin/billing/prepaid/balance-card';
+import { apiClient } from '@/lib/api/client';
+import {
+  credits,
+  makeBalance,
+  makeLot,
+  makeTopUp,
+  makeTopUpOn,
+} from '@/tests/helpers/prepaid-billing';
+
+describe('PrepaidBalanceCard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows the balance in the app’s unit, and makes no request by itself', () => {
+    render(<PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUp()} />);
+
+    expect(screen.getByTestId('prepaid-balance-amount')).toHaveTextContent('1,240 credits');
+    expect(apiClient.get).not.toHaveBeenCalled();
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(apiClient.put).not.toHaveBeenCalled();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+  });
+
+  it('shows a balance held in money as money', () => {
+    render(
+      <PrepaidBalanceCard
+        balance={makeBalance({
+          way: 'prepaid_money',
+          unit: null,
+          currency: 'gbp',
+          balanceMicros: '12500000',
+          worth: null,
+        })}
+        topUp={null}
+      />
+    );
+
+    expect(screen.getByTestId('prepaid-balance-amount')).toHaveTextContent('£12.50');
+  });
+
+  it('says what the balance is worth when the server sent it, and not otherwise', () => {
+    const { unmount } = render(<PrepaidBalanceCard balance={makeBalance()} topUp={null} />);
+    expect(screen.getByTestId('prepaid-balance-worth')).toHaveTextContent('Worth about £99.20.');
+    unmount();
+
+    const balance = makeBalance();
+    delete balance.worth;
+    render(<PrepaidBalanceCard balance={balance} topUp={null} />);
+
+    expect(screen.queryByTestId('prepaid-balance-worth')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Worth about/)).not.toBeInTheDocument();
+  });
+
+  it('leaves the worth line out when the server sent null', () => {
+    render(<PrepaidBalanceCard balance={makeBalance({ worth: null })} topUp={null} />);
+
+    expect(screen.queryByText(/Worth about/)).not.toBeInTheDocument();
+  });
+
+  describe('the next expiry', () => {
+    it('sums the lots that lapse on the earliest day, whatever order they come in', () => {
+      const balance = makeBalance({
+        lots: [
+          makeLot({
+            id: 'later',
+            remainingMicros: credits(7),
+            expiresAt: '2026-12-20T10:00:00.000Z',
+          }),
+          makeLot({ id: 'never', remainingMicros: credits(11), expiresAt: null }),
+          makeLot({ id: 'a', remainingMicros: credits(2), expiresAt: '2026-12-05T10:00:00.000Z' }),
+          makeLot({ id: 'b', remainingMicros: credits(3), expiresAt: '2026-12-05T18:00:00.000Z' }),
+        ],
+      });
+
+      render(<PrepaidBalanceCard balance={balance} topUp={null} />);
+
+      expect(screen.getByText(/of this expire on/)).toHaveTextContent(
+        '5 credits of this expire on Dec 5, 2026. The ones that expire soonest are used first.'
+      );
+    });
+
+    it('says nothing when no lot expires', () => {
+      render(<PrepaidBalanceCard balance={makeBalance({ lots: [makeLot()] })} topUp={null} />);
+
+      expect(screen.queryByText(/of this expire on/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('notices', () => {
+    it('says AI work is paused, as an alert, below the reserve', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({
+            belowReserve: true,
+            balanceMicros: credits(2),
+            // Also below the low level: paused must win, not both.
+            lowBalanceMicros: credits(10),
+          })}
+          topUp={null}
+        />
+      );
+
+      expect(screen.getByRole('alert')).toHaveTextContent('AI work is paused: 2 credits left');
+      expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+    });
+
+    it('says the balance is low, as a status, below the low level with top-up off', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ balanceMicros: credits(8) })}
+          topUp={makeTopUp()}
+        />
+      );
+
+      const notice = screen.getByRole('status');
+      expect(notice).toHaveTextContent('Your balance is low: 8 credits');
+      expect(notice).toHaveTextContent('falls below 5 credits');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('does not say low while automatic top-up is on', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ balanceMicros: credits(8) })}
+          topUp={makeTopUpOn()}
+        />
+      );
+
+      expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+    });
+
+    it('never says low when the app set no low level', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ balanceMicros: credits(1), lowBalanceMicros: null })}
+          topUp={makeTopUp()}
+        />
+      );
+
+      expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+    });
+
+    it('does not say low at exactly the low level', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ balanceMicros: credits(10) })}
+          topUp={makeTopUp()}
+        />
+      );
+
+      expect(screen.queryByText(/Your balance is low/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('the buy link', () => {
+    const low = () => makeBalance({ balanceMicros: credits(8) });
+
+    it('shows beside a low balance for a viewer who may buy', () => {
+      render(<PrepaidBalanceCard balance={low()} topUp={null} buyHref="#buy" />);
+
+      expect(screen.getByRole('link', { name: 'Add to your balance' })).toHaveAttribute(
+        'href',
+        '#buy'
+      );
+    });
+
+    it('shows beside the paused notice for a viewer who may buy', () => {
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance({ belowReserve: true, balanceMicros: credits(1) })}
+          topUp={null}
+          buyHref="#buy"
+        />
+      );
+
+      expect(screen.getByRole('link', { name: 'Add to your balance' })).toBeInTheDocument();
+    });
+
+    it('is absent when the server says the viewer may not change billing', () => {
+      render(
+        <PrepaidBalanceCard balance={{ ...low(), mayChange: false }} topUp={null} buyHref="#buy" />
+      );
+
+      expect(screen.getByText(/Your balance is low/)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Add to your balance' })).not.toBeInTheDocument();
+    });
+
+    it('is absent when the page gives no place to buy', () => {
+      render(<PrepaidBalanceCard balance={low()} topUp={null} />);
+
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('the top-up summary', () => {
+    it('says it is off, and links to the settings', () => {
+      render(
+        <PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUp()} topUpHref="#top-up" />
+      );
+
+      expect(screen.getByText('Automatic top-up is off')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'See the settings' })).toHaveAttribute(
+        'href',
+        '#top-up'
+      );
+    });
+
+    it('says it is on, with the threshold and the pack it buys', () => {
+      render(<PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUpOn()} />);
+
+      expect(screen.getByText('Automatic top-up is on')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'When the balance falls below 20 credits, the Starter pack is bought for you.'
+        )
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    });
+
+    it('is left out with no top-up view', () => {
+      render(<PrepaidBalanceCard balance={makeBalance()} topUp={null} />);
+
+      expect(screen.queryByText(/Automatic top-up is/)).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe('measureOf and isLowBalance', () => {
+  it('reads the measure from the balance’s unit and currency', () => {
+    expect(measureOf(makeBalance())).toEqual({
+      unit: { key: 'credit', singular: 'credit', plural: 'credits' },
+      currency: 'gbp',
+    });
+  });
+
+  it('counts a missing top-up view as top-up not being on', () => {
+    expect(isLowBalance(makeBalance({ balanceMicros: credits(1) }), null)).toBe(true);
+    expect(isLowBalance(makeBalance({ balanceMicros: credits(1) }), makeTopUpOn())).toBe(false);
+  });
+});
