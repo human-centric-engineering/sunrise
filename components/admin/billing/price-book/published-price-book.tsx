@@ -22,6 +22,7 @@ import {
   formatChangeValue,
   formatPercent,
   formatPrice,
+  isWholeItem,
   keyName,
   priceBookVersionHref,
   type ChangeContext,
@@ -69,7 +70,7 @@ function Was({
   if (!change || previous === null) return null;
   return (
     <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
-      {change.before === null
+      {isWholeItem(change)
         ? ctx.t('published.newHere', { number: previous })
         : ctx.t('published.was', {
             value: formatChangeValue(change, change.before, ctx),

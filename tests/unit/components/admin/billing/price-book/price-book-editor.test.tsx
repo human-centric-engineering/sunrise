@@ -310,19 +310,19 @@ describe('PriceBookEditor', () => {
       expect(sentContent().defaultTier).toBe('partner');
     });
 
-    it('keeps a section the app does not use as it was stored', async () => {
+    it('clears a hidden section publishing would refuse, so the draft can still be published', async () => {
       const user = userEvent.setup();
       renderEditor({ charging: chargingView({ rule: 'cost_plus_markup', ownKeyFee: false }) });
 
       await user.click(saveButton());
 
       const sent = sentContent();
-      expect(sent.tokenRates).toEqual(fullContent().tokenRates);
-      expect(sent.fallbackMarkupBps).toBe(4000);
-      expect(sent.ownKeyFeeBps).toBe(500);
+      expect(sent.tokenRates).toEqual({});
+      expect(sent.fallbackMarkupBps).toBeNull();
+      expect(sent.ownKeyFeeBps).toBeNull();
     });
 
-    it('keeps packs and allowances as stored under postpaid', async () => {
+    it('clears packs and allowances under postpaid', async () => {
       const user = userEvent.setup();
       renderEditor({
         charging: chargingView({
@@ -338,8 +338,8 @@ describe('PriceBookEditor', () => {
       await user.click(saveButton());
 
       const sent = sentContent();
-      expect(sent.packs).toEqual(fullContent().packs);
-      expect(sent.planAllowances).toEqual(fullContent().planAllowances);
+      expect(sent.packs).toEqual([]);
+      expect(sent.planAllowances).toEqual({});
       expect(sent.microsPerUsd.usd).toBe('1000000');
     });
 
@@ -638,7 +638,7 @@ describe('PriceBookEditor', () => {
       );
     });
 
-    it('blocks a model with no rate typed and names the field', async () => {
+    it('saves a model row with no rate typed as no rate', async () => {
       const user = userEvent.setup();
       renderEditor();
 
@@ -646,8 +646,20 @@ describe('PriceBookEditor', () => {
       await user.type(textboxes('Model')[1], 'gpt-5');
       await user.click(saveButton());
 
+      expect(sentContent().tokenRates['gpt-5']).toBeUndefined();
+    });
+
+    it('blocks half a rate and names the field', async () => {
+      const user = userEvent.setup();
+      renderEditor();
+
+      await user.click(screen.getByRole('button', { name: 'Add a model' }));
+      await user.type(textboxes('Model')[1], 'gpt-5');
+      await user.type(screen.getAllByRole('textbox', { name: 'Tokens out' })[1], '2');
+      await user.click(saveButton());
+
       expect(apiClient.patch).not.toHaveBeenCalled();
-      expect(screen.getAllByText('Enter a number of zero or more, such as 12.5.')).toHaveLength(2);
+      expect(screen.getAllByText('Enter a number of zero or more, such as 12.5.')).toHaveLength(1);
     });
 
     it('removes a model row', async () => {

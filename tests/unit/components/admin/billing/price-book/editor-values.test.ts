@@ -308,21 +308,30 @@ describe('valuesToContent', () => {
   });
 
   describe('a section the app does not use', () => {
-    it('passes token rates and the fallback through under cost plus markup', () => {
+    it('clears token rates and the fallback under cost plus markup, which publishing refuses them under', () => {
       const charging = chargingView({ rule: 'cost_plus_markup' });
       const original = fullContent();
       const values = contentToValues(original, charging);
-      values.tokenRates = [];
-      values.fallback = 'refuse';
-      values.fallbackMarkup = '';
+
+      const content = valuesToContent(values, original, charging);
+
+      expect(Object.keys(original.tokenRates).length).toBeGreaterThan(0);
+      expect(content.tokenRates).toEqual({});
+      expect(content.fallbackMarkupBps).toBeNull();
+    });
+
+    it("keeps token rates and the fallback under an app's own rule, which may read them", () => {
+      const charging = chargingView({ rule: 'per_document' });
+      const original = fullContent();
+      const values = contentToValues(original, charging);
 
       const content = valuesToContent(values, original, charging);
 
       expect(content.tokenRates).toEqual(original.tokenRates);
-      expect(content.fallbackMarkupBps).toBe(4000);
+      expect(content.fallbackMarkupBps).toBe(original.fallbackMarkupBps);
     });
 
-    it('passes packs, allowances and unit values through under postpaid', () => {
+    it('clears packs, allowances, unit values and conversions publishing refuses under postpaid', () => {
       const charging = chargingView({
         way: 'postpaid',
         unit: null,
@@ -331,27 +340,26 @@ describe('valuesToContent', () => {
       });
       const original = fullContent();
       const values = contentToValues(original, charging);
-      values.packs = [];
-      values.planAllowances = {};
-      values.unitValue = { usd: '99' };
       values.conversion = { usd: '1' };
 
       const content = valuesToContent(values, original, charging);
 
-      expect(content.packs).toEqual(original.packs);
-      expect(content.planAllowances).toEqual(original.planAllowances);
-      expect(content.unitValue).toEqual(original.unitValue);
+      expect(content.packs).toEqual([]);
+      expect(content.planAllowances).toEqual({});
+      expect(content.unitValue).toEqual({});
+      // Only the app's currencies are conversions publishing accepts here.
+      expect(Object.keys(content.microsPerUsd)).toEqual(['usd']);
       // What it does show is still written: a dollar of cost is charged as 1 USD.
       expect(content.microsPerUsd.usd).toBe('1000000');
     });
 
-    it('keeps the own-key fee when the app charges none', () => {
+    it('clears the own-key fee when the app charges none', () => {
       const charging = chargingView({ ownKeyFee: false });
       const original = fullContent();
+      expect(original.ownKeyFeeBps).not.toBeNull();
       const values = contentToValues(original, charging);
-      values.ownKeyFee = '';
 
-      expect(valuesToContent(values, original, charging).ownKeyFeeBps).toBe(500);
+      expect(valuesToContent(values, original, charging).ownKeyFeeBps).toBeNull();
     });
   });
 });
@@ -616,7 +624,38 @@ describe('token rates hidden from the form', () => {
 
     expect(values.tokenRates).toEqual([]);
     expect(schema.safeParse(values).success).toBe(true);
-    // The content's own rates pass through untouched.
+    // Cost plus markup reads no token rates and publishing refuses them, so
+    // saving clears them rather than leaving them where staff cannot reach.
+    expect(valuesToContent(values, content, charging).tokenRates).toEqual({});
+  });
+});
+
+describe('a model rated in some currencies only', () => {
+  const charging = chargingView({ way: 'prepaid_money', unit: null, currencies: ['gbp', 'usd'] });
+
+  it("leaves the other currency's blank row out, so the draft saves", () => {
+    const content = fullContent();
+    content.tokenRates = { 'gpt-4.1': { gbp: { input: '1000000', output: '2000000' } } };
+    const values = contentToValues(content, charging);
+
+    expect(values.tokenRates.map((row) => row.balanceKey)).toEqual(['gbp', 'usd']);
+    expect(schema.safeParse(values).success).toBe(true);
     expect(valuesToContent(values, content, charging).tokenRates).toEqual(content.tokenRates);
+  });
+
+  it('refuses half a rate: tokens out typed with no tokens in', () => {
+    const values = contentToValues(fullContent(), charging);
+    values.tokenRates = [
+      {
+        model: 'gpt-4.1',
+        balanceKey: 'usd',
+        input: '',
+        output: '2',
+        cacheRead: '',
+        cacheWrite: '',
+      },
+    ];
+
+    expect(issuesOf(values)).toMatchObject({ 'tokenRates.0.input': 'E:number' });
   });
 });

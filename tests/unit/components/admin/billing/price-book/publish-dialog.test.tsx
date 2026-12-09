@@ -336,3 +336,13 @@ describe('PublishDialog', () => {
     expect(noteBox()).toHaveAttribute('maxlength', '2000');
   });
 });
+
+describe('PublishDialog when the version before could not be read', () => {
+  it('keeps its number and says what changes is not listed, never "first version"', () => {
+    renderDialog({ changes: null });
+
+    expect(screen.getByText('What changes from version 5')).toBeInTheDocument();
+    expect(screen.getByText(/The version before could not be read/)).toBeInTheDocument();
+    expect(screen.queryByText(/This is the first version/)).not.toBeInTheDocument();
+  });
+});

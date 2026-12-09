@@ -17,6 +17,7 @@ import {
   formatChangeValue,
   formatPercent,
   formatPrice,
+  isWholeItem,
   keyName,
   namedRefusal,
   priceBookVersionHref,
@@ -489,5 +490,68 @@ describe('namedRefusal', () => {
 
     expect(namedRefusal(noDetails, describe_)).toBe(noDetails);
     expect(namedRefusal(notList, describe_)).toBe(notList);
+  });
+});
+
+describe('review round 1: dotted model ids, and a value set where there was none', () => {
+  const dotted = () => {
+    const content = fullContent();
+    content.tokenRates = { 'gpt-4.1': { unit: { input: '1', output: '2' } } };
+    return content;
+  };
+
+  it('names a dotted model whole, with its rate, from the content', () => {
+    expect(describeProblemPath('tokenRates.gpt-4.1.unit.output', dotted(), charging, t)).toBe(
+      'gpt-4.1, Tokens out'
+    );
+  });
+
+  it('names a dotted model and a balance key publishing refused', () => {
+    expect(describeProblemPath('tokenRates.gpt-4.1.unit', dotted(), charging, t)).toBe(
+      'gpt-4.1, credits'
+    );
+  });
+
+  it('reads a trailing rate part from the end when the content lacks the model', () => {
+    expect(describeProblemPath('content.tokenRates.gpt-4.1.unit.input', null, charging, t)).toBe(
+      'gpt-4.1, Tokens in'
+    );
+  });
+
+  it('treats a whole item added as new, and a value set where there was none as a change', () => {
+    expect(
+      isWholeItem(
+        change({
+          section: 'packs',
+          item: 'trial',
+          field: null,
+          kind: 'added',
+          before: null,
+          after: 'trial',
+        })
+      )
+    ).toBe(true);
+    const fallback = change({
+      section: 'fallback',
+      item: null,
+      field: null,
+      kind: 'added',
+      before: null,
+      after: '2000',
+    });
+    expect(isWholeItem(fallback)).toBe(false);
+    expect(formatChangeValue(fallback, fallback.before, ctx())).toBe('refused');
+  });
+
+  it('words a pack that used to never expire as never', () => {
+    const expiry = change({
+      section: 'packs',
+      item: 'starter',
+      field: 'expiresAfterDays',
+      kind: 'added',
+      before: null,
+      after: '30',
+    });
+    expect(formatChangeValue(expiry, null, ctx())).toBe('Never');
   });
 });

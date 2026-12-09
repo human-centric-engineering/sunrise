@@ -97,7 +97,9 @@ export default async function PriceBookVersionPage({
           content={content}
           charging={charging}
           base={
-            latest?.number && latest.effectiveFrom && baseContent
+            // The number and date name the version this one follows even when
+            // its content cannot be read; only the comparison is lost then.
+            latest?.number && latest.effectiveFrom
               ? { number: latest.number, effectiveFrom: latest.effectiveFrom, content: baseContent }
               : null
           }

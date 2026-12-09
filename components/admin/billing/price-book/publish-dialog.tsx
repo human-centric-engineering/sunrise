@@ -46,7 +46,10 @@ export interface PublishDialogProps {
   nextNumber: number;
   /** The latest published version, which this one must start after; null when none is. */
   base: { number: number; effectiveFrom: string } | null;
-  /** What changes from the version before, each in a line; null when there is none before. */
+  /**
+   * What changes from the version before, each in a line; null when there is
+   * none before, or its content could not be read.
+   */
   changes: readonly string[] | null;
   /** A server path in words, for naming a refused field. */
   describePath: (path: string) => string;
@@ -147,6 +150,9 @@ export function PublishDialog({
           <p className="font-medium">
             {base ? t('publish.changesFrom', { number: base.number }) : t('publish.firstVersion')}
           </p>
+          {base && changes === null && (
+            <p className="text-muted-foreground">{t('publish.changesUnknown')}</p>
+          )}
           {changes !== null &&
             (changes.length === 0 ? (
               <p className="text-muted-foreground">{t('publish.noChanges')}</p>

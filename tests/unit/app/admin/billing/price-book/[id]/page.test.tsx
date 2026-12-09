@@ -271,7 +271,7 @@ describe('PriceBookVersionPage: a draft opens in the editor', () => {
     expect(props.modelsWithoutRate).toBeNull();
   });
 
-  it('gives the editor no base when the latest version’s content cannot be read', async () => {
+  it('keeps the base version’s number when its content cannot be read, with nothing to compare', async () => {
     answer({
       [path('d-1')]: version(DRAFT, fullContent()),
       [path('v-1')]: failed(500),
@@ -280,7 +280,13 @@ describe('PriceBookVersionPage: a draft opens in the editor', () => {
 
     render(await open('d-1'));
 
-    expect(editorProps.mock.calls[0][0].base).toBeNull();
+    // The number names the version this one follows (so the dialog never
+    // says "version 1" over four published ones); only the diff is lost.
+    expect(editorProps.mock.calls[0][0].base).toEqual({
+      number: V1.number,
+      effectiveFrom: V1.effectiveFrom,
+      content: null,
+    });
   });
 
   it('tells the editor a viewer who may not change prices may not, and says why', async () => {

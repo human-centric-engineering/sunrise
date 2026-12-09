@@ -11,8 +11,9 @@
  * refuse (a missing rate, a pack with no lookup key), and the server names
  * those.
  *
- * What the form does not show is kept: {@link valuesToContent} starts from the
- * content it was given, so a section the app does not use passes through.
+ * What the form does not show is kept where publishing accepts it:
+ * {@link valuesToContent} starts from the content it was given, and clears a
+ * hidden section only where `checkPriceBookForPublish()` would refuse it.
  */
 
 import { z } from 'zod';
@@ -24,7 +25,11 @@ import {
   basisPointsToPercent,
   toScaledInteger,
 } from '@/lib/billing/decimal-amount';
-import { MAX_BASIS_POINTS, type PriceBookContentWire } from '@/lib/validations/price-book';
+import {
+  MAX_BASIS_POINTS,
+  UNIT_BALANCE_KEY,
+  type PriceBookContentWire,
+} from '@/lib/validations/price-book';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 import {
   balanceKeysOf,
@@ -243,11 +248,21 @@ export function valuesToContent(
   charging: StaffChargingView
 ): PriceBookContentWire {
   const shown = sectionsFor(charging);
-  const microsPerUsd = { ...original.microsPerUsd };
+  // What publishing accepts (`checkPriceBookForPublish()`): a section the app
+  // does not read, which the form hides, is cleared where publishing would
+  // refuse it, so a draft copied before the app changed how it charges can
+  // still be published from the page. Anything publishing accepts is kept.
+  const conversionAllowed = new Set([
+    ...(charging.way === 'prepaid_unit' ? [UNIT_BALANCE_KEY] : []),
+    ...charging.currencies,
+  ]);
+  const microsPerUsd = Object.fromEntries(
+    Object.entries(original.microsPerUsd).filter(([key]) => conversionAllowed.has(key))
+  );
   for (const key of conversionKeysOf(charging)) {
     setOrDelete(microsPerUsd, key, scaled(values.conversion[key] ?? '', MICROS_DECIMALS));
   }
-  const unitValue = { ...original.unitValue };
+  const unitValue: Record<string, string> = shown.unitValue ? { ...original.unitValue } : {};
   if (shown.unitValue) {
     for (const currency of charging.currencies) {
       setOrDelete(unitValue, currency, scaled(values.unitValue[currency] ?? '', MICROS_DECIMALS));
@@ -298,13 +313,21 @@ export function valuesToContent(
     defaultTier: values.tiers.some((tier) => tier.key.trim() === values.defaultTier)
       ? values.defaultTier
       : null,
-    ownKeyFeeBps: shown.ownKeyFee ? bps(values.ownKeyFee) : original.ownKeyFeeBps,
-    tokenRates: shown.tokenRates ? tokenRates : original.tokenRates,
+    ownKeyFeeBps: shown.ownKeyFee ? bps(values.ownKeyFee) : null,
+    // An app's own rule may read token rates, so only cost plus markup,
+    // which publishing refuses them under, clears them.
+    tokenRates: shown.tokenRates
+      ? tokenRates
+      : charging.rule === 'cost_plus_markup'
+        ? {}
+        : original.tokenRates,
     fallbackMarkupBps: shown.tokenRates
       ? values.fallback === 'refuse'
         ? null
         : bps(values.fallbackMarkup)
-      : original.fallbackMarkupBps,
+      : charging.rule === 'cost_plus_markup'
+        ? null
+        : original.fallbackMarkupBps,
     packs: shown.packs
       ? values.packs.map((pack) => ({
           key: pack.key.trim(),
@@ -331,8 +354,8 @@ export function valuesToContent(
             })
           ),
         }))
-      : original.packs,
-    planAllowances: shown.planAllowances ? planAllowances : original.planAllowances,
+      : [],
+    planAllowances: shown.planAllowances ? planAllowances : {},
   };
 }
 
@@ -402,14 +425,28 @@ function buildEditorSchema(message: (key: EditorErrorKey) => string) {
       defaultTier: z.string(),
       ownKeyFee: percent(false),
       tokenRates: z.array(
-        z.object({
-          model: z.string().trim().regex(MODEL, message('model')),
-          balanceKey: z.string(),
-          input: amount(true),
-          output: amount(true),
-          cacheRead: amount(false),
-          cacheWrite: amount(false),
-        })
+        z
+          .object({
+            model: z.string().trim().regex(MODEL, message('model')),
+            balanceKey: z.string(),
+            input: amount(false),
+            output: amount(false),
+            cacheRead: amount(false),
+            cacheWrite: amount(false),
+          })
+          // A model need not be rated in every currency: a row left blank is
+          // no rate, and is dropped. Half a rate is refused.
+          .superRefine((row, ctx) => {
+            const typed = [row.input, row.output, row.cacheRead, row.cacheWrite].map(
+              (value) => value.trim() !== ''
+            );
+            if (!typed.some(Boolean)) return;
+            for (const part of ['input', 'output'] as const) {
+              if (row[part].trim() === '') {
+                ctx.addIssue({ code: 'custom', path: [part], message: message('number') });
+              }
+            }
+          })
       ),
       fallback: z.enum(['refuse', 'charge']),
       fallbackMarkup: z.string(),

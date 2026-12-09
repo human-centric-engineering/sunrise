@@ -177,6 +177,7 @@ export function formatChangeValue(
   const { charging, t } = ctx;
   if (value === null) {
     if (change.section === 'fallback') return t('values.refuse');
+    if (change.field === 'expiresAfterDays') return t('editor.never');
     return t('values.none');
   }
   const field = change.field ?? '';
@@ -273,18 +274,27 @@ export function describeChangePlace(change: PriceBookChange, ctx: ChangeContext)
   }
 }
 
-/** A change in a line: "Partner tier, markup: 20% becomes 22%". */
-export function describeChange(change: PriceBookChange, ctx: ChangeContext): string {
-  const place = describeChangePlace(change, ctx);
-  // An item, or a currency's whole entry in one, added or removed: no value to show.
-  const whole =
+/**
+ * Whether a change adds or removes a whole item (a tier, pack, model or plan,
+ * or a currency's whole entry in one), which has no value to show, rather
+ * than moving a value: a value set where there was none reads "none" before.
+ */
+export function isWholeItem(change: PriceBookChange): boolean {
+  return (
     change.kind !== 'changed' &&
     ((change.field === null &&
       change.item !== null &&
       change.section !== 'conversion' &&
       change.section !== 'unitValue') ||
       change.before === '' ||
-      change.after === '');
+      change.after === '')
+  );
+}
+
+/** A change in a line: "Partner tier, markup: 20% becomes 22%". */
+export function describeChange(change: PriceBookChange, ctx: ChangeContext): string {
+  const place = describeChangePlace(change, ctx);
+  const whole = isWholeItem(change);
   if (whole) {
     return ctx.t(change.kind === 'added' ? 'changes.added' : 'changes.removed', { place });
   }
@@ -293,6 +303,33 @@ export function describeChange(change: PriceBookChange, ctx: ChangeContext): str
     before: formatChangeValue(change, change.before, ctx),
     after: formatChangeValue(change, change.after, ctx),
   });
+}
+
+const RATE_PARTS = new Set(['input', 'output', 'cacheRead', 'cacheWrite']);
+
+/**
+ * A token rate's path after `tokenRates.` as its model, balance key and rate
+ * part. A model id may hold dots (`gpt-4.1`), so the model is the longest one
+ * the content rates that the path starts with; failing that, a trailing rate
+ * part and the key before it are taken from the end.
+ */
+function splitRatePath(
+  rest: readonly string[],
+  content: PriceBookContentWire | null
+): { model: string; key?: string; part?: string } {
+  const joined = rest.join('.');
+  const model = Object.keys(content?.tokenRates ?? {})
+    .filter((m) => joined === m || joined.startsWith(`${m}.`))
+    .sort((a, b) => b.length - a.length)[0];
+  if (model !== undefined) {
+    const [key, part] = joined === model ? [] : joined.slice(model.length + 1).split('.');
+    return { model, key, part: part && RATE_PARTS.has(part) ? part : undefined };
+  }
+  const last = rest[rest.length - 1];
+  if (rest.length >= 3 && RATE_PARTS.has(last)) {
+    return { model: rest.slice(0, -2).join('.'), key: rest[rest.length - 2], part: last };
+  }
+  return { model: joined };
 }
 
 /**
@@ -339,10 +376,13 @@ export function describeProblemPath(
       return t('places.ownKeyFee');
     case 'fallbackMarkupBps':
       return t('places.fallback');
-    case 'tokenRates':
+    case 'tokenRates': {
       if (!second) return t('sections.tokenRates');
-      if (fourth) return t('places.modelRate', { model: second, rate: t(`rates.${fourth}`) });
-      return t('places.model', { model: second });
+      const { model, key, part } = splitRatePath(parts.slice(1), content);
+      if (part) return t('places.modelRate', { model, rate: t(`rates.${part}`) });
+      if (key) return t('places.modelKey', { model, key: keyName(key, charging) });
+      return t('places.model', { model });
+    }
     case 'packs': {
       const pack = second === undefined ? undefined : content?.packs[Number(second)];
       if (!pack) return t('sections.packs');

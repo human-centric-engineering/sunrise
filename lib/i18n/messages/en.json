@@ -2533,6 +2533,7 @@
           "changesFrom": "What changes from version {number}",
           "firstVersion": "This is the first version: every price in it is new.",
           "noChanges": "Nothing differs from the version before.",
+          "changesUnknown": "The version before could not be read, so what changes is not listed. Check the prices above.",
           "takesEffect": "Takes effect",
           "now": "Now",
           "later": "Later, on",

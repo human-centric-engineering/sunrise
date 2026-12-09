@@ -42,6 +42,7 @@ import {
   describeProblemPath,
   formatChangeValue,
   keyName,
+  isWholeItem,
   namedRefusal,
   type PriceBookProblem,
   type PriceBookT,
@@ -63,7 +64,12 @@ import type { PriceBookContentWire } from '@/lib/validations/price-book';
 export interface BaseVersion {
   number: number;
   effectiveFrom: string;
-  content: PriceBookContentWire;
+  /**
+   * Its content, to compare with; null when it could not be read (an older
+   * schema, a failed read). The number and date still hold: they name the
+   * version this one follows.
+   */
+  content: PriceBookContentWire | null;
 }
 
 export interface PriceBookEditorProps {
@@ -95,7 +101,7 @@ function Changed({
   if (!change || baseNumber === null) return null;
   return (
     <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-      {change.before === null
+      {isWholeItem(change)
         ? ctx.t('editor.newHere')
         : ctx.t('editor.changedFrom', {
             value: formatChangeValue(change, change.before, ctx),
@@ -170,7 +176,10 @@ export function PriceBookEditor({
     return parsed.success ? valuesToContent(parsed.data, content, charging) : null;
   }, [watched, schema, content, charging]);
   const live = current ?? saved;
-  const changes = useMemo(() => (base ? diffPriceBooks(base.content, live) : []), [base, live]);
+  const changes = useMemo(
+    () => (base?.content ? diffPriceBooks(base.content, live) : []),
+    [base, live]
+  );
   const ctx = useMemo(
     () => ({ charging, t, ...changeLabels(base?.content ?? null, live) }),
     [charging, t, base, live]
@@ -180,8 +189,8 @@ export function PriceBookEditor({
 
   const persist = async (values: EditorValues): Promise<boolean> => {
     setSaving(true);
+    const next = valuesToContent(values, content, charging);
     try {
-      const next = valuesToContent(values, content, charging);
       await apiClient.patch(API.ADMIN.priceBookVersion(draftId), { body: { content: next } });
       setSaved(next);
       setSavedAt(new Date().toISOString());
@@ -190,7 +199,8 @@ export function PriceBookEditor({
       router.refresh();
       return true;
     } catch (err) {
-      save.report(namedRefusal(err, describePath));
+      // The server's paths are into what was just sent, not the last save.
+      save.report(namedRefusal(err, (path) => describeProblemPath(path, next, charging, t)));
       return false;
     } finally {
       setSaving(false);
@@ -766,7 +776,9 @@ export function PriceBookEditor({
           nextNumber={(base?.number ?? 0) + 1}
           base={base ? { number: base.number, effectiveFrom: base.effectiveFrom } : null}
           changes={
-            base ? diffPriceBooks(base.content, saved).map((c) => describeChange(c, ctx)) : null
+            base?.content
+              ? diffPriceBooks(base.content, saved).map((c) => describeChange(c, ctx))
+              : null
           }
           describePath={describePath}
         />
