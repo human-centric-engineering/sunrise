@@ -7,7 +7,7 @@
  * pinned in tests/unit/lib/billing/balance/packs.test.ts); `PackCheckoutError`
  * is the real class.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 
@@ -66,6 +66,7 @@ import { POST } from '@/app/api/v1/orgs/[id]/billing/packs/checkout/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import { PackCheckoutError } from '@/lib/billing/balance/packs';
 import { createMockAuthSession } from '@/tests/helpers/auth';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 
 const ORG = 'cmorg000000000000000other';
 const ELSEWHERE = 'cmorg00000000000000elsewh';
@@ -217,5 +218,20 @@ describe('everyone else is refused before a checkout starts', () => {
     mockGetSession.mockResolvedValue(null);
     expect((await checkout()).status).toBe(401);
     expect(mockStart).not.toHaveBeenCalled();
+  });
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('admits the ADMIN to a pack checkout', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+    expect((await checkout()).status).toBe(200);
+    expect(mockStart).toHaveBeenCalledWith(ORG, 'starter');
   });
 });

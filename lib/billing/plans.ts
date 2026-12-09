@@ -35,6 +35,7 @@ import {
   type AiCharging,
   type RegisteredPricingRule,
 } from '@/lib/billing/ai-charging';
+import { billingBuyerSlot } from '@/lib/billing/buyers';
 import {
   AI_CHARGE_METER_KEY,
   checkMeteredItems,
@@ -332,7 +333,7 @@ const appInit = createAppInitGate({
   label: 'billing: initAppBilling',
   // Half an app's plans registered would let staff assign some and not
   // others, and a lapsed org could fall back to a plan that is not there.
-  subject: 'app billing plans, payment providers, AI charging and the tax mode',
+  subject: 'app billing plans, payment providers, AI charging, the tax mode and who may buy',
   init: initAppBilling,
   // The providers an app registers (t-1094) are in the snapshot too: one left
   // behind by an init that threw would be selectable by BILLING_PROVIDER while
@@ -345,6 +346,9 @@ const appInit = createAppInitGate({
   // So is the tax mode (t-1210): `provider` chosen by an init that threw
   // would refuse every checkout through an adapter that cannot calculate tax,
   // while the log said nothing registered.
+  // So is who may buy (t-1225): an answer set by an init that threw would
+  // decide who commits every org to paying while the log said nothing
+  // registered. Rolled back, the OWNER may buy, Sunrise's default.
   snapshot: () => ({
     plans: new Map(plans),
     fallbackKey,
@@ -353,6 +357,7 @@ const appInit = createAppInitGate({
     aiCharging: aiChargingSlot().charging,
     pricingRules: new Map(aiChargingSlot().rules),
     taxMode: billingTaxSlot().mode,
+    whoMayBuy: billingBuyerSlot().answer,
   }),
   restore: (before) => {
     restoreMap(plans, before.plans);
@@ -362,8 +367,16 @@ const appInit = createAppInitGate({
     aiChargingSlot().charging = before.aiCharging;
     restoreMap(aiChargingSlot().rules, before.pricingRules);
     billingTaxSlot().mode = before.taxMode;
+    billingBuyerSlot().answer = before.whoMayBuy;
   },
 });
+
+// `assertMayChangeBilling()` reads who may buy through `lib/billing/buyers.ts`,
+// which runs this init first through the hook set here: the answer is read
+// in whichever realm asks first (`platform.seam-realm`).
+billingBuyerSlot().ensureInit = () => {
+  appInit.ensure();
+};
 
 /**
  * Run the app's billing init if it has not run, so the providers it
@@ -462,5 +475,6 @@ export function __resetBillingPlansForTests(): void {
   aiChargingSlot().charging = null;
   aiChargingSlot().rules.clear();
   billingTaxSlot().mode = 'none';
+  billingBuyerSlot().answer = null;
   appInit.reset();
 }

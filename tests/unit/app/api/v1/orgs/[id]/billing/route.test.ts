@@ -11,7 +11,7 @@
  * platform admin, a caller acting in another org, a support session and an
  * API key are refused, and none of them reaches the provider.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
@@ -91,6 +91,7 @@ vi.mock('@/lib/billing/config', () => ({
 import { POST as CHECKOUT } from '@/app/api/v1/orgs/[id]/billing/checkout/route';
 import { POST as PORTAL } from '@/app/api/v1/orgs/[id]/billing/portal/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 import { createMockAuthSession } from '@/tests/helpers/auth';
 
 const ORG = 'cmorg000000000000000other';
@@ -330,5 +331,103 @@ describe('everyone else is refused, and reaches no provider', () => {
   it('no session at all', async () => {
     mockGetSession.mockResolvedValue(null);
     expect((await checkout()).status).toBe(401);
+  });
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('admits the ADMIN to a plan checkout and to the portal', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    expect((await checkout()).status).toBe(200);
+    expect(provider.createCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ orgId: ORG, priceLookupKey: 'pro_monthly' })
+    );
+    expect((await portal()).status).toBe(200);
+    expect(provider.openPortal).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses a MEMBER', async () => {
+    actingAs(DEFAULT_ORG_ROLE);
+    expect((await checkout()).status).toBe(403);
+    expect((await portal()).status).toBe(403);
+    expect(provider.createCheckout).not.toHaveBeenCalled();
+    expect(provider.openPortal).not.toHaveBeenCalled();
+  });
+});
+
+describe('the floors hold under an app answer that admits everyone (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy(() => true);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('an ADMIN acting in another org', async () => {
+    actingAs(ORG_ADMIN_ROLE, ELSEWHERE);
+    expect((await checkout()).status).toBe(403);
+    expect((await portal()).status).toBe(403);
+    expect(provider.createCheckout).not.toHaveBeenCalled();
+    expect(provider.openPortal).not.toHaveBeenCalled();
+  });
+
+  it('a platform admin in the org under a support grant', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN', ORG));
+    mockDb.orgMembership.findUnique.mockResolvedValue(null);
+    mockDb.orgSupportGrant.findFirst.mockResolvedValue({
+      id: 'cmgrant00000000000000one',
+      level: 'ADMIN',
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    expect((await checkout()).status).toBe(403);
+    expect((await portal()).status).toBe(403);
+    expect(provider.createCheckout).not.toHaveBeenCalled();
+    expect(provider.openPortal).not.toHaveBeenCalled();
+  });
+
+  it('the install org, for its OWNER acting in it', async () => {
+    actingAs(ORG_OWNER_ROLE, INSTALL_ORG_ID);
+    expect((await checkout({ planKey: 'pro' }, INSTALL_ORG_ID)).status).toBe(409);
+    expect((await portal(INSTALL_ORG_ID)).status).toBe(409);
+    expect(provider.createCheckout).not.toHaveBeenCalled();
+    expect(provider.openPortal).not.toHaveBeenCalled();
+  });
+
+  it('an admin-scoped API key', async () => {
+    mockGetSession.mockResolvedValue(null);
+    mockDb.aiApiKey.findFirst.mockResolvedValue({
+      id: 'cmkey000000000000000key1',
+      userId: USER_ID,
+      scopes: ['admin'],
+      rateLimitRpm: null,
+      expiresAt: null,
+      createdAt: new Date(),
+      orgId: null,
+      user: {
+        id: USER_ID,
+        name: 'Key Owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+        image: null,
+        role: 'ADMIN',
+        accountType: 'HUMAN',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    });
+
+    const res = await checkout({ planKey: 'pro' }, INSTALL_ORG_ID, {
+      authorization: 'Bearer sk_deadbeefdeadbeefdeadbeefdeadbeef',
+    });
+
+    expect(res.status).toBe(403);
+    expect(provider.createCheckout).not.toHaveBeenCalled();
   });
 });
