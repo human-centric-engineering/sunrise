@@ -2377,7 +2377,7 @@
           "planAllowances": "Included with a plan"
         },
         "fields": {
-          "perUsd": "{key} charged per US dollar of AI cost",
+          "perUsd": "Charged per US dollar of AI cost, in {key}",
           "beforeMarkup": "Before the tier's markup.",
           "unitValue": "One {unit}, shown to organisations in {currency}",
           "unitValueTitle": "What a unit is shown as",
