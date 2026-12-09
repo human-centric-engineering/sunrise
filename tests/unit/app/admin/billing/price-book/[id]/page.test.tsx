@@ -175,13 +175,13 @@ describe('PriceBookVersionPage: not found and unavailable', () => {
     expect(screen.getByText('Only platform staff can see the price list.')).toBeInTheDocument();
   });
 
-  it('reads the version and the list together, expecting 400, 403 and 409 as states', async () => {
+  it('reads the version and the list together, expecting 400, 403, 404 and 409 as states', async () => {
     answer({ [path('v-1')]: failed(409), [LIST_PATH]: failed(409) });
 
     await open('v-1');
 
-    expect(loadServerData).toHaveBeenCalledWith(path('v-1'), { expected: [400, 403, 409] });
-    expect(loadServerData).toHaveBeenCalledWith(LIST_PATH, { expected: [400, 403, 409] });
+    expect(loadServerData).toHaveBeenCalledWith(path('v-1'), { expected: [400, 403, 404, 409] });
+    expect(loadServerData).toHaveBeenCalledWith(LIST_PATH, { expected: [400, 403, 404, 409] });
   });
 });
 

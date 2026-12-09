@@ -21,7 +21,8 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t('title'), description: t('intro') };
 }
 
-const EXPECTED = [400, 403, 409] as const;
+// A 404 is answered with notFound(), not logged as a failed load.
+const EXPECTED = [400, 403, 404, 409] as const;
 
 /** A published version's content, for comparing with; null when it cannot be read. */
 async function contentOf(id: string) {

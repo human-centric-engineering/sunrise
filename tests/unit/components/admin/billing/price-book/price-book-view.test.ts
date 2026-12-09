@@ -289,7 +289,7 @@ describe('describeChange', () => {
       'Pack Starter, GBP, Price includes tax: yes becomes no'
     );
     expect(pack('prices.gbp.taxAt', 'purchase', 'spend')).toBe(
-      'Pack Starter, GBP, Tax is charged: When the pack is bought becomes When the credits are spent'
+      'Pack Starter, GBP, Tax is charged: When the pack is bought becomes When the balance is spent'
     );
     expect(pack('expiresAfterDays', '30', '60')).toBe(
       'Pack Starter, Expire after (days): 30 days becomes 60 days'

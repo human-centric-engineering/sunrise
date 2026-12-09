@@ -395,7 +395,7 @@ export function PriceBookEditor({
                     baseNumber={baseNumber}
                     ctx={ctx}
                     onRemove={() => tiers.remove(index)}
-                    onDefault={(key) => setValue('defaultTier', key, { shouldDirty: true })}
+                    onDefault={(key) => setValue('defaultTier', key.trim(), { shouldDirty: true })}
                   />
                 ))}
                 {tiers.fields.length === 0 && (
@@ -877,7 +877,7 @@ function TierRow({
           name="defaultTierChoice"
           aria-label={t('fields.defaultTier')}
           disabled={disabled || key.trim() === ''}
-          checked={key !== '' && key === defaultTier}
+          checked={key.trim() !== '' && key.trim() === defaultTier.trim()}
           onChange={() => onDefault(key)}
         />
       </td>

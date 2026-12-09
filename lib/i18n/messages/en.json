@@ -2433,7 +2433,7 @@
           "packKey": "Lower-case letters, digits and underscores. It names the pack in the ledger.",
           "lookupKey": "The price's lookup key at the payment provider. Each version needs its own, because a published price is archived at the provider, never edited.",
           "expiry": "Days from payment until the credits lapse. Leave blank for never.",
-          "taxAt": "When the pack is bought, tax is charged on its price. When the credits are spent, tax is charged on what is used.",
+          "taxAt": "When the pack is bought, tax is charged on its price. When the balance is spent, tax is charged on what is used.",
           "takesEffect": "Now, or a later moment in UTC. It must be after the latest published version starts, so a date already charged is never re-priced.",
           "note": "Why these prices changed, for the record. Staff see it beside the version; organisations do not."
         },
@@ -2445,7 +2445,7 @@
           "days": "{days} days",
           "perUsd": "{amount} {key} per US dollar of AI cost",
           "taxAtPurchase": "When the pack is bought",
-          "taxAtSpend": "When the credits are spent"
+          "taxAtSpend": "When the balance is spent"
         },
         "places": {
           "conversion": "{key} per US dollar",

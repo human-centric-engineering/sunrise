@@ -317,8 +317,8 @@ export function valuesToContent(
     // A default naming no tier (one removed or renamed) is no default: the
     // content's shape refuses a dangling one, which would stop the save, while
     // publishing names a missing default for staff to choose.
-    defaultTier: values.tiers.some((tier) => tier.key.trim() === values.defaultTier)
-      ? values.defaultTier
+    defaultTier: values.tiers.some((tier) => tier.key.trim() === values.defaultTier.trim())
+      ? values.defaultTier.trim()
       : null,
     ownKeyFeeBps: shown.ownKeyFee ? bps(values.ownKeyFee) : null,
     // An app's own rule may read token rates, so only cost plus markup,

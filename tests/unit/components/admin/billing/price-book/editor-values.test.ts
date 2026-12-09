@@ -681,3 +681,15 @@ describe('review round 2', () => {
     expect(issuesOf(values)).toMatchObject({ 'tokenRates.1.model': 'E:duplicateModel' });
   });
 });
+
+describe('review round 3', () => {
+  it('keeps a default tier whose key was typed with a stray space, trimmed', () => {
+    const values = baseValues();
+    values.tiers[0] = { ...values.tiers[0], key: `${values.tiers[0].key} ` };
+    values.defaultTier = `${values.tiers[0].key}`;
+
+    const content = valuesToContent(values, fullContent(), chargingView());
+
+    expect(content.defaultTier).toBe(values.tiers[0].key.trim());
+  });
+});
