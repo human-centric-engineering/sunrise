@@ -71,6 +71,12 @@ interface BillingBuyerState {
 
 const state: BillingBuyerState = { answer: null, ensureInit: null };
 
+/** A promise, from this realm or any other library: anything with a `then`. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false;
+  return typeof Reflect.get(value, 'then') === 'function';
+}
+
 /**
  * The answer's live state, for the billing init gate's snapshot, restore and
  * wiring in `lib/billing/plans.ts`. Not for anything else: read through
@@ -132,15 +138,15 @@ export function mayBuyForOrg(buyer: BillingBuyer): boolean {
     return false;
   }
   if (typeof given === 'boolean') return given;
-  if (given instanceof Promise) {
+  const thenable = isThenable(given);
+  if (thenable) {
     // Settle it quietly: the answer is already a refusal.
-    given.catch(() => undefined);
+    Promise.resolve(given).catch(() => undefined);
   }
   logger.error('billing: the app’s answer to who may buy did not return true or false; refused', {
     orgId: buyer.orgId,
     userId: buyer.userId,
-    returned:
-      given instanceof Promise ? 'a promise (the answer must be synchronous)' : typeof given,
+    returned: thenable ? 'a promise (the answer must be synchronous)' : typeof given,
   });
   return false;
 }

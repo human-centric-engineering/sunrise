@@ -260,6 +260,18 @@ describe('the answer fails closed', () => {
     setWhoMayBuy((() => Promise.reject(new Error('late'))) as unknown as WhoMayBuy);
     expect(mayBuyForOrg({ userId: USER_ID, orgId: ORG, orgRole: ORG_OWNER_ROLE })).toBe(false);
     await Promise.resolve();
+
+    // A thenable that is not a native Promise is a promise too.
+    const rejectingThenable = {
+      then: (_ok: unknown, fail: (e: Error) => void) => fail(new Error('late')),
+    };
+    setWhoMayBuy((() => rejectingThenable) as unknown as WhoMayBuy);
+    expect(mayBuyForOrg({ userId: USER_ID, orgId: ORG, orgRole: ORG_OWNER_ROLE })).toBe(false);
+    expect(mockLog.error).toHaveBeenLastCalledWith(
+      'billing: the app’s answer to who may buy did not return true or false; refused',
+      expect.objectContaining({ returned: 'a promise (the answer must be synchronous)' })
+    );
+    await Promise.resolve();
   });
 
   it.each([
