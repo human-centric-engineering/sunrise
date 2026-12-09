@@ -149,22 +149,27 @@ export function contentToValues(
     })),
     defaultTier: content.defaultTier ?? '',
     ownKeyFee: fromBps(content.ownKeyFeeBps),
-    tokenRates: Object.entries(content.tokenRates).flatMap(([model, byKey]) => {
-      const keys = [...new Set([...balanceKeys, ...Object.keys(byKey)])].filter(
-        (key) => byKey[key] !== undefined || balanceKeys.includes(key)
-      );
-      return keys.map((balanceKey) => {
-        const rate = byKey[balanceKey];
-        return {
-          model,
-          balanceKey,
-          input: rate ? micros(rate.input) : '',
-          output: rate ? micros(rate.output) : '',
-          cacheRead: rate?.cacheRead !== undefined ? micros(rate.cacheRead) : '',
-          cacheWrite: rate?.cacheWrite !== undefined ? micros(rate.cacheWrite) : '',
-        };
-      });
-    }),
+    // Hidden when the app does not price by token rates: no rows then, so no
+    // blank row the person cannot see can block a save. The content's own
+    // rates pass through untouched (valuesToContent).
+    tokenRates: !sectionsFor(charging).tokenRates
+      ? []
+      : Object.entries(content.tokenRates).flatMap(([model, byKey]) => {
+          const keys = [...new Set([...balanceKeys, ...Object.keys(byKey)])].filter(
+            (key) => byKey[key] !== undefined || balanceKeys.includes(key)
+          );
+          return keys.map((balanceKey) => {
+            const rate = byKey[balanceKey];
+            return {
+              model,
+              balanceKey,
+              input: rate ? micros(rate.input) : '',
+              output: rate ? micros(rate.output) : '',
+              cacheRead: rate?.cacheRead !== undefined ? micros(rate.cacheRead) : '',
+              cacheWrite: rate?.cacheWrite !== undefined ? micros(rate.cacheWrite) : '',
+            };
+          });
+        }),
     fallback: content.fallbackMarkupBps === null ? 'refuse' : 'charge',
     fallbackMarkup: fromBps(content.fallbackMarkupBps),
     packs: content.packs.map((pack) => ({
@@ -287,7 +292,12 @@ export function valuesToContent(
       label: tier.label.trim(),
       markupBps: percentToBasisPoints(tier.markup) ?? 0,
     })),
-    defaultTier: values.defaultTier === '' ? null : values.defaultTier,
+    // A default naming no tier (one removed or renamed) is no default: the
+    // content's shape refuses a dangling one, which would stop the save, while
+    // publishing names a missing default for staff to choose.
+    defaultTier: values.tiers.some((tier) => tier.key.trim() === values.defaultTier)
+      ? values.defaultTier
+      : null,
     ownKeyFeeBps: shown.ownKeyFee ? bps(values.ownKeyFee) : original.ownKeyFeeBps,
     tokenRates: shown.tokenRates ? tokenRates : original.tokenRates,
     fallbackMarkupBps: shown.tokenRates
