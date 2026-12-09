@@ -18,6 +18,7 @@ release process.
 
 ### Added
 
+- **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
 - **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
   `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
   default: every checkout sends exactly what it sent before) or `provider`,
