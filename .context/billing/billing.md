@@ -1449,6 +1449,12 @@ export function initAppBilling(): void {
 ```
 
 - **With none set, the OWNER may**, exactly as before (`ownerMayBuy`).
+- **The answer chooses among those the authorization policy lets see the
+  org's billing.** Every route asks the policy about the resource kind
+  `org.billing` before the handler runs, and Sunrise's policy admits the org's
+  OWNER and ADMIN (and platform admins, whom the floors then refuse). To let
+  a MEMBER buy, the app's policy (`lib/app/authorization.ts`) must admit them
+  to `org.billing` as well, which also lets them see the billing page.
 - **The answer is synchronous** and is handed `{ userId, orgId, orgRole }`,
   frozen. Only `true` admits. It runs on every billing request, so it reads
   what it is handed or what it already holds; it does not query.

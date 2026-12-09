@@ -148,7 +148,7 @@ describe('an app answer registered from initAppBilling()', () => {
     const member = refusal(sessionAs(DEFAULT_ORG_ROLE));
     expect(member).toBeInstanceOf(ForbiddenError);
     // The app's rule is not Sunrise's, so the refusal does not name the OWNER.
-    expect((member as Error).message).toBe('You may not change this organisation’s billing');
+    expect((member as Error).message).toBe("You may not change this organisation's billing");
   });
 
   it('is asked with the viewer, frozen, and only after the floors', () => {
@@ -197,6 +197,8 @@ describe('the four floors hold under an answer that admits everyone', () => {
     appRegisters(() => setWhoMayBuy(() => true));
   });
 
+  // The assert alone: at a route, the policy's `org.billing` read refuses a
+  // MEMBER first unless the app's policy admits them too.
   it('admits a MEMBER acting in the org in a browser session (the answer is live)', () => {
     expect(refusal(sessionAs(DEFAULT_ORG_ROLE))).toBeNull();
   });
@@ -275,9 +277,21 @@ describe('the answer fails closed', () => {
 });
 
 describe('setWhoMayBuy', () => {
-  it.each([null, undefined, 'OWNER', true, {}])('refuses %s, which rolls the init back', (bad) => {
+  it.each([null, undefined, 'OWNER', true, {}])('refuses %s', (bad) => {
     expect(() => setWhoMayBuy(bad as WhoMayBuy)).toThrow(
       'setWhoMayBuy() needs a function: (buyer) => boolean'
     );
+  });
+
+  it('a refused value rolls the init back: an answer set before it is undone', () => {
+    appRegisters(() => {
+      setWhoMayBuy(() => true);
+      setWhoMayBuy('everyone' as unknown as WhoMayBuy);
+    });
+
+    expect(refusal(sessionAs(ORG_ADMIN_ROLE))).toBeInstanceOf(ForbiddenError);
+    expect(refusal(sessionAs(ORG_OWNER_ROLE))).toBeNull();
+    expect(billingPlansFailed()).toBe(true);
+    expect(billingBuyerSlot().answer).toBeNull();
   });
 });

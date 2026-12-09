@@ -1,6 +1,8 @@
 /**
- * Who may start a checkout or open the billing portal for an org (§139
- * t-1094): its OWNER, acting in it, in a browser session.
+ * Who may commit an org to paying (§139 t-1094, t-1225): start a checkout,
+ * open the billing portal, take up the signup plan, buy a pack, or set
+ * automatic top-up. By default its OWNER, acting in it, in a browser session;
+ * an app may answer otherwise (`setWhoMayBuy()`).
  *
  * The authorization policy decides first, as its own resource kind
  * ({@link BILLING_RESOURCE_KIND}): the routes hand the guard
@@ -90,7 +92,7 @@ export function assertMayChangeBilling(session: AuthenticatedSession, orgId: str
     throw new ForbiddenError(
       billingBuyerSlot().answer === null
         ? 'Only an owner of this organisation can change its billing'
-        : 'You may not change this organisation’s billing'
+        : "You may not change this organisation's billing"
     );
   }
 }

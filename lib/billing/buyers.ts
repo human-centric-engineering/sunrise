@@ -14,6 +14,14 @@
  * (not an API key), not a support session, acting in the org, and not the
  * install org. The answer is asked only for a viewer who passed all four.
  *
+ * **And only after the authorization policy let the viewer see the org's
+ * billing.** Every caller sits behind `withAuth` with the resource kind
+ * `org.billing`, which Sunrise's policy admits for the org's OWNER and ADMIN
+ * (and platform admins). So an answer can choose among those, and admitting
+ * anyone else (a MEMBER who keeps the books, say) also needs the app's
+ * authorization policy (`lib/app/authorization.ts`) to admit them to
+ * `org.billing`. Doing so also shows them the billing page.
+ *
  * **It fails closed.** An answer that throws, or returns anything but `true`
  * (a promise from an `async` answer included), refuses, and the refusal is
  * logged.
