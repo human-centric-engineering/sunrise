@@ -3,7 +3,10 @@
  *
  * GET  /api/v1/admin/billing/price-book — every version, the draft first,
  *      then newest first, without content; and whether this caller may change
- *      them.
+ *      them. Beside each version: how many orgs a pin in force now holds on it
+ *      (`pinnedOrgs`), who published it (`publishedByName`) and, on the draft,
+ *      who started it (`startedByName`); and how the app charges (`charging`),
+ *      so the staff page shows only the sections that apply (§144 t-1223).
  * POST /api/v1/admin/billing/price-book — start the draft, as a copy of the
  *      latest version (an empty price list when there is none). One at a
  *      time: a second is 409 `draft_exists`.
@@ -25,6 +28,9 @@ import {
 import {
   PRICE_BOOK_PLATFORM_ONLY,
   refuseChargingWriteOutsideInstallOrg,
+  requireChargingForStaff,
+  staffChargingView,
+  staffPriceBookVersions,
 } from '@/lib/billing/price-book-routes';
 import { priceBookErrorResponse } from '@/lib/billing/route-errors';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -33,10 +39,11 @@ import { mayChangeOrgCommercialSettings } from '@/lib/tenancy/shared-settings';
 
 export const GET = withAdminAuth(async (_request, session) => {
   try {
-    const versions = await listPriceBookVersions();
+    const versions = await staffPriceBookVersions(await listPriceBookVersions());
     return successResponse({
       versions,
       mayChange: mayChangeOrgCommercialSettings(session.principal.credential),
+      charging: staffChargingView(requireChargingForStaff()),
     });
   } catch (error) {
     if (error instanceof PriceBookError) return priceBookErrorResponse(error);
