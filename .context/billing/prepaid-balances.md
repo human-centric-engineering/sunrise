@@ -1442,6 +1442,12 @@ the AI charges export (t-1221).
 | Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; export the ledger |
 | The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                          |
 
+The OWNER row is Sunrise's default. **Who may buy a pack and set automatic
+top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
+`initAppBilling()`, asked after the four floors no answer lifts (a browser
+session, not a support session, acting in the org, not the install org). See
+[billing.md, Who may do what](./billing.md#who-may-do-what).
+
 Staff acts take `mayChangeOrgCommercialSettings()`, as assigning a plan
 does. **The org never sees vendor cost or markup** (owner ruling): no
 org-facing route returns `totalCostUsd`, a markup, a tier's rate or

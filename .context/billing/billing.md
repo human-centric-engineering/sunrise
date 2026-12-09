@@ -637,10 +637,12 @@ Decided at planning (2026-11-25):
   `/api/v1/orgs/[id]/billing/`, beside the org's other routes, and are asked
   of the authorization policy as the resource kind `org.billing`. Sunrise's
   policy admits the org's OWNER and ADMIN to that kind (the ADMIN may view
-  billing, t-1095); the routes then require the **OWNER, acting in the org,
-  in a browser session**. An ADMIN, a MEMBER, a platform admin, a support
-  session, an API key and the install org are refused. Staff put an org on a
-  plan by hand instead.
+  billing, t-1095); the routes then require a **browser session acting in
+  the org**, not a support session nor the install org, and then the
+  **OWNER**, or whoever the app's answer admits
+  ([Who may do what](#who-may-do-what)). By default an ADMIN, a MEMBER, a
+  platform admin, a support session, an API key and the install org are
+  refused. Staff put an org on a plan by hand instead.
 - **Both answer a URL** and the browser goes there. The provider sends the
   owner back to `/admin/billing` (`?checkout=success` or `?checkout=cancelled`),
   the org-admin console's billing page ([The billing page](#the-billing-page)).
@@ -1417,7 +1419,7 @@ reporting will read.
 
 ## Who may do what
 
-Decided at planning:
+Decided at planning, as Sunrise's default:
 
 - **An org OWNER** can start a checkout and open the customer portal.
 - **An org ADMIN** can view billing, but cannot change it.
@@ -1426,6 +1428,40 @@ Decided at planning:
   refusals the entitlements route has (`mayChangeOrgCommercialSettings()`).
 - **The webhook** acts as no person. Its changes are audited with the provider
   as the actor.
+
+**Who may commit an org to paying is the app's to decide** (owner,
+9 December 2026; t-1225). Buying a plan, opening the portal, taking up or
+declining the signup plan, buying a pack, and reading, setting or turning off
+automatic top-up all ask `assertMayChangeBilling()` (`lib/billing/org-access.ts`),
+and the billing page's `mayChange` is the same answer. It checks four floors
+first, which no app answer lifts: a **browser session** (no API key), **not a
+support session**, **acting in the org**, and **not the install org**. Then it
+asks the app's answer, given once from `initAppBilling()`:
+
+```ts
+import { ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
+import { ORG_ADMIN_ROLE } from '@/lib/tenancy/roles';
+
+export function initAppBilling(): void {
+  // An org's ADMIN may buy as well as its OWNER.
+  setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+}
+```
+
+- **With none set, the OWNER may**, exactly as before (`ownerMayBuy`).
+- **The answer is synchronous** and is handed `{ userId, orgId, orgRole }`,
+  frozen. Only `true` admits. It runs on every billing request, so it reads
+  what it is handed or what it already holds; it does not query.
+- **It fails closed.** An answer that throws, returns a promise or anything
+  but a boolean refuses, and the server log says why.
+- **The billing init gate snapshots it**, so an init that throws after setting
+  one leaves the OWNER, with the rest of the init rolled back.
+- **The routes and pages never test a role themselves.** A page shows its buy
+  and top-up controls when the server says this viewer may use them. The
+  page's own wording is the catalogue's: a fork that admits more than the
+  OWNER rewords `billing.ownerOnly`, which says only an owner may buy.
+- **Automatic top-up's emails still go to the org's OWNERs**, whoever may buy
+  (a call recorded on t-1225 for the owner).
 
 ## Privacy
 
