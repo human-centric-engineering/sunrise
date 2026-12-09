@@ -138,10 +138,13 @@ export function mayBuyForOrg(buyer: BillingBuyer): boolean {
     return false;
   }
   if (typeof given === 'boolean') return given;
-  const thenable = isThenable(given);
-  if (thenable) {
+  let thenable = false;
+  try {
+    thenable = isThenable(given);
     // Settle it quietly: the answer is already a refusal.
-    Promise.resolve(given).catch(() => undefined);
+    if (thenable) Promise.resolve(given).catch(() => undefined);
+  } catch {
+    // A `then` getter that throws, or a revoked proxy: still a refusal.
   }
   logger.error('billing: the app’s answer to who may buy did not return true or false; refused', {
     orgId: buyer.orgId,

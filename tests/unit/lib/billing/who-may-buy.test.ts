@@ -261,6 +261,15 @@ describe('the answer fails closed', () => {
     expect(mayBuyForOrg({ userId: USER_ID, orgId: ORG, orgRole: ORG_OWNER_ROLE })).toBe(false);
     await Promise.resolve();
 
+    // A value whose `then` cannot even be read is refused, not thrown.
+    const hostile = {
+      get then(): never {
+        throw new Error('no then');
+      },
+    };
+    setWhoMayBuy((() => hostile) as unknown as WhoMayBuy);
+    expect(mayBuyForOrg({ userId: USER_ID, orgId: ORG, orgRole: ORG_OWNER_ROLE })).toBe(false);
+
     // A thenable that is not a native Promise is a promise too.
     const rejectingThenable = {
       then: (_ok: unknown, fail: (e: Error) => void) => fail(new Error('late')),

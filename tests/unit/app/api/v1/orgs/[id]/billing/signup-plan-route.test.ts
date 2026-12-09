@@ -313,11 +313,13 @@ describe('an app answer that admits an ADMIN (t-1225)', () => {
   it('admits the ADMIN to take up the signup plan and to dismiss it', async () => {
     actingAs(ORG_ADMIN_ROLE);
     mockTakeUp.mockResolvedValue({ kind: 'checkout', planKey: 'pro', url: 'https://co.test/s' });
-    mockDismiss.mockResolvedValue({ planKey: 'pro' });
+    mockDismiss.mockResolvedValue('pro');
 
     expect((await takeUp()).status).toBe(200);
     expect(mockTakeUp).toHaveBeenCalledWith(ORG, expect.anything());
-    expect((await dismiss()).status).toBe(200);
+    const dismissed = await dismiss();
+    expect(dismissed.status).toBe(200);
+    expect((await json(dismissed)).data).toEqual({ removed: 'pro' });
     expect(mockDismiss).toHaveBeenCalledWith(ORG);
   });
 });
