@@ -1,0 +1,769 @@
+'use client';
+
+/**
+ * The staff forms on an org's page for its AI balance and pricing (§144
+ * t-1219, design B3): grant, adjust, record an offline purchase, and change
+ * a pricing term. Each opens as a dialog, needs a reason, and is recorded
+ * with who did it by its route (`logAdminAction`).
+ *
+ * Amounts are typed as decimals and sent as whole micros or minor units in
+ * decimal strings, never through a float. A failed save shows beside the
+ * dialog's button (`SaveError`). The page is refreshed after a save so every
+ * section reads what it wrote.
+ */
+
+import { useRouter } from 'next/navigation';
+import { useState, type ReactNode } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import { z } from 'zod';
+
+import { balanceAmount } from '@/components/admin/billing/prepaid/format';
+import type { BalanceMeasure } from '@/components/admin/billing/prepaid/types';
+import { SaveError } from '@/components/forms/form-error';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { FieldHelp } from '@/components/ui/field-help';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { apiClient } from '@/lib/api/client';
+import { API } from '@/lib/api/endpoints';
+import { parseMinor, parseScaled, toBigInt } from '@/lib/billing/balance/amounts';
+import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
+import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+
+/** A reason, as every staff act needs one. */
+const reasonSchema = z.string().trim().min(1).max(500);
+/** A reference, as an offline purchase needs one. */
+const referenceSchema = z.string().trim().min(1).max(200);
+/** A date typed in a date input: `2027-01-14`. */
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+/** A date and time typed in a datetime-local input. */
+const dateTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+/** A percentage with at most two decimals, as basis points: `"20"` → 2000. */
+const percentSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,4}(\.\d{1,2})?$/)
+  .transform((value) => Number(parseScaled(value, 2)));
+
+interface ProblemList {
+  problems: Array<{ field: string; message: string }>;
+  add: (field: string, message: string) => void;
+}
+
+function problemList(): ProblemList {
+  const problems: Array<{ field: string; message: string }> = [];
+  return { problems, add: (field, message) => problems.push({ field, message }) };
+}
+
+/** The end of a typed day in UTC, as an expiry: "expires on 14 January" means through it. */
+function endOfDay(day: string): string {
+  return new Date(`${day}T23:59:59.999Z`).toISOString();
+}
+
+interface StaffDialogProps {
+  trigger: string;
+  title: string;
+  description?: string;
+  submitLabel: string;
+  pending: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: () => void;
+  failure: ReturnType<typeof useSaveFailure>['failure'];
+  dialog: ReturnType<typeof useCommittedDialog>;
+  triggerVariant?: 'default' | 'outline';
+  children: ReactNode;
+}
+
+/** A trigger button and its dialog holding one form. */
+function StaffDialog({
+  trigger,
+  title,
+  description,
+  submitLabel,
+  pending,
+  open,
+  onOpenChange,
+  onSubmit,
+  failure,
+  dialog,
+  triggerVariant = 'outline',
+  children,
+}: StaffDialogProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  return (
+    <>
+      <Button variant={triggerVariant} onClick={() => onOpenChange(true)}>
+        {trigger}
+      </Button>
+      <Dialog open={open} onOpenChange={dialog.onOpenChange}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            {description && <DialogDescription>{description}</DialogDescription>}
+          </DialogHeader>
+          <form
+            method="post"
+            noValidate
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmit();
+            }}
+          >
+            {children}
+            <DialogFooter className="flex-col items-stretch gap-2 sm:flex-col">
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  {...dialog.cancelProps}
+                  onClick={() => dialog.onOpenChange(false)}
+                >
+                  {t('cancel')}
+                </Button>
+                <Button type="submit" {...dialog.actionProps({ disabled: pending })}>
+                  {pending ? t('saving') : submitLabel}
+                </Button>
+              </div>
+              <SaveError failure={failure} />
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** The dialog's open state, its save state, its failure and its lock, together. */
+function useStaffDialog(fallback: string, reset: () => void) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const save = useSaveFailure({ fallback, fields: NO_SERVER_FIELDS });
+  const dialog = useCommittedDialog({
+    open,
+    pending,
+    onClose: () => {
+      setOpen(false);
+      reset();
+    },
+    onOpen: () => setOpen(true),
+    clear: save.clear,
+  });
+  return { open, setOpen, pending, setPending, save, dialog };
+}
+
+/** Reason field, with its help and an optional line under it. */
+function ReasonField({
+  id,
+  value,
+  onChange,
+  help,
+  note,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  help: string;
+  note?: string | null;
+}) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>
+        {t('reason')}{' '}
+        <FieldHelp title={t('reason')}>
+          <p>{help}</p>
+        </FieldHelp>
+      </Label>
+      <Textarea
+        id={id}
+        name={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={3}
+      />
+      {note && <p className="text-muted-foreground text-xs">{note}</p>}
+    </div>
+  );
+}
+
+/** Expiry: never, or a date. */
+function ExpiryField({
+  id,
+  never,
+  onNever,
+  day,
+  onDay,
+}: {
+  id: string;
+  never: boolean;
+  onNever: (never: boolean) => void;
+  day: string;
+  onDay: (day: string) => void;
+}) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-sm font-medium">
+        {t('expiry')}{' '}
+        <FieldHelp title={t('expiry')}>
+          <p>{t('help.expiry')}</p>
+        </FieldHelp>
+      </legend>
+      <div className="flex flex-wrap items-center gap-4 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="radio" name={`${id}-never`} checked={never} onChange={() => onNever(true)} />
+          {t('never')}
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name={`${id}-never`}
+            checked={!never}
+            onChange={() => onNever(false)}
+          />
+          {t('onDate')}
+        </label>
+        {!never && (
+          <Input
+            id={id}
+            name={id}
+            type="date"
+            className="w-auto"
+            value={day}
+            onChange={(e) => onDay(e.target.value)}
+          />
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+function unitsLabel(measure: BalanceMeasure): string {
+  return measure.unit ? measure.unit.plural : (measure.currency ?? '').toUpperCase();
+}
+
+// ─── Grant ──────────────────────────────────────────────────────────────────
+
+export interface GrantFormProps {
+  orgId: string;
+  measure: BalanceMeasure;
+  /** Whether the org sees the reason: the app's display setting. */
+  orgSeesReason: boolean;
+}
+
+export function GrantCreditsDialog({ orgId, measure, orgSeesReason }: GrantFormProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const locale = useLocale();
+  const router = useRouter();
+  const [amount, setAmount] = useState('');
+  const [never, setNever] = useState(true);
+  const [day, setDay] = useState('');
+  const [reason, setReason] = useState('');
+  const reset = () => {
+    setAmount('');
+    setNever(true);
+    setDay('');
+    setReason('');
+  };
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('grant.failed'),
+    reset
+  );
+  const micros = parseScaled(amount, 6);
+  const amountText =
+    micros && micros > 0n ? balanceAmount(locale, micros.toString(), measure) : null;
+
+  const submit = async () => {
+    save.clear();
+    const check = problemList();
+    if (micros === null || micros <= 0n) check.add('grant-amount', t('invalidAmount'));
+    if (!never && !dateSchema.safeParse(day).success) check.add('grant-expiry', t('invalidDate'));
+    if (!reasonSchema.safeParse(reason).success) check.add('grant-reason', t('invalidReason'));
+    if (save.block(check.problems) || micros === null) return;
+    setPending(true);
+    try {
+      await apiClient.post(API.ADMIN.orgBalanceGrants(orgId), {
+        body: {
+          amountMicros: micros.toString(),
+          reason: reason.trim(),
+          expiresAt: never ? null : endOfDay(day),
+        },
+      });
+      setOpen(false);
+      reset();
+      router.refresh();
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <StaffDialog
+      trigger={t('grant.trigger', { unit: unitsLabel(measure) })}
+      title={t('grant.title', { unit: unitsLabel(measure) })}
+      submitLabel={amountText ? t('grant.submitAmount', { amount: amountText }) : t('grant.submit')}
+      pending={pending}
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
+      onSubmit={() => void submit()}
+      failure={save.failure}
+      dialog={dialog}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="grant-amount">
+          {t('amountIn', { unit: unitsLabel(measure) })}{' '}
+          <FieldHelp title={t('amountIn', { unit: unitsLabel(measure) })}>
+            <p>{t('help.grantAmount')}</p>
+          </FieldHelp>
+        </Label>
+        <Input
+          id="grant-amount"
+          name="grant-amount"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
+      <ExpiryField id="grant-expiry" never={never} onNever={setNever} day={day} onDay={setDay} />
+      <ReasonField
+        id="grant-reason"
+        value={reason}
+        onChange={setReason}
+        help={t('help.reason')}
+        note={orgSeesReason ? t('grant.orgSeesReason') : t('grant.orgDoesNotSeeReason')}
+      />
+    </StaffDialog>
+  );
+}
+
+// ─── Adjust ─────────────────────────────────────────────────────────────────
+
+export interface AdjustFormProps {
+  orgId: string;
+  measure: BalanceMeasure;
+  /** The balance now, in micros, which a correction down may not pass. */
+  balanceMicros: string;
+}
+
+export function AdjustBalanceDialog({ orgId, measure, balanceMicros }: AdjustFormProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const locale = useLocale();
+  const router = useRouter();
+  const [direction, setDirection] = useState<'up' | 'down'>('up');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const reset = () => {
+    setDirection('up');
+    setAmount('');
+    setReason('');
+  };
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('adjust.failed'),
+    reset
+  );
+  const micros = parseScaled(amount, 6);
+  const balance = toBigInt(balanceMicros);
+
+  const submit = async () => {
+    save.clear();
+    const check = problemList();
+    if (micros === null || micros <= 0n) check.add('adjust-amount', t('invalidAmount'));
+    else if (direction === 'down' && micros > balance) {
+      check.add(
+        'adjust-amount',
+        t('adjust.tooMuch', { balance: balanceAmount(locale, balanceMicros, measure) })
+      );
+    }
+    if (!reasonSchema.safeParse(reason).success) check.add('adjust-reason', t('invalidReason'));
+    if (save.block(check.problems) || micros === null) return;
+    setPending(true);
+    try {
+      await apiClient.post(API.ADMIN.orgBalanceAdjustments(orgId), {
+        body: {
+          amountMicros: (direction === 'down' ? -micros : micros).toString(),
+          reason: reason.trim(),
+        },
+      });
+      setOpen(false);
+      reset();
+      router.refresh();
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <StaffDialog
+      trigger={t('adjust.trigger')}
+      title={t('adjust.title')}
+      description={t('adjust.current', { balance: balanceAmount(locale, balanceMicros, measure) })}
+      submitLabel={direction === 'down' ? t('adjust.submitDown') : t('adjust.submitUp')}
+      pending={pending}
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
+      onSubmit={() => void submit()}
+      failure={save.failure}
+      dialog={dialog}
+    >
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">
+          {t('adjust.direction')}{' '}
+          <FieldHelp title={t('adjust.direction')}>
+            <p>{t('help.adjustDirection')}</p>
+          </FieldHelp>
+        </legend>
+        <div className="flex gap-4 text-sm">
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="adjust-direction"
+              checked={direction === 'up'}
+              onChange={() => setDirection('up')}
+            />
+            {t('adjust.up')}
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="adjust-direction"
+              checked={direction === 'down'}
+              onChange={() => setDirection('down')}
+            />
+            {t('adjust.down')}
+          </label>
+        </div>
+      </fieldset>
+      <div className="space-y-1.5">
+        <Label htmlFor="adjust-amount">{t('amountIn', { unit: unitsLabel(measure) })}</Label>
+        <Input
+          id="adjust-amount"
+          name="adjust-amount"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
+      <ReasonField id="adjust-reason" value={reason} onChange={setReason} help={t('help.reason')} />
+    </StaffDialog>
+  );
+}
+
+// ─── Offline purchase ───────────────────────────────────────────────────────
+
+export interface OfflinePurchaseFormProps {
+  orgId: string;
+  measure: BalanceMeasure;
+  /** The org's billing currency, which an offline purchase is always in. */
+  currency: string;
+}
+
+export function OfflinePurchaseDialog({ orgId, measure, currency }: OfflinePurchaseFormProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const router = useRouter();
+  const [amount, setAmount] = useState('');
+  const [paid, setPaid] = useState('');
+  const [reference, setReference] = useState('');
+  const [never, setNever] = useState(true);
+  const [day, setDay] = useState('');
+  const [reason, setReason] = useState('');
+  const reset = () => {
+    setAmount('');
+    setPaid('');
+    setReference('');
+    setNever(true);
+    setDay('');
+    setReason('');
+  };
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('offline.failed'),
+    reset
+  );
+
+  const submit = async () => {
+    save.clear();
+    const micros = parseScaled(amount, 6);
+    const paidMinor = parseMinor(paid, currency);
+    const check = problemList();
+    if (micros === null || micros <= 0n) check.add('offline-amount', t('invalidAmount'));
+    if (paidMinor === null) check.add('offline-paid', t('invalidMoney'));
+    if (!referenceSchema.safeParse(reference).success)
+      check.add('offline-reference', t('invalidReference'));
+    if (!never && !dateSchema.safeParse(day).success) check.add('offline-expiry', t('invalidDate'));
+    if (!reasonSchema.safeParse(reason).success) check.add('offline-reason', t('invalidReason'));
+    if (save.block(check.problems) || micros === null || paidMinor === null) return;
+    setPending(true);
+    try {
+      await apiClient.post(API.ADMIN.orgBalanceOfflinePurchases(orgId), {
+        body: {
+          amountMicros: micros.toString(),
+          moneyValueMinor: paidMinor.toString(),
+          currency,
+          reference: reference.trim(),
+          reason: reason.trim(),
+          expiresAt: never ? null : endOfDay(day),
+        },
+      });
+      setOpen(false);
+      reset();
+      router.refresh();
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <StaffDialog
+      trigger={t('offline.trigger')}
+      title={t('offline.title')}
+      submitLabel={t('offline.submit')}
+      pending={pending}
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
+      onSubmit={() => void submit()}
+      failure={save.failure}
+      dialog={dialog}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="offline-amount">
+          {t('offline.bought', { unit: unitsLabel(measure) })}{' '}
+          <FieldHelp title={t('offline.bought', { unit: unitsLabel(measure) })}>
+            <p>{t('help.offlineAmount')}</p>
+          </FieldHelp>
+        </Label>
+        <Input
+          id="offline-amount"
+          name="offline-amount"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="offline-paid">
+          {t('offline.paid', { currency: currency.toUpperCase() })}{' '}
+          <FieldHelp title={t('offline.paid', { currency: currency.toUpperCase() })}>
+            <p>{t('help.offlinePaid')}</p>
+          </FieldHelp>
+        </Label>
+        <Input
+          id="offline-paid"
+          name="offline-paid"
+          inputMode="decimal"
+          value={paid}
+          onChange={(e) => setPaid(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="offline-reference">
+          {t('offline.reference')}{' '}
+          <FieldHelp title={t('offline.reference')}>
+            <p>{t('help.offlineReference')}</p>
+          </FieldHelp>
+        </Label>
+        <Input
+          id="offline-reference"
+          name="offline-reference"
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+        />
+      </div>
+      <ExpiryField id="offline-expiry" never={never} onNever={setNever} day={day} onDay={setDay} />
+      <ReasonField
+        id="offline-reason"
+        value={reason}
+        onChange={setReason}
+        help={t('help.reason')}
+      />
+    </StaffDialog>
+  );
+}
+
+// ─── A pricing term ─────────────────────────────────────────────────────────
+
+export type PricingTermKind = 'version_pin' | 'tier' | 'markup_override' | 'own_key_fee';
+
+export interface PricingTermFormProps {
+  orgId: string;
+  kind: PricingTermKind;
+  /** Published versions, for a pin. */
+  versions: { id: string; number: number }[];
+  /** The tiers of the version the org is on, for a tier. */
+  tiers: { key: string; label: string }[];
+  /** The trigger's words: "Pin to a version", "Change tier"… */
+  trigger: string;
+}
+
+/** The value "go back to the default" sends. */
+const DEFAULT_VALUE = '';
+
+export function PricingTermDialog({ orgId, kind, versions, tiers, trigger }: PricingTermFormProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const router = useRouter();
+  const [value, setValue] = useState(DEFAULT_VALUE);
+  const [later, setLater] = useState(false);
+  const [when, setWhen] = useState('');
+  const [reason, setReason] = useState('');
+  const reset = () => {
+    setValue(DEFAULT_VALUE);
+    setLater(false);
+    setWhen('');
+    setReason('');
+  };
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('term.failed'),
+    reset
+  );
+
+  const submit = async () => {
+    save.clear();
+    const check = problemList();
+    let body: Record<string, unknown> = { kind };
+    if (kind === 'version_pin') body.versionId = value === DEFAULT_VALUE ? null : value;
+    else if (kind === 'tier') body.tierKey = value === DEFAULT_VALUE ? null : value;
+    else if (value === DEFAULT_VALUE) body.bps = null;
+    else {
+      const bps = percentSchema.safeParse(value);
+      if (!bps.success) check.add('term-value', t('invalidPercent'));
+      else body.bps = bps.data;
+    }
+    let effectiveFrom: string | undefined;
+    if (later) {
+      const parsed = dateTimeSchema.safeParse(when);
+      const at = parsed.success ? new Date(when) : null;
+      if (!at || Number.isNaN(at.getTime()) || at.getTime() <= Date.now()) {
+        check.add('term-when', t('invalidWhen'));
+      } else effectiveFrom = at.toISOString();
+    }
+    if (!reasonSchema.safeParse(reason).success) check.add('term-reason', t('invalidReason'));
+    if (save.block(check.problems)) return;
+    body = { ...body, reason: reason.trim(), ...(effectiveFrom ? { effectiveFrom } : {}) };
+    setPending(true);
+    try {
+      await apiClient.post(API.ADMIN.orgPricingTerms(orgId), { body });
+      setOpen(false);
+      reset();
+      router.refresh();
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const isPercent = kind === 'markup_override' || kind === 'own_key_fee';
+
+  return (
+    <StaffDialog
+      trigger={trigger}
+      title={t(`term.title.${kind}`)}
+      description={t('term.never')}
+      submitLabel={t('term.submit')}
+      pending={pending}
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
+      onSubmit={() => void submit()}
+      failure={save.failure}
+      dialog={dialog}
+      triggerVariant="outline"
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="term-value">
+          {t(`term.field.${kind}`)}{' '}
+          <FieldHelp title={t(`term.field.${kind}`)}>
+            <p>{t(`term.help.${kind}`)}</p>
+          </FieldHelp>
+        </Label>
+        {isPercent ? (
+          <>
+            <Input
+              id="term-value"
+              name="term-value"
+              inputMode="decimal"
+              placeholder={t('term.percentPlaceholder')}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <p className="text-muted-foreground text-xs">{t('term.percentNote')}</p>
+          </>
+        ) : (
+          <select
+            id="term-value"
+            name="term-value"
+            className="border-input bg-background h-10 w-full rounded-md border px-3 text-sm"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          >
+            <option value={DEFAULT_VALUE}>{t(`term.default.${kind}`)}</option>
+            {kind === 'version_pin'
+              ? versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {t('term.version', { number: v.number })}
+                  </option>
+                ))
+              : tiers.map((tier) => (
+                  <option key={tier.key} value={tier.key}>
+                    {tier.label}
+                  </option>
+                ))}
+          </select>
+        )}
+      </div>
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">
+          {t('term.takesEffect')}{' '}
+          <FieldHelp title={t('term.takesEffect')}>
+            <p>{t('help.takesEffect')}</p>
+          </FieldHelp>
+        </legend>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="term-when-now"
+              checked={!later}
+              onChange={() => setLater(false)}
+            />
+            {t('term.now')}
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="term-when-now"
+              checked={later}
+              onChange={() => setLater(true)}
+            />
+            {t('term.later')}
+          </label>
+          {later && (
+            <Input
+              id="term-when"
+              name="term-when"
+              type="datetime-local"
+              className="w-auto"
+              value={when}
+              onChange={(e) => setWhen(e.target.value)}
+            />
+          )}
+        </div>
+      </fieldset>
+      <ReasonField id="term-reason" value={reason} onChange={setReason} help={t('help.reason')} />
+    </StaffDialog>
+  );
+}

@@ -298,8 +298,12 @@ export interface StaffBalanceView {
     chargedThrough: Date;
     createdAt: Date;
   } | null;
+  /** The org's billing currency: its account's, else what it would buy in; null when unknown. */
+  currency: string | null;
   /** New work is refused below this balance (prepaid only). */
   reserveMicros: bigint;
+  /** Whether the org sees the reason given for a grant (`display.showGrantReason`), for the grant form. */
+  orgSeesGrantReason: boolean;
   /** What the balance is worth at the price list's display value; as the org's view, never left out here. */
   worth: { currency: string; unitValueMicros: bigint; amountMinor: bigint } | null;
   lots: Prisma.BillingLotGetPayload<{ select: typeof LOT_SELECT }>[];
@@ -361,7 +365,9 @@ export async function staffBalanceView(
       way: charging.way,
       unit: charging.unit ? { ...charging.unit } : null,
       account,
+      currency,
       reserveMicros: charging.reserveMicros,
+      orgSeesGrantReason: displayOf(charging).showGrantReason,
       worth:
         charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros
           ? {
