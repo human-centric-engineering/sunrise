@@ -7,7 +7,7 @@
  * are pinned in tests/unit/lib/billing/balance/top-up.test.ts); `TopUpError`
  * is the real class. `getLocale` is mocked.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 
@@ -75,6 +75,7 @@ import { DELETE, GET, PUT } from '@/app/api/v1/orgs/[id]/billing/top-up/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import { TopUpError } from '@/lib/billing/balance/top-up';
 import { createMockAuthSession } from '@/tests/helpers/auth';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 
 const ORG = 'cmorg000000000000000other';
 const ELSEWHERE = 'cmorg00000000000000elsewh';
@@ -613,5 +614,27 @@ describe('everyone else is refused before anything is read or written', () => {
       expect((await call()).status).toBe(401);
       expectUntouched();
     });
+  });
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('admits the ADMIN to read, set and turn off automatic top-up', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    expect((await get()).status).toBe(200);
+    expect(mockTopUpView).toHaveBeenCalledWith(ORG);
+    expect((await put(BODY)).status).toBe(200);
+    expect(mockSetTopUp).toHaveBeenCalledWith(
+      expect.objectContaining({ orgId: ORG, userId: USER_ID })
+    );
+    expect((await del()).status).toBe(200);
+    expect(mockTurnOff).toHaveBeenCalledWith(ORG);
   });
 });
