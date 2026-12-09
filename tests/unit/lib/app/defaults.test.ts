@@ -729,7 +729,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/billing.ts',
-    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210)',
+    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219)',
     assert: () => {
       __resetBillingPlansForTests();
       // The read triggers the lazy init, so this exercises the REAL seam.
@@ -740,6 +740,8 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       // No way to charge for AI use, and no rule of the app's own (t-1215).
       expect(aiCharging()).toBeNull();
       expect(registeredPricingRules()).toEqual([]);
+      // …so no display settings either (t-1219): none apply until a way is chosen.
+      expect(aiCharging()?.display).toBeUndefined();
       // Tax at checkout ships as none: today's call, no instruction (t-1210).
       expect(billingTaxMode()).toBe('none');
     },

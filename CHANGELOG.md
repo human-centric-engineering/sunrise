@@ -222,6 +222,24 @@ release process.
   `PriceBookVersion` gains `billingLots` and `billingEntries`. Three
   maintenance jobs are appended: `aiChargeSweep`, `balanceExpiry` and
   `financialRecordRetention`.
+- **Prepaid balances on screen, and what an org is shown** (§144 t-1219).
+  `setAiCharging()` takes `display` (`AiChargingDisplayDefinition`:
+  `showWorth`, `showGrantReason`, `lowBalanceMicros`, `sections`), checked
+  and frozen; read with `displayOf()`; with none declared everything shows,
+  and "low" starts at twice the reserve. The four pieces of the org's
+  billing page are components a fork can place on a page of its own
+  (`PrepaidBalanceCard`, `PrepaidPacksSection`, `PrepaidTopUpSection`,
+  `PrepaidActivitySection`, and `PostpaidUseSection`, in
+  `components/admin/billing/prepaid/`). `GET /api/v1/orgs/[id]/billing/balance`
+  adds `belowReserve`, `lowBalanceMicros`, `sections`, `worth` (left out
+  when turned off), `packs`, each entry's `source`, a grant's `reason` and
+  `mayChange`. `GET …/billing/top-up` adds `mayChange` and `agreedBy`, and
+  now answers the org's ADMIN read-only (`PUT` and `DELETE` stay owner-only).
+  New `GET /api/v1/orgs/[id]/billing/ai-use`: a postpaid org's charges this
+  period (409 `not_postpaid` under a prepaid way). The staff
+  `GET /api/v1/admin/orgs/[id]/balance` takes `group=`, adds `worth`, the
+  reserve and each entry's `costUsd`, and answers under postpaid where it
+  answered `not_prepaid`.
 
 ## [0.24.0] — 2026-12-05
 

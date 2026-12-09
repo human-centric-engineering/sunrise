@@ -124,14 +124,12 @@ export default async function BillingPage({
   const cursor = typeof rawCursor === 'string' && CURSOR_PATTERN.test(rawCursor) ? rawCursor : null;
   const ai =
     org && org.id !== INSTALL_ORG_ID && result?.ok ? await loadAiBilling(org.id, cursor) : null;
-  const planLabels = result?.ok
-    ? Object.fromEntries([
-        ...result.data.plans.map((plan): [string, string] => [plan.key, plan.label]),
-        ...(result.data.plan?.label
-          ? [[result.data.plan.key, result.data.plan.label] as [string, string]]
-          : []),
-      ])
-    : {};
+  // Only read once the AI part is shown: with AI charging off nothing changes.
+  const planLabels: Record<string, string> = {};
+  if (ai && result?.ok) {
+    for (const plan of result.data.plans) planLabels[plan.key] = plan.label;
+    if (result.data.plan?.label) planLabels[result.data.plan.key] = result.data.plan.label;
+  }
   // Sent here to take up the plan the signup chose (§139 t-1096), or back
   // from doing so with what happened.
   const signup = query[SIGNUP_PLAN_QUERY.key];
