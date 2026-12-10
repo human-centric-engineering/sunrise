@@ -19,6 +19,17 @@ release process.
 ### Added
 
 - **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
+- **Who may commit an org to paying is the app's to decide** (§144 t-1225):
+  `setWhoMayBuy((buyer) => boolean)` in `lib/billing/buyers.ts`, called from
+  `initAppBilling()`, answers for plan checkout, the portal, the signup plan,
+  pack checkout and automatic top-up's three routes, and for the billing
+  page's `mayChange`. With none set, the org's OWNER may, as before
+  (`ownerMayBuy`). `assertMayChangeBilling()` checks its four floors first,
+  which no answer lifts: a browser session, not a support session, acting in
+  the org, not the install org. An answer that throws or returns anything but
+  a boolean refuses; the billing init gate snapshots it. A refusal under an
+  app's answer reads "You may not change this organisation's billing". See
+  `.context/billing/billing.md#who-may-do-what`.
 - **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
   `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
   default: every checkout sends exactly what it sent before) or `provider`,

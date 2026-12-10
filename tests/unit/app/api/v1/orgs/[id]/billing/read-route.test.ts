@@ -12,7 +12,7 @@
  * anything is read. Billing off answers `billing_off`, as the other billing
  * routes do.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
@@ -113,6 +113,7 @@ vi.mock('@/lib/billing/usage-notices', () => ({ loadPlanAllowances: allowances.l
 import { GET } from '@/app/api/v1/orgs/[id]/billing/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import { createMockAuthSession } from '@/tests/helpers/auth';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 
 const ORG = 'cmorg000000000000000other';
 const ELSEWHERE = 'cmorg00000000000000elsewh';
@@ -528,4 +529,22 @@ it('answers 404 when the org is gone by the time its billing is read', async () 
 
   expect(res.status).toBe(404);
   expect(mockDb.orgBillingSubscription.findUnique).not.toHaveBeenCalled();
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('tells the ADMIN they may act on the billing they read', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    const res = await read();
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).data?.mayChange).toBe(true);
+  });
 });

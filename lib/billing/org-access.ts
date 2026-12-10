@@ -1,6 +1,8 @@
 /**
- * Who may start a checkout or open the billing portal for an org (§139
- * t-1094): its OWNER, acting in it, in a browser session.
+ * Who may commit an org to paying (§139 t-1094, t-1225): start a checkout,
+ * open the billing portal, take up the signup plan, buy a pack, or set
+ * automatic top-up. By default its OWNER, acting in it, in a browser session;
+ * an app may answer otherwise (`setWhoMayBuy()`).
  *
  * The authorization policy decides first, as its own resource kind
  * ({@link BILLING_RESOURCE_KIND}): the routes hand the guard
@@ -9,14 +11,19 @@
  * billing, t-1095) and for a platform admin. A fork with a billing role of its
  * own answers that kind in its policy.
  *
- * Then {@link assertMayChangeBilling} narrows it, and no policy can widen it:
+ * Then {@link assertMayChangeBilling} narrows it. Four floors come first, and
+ * no policy or app answer lifts them:
  *
- * - **The OWNER only.** Buying or cancelling commits the org to paying, so an
- *   ADMIN is refused, and so is a platform admin. Staff put an org on a plan
- *   by hand from `/admin/orgs/[id]` instead.
  * - **Acting in the org**, in a **browser session**, and **not a support
  *   session**: the vendor's staff do not buy for a customer.
  * - **Not the install org**, which is the vendor's own and is never billed.
+ *
+ * Then **who may buy** (t-1225): the app's answer from `setWhoMayBuy()`
+ * (`lib/billing/buyers.ts`, set in `initAppBilling()`), or, with none, the
+ * org's **OWNER**. Buying or cancelling commits the org to paying, so by
+ * default an ADMIN is refused, and so is a platform admin. Staff put an org on
+ * a plan by hand from `/admin/orgs/[id]` instead. An answer that throws
+ * refuses.
  *
  * @see .context/billing/billing.md#who-may-do-what
  */
@@ -24,11 +31,14 @@
 import { ConflictError, ForbiddenError } from '@/lib/api/errors';
 import { isApiKeySession } from '@/lib/auth/api-keys';
 import type { AuthenticatedSession } from '@/lib/auth/guards';
+import { billingBuyerSlot, mayBuyForOrg } from '@/lib/billing/buyers';
+// Loaded for its wiring: it hands `lib/billing/buyers.ts` the billing init
+// gate, so the app's answer is registered before it is read.
+import '@/lib/billing/plans';
 import { isSupportEntry } from '@/lib/auth/support-principal';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { resolveOrgResource } from '@/lib/tenancy/lifecycle';
-import { ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 
 /** The resource kind the policy is asked about for an org's billing. */
 export const BILLING_RESOURCE_KIND = 'org.billing';
@@ -59,7 +69,10 @@ export function billingGuard<TParams>(because: string): BillingGuard<TParams> {
   };
 }
 
-/** Refuse anyone but the org's OWNER, acting in it, in their own browser session. */
+/**
+ * Refuse anyone who may not commit the org to paying: the four floors, then
+ * who may buy (the app's answer, or the org's OWNER).
+ */
 export function assertMayChangeBilling(session: AuthenticatedSession, orgId: string): void {
   if (isApiKeySession(session)) {
     throw new ForbiddenError("Changing an organisation's billing requires a browser session");
@@ -73,7 +86,13 @@ export function assertMayChangeBilling(session: AuthenticatedSession, orgId: str
   if (orgId === INSTALL_ORG_ID) {
     throw new ConflictError('The install organisation is not billed', { reason: 'install_org' });
   }
-  if (session.principal.orgRole !== ORG_OWNER_ROLE) {
-    throw new ForbiddenError('Only an owner of this organisation can change its billing');
+  const { userId, orgRole } = session.principal;
+  if (!mayBuyForOrg({ userId, orgId, orgRole: orgRole ?? null })) {
+    // Sunrise's rule names itself; an app's own answer is the app's to explain.
+    throw new ForbiddenError(
+      billingBuyerSlot().answer === null
+        ? 'Only an owner of this organisation can change its billing'
+        : "You may not change this organisation's billing"
+    );
   }
 }
