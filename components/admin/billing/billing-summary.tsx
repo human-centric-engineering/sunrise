@@ -5,10 +5,12 @@
  * the customer portal. Everything comes from one read
  * (`GET /api/v1/orgs/[id]/billing`), handed down by the page.
  *
- * Read-only unless `billing.mayChange`, which the route sets for the org's
- * OWNER acting in it: an ADMIN sees the same page with no buttons, and is
- * told only an owner can change it. The routes behind the buttons refuse
- * anyone else regardless.
+ * Read-only unless `billing.mayChange`, which the route sets for whoever may
+ * buy, acting in the org (`assertMayChangeBilling()`): anyone else sees the
+ * same page with no buttons. Under Sunrise's rule (`whoMayBuy: 'owner'`) they
+ * are told only an owner can change it; under an app's own answer the page
+ * names no one, as the routes' refusal does (t-1228). The routes behind the
+ * buttons refuse anyone else regardless.
  *
  * Not a client component: the buttons are, and nothing else here needs to be.
  */
@@ -52,16 +54,24 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
   const format = useFormatter();
   const { subscription, plan } = billing;
   const date = (iso: string) => format.dateTime(new Date(iso), 'long');
+  // Under an app's own answer to who may buy, the owner is not named (t-1228).
+  const ownerRule = billing.whoMayBuy === 'owner';
   const statusHelp =
     subscription?.status === 'PAST_DUE'
-      ? // Manage billing is the owner's, and only when the portal can open.
+      ? // Manage billing is for whoever may buy, and only when the portal can open.
         !billing.mayChange
-        ? t('status.pastDueHelpAdmin')
+        ? ownerRule
+          ? t('status.pastDueHelpAdmin')
+          : t('status.pastDueHelpViewer')
         : billing.portalAvailable
           ? t('status.pastDueHelp')
           : t('status.pastDueHelpNoPortal')
       : subscription?.status === 'INCOMPLETE'
-        ? t('status.incompleteHelp')
+        ? ownerRule
+          ? t('status.incompleteHelp')
+          : billing.mayChange
+            ? t('status.incompleteHelpBuyer')
+            : t('status.incompleteHelpViewer')
         : subscription?.status === 'ENDED'
           ? // Ended but still chargeable or resumable (unpaid, paused).
             subscription.providerManaged
@@ -71,7 +81,7 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
 
   // A live subscription changes plan in the portal: the checkout route
   // refuses a second one. One still waiting for its first payment is not
-  // live there, so the owner can choose again to retry it; one held at
+  // live there, so whoever may buy can choose again to retry it; one held at
   // another provider has to end there first.
   const elsewhere = subscription?.elsewhere ?? false;
   const awaitingFirstPayment = subscription?.status === 'INCOMPLETE';
@@ -87,7 +97,11 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
 
   return (
     <div className="space-y-6">
-      {!billing.mayChange && <p className="text-muted-foreground text-sm">{t('ownerOnly')}</p>}
+      {!billing.mayChange && (
+        <p className="text-muted-foreground text-sm">
+          {ownerRule ? t('ownerOnly') : t('mayNotBuy')}
+        </p>
+      )}
 
       <Card>
         <CardHeader>
@@ -303,7 +317,7 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
         </CardContent>
       </Card>
 
-      {/* The portal is the owner's: an ADMIN is told so above, with nothing to press here. */}
+      {/* The portal is for whoever may buy: anyone else is told so above, with nothing to press here. */}
       {billing.mayChange && (
         <Card>
           <CardHeader>

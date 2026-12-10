@@ -1463,9 +1463,15 @@ export function initAppBilling(): void {
 - **The billing init gate snapshots it**, so an init that throws after setting
   one leaves the OWNER, with the rest of the init rolled back.
 - **The routes and pages never test a role themselves.** A page shows its buy
-  and top-up controls when the server says this viewer may use them. The
-  page's own wording is the catalogue's: a fork that admits more than the
-  OWNER rewords `billing.ownerOnly`, which says only an owner may buy.
+  and top-up controls when the server says this viewer may use them.
+- **The page words a refusal as the routes do** (t-1228). The billing read
+  carries `whoMayBuy`: `'owner'` with no answer set, `'app'` with one. Under
+  `'owner'` a viewer who may not buy reads `admin.billing.ownerOnly` ("Only an owner
+  of this organisation can…"); under `'app'` they read `admin.billing.mayNotBuy`,
+  which names no one, and the failed-payment and first-payment notes drop
+  the owner too. The balance card and the top-up section read only
+  `mayChange`: a viewer who may not buy is never told to turn top-up on, buy
+  a pack, raise the maximum or agree, under either rule (the `…Viewer` keys).
 - **Automatic top-up's emails still go to the org's OWNERs**, whoever may buy
   (a call recorded on t-1225 for the owner).
 

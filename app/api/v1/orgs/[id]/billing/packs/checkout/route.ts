@@ -9,7 +9,8 @@
  * billing page. The balance gains the pack's lot from the webhook, once the
  * provider says it is paid, never from this route.
  *
- * Only the org's OWNER, acting in it, in a browser session, and never in a
+ * Only whoever may buy for the org (its OWNER, unless the app says otherwise
+ * with `setWhoMayBuy()`), acting in it, in a browser session, and never in a
  * support session or the install org (`lib/billing/org-access.ts`), as a
  * subscription checkout. Refused with 409 and a sentence: billing off
  * (`billing_off`), no way to charge for AI chosen (`ai_charging_off`), AI
@@ -40,7 +41,7 @@ import { getClientIP } from '@/lib/security/ip';
 import { ENTITLEMENT_KEY_PATTERN, orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it starts a pack checkout for that org only.'
+  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to whoever may buy for it acting in it, and it starts a pack checkout for that org only.'
 );
 
 /** The body: the pack's key in the org's price list version. */

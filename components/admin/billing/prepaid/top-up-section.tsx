@@ -181,7 +181,7 @@ export function PrepaidTopUpSection({
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const pack = view.packs.find((p) => p.key === view.settings.packKey) ?? null;
   const mayChange = view.mayChange && view.available;
-  // Turning off is never refused for the provider: an owner can always end
+  // Turning off is never refused for the provider: whoever may buy can always end
   // consent, even while top-up cannot be offered (review round 1).
   const mayTurnOff = view.mayChange && view.settings.enabled;
   const shownTerms = query !== null ? terms : null;
@@ -309,7 +309,10 @@ export function PrepaidTopUpSection({
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {!view.available ? (
-          <p data-testid="top-up-state">{t('state.unavailable')}</p>
+          <p data-testid="top-up-state">
+            {/* "You can still buy a pack" only to a viewer who may (t-1228). */}
+            {view.mayChange ? t('state.unavailable') : t('state.unavailableViewer')}
+          </p>
         ) : (
           <StateBox
             view={view}
@@ -540,9 +543,15 @@ interface StateBoxProps {
   buyHref?: string;
 }
 
-/** What the page says for the state the server reports: one box at a time. */
+/**
+ * What the page says for the state the server reports: one box at a time. A
+ * viewer the server says may not buy (`view.mayChange` false) reads each
+ * state without being told to buy, raise or agree to anything, and without
+ * the owner named (t-1228).
+ */
 function StateBox({ view, pack, amount, money, date, buyHref }: StateBoxProps) {
   const t = useTranslations('admin.billing.prepaid.topUp.state');
+  const buyer = view.mayChange;
   const buy = buyHref ? (
     <a href={buyHref} className="underline">
       {t('buyLink')}
@@ -569,7 +578,7 @@ function StateBox({ view, pack, amount, money, date, buyHref }: StateBoxProps) {
     case 'needs_customer':
       return (
         <p role="status" data-testid="top-up-state">
-          {t('needsCustomer', {
+          {t(buyer ? 'needsCustomer' : 'needsCustomerViewer', {
             amount: pack ? money(pack.priceMinor) : '—',
             date: view.inFlight ? date(view.inFlight.createdAt) : '—',
           })}
@@ -578,19 +587,22 @@ function StateBox({ view, pack, amount, money, date, buyHref }: StateBoxProps) {
     case 'card_needed':
       return (
         <p role="status" data-testid="top-up-state">
-          {t('cardNeeded')} {buy}
+          {t(buyer ? 'cardNeeded' : 'cardNeededViewer')} {buy}
         </p>
       );
     case 'paused':
       return (
         <p role="status" data-testid="top-up-state">
-          {t('paused', { date: view.settings.pausedAt ? date(view.settings.pausedAt) : '—' })} {buy}
+          {t(buyer ? 'paused' : 'pausedViewer', {
+            date: view.settings.pausedAt ? date(view.settings.pausedAt) : '—',
+          })}{' '}
+          {buy}
         </p>
       );
     case 'at_maximum':
       return (
         <p role="status" data-testid="top-up-state">
-          {t('atMaximum', {
+          {t(buyer ? 'atMaximum' : 'atMaximumViewer', {
             charged: money(view.month.chargedMinor),
             maximum: money(view.month.maximumMinor ?? '0'),
           })}

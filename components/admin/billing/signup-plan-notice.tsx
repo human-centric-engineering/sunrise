@@ -3,7 +3,7 @@
 /**
  * The paid plan the org's signup chose, still waiting for its checkout
  * (§139 t-1096), offered on the billing page: continue to its checkout, or
- * choose a different plan instead, which removes it. It is what an owner who
+ * choose a different plan instead, which removes it. It is what a buyer who
  * left the checkout page, or whose checkout failed, comes back to; a
  * subscription starting removes it.
  *
@@ -11,7 +11,7 @@
  * checkout and goes there; choosing another asks `DELETE` on the same route
  * and refreshes the page. A failure shows beside the buttons (`<SaveError>`).
  *
- * Rendered by the page for the org's OWNER only; the route refuses anyone
+ * Rendered by the page only for a viewer who may buy (`mayChange`); the route refuses anyone
  * else whatever this renders.
  */
 

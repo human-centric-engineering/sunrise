@@ -8,9 +8,11 @@
  *
  * Admission is the policy's, asked about the resource kind `org.billing`
  * (`lib/billing/org-access.ts`): Sunrise's policy admits the org's OWNER and
- * ADMIN while acting in it, and a platform admin. An ADMIN reads it; only the
- * OWNER may act on it, which `mayChange` reports and the checkout and portal
- * routes enforce. Refused: billing off (409 `billing_off`, as every billing
+ * ADMIN while acting in it, and a platform admin. Anyone admitted reads it;
+ * only whoever may buy (the org's OWNER, unless the app says otherwise with
+ * `setWhoMayBuy()`) may act on it, which `mayChange` reports and the checkout
+ * and portal routes enforce. `whoMayBuy` says whose rule that is (`'owner'`
+ * or `'app'`, t-1228), so the page can word a refusal as the routes do. Refused: billing off (409 `billing_off`, as every billing
  * route answers), and an org that does not exist (404).
  */
 

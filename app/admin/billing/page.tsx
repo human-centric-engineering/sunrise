@@ -73,11 +73,12 @@ export async function generateMetadata(): Promise<Metadata> {
  * Org-tier: the org's OWNER and ADMIN open it for the org they act in, and a
  * platform admin for the org they are in. A thin shell over
  * `GET /api/v1/orgs/[id]/billing`, which says what the viewer may do: the
- * OWNER gets the checkout and portal buttons, everyone else the same page
- * read-only. It is where the provider sends the owner back to after a
+ * viewer who may buy (`mayChange`: the OWNER, unless the app says otherwise)
+ * gets the checkout and portal buttons, everyone else the same page
+ * read-only. It is where the provider sends the buyer back to after a
  * checkout (`?checkout=success|cancelled`) or the portal, and where a signup
  * that chose a paid plan goes on to (`?signup=plan`, §139 t-1096), which
- * starts its checkout. While that plan waits, the page offers it to the owner
+ * starts its checkout. While that plan waits, the page offers it to the buyer
  * (`signupPlan` in the read), until a subscription starts or they choose
  * another.
  *

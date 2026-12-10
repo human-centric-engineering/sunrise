@@ -31,7 +31,7 @@
 import { ConflictError, ForbiddenError } from '@/lib/api/errors';
 import { isApiKeySession } from '@/lib/auth/api-keys';
 import type { AuthenticatedSession } from '@/lib/auth/guards';
-import { billingBuyerSlot, mayBuyForOrg } from '@/lib/billing/buyers';
+import { mayBuyForOrg, whoMayBuyRule } from '@/lib/billing/buyers';
 // Loaded for its wiring: it hands `lib/billing/buyers.ts` the billing init
 // gate, so the app's answer is registered before it is read.
 import '@/lib/billing/plans';
@@ -90,7 +90,7 @@ export function assertMayChangeBilling(session: AuthenticatedSession, orgId: str
   if (!mayBuyForOrg({ userId, orgId, orgRole: orgRole ?? null })) {
     // Sunrise's rule names itself; an app's own answer is the app's to explain.
     throw new ForbiddenError(
-      billingBuyerSlot().answer === null
+      whoMayBuyRule() === 'owner'
         ? 'Only an owner of this organisation can change its billing'
         : "You may not change this organisation's billing"
     );

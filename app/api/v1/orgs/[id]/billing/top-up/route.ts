@@ -30,7 +30,8 @@
  * org's currency for money). `GET` is anyone the policy admits to the org's
  * billing (its OWNER and ADMIN, and a platform admin), so a viewer who may
  * not change it still sees the settings, read-only (t-1219). `PUT` and
- * `DELETE` are only the org's OWNER, acting in it, in a browser session, and
+ * `DELETE` are only whoever may buy for the org (its OWNER, unless the app
+ * says otherwise with `setWhoMayBuy()`), acting in it, in a browser session, and
  * never in a support session or the install org (`lib/billing/org-access.ts`),
  * as the pack checkout. Refused with 409 and a
  * sentence: billing off (`billing_off`), no way to charge for AI chosen
@@ -69,7 +70,7 @@ import { getTenantContext } from '@/lib/tenancy/context';
 import { ENTITLEMENT_KEY_PATTERN, orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names; GET reads that org’s automatic top-up for anyone admitted, read-only, and PUT and DELETE narrow to its owner acting in it before setting it.'
+  'The policy admitted the caller to the billing of the org the URL names; GET reads that org’s automatic top-up for anyone admitted, read-only, and PUT and DELETE narrow to whoever may buy for it acting in it before setting it.'
 );
 
 /** A non-negative whole number as a decimal string: a `bigint` on the wire. */
@@ -161,7 +162,7 @@ async function viewWithTerms(orgId: string, settings: TopUpSettingsInput | null)
   } catch (error) {
     // Settings in force that the current price list no longer fits (a pack
     // withdrawn, a price above the maximum) still show the view, so the
-    // owner can see and change them (review round 1). Asked-for settings
+    // viewer can see them, and whoever may buy change them (review round 1). Asked-for settings
     // are refused as usual.
     if (settings !== null || !(error instanceof TopUpError)) throw error;
     return {

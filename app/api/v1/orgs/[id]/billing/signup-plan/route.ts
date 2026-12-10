@@ -4,7 +4,7 @@
  * POST /api/v1/orgs/[id]/billing/signup-plan — no body. Takes up the plan the
  * org's signup link named: a paid plan answers `{ outcome: 'checkout',
  * planKey, url }`, and the browser goes to that checkout. The plan **stays
- * waiting** until a subscription starts (the webhook removes it), so an owner
+ * waiting** until a subscription starts (the webhook removes it), so a buyer
  * who leaves the checkout page can come back to it. A free one is applied,
  * `{ outcome: 'applied', planKey }`, once the org's setup is done (it usually
  * already was). Otherwise `{ outcome: 'none' }` (nothing waiting, the org's
@@ -12,14 +12,15 @@
  * 'dropped', planKey }` when the app no longer registers it or no longer
  * offers it at signup.
  *
- * DELETE /api/v1/orgs/[id]/billing/signup-plan — the owner chooses not to take
+ * DELETE /api/v1/orgs/[id]/billing/signup-plan — whoever may buy chooses not to take
  * it up: `{ removed: planKey | null }`. Audited as `org.billing.signup_plan.dismiss`.
  *
  * The signup's own continuation sends the founder to
  * `/admin/billing?signup=plan`, which calls `POST`; the billing page offers it
  * again while a paid plan waits.
  *
- * Only the org's OWNER, acting in it, in a browser session, as for a checkout
+ * Only whoever may buy for the org (its OWNER, unless the app says otherwise
+ * with `setWhoMayBuy()`), acting in it, in a browser session, as for a checkout
  * (`lib/billing/org-access.ts`). Refused: billing off (409 `billing_off`), a
  * checkout the provider refuses (409 `price_missing`, as the checkout route),
  * and, when the app chose provider-calculated tax, a provider that cannot
@@ -42,7 +43,7 @@ import { getClientIP } from '@/lib/security/ip';
 import { orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it takes up that org’s own signup plan only.'
+  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to whoever may buy for it acting in it, and it takes up that org’s own signup plan only.'
 );
 
 export const POST = withAuth<{ id: string }>(async (request, session, { params }) => {
@@ -108,7 +109,7 @@ export const DELETE = withAuth<{ id: string }>(async (request, session, { params
       metadata: { plan: removed },
       clientIp: getClientIP(request),
     });
-    log.info('Signup plan dismissed by the owner', {
+    log.info('Signup plan dismissed by a buyer', {
       orgId: id,
       planKey: removed,
       userId: session.user.id,
