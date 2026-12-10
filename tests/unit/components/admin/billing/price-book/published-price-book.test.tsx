@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 import {
   PublishedPriceBook,
@@ -143,7 +143,9 @@ describe('PublishedPriceBook: sections follow how the app charges', () => {
 
     expect(screen.getByText(/12\.5 credits per US dollar of AI cost/)).toBeInTheDocument();
     expect(screen.getByText('claude-sonnet-5-5')).toBeInTheDocument();
-    expect(screen.getByText(/3 credits, 15 credits/)).toBeInTheDocument();
+    expect(screen.getByText('claude-sonnet-5-5').closest('tr')).toHaveTextContent(
+      '3 credits15 credits0.3 credits3.75 credits'
+    );
     expect(screen.getByText('40.00 GBP')).toBeInTheDocument();
     expect(screen.getByText('50.00 USD')).toBeInTheDocument();
     expect(screen.getByText('Standard')).toBeInTheDocument();
@@ -277,5 +279,81 @@ describe('PublishedPriceBook: what changed from the version before', () => {
     expect(screen.getByText('claude-sonnet-5-5').closest('tr')).toHaveTextContent(
       '(3 credits in version 4)'
     );
+  });
+
+  it('marks a changed cache read and cache write in their own cells, as it marks the others (t-1226)', () => {
+    const content = fullContent();
+    content.tokenRates['claude-sonnet-5-5'].unit.cacheRead = '500000';
+    content.tokenRates['claude-sonnet-5-5'].unit.cacheWrite = '4000000';
+    view({ content, previous: previousWith(() => {}) });
+
+    const cell = (part: string) =>
+      screen.getByText('claude-sonnet-5-5').closest('tr')?.querySelector(`[data-rate="${part}"]`);
+    expect(cell('cacheRead')).toHaveTextContent('0.5 credits(0.3 credits in version 4)');
+    expect(cell('cacheWrite')).toHaveTextContent('4 credits(3.75 credits in version 4)');
+    // The mark is the same amber mark the other prices carry.
+    expect(within(cell('cacheRead') as HTMLElement).getByText(/in version 4/)).toHaveClass(
+      'text-amber-700'
+    );
+    // In and out did not change, so carry no mark.
+    expect(cell('input')).toHaveTextContent(/^3 credits$/);
+    expect(cell('output')).toHaveTextContent(/^15 credits$/);
+  });
+
+  it('marks a cache rate set where the version before charged the in rate, and the reverse', () => {
+    const content = fullContent();
+    delete content.tokenRates['claude-sonnet-5-5'].unit.cacheWrite;
+    view({
+      content,
+      previous: previousWith((before) => {
+        delete before.tokenRates['claude-sonnet-5-5'].unit.cacheRead;
+      }),
+    });
+
+    const row = screen.getByText('claude-sonnet-5-5').closest('tr') as HTMLElement;
+    expect(row.querySelector('[data-rate="cacheRead"]')).toHaveTextContent(
+      '0.3 credits(the tokens-in rate in version 4)'
+    );
+    expect(row.querySelector('[data-rate="cacheWrite"]')).toHaveTextContent(
+      'Same as tokens in(3.75 credits in version 4)'
+    );
+  });
+});
+
+describe('PublishedPriceBook: all four token rates (t-1226)', () => {
+  it('heads the rates table with in, out, cache read and cache write, and shows each', () => {
+    view();
+
+    const table = screen.getByText('claude-sonnet-5-5').closest('table') as HTMLElement;
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent)
+    ).toEqual(['Model', 'Tokens in', 'Tokens out', 'Cache read', 'Cache write']);
+    const row = screen.getByText('claude-sonnet-5-5').closest('tr') as HTMLElement;
+    expect(
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent)
+    ).toEqual(['claude-sonnet-5-5', '3 credits', '15 credits', '0.3 credits', '3.75 credits']);
+  });
+
+  it('reads a cache rate left out as the in rate, which is what the call is charged', () => {
+    const content = fullContent();
+    delete content.tokenRates['claude-sonnet-5-5'].unit.cacheRead;
+    delete content.tokenRates['claude-sonnet-5-5'].unit.cacheWrite;
+    view({ content });
+
+    const row = screen.getByText('claude-sonnet-5-5').closest('tr') as HTMLElement;
+    expect(row.querySelector('[data-rate="cacheRead"]')).toHaveTextContent('Same as tokens in');
+    expect(row.querySelector('[data-rate="cacheWrite"]')).toHaveTextContent('Same as tokens in');
+    expect(row.querySelector('[data-rate="input"]')).toHaveTextContent('3 credits');
+  });
+
+  it('lets the rates table scroll inside its own box rather than widen the page', () => {
+    view();
+
+    const table = screen.getByText('claude-sonnet-5-5').closest('table') as HTMLElement;
+    expect(table.parentElement).toHaveClass('overflow-x-auto');
   });
 });

@@ -2602,7 +2602,8 @@
           "days": "{days} days",
           "perUsd": "{amount} {key} per US dollar of AI cost",
           "taxAtPurchase": "When the pack is bought",
-          "taxAtSpend": "When the balance is spent"
+          "taxAtSpend": "When the balance is spent",
+          "inRate": "the tokens-in rate"
         },
         "places": {
           "conversion": "{key} per US dollar",
@@ -2729,7 +2730,7 @@
           "pack": "Pack",
           "taxIncluded": "includes tax",
           "plusTax": "plus tax",
-          "ratesIntro": "Per million tokens: in, out.",
+          "ratesIntro": "Per million tokens. A cache rate left out is charged as tokens in.",
           "fallbackRefuse": "A model with no rate: the call is refused.",
           "fallbackCharge": "A model with no rate: charged at cost plus {percent}.",
           "noAllowances": "No plan includes any.",

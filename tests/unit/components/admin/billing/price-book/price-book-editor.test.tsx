@@ -12,6 +12,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import {
+  MODEL_FIELD_MIN_WIDTH,
   PriceBookEditor,
   type PriceBookEditorProps,
 } from '@/components/admin/billing/price-book/price-book-editor';
@@ -620,6 +621,38 @@ describe('PriceBookEditor', () => {
   });
 
   describe('models', () => {
+    it('gives the model field room for a 30 character id in its monospace face (t-1226)', async () => {
+      const user = userEvent.setup();
+      renderEditor();
+      const id = 'anthropic/claude-sonnet-5-5-v2';
+      expect(id).toHaveLength(30);
+
+      await user.click(screen.getByRole('button', { name: 'Add a model' }));
+      const field = textboxes('Model')[1];
+      await user.type(field, id);
+
+      // The whole id is the field's value, and the field is at least 30
+      // characters of its own face wide plus its padding: an id of 30 reads
+      // in full without scrolling inside the field.
+      expect(field).toHaveValue(id);
+      expect(MODEL_FIELD_MIN_WIDTH).toBe('calc(30ch + 2rem)');
+      expect(field.style.minWidth).toBe(MODEL_FIELD_MIN_WIDTH);
+      expect(field).toHaveClass('font-mono');
+      for (const existing of textboxes('Model')) {
+        expect(existing.style.minWidth).toBe(MODEL_FIELD_MIN_WIDTH);
+      }
+    });
+
+    it('lets the token rates table scroll inside its own box at phone width', () => {
+      renderEditor();
+
+      const table = textboxes('Model')[0].closest('table') as HTMLElement;
+      expect(table.parentElement).toHaveClass('overflow-x-auto');
+      // Wide enough for the model field and four rates, and no wider than a
+      // desktop page's content column.
+      expect(table).toHaveClass('min-w-[880px]');
+    });
+
     it('adds a model and sends its rates as whole micros', async () => {
       const user = userEvent.setup();
       renderEditor();

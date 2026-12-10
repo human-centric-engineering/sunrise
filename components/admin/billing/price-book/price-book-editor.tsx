@@ -60,6 +60,14 @@ import { changeAt, diffPriceBooks, type PriceBookChange } from '@/lib/billing/pr
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import type { PriceBookContentWire } from '@/lib/validations/price-book';
 
+/**
+ * The token rates table's model field is at least wide enough for a 30
+ * character id in its own monospace face, with the field's padding (t-1226):
+ * staff must get the id exactly right, so it must read in full. The table
+ * scrolls inside its box at phone width rather than squeeze it.
+ */
+export const MODEL_FIELD_MIN_WIDTH = 'calc(30ch + 2rem)';
+
 /** The version the draft started from: what its fields are compared with. */
 export interface BaseVersion {
   number: number;
@@ -464,7 +472,7 @@ export function PriceBookEditor({
               </p>
             </div>
             <div className="bg-card overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[880px] text-sm">
                 <thead>
                   <tr className="text-muted-foreground border-b text-left text-xs">
                     <th className="px-3 py-2 font-medium">{t('fields.model')}</th>
@@ -525,6 +533,9 @@ export function PriceBookEditor({
                           <Input
                             aria-label={t('fields.model')}
                             disabled={disabled}
+                            // The id must be exactly right, so it reads in full (t-1226).
+                            className="font-mono text-xs"
+                            style={{ minWidth: MODEL_FIELD_MIN_WIDTH }}
                             {...register(`tokenRates.${index}.model`)}
                           />
                           <FieldError message={rowErrors?.model?.message} />
