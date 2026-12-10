@@ -563,6 +563,8 @@ export const inboundLimiter = createRateLimiter({
  * their own dedicated limiters — they're not tiers.
  *
  * - `'admin'` — core admin endpoints (users, logs, invitations, feature flags, stats). 30/min.
+ * - `'admin-org-read'` — the staff org page's own reads: `GET`/`HEAD` of one org and the
+ *   sections its page loads (t-1227). 120/min per staff member; writes keep `'admin'`.
  * - `'orchestration'` — admin/orchestration UI (agents, workflows, knowledge, executions). 120/min.
  * - `'api'` — general authenticated API + consumer surfaces. 100/min.
  * - `'mcp'` — MCP transport endpoint (LLM-agent tool calls). 300/min per api-key.
