@@ -701,6 +701,16 @@ describe('orgBalanceView', () => {
     });
   });
 
+  it('reads a money balance in the currency its packs are priced in, for an org with no account yet', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+    mockOrgCurrency.mockResolvedValue('eur');
+
+    const view = await orgBalanceView(ORG, { limit: 10 });
+
+    expect(view.currency).toBe('eur');
+    expect(view.packs?.every((pack) => pack.currency === 'eur')).toBe(true);
+  });
+
   it('falls back to the app’s first currency, and a zero balance, for an org with no account yet', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
 

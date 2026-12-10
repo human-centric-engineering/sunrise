@@ -77,6 +77,14 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
   const measure = { unit: balance.unit, currency: balance.currency };
   const amount = (micros: string) => balanceAmount(locale, micros, measure);
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
+  // Period bounds and expiries are UTC midnights or ends of UTC days: read in UTC (review round 3).
+  const utcDate = (iso: string) =>
+    format.dateTime(new Date(iso), {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
   const prepaid = balance.way !== 'postpaid';
   const balanceMicros = balance.spendableMicros;
   const pack = topUp?.packs.find((p) => p.key === topUp.settings.packKey) ?? null;
@@ -142,7 +150,7 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
                 </p>
                 <p className="text-muted-foreground text-sm">
                   {charges.period.fromSubscription
-                    ? t('postpaidInvoice', { date: date(charges.period.to) })
+                    ? t('postpaidInvoice', { date: utcDate(charges.period.to) })
                     : t('postpaidNoSubscription')}
                 </p>
               </>
@@ -252,7 +260,7 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
                         </TableCell>
                         <TableCell>{paid(lot)}</TableCell>
                         <TableCell>
-                          {lot.expiresAt ? date(lot.expiresAt) : t('lots.never')}
+                          {lot.expiresAt ? utcDate(lot.expiresAt) : t('lots.never')}
                         </TableCell>
                       </TableRow>
                     );

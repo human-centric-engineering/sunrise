@@ -96,7 +96,13 @@ export async function orgPeriodChargesView(
   // The subscription's period while it has one, even just past its end
   // before the renewal moves it on: that is the period about to be invoiced
   // (review round 2).
-  const fromSubscription = subscription?.periodStart != null && subscription.periodEnd != null;
+  // …but only while it is live: an ended subscription invoices nothing more,
+  // so its last period is not this one (review round 3).
+  const fromSubscription =
+    subscription !== null &&
+    subscription.status !== 'ENDED' &&
+    subscription.periodStart != null &&
+    subscription.periodEnd != null;
   const period =
     fromSubscription && subscription?.periodStart && subscription.periodEnd
       ? { from: subscription.periodStart, to: subscription.periodEnd }

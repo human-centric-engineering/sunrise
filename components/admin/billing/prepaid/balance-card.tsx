@@ -140,7 +140,13 @@ export function PrepaidBalanceCard({
               <p className="text-sm">
                 {t('expiresNext', {
                   amount: amount(expiry.micros.toString()),
-                  date: format.dateTime(new Date(expiry.at), 'short'),
+                  // An expiry is the end of a UTC day: read it in UTC (review round 3).
+                  date: format.dateTime(new Date(expiry.at), {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                    timeZone: 'UTC',
+                  }),
                 })}
               </p>
             )}

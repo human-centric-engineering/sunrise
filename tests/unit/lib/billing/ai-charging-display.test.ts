@@ -159,6 +159,9 @@ describe('refusals', () => {
     ['not an object', 'everything', /display must be an object/],
     ['an unknown setting', { showWurth: true }, /no setting "showWurth".*showWorth/],
     ['showWorth not a boolean', { showWorth: 'yes' }, /showWorth must be true or false/],
+    ['showWorth null', { showWorth: null }, /showWorth must be true or false/],
+    ['showGrantReason null', { showGrantReason: null }, /showGrantReason must be true or false/],
+    ['sections null', { sections: null }, /sections must be a list/],
     [
       'showGrantReason not a boolean',
       { showGrantReason: 1 },

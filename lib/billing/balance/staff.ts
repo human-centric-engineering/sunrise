@@ -652,7 +652,9 @@ export async function orgBalanceView(
     );
     const currency =
       account?.currency ??
-      (charging.way === 'prepaid_money' ? charging.currencies[0] : (shown?.currency ?? null));
+      // What the packs are priced in, so the balance and the packs agree (review round 3).
+      shown?.currency ??
+      (charging.way === 'prepaid_money' ? charging.currencies[0] : null);
     const balanceMicros = (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n);
     const worth =
       charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros

@@ -80,8 +80,12 @@ function rowsQuery(call = 0): { text: string; values: unknown[] } {
   return { text: query.sql, values: query.values };
 }
 
-function subscription(periodStart: Date | null, periodEnd: Date | null) {
-  return { planKey: 'pro', periodStart, periodEnd };
+function subscription(
+  periodStart: Date | null,
+  periodEnd: Date | null,
+  status: 'ACTIVE' | 'PAST_DUE' | 'ENDED' = 'ACTIVE'
+) {
+  return { planKey: 'pro', periodStart, periodEnd, status };
 }
 
 async function refusal(promise: Promise<unknown>): Promise<ConflictError> {
@@ -176,6 +180,21 @@ describe('the period', () => {
       expect(view.period.to).toEqual(end);
     }
   );
+
+  it('falls back to the UTC month once the subscription has ended: no invoice follows its last period', async () => {
+    mockLoadSubscription.mockResolvedValue(
+      subscription(
+        new Date('2026-03-01T00:00:00.000Z'),
+        new Date('2026-04-01T00:00:00.000Z'),
+        'ENDED'
+      )
+    );
+
+    const view = await orgPeriodChargesView(ORG, 20, NOW);
+
+    expect(view.period.fromSubscription).toBe(false);
+    expect(view.period.from).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+  });
 
   it.each([
     ['it has no period start', null, new Date('2027-01-01T00:00:00.000Z')],

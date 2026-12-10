@@ -377,11 +377,13 @@ function checkDisplay(raw: unknown, reserveMicros: bigint): AiChargingDisplay {
       );
     }
   }
-  const showWorth: unknown = raw.showWorth ?? defaults.showWorth;
+  // Left out takes the default; a null is refused, not read as the default (review round 3).
+  const showWorth: unknown = raw.showWorth === undefined ? defaults.showWorth : raw.showWorth;
   if (typeof showWorth !== 'boolean') {
     throw new Error('AI charging display.showWorth must be true or false');
   }
-  const showGrantReason: unknown = raw.showGrantReason ?? defaults.showGrantReason;
+  const showGrantReason: unknown =
+    raw.showGrantReason === undefined ? defaults.showGrantReason : raw.showGrantReason;
   if (typeof showGrantReason !== 'boolean') {
     throw new Error('AI charging display.showGrantReason must be true or false');
   }
@@ -392,7 +394,7 @@ function checkDisplay(raw: unknown, reserveMicros: bigint): AiChargingDisplay {
       'AI charging display.lowBalanceMicros must be a bigint of zero or more, or null for never'
     );
   }
-  const rawSections: unknown = raw.sections ?? defaults.sections;
+  const rawSections: unknown = raw.sections === undefined ? defaults.sections : raw.sections;
   if (!Array.isArray(rawSections)) {
     throw new Error(
       `AI charging display.sections must be a list of ${BILLING_PAGE_SECTIONS.join(', ')}`
