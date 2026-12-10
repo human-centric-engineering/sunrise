@@ -572,3 +572,73 @@ describe('PrepaidTopUpSection', () => {
     expect(screen.getByTestId('top-up-state')).toHaveTextContent('falls below 1.25 credits');
   });
 });
+
+describe('PrepaidTopUpSection: a viewer the server says may not buy (t-1228)', () => {
+  // The section reads only the server's `mayChange`: the same view under
+  // Sunrise's rule and under an app's own answer to who may buy.
+  const IN_FLIGHT: TopUpJson['inFlight'] = {
+    paymentId: 'pay-1',
+    status: 'NEEDS_CUSTOMER',
+    createdAt: '2026-12-02T10:00:00.000Z',
+  };
+  const told =
+    /owner|buy a pack|you can still|turn it on|raise the maximum|you agreed|agree to|choose/i;
+
+  it.each<[string, TopUpJson]>([
+    ['off', makeTopUp({ mayChange: false })],
+    ['on', makeTopUpOn({ mayChange: false })],
+    ['in_flight', makeTopUpOn({ mayChange: false, state: 'in_flight', inFlight: IN_FLIGHT })],
+    [
+      'needs_customer',
+      makeTopUpOn({ mayChange: false, state: 'needs_customer', inFlight: IN_FLIGHT }),
+    ],
+    ['card_needed', makeTopUpOn({ mayChange: false, state: 'card_needed' })],
+    ['paused', makeTopUpOn({ mayChange: false, state: 'paused' })],
+    ['at_maximum', makeTopUpOn({ mayChange: false, state: 'at_maximum' })],
+    [
+      'unavailable',
+      makeTopUp({ mayChange: false, available: false, unavailable: { reason: 'x', message: 'x' } }),
+    ],
+  ])('reads %s with nothing telling them to buy, agree or raise, and no owner', (_state, view) => {
+    renderSection(view, { buyHref: '#buy' });
+
+    const state = screen.getByTestId('top-up-state');
+    expect(state.textContent).not.toMatch(told);
+    expect(screen.queryByRole('link', { name: 'Buy a pack' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('words each state for them: what happened, and that a purchase starts it again', () => {
+    const cases: [TopUpJson, string][] = [
+      [
+        makeTopUpOn({ mayChange: false, state: 'card_needed' }),
+        'Automatic top-up was agreed, but no card is saved for it yet. It starts once a pack is bought.',
+      ],
+      [
+        makeTopUp({ mayChange: false, available: false }),
+        'Automatic top-up cannot be offered at the moment.',
+      ],
+    ];
+    for (const [view, words] of cases) {
+      const { unmount } = renderSection(view);
+      expect(screen.getByTestId('top-up-state')).toHaveTextContent(words);
+      unmount();
+    }
+  });
+
+  it.each<[string, TopUpJson, RegExp]>([
+    ['card_needed', makeTopUpOn({ state: 'card_needed' }), /Buy any pack once/],
+    ['paused', makeTopUpOn({ state: 'paused' }), /Buy a pack to save a working card/],
+    ['at_maximum', makeTopUpOn({ state: 'at_maximum' }), /Raise the maximum/],
+    ['unavailable', makeTopUp({ available: false }), /You can still buy a pack/],
+    [
+      'needs_customer',
+      makeTopUpOn({ state: 'needs_customer', inFlight: IN_FLIGHT }),
+      /owners were emailed/,
+    ],
+  ])('still tells a viewer who may buy what to do (%s)', (_state, view, words) => {
+    renderSection(view);
+
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent(words);
+  });
+});

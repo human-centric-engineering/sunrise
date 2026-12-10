@@ -2,12 +2,12 @@
  * Open the billing portal for an org (§139 t-1094)
  *
  * POST /api/v1/orgs/[id]/billing/portal — answers `{ url }`: the payment
- * provider's own page, where the org's owner changes plan or card, sees
+ * provider's own page, where whoever may buy for the org changes plan or card, sees
  * invoices, or cancels. The provider sends the browser back to the org-admin
  * console's billing page, and any change reaches the org by the webhook.
  *
- * Who may call it is the same as checkout (`lib/billing/org-access.ts`): the
- * org's OWNER, acting in it. Refused: billing off (409 `billing_off`), and an
+ * Who may call it is the same as checkout (`lib/billing/org-access.ts`):
+ * whoever may buy for the org (its OWNER, unless the app says otherwise), acting in it. Refused: billing off (409 `billing_off`), and an
  * org that has never been through a checkout (409 `no_customer`).
  */
 
@@ -21,7 +21,7 @@ import { billingErrorResponse } from '@/lib/billing/route-errors';
 import { orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it opens that org’s portal only.'
+  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to whoever may buy for it acting in it, and it opens that org’s portal only.'
 );
 
 export const POST = withAuth<{ id: string }>(async (request, session, { params }) => {

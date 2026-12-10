@@ -351,6 +351,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'waitlistInviteWaveLimiter',
       'verificationEmailLimiter',
       'adminLimiter',
+      'adminOrgReadLimiter',
       'orchestrationAdminLimiter',
       'mcpLimiter',
       'acceptInviteLimiter',

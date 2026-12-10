@@ -151,7 +151,7 @@ const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
 ## Rate-limit overrides
 
-The section tiers and per-flow sub-caps each accept an optional `RATE_LIMIT_*` integer override (`RATE_LIMIT_API`, `RATE_LIMIT_ADMIN`, `RATE_LIMIT_ORCH_ADMIN`, `RATE_LIMIT_MCP`, `RATE_LIMIT_AUTH`, plus per-flow `RATE_LIMIT_PASSWORD_RESET`, `RATE_LIMIT_CONTACT`, `RATE_LIMIT_UPLOAD`, `RATE_LIMIT_CHAT`, `RATE_LIMIT_EXPORT`, etc.). These are optional dev knobs — defaults are the production values. The full list, defaults, and the `RATE_LIMIT_BYPASS` / `RATE_LIMIT_STORE` / `REDIS_URL` knobs live in [`../security/rate-limiting.md`](../security/rate-limiting.md#configuration).
+The section tiers and per-flow sub-caps each accept an optional `RATE_LIMIT_*` integer override (`RATE_LIMIT_API`, `RATE_LIMIT_ADMIN`, `RATE_LIMIT_ADMIN_ORG_READ`, `RATE_LIMIT_ORCH_ADMIN`, `RATE_LIMIT_MCP`, `RATE_LIMIT_AUTH`, plus per-flow `RATE_LIMIT_PASSWORD_RESET`, `RATE_LIMIT_CONTACT`, `RATE_LIMIT_UPLOAD`, `RATE_LIMIT_CHAT`, `RATE_LIMIT_EXPORT`, etc.). These are optional dev knobs — defaults are the production values. The full list, defaults, and the `RATE_LIMIT_BYPASS` / `RATE_LIMIT_STORE` / `REDIS_URL` knobs live in [`../security/rate-limiting.md`](../security/rate-limiting.md#configuration).
 
 ## Adding New Variables
 

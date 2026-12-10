@@ -64,6 +64,7 @@ const BASE: OrgBillingView = {
     { key: 'team', label: 'OTHERPLAN', description: '', current: false },
   ],
   mayChange: true,
+  whoMayBuy: 'owner',
   portalAvailable: true,
   customerElsewhere: false,
   installOrg: false,

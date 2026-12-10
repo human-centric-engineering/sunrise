@@ -7,7 +7,8 @@
  * console's billing page. The org is put on the plan by the webhook, from the
  * subscription the provider holds, never by this route.
  *
- * Only the org's OWNER, acting in it, in a browser session, and never in a
+ * Only whoever may buy for the org (its OWNER, unless the app says otherwise
+ * with `setWhoMayBuy()`), acting in it, in a browser session, and never in a
  * support session or the install org (`lib/billing/org-access.ts`). Refused:
  * billing off (409 `billing_off`), a plan with no price (409
  * `not_purchasable`), a price not set up at the provider (409
@@ -30,7 +31,7 @@ import { billingCheckoutInputSchema, orgIdParamSchema } from '@/lib/validations/
 import { billingErrorResponse } from '@/lib/billing/route-errors';
 
 const RESOURCE = billingGuard<{ id: string }>(
-  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to its owner acting in it, and it starts a checkout for that org only.'
+  'The policy admitted the caller to the billing of the org the URL names, the handler narrows that to whoever may buy for it acting in it, and it starts a checkout for that org only.'
 );
 
 export const POST = withAuth<{ id: string }>(async (request, session, { params }) => {

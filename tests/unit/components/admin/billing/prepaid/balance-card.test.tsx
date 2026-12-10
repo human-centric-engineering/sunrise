@@ -300,3 +300,51 @@ describe('measureOf and isLowBalance', () => {
     expect(isLowBalance(makeBalance({ balanceMicros: credits(1) }), makeTopUpOn())).toBe(false);
   });
 });
+
+describe('PrepaidBalanceCard: a viewer the server says may not buy (t-1228)', () => {
+  // The card reads only the server's `mayChange`, which is
+  // `assertMayChangeBilling()`'s answer under Sunrise's rule and under an
+  // app's own: the same props, whichever rule gave them.
+  it('tells them top-up is off without telling them to turn it on', () => {
+    render(
+      <PrepaidBalanceCard
+        balance={makeBalance({ mayChange: false, balanceMicros: credits(8) })}
+        topUp={makeTopUp({ mayChange: false })}
+        topUpHref="#top-up"
+        buyHref="#buy"
+      />
+    );
+
+    expect(screen.getByText('Automatic top-up is off')).toBeInTheDocument();
+    expect(
+      screen.getByText('When it is on, a pack is bought whenever the balance runs low.')
+    ).toBeInTheDocument();
+    const text = screen.getByTestId('prepaid-balance').textContent ?? '';
+    expect(text).not.toMatch(/turn it on|owner|add to your balance/i);
+  });
+
+  it('tells a viewer who may buy to turn it on, as before', () => {
+    render(<PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUp()} />);
+
+    expect(
+      screen.getByText('Turn it on to buy a pack for you whenever the balance runs low.')
+    ).toBeInTheDocument();
+  });
+});
+
+describe('PrepaidBalanceCard: top-up off and not offered (t-1228 review)', () => {
+  it('does not tell even a buyer to turn on top-up that cannot be offered', () => {
+    render(
+      <PrepaidBalanceCard
+        balance={makeBalance()}
+        topUp={makeTopUp({ available: false })}
+        topUpHref="#top-up"
+      />
+    );
+
+    expect(screen.queryByText(/Turn it on/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('When it is on, a pack is bought whenever the balance runs low.')
+    ).toBeInTheDocument();
+  });
+});

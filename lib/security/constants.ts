@@ -12,6 +12,7 @@
  * Section tiers (applied by the rate-limit middleware):
  *   - `RATE_LIMIT_API`        — general API (default 100/min)
  *   - `RATE_LIMIT_ADMIN`      — core admin endpoints (default 30/min)
+ *   - `RATE_LIMIT_ADMIN_ORG_READ` — the staff org page's own reads (default 120/min)
  *   - `RATE_LIMIT_ORCH_ADMIN` — admin/orchestration endpoints (default 120/min)
  *   - `RATE_LIMIT_MCP`        — MCP transport endpoint (default 300/min)
  *   - `RATE_LIMIT_AUTH`       — authentication endpoints (default 5/min)
@@ -54,6 +55,13 @@ export const SECURITY_CONSTANTS = {
       API: envInt('RATE_LIMIT_API', 100),
       /** Admin endpoints: 30 requests per minute (override with `RATE_LIMIT_ADMIN`) */
       ADMIN: envInt('RATE_LIMIT_ADMIN', 30),
+      /**
+       * Staff org page reads: 120 requests per minute per staff member
+       * (override with `RATE_LIMIT_ADMIN_ORG_READ`). Only `GET`/`HEAD` of
+       * one org and the sections its page reads (t-1227): one load of
+       * `/admin/orgs/[id]` makes eight of them, and every save reloads it.
+       */
+      ADMIN_ORG_READ: envInt('RATE_LIMIT_ADMIN_ORG_READ', 120),
       /** Admin/orchestration endpoints: 120 requests per minute (override with `RATE_LIMIT_ORCH_ADMIN`) */
       ORCH_ADMIN: envInt('RATE_LIMIT_ORCH_ADMIN', 120),
       /**

@@ -177,6 +177,10 @@ export function formatChangeValue(
   const { charging, t } = ctx;
   if (value === null) {
     if (change.section === 'fallback') return t('values.refuse');
+    // A cache rate left out is charged at the in rate, not at nothing (t-1226).
+    if (change.section === 'tokenRates' && /\.cache(Read|Write)$/.test(change.field ?? '')) {
+      return t('values.inRate');
+    }
     if (change.field === 'expiresAfterDays') return t('editor.never');
     return t('values.none');
   }

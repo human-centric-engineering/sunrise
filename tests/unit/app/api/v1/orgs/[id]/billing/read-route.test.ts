@@ -155,6 +155,7 @@ interface Answer {
     plans: Array<{ key: string; current: boolean }>;
     signupPlan: { key: string; label: string } | null;
     mayChange: boolean;
+    whoMayBuy: 'owner' | 'app';
     portalAvailable: boolean;
     customerElsewhere: boolean;
     installOrg: boolean;
@@ -466,6 +467,8 @@ describe('an ADMIN of the org', () => {
     const { data } = await json(res);
     expect(data?.plan?.key).toBe('pro');
     expect(data?.mayChange).toBe(false);
+    // Sunrise's rule decides, so the page may say only an owner can (t-1228).
+    expect(data?.whoMayBuy).toBe('owner');
   });
 });
 
@@ -546,5 +549,28 @@ describe('an app answer that admits an ADMIN (t-1225)', () => {
 
     expect(res.status).toBe(200);
     expect((await json(res)).data?.mayChange).toBe(true);
+  });
+
+  it('says the app’s rule decides, so the page names no owner (t-1228)', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    expect((await json(await read())).data?.whoMayBuy).toBe('app');
+  });
+});
+
+describe('an app answer that admits no one by role (t-1228)', () => {
+  beforeEach(() => {
+    setWhoMayBuy(() => false);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('refuses even the OWNER, and says the rule is the app’s', async () => {
+    actingAs(ORG_OWNER_ROLE);
+
+    const { data } = await json(await read());
+    expect(data?.mayChange).toBe(false);
+    expect(data?.whoMayBuy).toBe('app');
   });
 });

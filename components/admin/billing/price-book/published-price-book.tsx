@@ -8,7 +8,9 @@
  * charges. The heading carries the status and "Read only"; a version not in
  * force yet says when it starts, which version applies until then, and that
  * changing it means a new draft. A value that differs from the version
- * before is marked in amber with what it was.
+ * before is marked in amber with what it was. Token rates show all four
+ * prices a call is charged at (t-1226): in, out, cache read and cache write,
+ * a cache rate left out reading as the in rate, as it is charged.
  */
 
 import Link from 'next/link';
@@ -57,6 +59,9 @@ export interface PublishedPriceBookProps {
   /** The version in force now, for a version not in force yet; null when none is. */
   inForceNow: { id: string; number: number } | null;
 }
+
+/** The four prices a call is charged at, in the editor's order. */
+const RATE_PARTS = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 
 function Was({
   change,
@@ -334,41 +339,64 @@ export function PublishedPriceBook({
       <div className="grid gap-4 md:grid-cols-2">
         {shown.tokenRates && (
           <section
-            className="bg-card space-y-2 rounded-lg border p-4 text-sm"
+            className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm md:col-span-2"
             aria-labelledby="pv-rates"
           >
             <h2 id="pv-rates" className="text-base font-semibold">
               {t('sections.tokenRates')}
             </h2>
             <p className="text-muted-foreground text-xs">{t('published.ratesIntro')}</p>
-            <table className="w-full">
-              <tbody>
-                {Object.entries(content.tokenRates).flatMap(([model, byKey]) =>
-                  Object.entries(byKey).map(([key, rate]) => (
-                    <tr key={`${model}:${key}`} className="border-b last:border-0">
-                      <td className="py-1.5 pr-2 font-mono text-xs">
-                        {model}
-                        {balanceKeys.length > 1 && ` (${keyName(key, charging)})`}
-                      </td>
-                      <td className="py-1.5 text-right">
-                        {formatBalance(rate.input, key, charging)},{' '}
-                        {formatBalance(rate.output, key, charging)}
-                        <Was
-                          change={changeAt(changes, 'tokenRates', model, `${key}.input`)}
-                          previous={prev}
-                          ctx={ctx}
-                        />
-                        <Was
-                          change={changeAt(changes, 'tokenRates', model, `${key}.output`)}
-                          previous={prev}
-                          ctx={ctx}
-                        />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+            {/* Four prices a call is charged at, so the table may scroll inside its
+                box: the card is a grid item and needs `min-w-0` to let it. */}
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="text-muted-foreground border-b text-left text-xs">
+                    <th className="py-1.5 pr-2 font-medium">{t('fields.model')}</th>
+                    {RATE_PARTS.map((part) => (
+                      <th key={part} className="py-1.5 pl-2 text-right font-medium">
+                        {t(`rates.${part}`)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(content.tokenRates).flatMap(([model, byKey]) =>
+                    Object.entries(byKey).map(([key, rate]) => (
+                      <tr key={`${model}:${key}`} className="border-b align-top last:border-0">
+                        <td className="py-1.5 pr-2 font-mono text-xs whitespace-nowrap">
+                          {model}
+                          {balanceKeys.length > 1 && ` (${keyName(key, charging)})`}
+                        </td>
+                        {RATE_PARTS.map((part) => {
+                          const value = rate[part];
+                          return (
+                            <td
+                              key={part}
+                              className="py-1.5 pl-2 text-right whitespace-nowrap tabular-nums"
+                              data-rate={part}
+                            >
+                              {value === undefined ? (
+                                <span className="text-muted-foreground">
+                                  {t('editor.sameAsInput')}
+                                </span>
+                              ) : (
+                                formatBalance(value, key, charging)
+                              )}
+                              <Was
+                                change={changeAt(changes, 'tokenRates', model, `${key}.${part}`)}
+                                previous={prev}
+                                ctx={ctx}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
             <p>
               {content.fallbackMarkupBps === null
                 ? t('published.fallbackRefuse')
@@ -382,7 +410,7 @@ export function PublishedPriceBook({
 
         {shown.planAllowances && (
           <section
-            className="bg-card space-y-2 rounded-lg border p-4 text-sm"
+            className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm"
             aria-labelledby="pv-plans"
           >
             <h2 id="pv-plans" className="text-base font-semibold">

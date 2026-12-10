@@ -110,6 +110,20 @@ export function setWhoMayBuy(answer: WhoMayBuy): void {
   state.answer = answer;
 }
 
+/** Whose rule answers who may buy: Sunrise's (`'owner'`) or the app's (`'app'`). */
+export type WhoMayBuyRule = 'owner' | 'app';
+
+/**
+ * Whose rule answers who may buy (t-1228): `'owner'` when the app gave none,
+ * so the OWNER may; `'app'` when it set its own with {@link setWhoMayBuy}.
+ * Runs the app's billing init first, as {@link mayBuyForOrg} does, so a page
+ * worded from it and a refusal from `assertMayChangeBilling()` agree.
+ */
+export function whoMayBuyRule(): WhoMayBuyRule {
+  state.ensureInit?.();
+  return state.answer === null ? 'owner' : 'app';
+}
+
 /**
  * Whether this viewer may commit the org to paying: the app's answer, or the
  * OWNER when it gave none. Runs the app's billing init first. Never throws:

@@ -24,7 +24,7 @@
  *
  * The lot arrives by the webhook (`reconcilePayment`), never here.
  *
- * Who may call it is the route's business: an org OWNER, acting in the org.
+ * Who may call it is the route's business: whoever may buy for the org, acting in it.
  */
 
 import { Prisma } from '@prisma/client';
@@ -112,7 +112,7 @@ const CHECKOUT_TRANSACTION = {
   timeout: 10_000,
 } as const;
 
-/** The sentence an owner reads when the provider cannot sell a pack. */
+/** The sentence a buyer reads when the provider cannot sell a pack. */
 export function providerCannotMessage(providerKey: string): string {
   return `This app's payment provider ("${providerKey}") cannot take a one-off payment, so packs cannot be bought. Ask platform staff to fix the billing setup.`;
 }
