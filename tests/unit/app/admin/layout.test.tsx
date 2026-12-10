@@ -72,6 +72,18 @@ vi.mock('@/lib/auth/utils', () => ({
   getServerSession: vi.fn(),
 }));
 
+// How the app charges for AI use (§144 t-1223). Left unset, the real answer
+// stands (null, the shipped state); a test sets one to stand in for an app that chose.
+const aiChargingChoice = vi.hoisted(() => ({ value: undefined as object | null | undefined }));
+vi.mock('@/lib/billing/plans', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/billing/plans')>();
+  return {
+    ...actual,
+    aiCharging: () =>
+      aiChargingChoice.value === undefined ? actual.aiCharging() : aiChargingChoice.value,
+  };
+});
+
 // The memberships the layout reads: the entered org's (role, org status) and
 // the install org's before offering a switch. One row shape serves both.
 interface MembershipRow {
@@ -118,9 +130,11 @@ vi.mock('@/components/admin/admin-sidebar', () => ({
     orgTierPages,
     namedTierPages = [],
     everyViewerPages = [],
+    aiChargingEnabled,
   }: {
     reach: 'platform' | { tiers: readonly string[]; landing: string | null };
     multiTenant?: boolean;
+    aiChargingEnabled?: boolean;
     orgTierPages: readonly string[];
     namedTierPages?: readonly { pattern: string; tier: string }[];
     everyViewerPages?: readonly string[];
@@ -132,6 +146,7 @@ vi.mock('@/components/admin/admin-sidebar', () => ({
       data-viewer-tier={reach === 'platform' ? 'platform' : reach.tiers.join(' ')}
       data-landing={reach === 'platform' ? '' : (reach.landing ?? '')}
       data-multi-tenant={String(!!multiTenant)}
+      data-ai-charging-enabled={String(aiChargingEnabled)}
       data-org-tier-pages={orgTierPages.join(' ')}
       data-named-tier-pages={namedTierPages.map((p) => `${p.pattern}=${p.tier}`).join(' ')}
       data-every-viewer-pages={everyViewerPages.join(' ')}
@@ -272,6 +287,46 @@ describe('AdminLayout', () => {
     expect(screen.getByTestId('admin-sidebar')).toBeInTheDocument();
     expect(screen.getByTestId('admin-header')).toBeInTheDocument();
     expect(screen.getByTestId('admin-content')).toBeInTheDocument();
+  });
+});
+
+describe('AdminLayout tells the sidebar whether AI use is charged (§144 t-1223)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetAuthorizationPolicyForTests();
+    vi.mocked(getServerSession).mockResolvedValue(createMockSession({ user: { role: 'ADMIN' } }));
+  });
+
+  afterEach(() => {
+    aiChargingChoice.value = undefined;
+  });
+
+  it('says it is not when the app has not chosen a way to charge, as Sunrise ships', async () => {
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.getByTestId('admin-sidebar')).toHaveAttribute(
+      'data-ai-charging-enabled',
+      'false'
+    );
+  });
+
+  it('says it is not when the app answers null', async () => {
+    aiChargingChoice.value = null;
+
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.getByTestId('admin-sidebar')).toHaveAttribute(
+      'data-ai-charging-enabled',
+      'false'
+    );
+  });
+
+  it('says it is when the app has chosen a way to charge', async () => {
+    aiChargingChoice.value = { way: 'prepaid_unit' };
+
+    render(await AdminLayout({ children: <div>page</div> }));
+
+    expect(screen.getByTestId('admin-sidebar')).toHaveAttribute('data-ai-charging-enabled', 'true');
   });
 });
 

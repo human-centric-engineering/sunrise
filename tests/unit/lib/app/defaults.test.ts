@@ -153,6 +153,8 @@ import {
   registeredPlans,
   __resetBillingPlansForTests,
 } from '@/lib/billing/plans';
+import { billingBuyerSlot, mayBuyForOrg } from '@/lib/billing/buyers';
+import { ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { appLocaleTags, catalogueFor, __resetAppMessagesForTests } from '@/lib/i18n/registry';
 import { supportedLocales } from '@/lib/i18n/locales';
 import enMessages from '@/lib/i18n/messages/en.json';
@@ -729,7 +731,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/billing.ts',
-    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219)',
+    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219); a stray setWhoMayBuy() would let someone other than each org’s OWNER commit it to paying, or stop its OWNER from doing so (t-1225)',
     assert: () => {
       __resetBillingPlansForTests();
       // The read triggers the lazy init, so this exercises the REAL seam.
@@ -744,6 +746,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect(aiCharging()?.display).toBeUndefined();
       // Tax at checkout ships as none: today's call, no instruction (t-1210).
       expect(billingTaxMode()).toBe('none');
+      // Who may buy ships as Sunrise's: the org's OWNER, and nobody else (t-1225).
+      expect(billingBuyerSlot().answer).toBeNull();
+      const buyer = { userId: 'u', orgId: 'cmorg000000000000000other' };
+      expect(mayBuyForOrg({ ...buyer, orgRole: ORG_OWNER_ROLE })).toBe(true);
+      expect(mayBuyForOrg({ ...buyer, orgRole: ORG_ADMIN_ROLE })).toBe(false);
     },
   },
   {

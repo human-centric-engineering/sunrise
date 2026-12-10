@@ -440,13 +440,30 @@ The price list AI use is charged by (§144 t-1215,
 admins only; every route answers `409 CONFLICT` with `details.reason:
 ai_charging_off` until the app calls `setAiCharging()`.
 
-- **List** returns `{ versions, mayChange }`: every version, the draft first,
-  then newest first, without content.
+- **List** returns `{ versions, mayChange, charging }`: every version, the
+  draft first, then newest first, without content. Beside each version (§144
+  t-1223): `pinnedOrgs`, how many orgs a pin in force now holds on it (each
+  org's latest `version_pin` term at or before now; a future-dated pin is
+  not counted until it applies; 0 on the draft); `publishedByName`, null
+  once that account is removed; and, on the draft, `startedByName`, read
+  from the `billing.price_book.draft_create` audit row. `charging` is how
+  the app charges (`way`, the unit's names, `currencies`, `rule`,
+  `ownKeyFee`, and the plans it sells), so a page shows only the sections
+  that apply. A fixed number of queries, whatever the number of versions.
 - **Create** (`POST`, no body) starts the one draft as a copy of the latest
   version's content (an empty price list when none exists): `201`. A second
   draft is `409`, `details.reason: draft_exists`.
 - **Read** returns one version with its `content`, every amount a decimal
-  string (`"100000000"`): a JSON number loses precision past 2^53.
+  string (`"100000000"`): a JSON number loses precision past 2^53. On the
+  draft it also answers (§144 t-1223) `publishProblems`, what publishing
+  would refuse today, each naming its field (the shape, then the checks
+  publishing runs; the date is not known yet, so not checked), and
+  `modelsWithoutRate`: the models in use that the draft has no token rate
+  for, or `null` unless the app prices by published token rates. A model is
+  in use when an active agent in a charged org is set to it (not a
+  dynamic agent, not one on a local provider), or a charged org's call on
+  the platform's key used it in the last 30 days. Both are `null` on a
+  published version.
 - **Update** (`PATCH { content?, note? }`) replaces the draft's content
   (checked for shape only, by `lib/validations/price-book.ts`) or note.
 - **Delete** removes the draft.
@@ -462,6 +479,10 @@ asks. Writes come only from the install org or an unbound admin API key at
 `multi` (`403`, `details.reason: shared_settings_install_org_only`), and each
 is audited: `billing.price_book.draft_create`, `…draft_update` (which fields
 changed), `…draft_delete`, `…publish` (number, date, note).
+
+The staff page over these routes is `/admin/billing/price-book`, "Price
+list" (§144 t-1223): it works out what differs between two versions from
+their content (`lib/billing/price-book-diff.ts`), so no route serves a diff.
 
 An org's own terms (its pin, tier and overrides) are
 [`/api/v1/admin/orgs/[id]/pricing-terms`](./org-endpoints.md#an-orgs-pricing-terms-for-ai-use).

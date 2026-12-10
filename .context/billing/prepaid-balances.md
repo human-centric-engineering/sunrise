@@ -605,6 +605,17 @@ checkout names the org's currency.
 **Publishing is a platform-admin act**, audited (`logAdminAction`) with the
 version, its effective date and note. So are creating and deleting a draft.
 
+**Staff do it on a page** (t-1223): `/admin/billing/price-book`, "Price
+list", platform admin only, linked from the admin sidebar while the app
+charges for AI use. It lists the versions with how many orgs are pinned to
+each, edits the draft section by section (only the sections the app's way
+of charging reads), lists what publishing would refuse while the draft is
+saved, and publishes behind a confirmation that says it cannot be undone.
+A published version is shown read only, with what changed from the version
+before. Every amount stays a decimal string from the route to the form and
+back. The routes it reads, and what it added to them, are in
+[the admin endpoints](../api/admin-endpoints.md#price-book-ai-charging).
+
 ### An org's terms
 
 An org is on the current version unless staff pin it. Its terms are dated
@@ -1505,6 +1516,12 @@ the AI charges export (t-1221).
 | A MEMBER           | Nothing here                                                                                                  |
 | Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; export the ledger |
 | The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                          |
+
+The OWNER row is Sunrise's default. **Who may buy a pack and set automatic
+top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
+`initAppBilling()`, asked after the four floors no answer lifts (a browser
+session, not a support session, acting in the org, not the install org). See
+[billing.md, Who may do what](./billing.md#who-may-do-what).
 
 Staff acts take `mayChangeOrgCommercialSettings()`, as assigning a plan
 does. **The org never sees vendor cost or markup** (owner ruling): no

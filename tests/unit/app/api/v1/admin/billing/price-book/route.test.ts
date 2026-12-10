@@ -66,6 +66,20 @@ vi.mock('@/lib/billing/price-book', async (importOriginal) => ({
   ...mockLib,
 }));
 
+const mockStaff = vi.hoisted(() => ({
+  staffPriceBookVersions: vi.fn(),
+  staffChargingView: vi.fn(),
+  requireChargingForStaff: vi.fn(),
+  draftPublishProblems: vi.fn(),
+  modelsWithoutRateIn: vi.fn(),
+}));
+// What the staff page reads is pinned in `tests/unit/lib/billing/price-book-routes.test.ts`;
+// the guard options and the install-org refusal stay real.
+vi.mock('@/lib/billing/price-book-routes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/price-book-routes')>()),
+  ...mockStaff,
+}));
+
 import { GET as LIST, POST as CREATE } from '@/app/api/v1/admin/billing/price-book/route';
 import { GET as GET_ONE, PATCH, DELETE } from '@/app/api/v1/admin/billing/price-book/[id]/route';
 import { POST as PUBLISH } from '@/app/api/v1/admin/billing/price-book/[id]/publish/route';
@@ -131,6 +145,16 @@ const WIRE_CONTENT = {
 
 const DRAFT = { id: VERSION_ID, status: 'DRAFT', number: null, note: null, content: WIRE_CONTENT };
 
+const CHARGING = { way: 'prepaid_unit', rule: 'per_native_token' };
+const CHARGING_VIEW = {
+  way: 'prepaid_unit',
+  unit: { singular: 'credit', plural: 'credits' },
+  currencies: ['gbp'],
+  rule: 'per_native_token',
+  ownKeyFee: false,
+  plans: [{ key: 'pro', label: 'Pro' }],
+};
+
 type Write = {
   name: string;
   call: (body?: unknown) => Promise<Response>;
@@ -168,6 +192,11 @@ beforeEach(() => {
     org: { status: 'ACTIVE' },
   });
   mockLib.listPriceBookVersions.mockResolvedValue([]);
+  mockStaff.staffPriceBookVersions.mockImplementation(async (versions: unknown) => versions);
+  mockStaff.requireChargingForStaff.mockReturnValue(CHARGING);
+  mockStaff.staffChargingView.mockReturnValue(CHARGING_VIEW);
+  mockStaff.draftPublishProblems.mockResolvedValue([]);
+  mockStaff.modelsWithoutRateIn.mockResolvedValue(null);
   mockLib.getPriceBookVersion.mockResolvedValue(DRAFT);
   mockLib.createPriceBookDraft.mockResolvedValue({ draft: DRAFT, copiedFromId: SOURCE_ID });
   mockLib.updatePriceBookDraft.mockResolvedValue({
@@ -201,6 +230,36 @@ describe('GET /api/v1/admin/billing/price-book', () => {
       { id: VERSION_ID, status: 'DRAFT', number: null },
       { id: SOURCE_ID, status: 'PUBLISHED', number: 2 },
     ]);
+  });
+
+  it('answers the enriched versions, and how the app charges, built from the app’s choice', async () => {
+    const raw = [{ id: VERSION_ID, status: 'DRAFT', number: null }];
+    const enriched = [{ ...raw[0], pinnedOrgs: 0, publishedByName: null, startedByName: 'Ada' }];
+    mockLib.listPriceBookVersions.mockResolvedValue(raw);
+    mockStaff.staffPriceBookVersions.mockResolvedValue(enriched);
+
+    const res = await list();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(mockStaff.staffPriceBookVersions).toHaveBeenCalledWith(raw);
+    expect(body.data?.versions).toEqual(enriched);
+    expect(mockStaff.staffChargingView).toHaveBeenCalledWith(CHARGING);
+    expect(body.data?.charging).toEqual(CHARGING_VIEW);
+  });
+
+  it('answers 409 ai_charging_off from the charging check, naming the reason', async () => {
+    mockStaff.requireChargingForStaff.mockImplementation(() => {
+      throw new PriceBookError('AI_CHARGING_OFF', 'Charging is off');
+    });
+
+    const res = await list();
+    const body = await json(res);
+
+    expect(res.status).toBe(409);
+    expect(body.error?.code).toBe('CONFLICT');
+    expect(body.error?.details).toEqual({ reason: 'ai_charging_off' });
+    expect(mockStaff.staffChargingView).not.toHaveBeenCalled();
   });
 
   it('answers 409 ai_charging_off while the app has not chosen a way to charge', async () => {
@@ -239,6 +298,64 @@ describe('GET /api/v1/admin/billing/price-book/[id]', () => {
     expect(res.status).toBe(200);
     expect(mockLib.getPriceBookVersion).toHaveBeenCalledWith(VERSION_ID);
     expect(body.data).toMatchObject({ id: VERSION_ID, content: WIRE_CONTENT });
+  });
+
+  it('answers a published version with no publish problems and no unrated models, asking for neither', async () => {
+    mockLib.getPriceBookVersion.mockResolvedValue({
+      ...DRAFT,
+      status: 'PUBLISHED',
+      number: 2,
+    });
+
+    const res = await getOne();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(body.data).toMatchObject({ id: VERSION_ID, status: 'PUBLISHED' });
+    expect(body.data).toHaveProperty('publishProblems', null);
+    expect(body.data).toHaveProperty('modelsWithoutRate', null);
+    expect(mockStaff.draftPublishProblems).not.toHaveBeenCalled();
+    expect(mockStaff.modelsWithoutRateIn).not.toHaveBeenCalled();
+  });
+
+  it('answers a draft with what publishing would refuse and the models it has no rate for', async () => {
+    const problems = [{ path: 'defaultTier', message: 'Name the tier' }];
+    mockStaff.draftPublishProblems.mockResolvedValue(problems);
+    mockStaff.modelsWithoutRateIn.mockResolvedValue(['claude-x']);
+
+    const res = await getOne();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(mockStaff.draftPublishProblems).toHaveBeenCalledWith(VERSION_ID, WIRE_CONTENT, CHARGING);
+    expect(mockStaff.modelsWithoutRateIn).toHaveBeenCalledWith(WIRE_CONTENT, CHARGING);
+    expect(body.data).toMatchObject({
+      id: VERSION_ID,
+      content: WIRE_CONTENT,
+      publishProblems: problems,
+      modelsWithoutRate: ['claude-x'],
+    });
+  });
+
+  it('answers a draft’s modelsWithoutRate as null when the app does not price by token rates', async () => {
+    mockStaff.modelsWithoutRateIn.mockResolvedValue(null);
+
+    const body = await json(await getOne());
+
+    expect(body.data).toHaveProperty('modelsWithoutRate', null);
+    expect(body.data).toHaveProperty('publishProblems', []);
+  });
+
+  it('answers 409 ai_charging_off for a draft when charging has been switched off', async () => {
+    mockStaff.requireChargingForStaff.mockImplementation(() => {
+      throw new PriceBookError('AI_CHARGING_OFF', 'Charging is off');
+    });
+
+    const res = await getOne();
+
+    expect(res.status).toBe(409);
+    expect((await json(res)).error?.details).toEqual({ reason: 'ai_charging_off' });
+    expect(mockStaff.draftPublishProblems).not.toHaveBeenCalled();
   });
 
   it('is a 404 for a version that does not exist, with no details.reason', async () => {
