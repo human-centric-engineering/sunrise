@@ -93,10 +93,10 @@ export async function orgPeriodChargesView(
     loadOrgSubscription(orgId),
     postpaidCurrency(orgId, charging),
   ]);
-  const fromSubscription =
-    subscription?.periodStart != null &&
-    subscription.periodEnd != null &&
-    subscription.periodEnd.getTime() > now.getTime();
+  // The subscription's period while it has one, even just past its end
+  // before the renewal moves it on: that is the period about to be invoiced
+  // (review round 2).
+  const fromSubscription = subscription?.periodStart != null && subscription.periodEnd != null;
   const period =
     fromSubscription && subscription?.periodStart && subscription.periodEnd
       ? { from: subscription.periodStart, to: subscription.periodEnd }

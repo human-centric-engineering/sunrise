@@ -893,6 +893,15 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
       expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth?.amountMinor).toBe(1n);
     });
 
+    it('is worth nothing, never a negative sum, for a balance that is owed', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: -3_000_000n,
+      });
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth?.amountMinor).toBe(0n);
+    });
+
     it('is null for a balance held in money, however the price list is written', async () => {
       mockPrepaidCharging.mockReturnValue(charging({ way: 'prepaid_money' }));
 

@@ -449,7 +449,12 @@ export function AdjustBalanceDialog({ orgId, measure, balanceMicros }: AdjustFor
         </div>
       </fieldset>
       <div className="space-y-1.5">
-        <Label htmlFor="adjust-amount">{t('amountIn', { unit: unitsLabel(measure) })}</Label>
+        <Label htmlFor="adjust-amount">
+          {t('amountIn', { unit: unitsLabel(measure) })}{' '}
+          <FieldHelp title={t('amountIn', { unit: unitsLabel(measure) })}>
+            <p>{t('help.adjustAmount')}</p>
+          </FieldHelp>
+        </Label>
         <Input
           id="adjust-amount"
           name="adjust-amount"

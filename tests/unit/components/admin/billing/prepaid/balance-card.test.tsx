@@ -259,6 +259,26 @@ describe('PrepaidBalanceCard', () => {
       expect(screen.queryByRole('link')).not.toBeInTheDocument();
     });
 
+    it.each(['paused', 'card_needed', 'at_maximum', 'needs_customer'] as const)(
+      'does not say it is on when it cannot top up (%s)',
+      (state) => {
+        render(<PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUpOn({ state })} />);
+
+        expect(
+          screen.getByText('Automatic top-up is on, but cannot top up right now')
+        ).toBeInTheDocument();
+        expect(screen.queryByText('Automatic top-up is on')).not.toBeInTheDocument();
+      }
+    );
+
+    it('says it is on while a top-up is on its way', () => {
+      render(
+        <PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUpOn({ state: 'in_flight' })} />
+      );
+
+      expect(screen.getByText('Automatic top-up is on')).toBeInTheDocument();
+    });
+
     it('is left out with no top-up view', () => {
       render(<PrepaidBalanceCard balance={makeBalance()} topUp={null} />);
 

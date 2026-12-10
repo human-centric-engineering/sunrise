@@ -164,6 +164,20 @@ describe('the period', () => {
       new Date('2026-11-01T00:00:00.000Z'),
     ],
     ['its period ends exactly now', new Date('2026-11-09T12:00:00.000Z'), NOW],
+  ])(
+    'keeps the subscription’s period when %s: the renewal has not moved it on, and that period is the one invoiced',
+    async (_name, start, end) => {
+      mockLoadSubscription.mockResolvedValue(subscription(start, end));
+
+      const view = await orgPeriodChargesView(ORG, 20, NOW);
+
+      expect(view.period.fromSubscription).toBe(true);
+      expect(view.period.from).toEqual(start);
+      expect(view.period.to).toEqual(end);
+    }
+  );
+
+  it.each([
     ['it has no period start', null, new Date('2027-01-01T00:00:00.000Z')],
     ['it has no period end', new Date('2026-12-01T00:00:00.000Z'), null],
   ])('falls back to the UTC month when %s', async (_name, start, end) => {

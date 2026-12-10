@@ -33,7 +33,15 @@ export function PostpaidUseSection({ charges }: PostpaidUseSectionProps) {
   const t = useTranslations('admin.billing.prepaid.postpaid');
   const locale = useLocale();
   const format = useFormatter();
-  const day = (iso: string) => format.dateTime(new Date(iso), 'short');
+  // The period's bounds are UTC midnights: read them in UTC, or a viewer west
+  // of it sees the day before (review round 2).
+  const day = (iso: string) =>
+    format.dateTime(new Date(iso), {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
   const money = (micros: string) => formatMoneyMicros(locale, micros, charges.currency);
   // The period's end is exclusive; the last day covered is the one before it.
   const lastDay = new Date(new Date(charges.period.to).getTime() - 1).toISOString();

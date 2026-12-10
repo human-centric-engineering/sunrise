@@ -1625,6 +1625,7 @@
           },
           "topUp": {
             "on": "Automatic top-up is on",
+            "notWorking": "Automatic top-up is on, but cannot top up right now",
             "onBody": "When the balance falls below {threshold}, the {pack} pack is bought for you.",
             "off": "Automatic top-up is off",
             "offBody": "Turn it on to buy a pack for you whenever the balance runs low.",
@@ -2713,7 +2714,8 @@
             "offlineAmount": "What the org bought, added as a lot with the money value below.",
             "offlinePaid": "What the org paid before tax, always in its billing currency.",
             "offlineReference": "Your own reference, such as an invoice or bank transfer number.",
-            "takesEffect": "Now, or later. Never in the past."
+            "takesEffect": "Now, or later. Never in the past.",
+            "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds."
           },
           "grant": {
             "trigger": "Grant {unit}",

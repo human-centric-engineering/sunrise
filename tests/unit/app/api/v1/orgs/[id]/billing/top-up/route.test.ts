@@ -25,6 +25,18 @@ vi.mock('@/lib/env', async (importOriginal) => {
   };
 });
 
+// An API-key session, switched on by a test (review round 2): the rest of the
+// time the real check runs.
+const apiKey = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>();
+  return {
+    ...actual,
+    isApiKeySession: (session: Parameters<typeof actual.isApiKeySession>[0]) =>
+      apiKey.on || actual.isApiKeySession(session),
+  };
+});
+
 const mockGetSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mockGetSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
@@ -678,6 +690,25 @@ describe('GET: who sees it, and whether they may change it (t-1219)', () => {
 
     expect(body.data?.agreedBy).toBeNull();
     expect(mockDb.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('keeps who agreed from an API-key session: no name and no user id, the settings and text still read', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    apiKey.on = true;
+    mockTopUpView.mockResolvedValue(
+      view({ state: 'on', settings: ON_SETTINGS, consent: { userId: 'user_priya' } })
+    );
+    try {
+      const body = await json(await get());
+
+      expect(body.data?.agreedBy).toBeNull();
+      expect(JSON.stringify(body.data)).not.toContain('user_priya');
+      expect(JSON.stringify(body.data)).not.toContain('Priya Nair');
+      expect(body.data?.mayChange).toBe(false);
+      expect(body.data?.state).toBe('on');
+    } finally {
+      apiKey.on = false;
+    }
   });
 
   it('answers agreedBy null when the agreeing account has been erased since', async () => {

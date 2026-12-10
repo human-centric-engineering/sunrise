@@ -45,7 +45,9 @@
 import { getLocale } from 'next-intl/server';
 import { z } from 'zod';
 
+import { isApiKeySession } from '@/lib/auth/api-keys';
 import { withAuth } from '@/lib/auth/guards';
+import { isSupportEntry } from '@/lib/auth/support-principal';
 import { getRouteLogger } from '@/lib/api/context';
 import { successResponse } from '@/lib/api/responses';
 import { validateQueryParams, validateRequestBody } from '@/lib/api/validation';
@@ -63,6 +65,7 @@ import { assertMayChangeBilling, billingGuard } from '@/lib/billing/org-access';
 import { topUpErrorResponse } from '@/lib/billing/route-errors';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { getClientIP } from '@/lib/security/ip';
+import { getTenantContext } from '@/lib/tenancy/context';
 import { ENTITLEMENT_KEY_PATTERN, orgIdParamSchema } from '@/lib/validations/tenancy';
 
 const RESOURCE = billingGuard<{ id: string }>(
@@ -175,8 +178,18 @@ export const GET = withAuth<{ id: string }>(async (request, session, { params })
   const mayChange = viewerMayChangeBilling(session, id);
   const query = validateQueryParams(new URL(request.url).searchParams, termsQuerySchema);
   try {
+    const view = toWire(await viewWithTerms(id, querySettings(query)));
+    // Who agreed is a person's name and account: an API key or a support
+    // session reads the settings and the terms, not them (review round 2).
+    const hidePerson = isApiKeySession(session) || isSupportEntry(getTenantContext());
     return successResponse({
-      ...toWire(await viewWithTerms(id, querySettings(query))),
+      ...view,
+      ...(hidePerson
+        ? {
+            agreedBy: null,
+            consent: view.consent ? { ...view.consent, userId: null } : null,
+          }
+        : {}),
       mayChange,
     });
   } catch (error) {

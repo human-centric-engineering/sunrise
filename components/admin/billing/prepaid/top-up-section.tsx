@@ -187,9 +187,14 @@ export function PrepaidTopUpSection({
   const shownTerms = query !== null ? terms : null;
 
   const change = (field: keyof Draft, value: string) => {
-    setDraft({ ...draft, [field]: value });
-    setTerms(null);
-    setAgreed(false);
+    const next = { ...draft, [field]: value };
+    setDraft(next);
+    // Only settings that read differently need new terms: a value typed
+    // another way ("0200" for "200") keeps the ones shown (review round 2).
+    if (termsQuery(parse(next, currency)) !== query) {
+      setTerms(null);
+      setAgreed(false);
+    }
   };
 
   const open = () => {

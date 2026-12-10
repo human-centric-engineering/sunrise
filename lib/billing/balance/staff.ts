@@ -320,6 +320,11 @@ export interface StaffBalanceView {
   nextCursor: string | null;
 }
 
+/** A balance owed reads as worth nothing, never a negative sum of money (review round 2). */
+function nonNegative(micros: bigint): bigint {
+  return micros < 0n ? 0n : micros;
+}
+
 /** The cost rows' US-dollar totals for these ids, as decimal strings (staff only). */
 async function costsOf(ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
@@ -392,7 +397,11 @@ export async function staffBalanceView(
           ? {
               currency,
               unitValueMicros: shown.unitValueMicros,
-              amountMinor: unitWorthMinor(spendableMicros, shown.unitValueMicros, currency),
+              amountMinor: unitWorthMinor(
+                nonNegative(spendableMicros),
+                shown.unitValueMicros,
+                currency
+              ),
             }
           : null,
       lots,
@@ -650,7 +659,11 @@ export async function orgBalanceView(
         ? {
             currency,
             unitValueMicros: shown.unitValueMicros,
-            amountMinor: unitWorthMinor(balanceMicros, shown.unitValueMicros, currency),
+            amountMinor: unitWorthMinor(
+              nonNegative(balanceMicros),
+              shown.unitValueMicros,
+              currency
+            ),
           }
         : null;
     return {

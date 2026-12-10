@@ -155,7 +155,11 @@ export function PrepaidBalanceCard({
                 </>
               ) : (
                 <>
-                  <p className="font-medium">{t('topUp.on')}</p>
+                  <p className="font-medium">
+                    {topUp.state === 'on' || topUp.state === 'in_flight'
+                      ? t('topUp.on')
+                      : t('topUp.notWorking')}
+                  </p>
                   {topUp.settings.thresholdMicros !== null && (
                     <p className="text-muted-foreground">
                       {t('topUp.onBody', {

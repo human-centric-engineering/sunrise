@@ -303,6 +303,23 @@ describe('PrepaidTopUpSection', () => {
       expect(screen.getByRole('checkbox')).not.toBeChecked();
     });
 
+    it('keeps the terms shown when a setting is typed another way but reads the same', async () => {
+      vi.mocked(apiClient.get).mockImplementation(async (path: string) => termsFor(path));
+      renderSection(makeTopUp());
+      await userEvent.click(screen.getByRole('button', { name: 'Turn on automatic top-up' }));
+      await fillSettings('20', '50');
+      await waitFor(() => expect(screen.getByTestId('top-up-terms')).toHaveTextContent('max 5000'));
+      const asked = vi.mocked(apiClient.get).mock.calls.length;
+
+      fireEvent.change(screen.getByRole('textbox', { name: /At most each month/ }), {
+        target: { value: '50.00' },
+      });
+
+      expect(screen.getByTestId('top-up-terms')).toHaveTextContent('max 5000');
+      expect(screen.getByRole('checkbox')).toBeEnabled();
+      expect(vi.mocked(apiClient.get).mock.calls.length).toBe(asked);
+    });
+
     it('holds Agree until terms are shown and the box is ticked', async () => {
       vi.mocked(apiClient.get).mockImplementation(async (path: string) => termsFor(path));
       renderSection(makeTopUp());
