@@ -2,7 +2,11 @@
  * One price book version (§144 t-1215, `.context/billing/prepaid-balances.md#the-price-book`)
  *
  * GET    /api/v1/admin/billing/price-book/[id] — the version, with its content
- *        as stored: every amount a decimal string.
+ *        as stored: every amount a decimal string. On the draft also
+ *        `publishProblems` (what publishing would refuse today, each naming
+ *        its field) and `modelsWithoutRate` (the models in use it has no
+ *        token rate for, or null unless the app prices by token rates); both
+ *        null on a published version (§144 t-1223).
  * PATCH  /api/v1/admin/billing/price-book/[id] — `{ content?, note? }`:
  *        replace the draft's content (checked for shape only; it is checked
  *        against the app as it is published), its note, or both.
@@ -25,8 +29,11 @@ import {
   updatePriceBookDraft,
 } from '@/lib/billing/price-book';
 import {
+  draftPublishProblems,
+  modelsWithoutRateIn,
   PRICE_BOOK_PLATFORM_ONLY,
   refuseChargingWriteOutsideInstallOrg,
+  requireChargingForStaff,
 } from '@/lib/billing/price-book-routes';
 import { priceBookErrorResponse } from '@/lib/billing/route-errors';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -42,7 +49,16 @@ export const GET = withAdminAuth<{ id: string }>(async (_request, _session, { pa
     priceBookVersionParamSchema
   );
   try {
-    return successResponse(await getPriceBookVersion(id));
+    const version = await getPriceBookVersion(id);
+    if (version.status !== 'DRAFT') {
+      return successResponse({ ...version, publishProblems: null, modelsWithoutRate: null });
+    }
+    const charging = requireChargingForStaff();
+    const [publishProblems, modelsWithoutRate] = await Promise.all([
+      draftPublishProblems(version.id, version.content, charging),
+      modelsWithoutRateIn(version.content, charging),
+    ]);
+    return successResponse({ ...version, publishProblems, modelsWithoutRate });
   } catch (error) {
     if (error instanceof PriceBookError) return priceBookErrorResponse(error);
     throw error;

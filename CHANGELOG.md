@@ -18,6 +18,7 @@ release process.
 
 ### Added
 
+- **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
 - **Who may commit an org to paying is the app's to decide** (§144 t-1225):
   `setWhoMayBuy((buyer) => boolean)` in `lib/billing/buyers.ts`, called from
   `initAppBilling()`, answers for plan checkout, the portal, the signup plan,

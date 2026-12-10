@@ -541,6 +541,17 @@ checkout names the org's currency.
 **Publishing is a platform-admin act**, audited (`logAdminAction`) with the
 version, its effective date and note. So are creating and deleting a draft.
 
+**Staff do it on a page** (t-1223): `/admin/billing/price-book`, "Price
+list", platform admin only, linked from the admin sidebar while the app
+charges for AI use. It lists the versions with how many orgs are pinned to
+each, edits the draft section by section (only the sections the app's way
+of charging reads), lists what publishing would refuse while the draft is
+saved, and publishes behind a confirmation that says it cannot be undone.
+A published version is shown read only, with what changed from the version
+before. Every amount stays a decimal string from the route to the form and
+back. The routes it reads, and what it added to them, are in
+[the admin endpoints](../api/admin-endpoints.md#price-book-ai-charging).
+
 ### An org's terms
 
 An org is on the current version unless staff pin it. Its terms are dated
