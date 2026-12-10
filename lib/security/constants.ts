@@ -12,6 +12,7 @@
  * Section tiers (applied by the rate-limit middleware):
  *   - `RATE_LIMIT_API`        — general API (default 100/min)
  *   - `RATE_LIMIT_ADMIN`      — core admin endpoints (default 30/min)
+ *   - `RATE_LIMIT_ADMIN_ORG_READ` — the staff org page's own reads (default 120/min)
  *   - `RATE_LIMIT_ORCH_ADMIN` — admin/orchestration endpoints (default 120/min)
  *   - `RATE_LIMIT_MCP`        — MCP transport endpoint (default 300/min)
  *   - `RATE_LIMIT_AUTH`       — authentication endpoints (default 5/min)
