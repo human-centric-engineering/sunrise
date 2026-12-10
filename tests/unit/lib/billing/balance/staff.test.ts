@@ -8,15 +8,30 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-import type { AiCharging } from '@/lib/billing/ai-charging';
+import { defaultDisplay, type AiCharging, type AiChargingDisplay } from '@/lib/billing/ai-charging';
 
 const mockPrisma = vi.hoisted(() => ({
   org: { findUnique: vi.fn() },
   orgBillingAccount: { findUnique: vi.fn() },
   billingLot: { findMany: vi.fn(), aggregate: vi.fn() },
   billingLedgerEntry: { findMany: vi.fn() },
+  aiCostLog: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
+
+const mockLogger = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+}));
+vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
+
+const mockResolveOrgPricing = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/price-book', () => ({ resolveOrgPricing: mockResolveOrgPricing }));
+
+const mockOrgCurrency = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/packs', () => ({ orgCurrency: mockOrgCurrency }));
 
 const mockLedger = vi.hoisted(() => ({
   credit: vi.fn(),
@@ -32,7 +47,14 @@ vi.mock('@/lib/billing/balance/ledger', () => ({
 }));
 
 const mockPrepaidCharging = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/balance/gate', () => ({ prepaidCharging: mockPrepaidCharging }));
+vi.mock('@/lib/billing/balance/gate', () => ({
+  prepaidCharging: mockPrepaidCharging,
+  // The real rule (gate.ts): spendable at or below zero, or under the reserve, is refused.
+  isBelowReserve: (balance: bigint, reserve: bigint) => balance <= 0n || balance < reserve,
+  // The real rule: the app's `exempt()` answering exactly `true` (a throw charges the org).
+  isExemptOrg: (choice: { exempt: (ctx: { orgId: string }) => boolean }, orgId: string) =>
+    choice.exempt({ orgId }) === true,
+}));
 
 const mockAiCharging = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/plans', () => ({ aiCharging: mockAiCharging }));
@@ -46,6 +68,7 @@ import {
   entryLabel,
   grantBalance,
   orgBalanceView,
+  orgSeesReason,
   recordOfflinePurchase,
   staffBalanceView,
 } from '@/lib/billing/balance/staff';
@@ -66,6 +89,15 @@ function charging(overrides: Partial<AiCharging> = {}): AiCharging {
     exempt: () => false,
     ...overrides,
   };
+}
+
+/** A charging choice whose display settings are `display` over Sunrise's defaults. */
+function chargingWith(
+  display: Partial<AiChargingDisplay>,
+  overrides: Partial<AiCharging> = {}
+): AiCharging {
+  const base = charging(overrides);
+  return { ...base, display: { ...defaultDisplay(base.reserveMicros), ...display } };
 }
 
 const WRITTEN = [
@@ -95,6 +127,9 @@ beforeEach(() => {
   mockAiCharging.mockReturnValue(charging());
   mockPrisma.org.findUnique.mockResolvedValue({ id: ORG });
   mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: null } });
+  mockPrisma.aiCostLog.findMany.mockResolvedValue([]);
+  mockOrgCurrency.mockResolvedValue('gbp');
+  mockResolveOrgPricing.mockResolvedValue(null);
   mockLedger.balanceMicros = 1_000n;
   mockLedger.account = { currency: 'gbp' };
   mockLedger.credit.mockResolvedValue({ lotId: 'lot1', entries: WRITTEN });
@@ -121,6 +156,21 @@ describe('refusals shared by every staff act', () => {
     ['staffBalanceView', () => staffBalanceView(ORG, { limit: 10 })],
     ['orgBalanceView', () => orgBalanceView(ORG, { limit: 10 })],
   ];
+  // The staff read answers under postpaid since t-1219 (there is just no balance to change).
+  const refusedUnderPostpaid = acts.filter(([name]) => name !== 'staffBalanceView');
+
+  describe.each(refusedUnderPostpaid)('%s under postpaid', (_name, act) => {
+    it('refuses NOT_PREPAID naming postpaid when the app bills after the period', async () => {
+      mockPrepaidCharging.mockReturnValue(null);
+      mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
+
+      const error = await refusal(act());
+
+      expect(error.code).toBe('NOT_PREPAID');
+      expect(error.message).toMatch(/postpaid/);
+      expect(error.message).not.toMatch(/AI charging is off/);
+    });
+  });
 
   describe.each(acts)('%s', (_name, act) => {
     it('refuses NOT_PREPAID naming "AI charging is off" when the app chose no way, and takes no lock', async () => {
@@ -132,17 +182,6 @@ describe('refusals shared by every staff act', () => {
       expect(error.code).toBe('NOT_PREPAID');
       expect(error.message).toMatch(/AI charging is off/);
       expect(mockWithAccountLock).not.toHaveBeenCalled();
-    });
-
-    it('refuses NOT_PREPAID naming postpaid when the app bills after the period', async () => {
-      mockPrepaidCharging.mockReturnValue(null);
-      mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
-
-      const error = await refusal(act());
-
-      expect(error.code).toBe('NOT_PREPAID');
-      expect(error.message).toMatch(/postpaid/);
-      expect(error.message).not.toMatch(/AI charging is off/);
     });
 
     it('refuses ORG_NOT_FOUND for an org that does not exist, and takes no lock', async () => {
@@ -548,7 +587,16 @@ describe('orgBalanceView', () => {
     const keys = keysOf(view);
     for (const key of FORBIDDEN) expect(keys.has(key)).toBe(false);
     expect(Object.keys(view.entries[0]).sort()).toEqual(
-      ['amountMicros', 'balanceAfterMicros', 'id', 'kind', 'label', 'occurredAt', 'reason'].sort()
+      [
+        'amountMicros',
+        'balanceAfterMicros',
+        'id',
+        'kind',
+        'label',
+        'occurredAt',
+        'reason',
+        'source',
+      ].sort()
     );
   });
 
@@ -613,7 +661,7 @@ describe('orgBalanceView', () => {
     expect(view.entries[0].reason).toBe('Chat with the support agent');
   });
 
-  it.each(['GRANT', 'ADJUSTMENT', 'OFFLINE_PURCHASE', 'SHORTFALL_SETTLED'])(
+  it.each(['ADJUSTMENT', 'OFFLINE_PURCHASE', 'SHORTFALL_SETTLED'])(
     'hides the reason on a %s entry, which staff wrote',
     async (kind) => {
       mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
@@ -653,6 +701,16 @@ describe('orgBalanceView', () => {
     });
   });
 
+  it('reads a money balance in the currency its packs are priced in, for an org with no account yet', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+    mockOrgCurrency.mockResolvedValue('eur');
+
+    const view = await orgBalanceView(ORG, { limit: 10 });
+
+    expect(view.currency).toBe('eur');
+    expect(view.packs?.every((pack) => pack.currency === 'eur')).toBe(true);
+  });
+
   it('falls back to the app’s first currency, and a zero balance, for an org with no account yet', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
 
@@ -674,7 +732,25 @@ describe('orgBalanceView', () => {
     expect(view.way).toBe('prepaid_unit');
     expect(view.unit).toEqual(unit);
     expect(view.unit).not.toBe(unit);
+    // The currency it would buy in (the app's first), since the price list is read for it.
+    expect(view.currency).toBe('gbp');
+  });
+
+  it('answers no currency under prepaid_unit with no account when the price list cannot be read', async () => {
+    mockPrepaidCharging.mockReturnValue(
+      charging({
+        way: 'prepaid_unit',
+        unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+        currencies: ['gbp'],
+      })
+    );
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+    mockOrgCurrency.mockRejectedValue(new Error('price book down'));
+
+    const view = await orgBalanceView(ORG, { limit: 10 });
+
     expect(view.currency).toBeNull();
+    expect(view.packs).toBeNull();
   });
 
   it('keeps an account’s own currency under prepaid_unit', async () => {
@@ -708,5 +784,750 @@ describe('orgBalanceView', () => {
     const view = await orgBalanceView(ORG, { limit: 2 });
 
     expect(view.nextCursor).toBeNull();
+  });
+});
+
+// ─── t-1219: what the org's billing page is told, and the staff read's additions ──
+
+const UNIT = { key: 'credits', singular: 'credit', plural: 'credits' };
+
+/** A resolved org price list holding only what the pages read, plus pricing the org must never see. */
+function pricing(content: { packs?: unknown[]; unitValue?: Record<string, bigint> } = {}): unknown {
+  return {
+    version: {
+      id: 'ver1',
+      number: 1,
+      effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+      content: {
+        packs: [],
+        unitValue: {},
+        // Pricing an org must never be handed (the held rule): sentinels to find in any answer.
+        microsPerUsd: { gbp: 777_777n },
+        tiers: [{ key: 'premium', markupBps: 4321 }],
+        ...content,
+      },
+    },
+    lateVersion: false,
+    pinned: false,
+    tierKey: 'premium',
+    missingTierKey: null,
+    markupBps: 4321,
+    markupOverridden: false,
+    ownKeyFeeBps: null,
+  };
+}
+
+const PACKS = [
+  {
+    key: 'starter',
+    label: 'Starter',
+    expiresAfterDays: 365,
+    prices: {
+      gbp: { priceMinor: 1000n, taxInclusive: true, micros: 10_000_000n },
+      usd: { priceMinor: 1300n, taxInclusive: false, micros: 10_000_000n },
+    },
+  },
+  {
+    key: 'big',
+    label: 'Big',
+    expiresAfterDays: null,
+    prices: { gbp: { priceMinor: 9000n, taxInclusive: true, micros: 100_000_000n } },
+  },
+];
+
+function json(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+}
+
+describe('orgBalanceView: what the org is told (t-1219)', () => {
+  const NOW = new Date('2026-12-09T12:00:00.000Z');
+
+  function row(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'en1',
+      kind: 'ACTIVITY',
+      amountMicros: -30n,
+      balanceAfterMicros: 970n,
+      activityKey: 'chat',
+      operation: null,
+      reason: 'Chat',
+      occurredAt: new Date('2026-12-05T10:00:00.000Z'),
+      lot: null,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      currency: 'gbp',
+      balanceMicros: 1_240_000_000n,
+    });
+    mockPrisma.billingLot.findMany.mockResolvedValue([]);
+    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([row()]);
+    mockPrepaidCharging.mockReturnValue(
+      charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'], reserveMicros: 500n })
+    );
+    mockResolveOrgPricing.mockResolvedValue(pricing({ packs: PACKS, unitValue: { gbp: 80_000n } }));
+  });
+
+  describe('what the balance is worth', () => {
+    it('is worked out exactly at the price list’s display value: 1,240 units at £0.08 is 9,920 pence', async () => {
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.worth).toEqual({
+        currency: 'gbp',
+        unitValueMicros: 80_000n,
+        amountMinor: 9_920n,
+      });
+      expect(mockResolveOrgPricing).toHaveBeenCalledWith(ORG, NOW);
+    });
+
+    it('is worked out on what can be spent, not the counter: lots past their date are left out', async () => {
+      mockPrisma.billingLot.aggregate.mockResolvedValue({
+        _sum: { remainingMicros: 240_000_000n },
+      });
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      // 1,000 units × £0.08 = £80.00.
+      expect(view.worth?.amountMinor).toBe(8_000n);
+    });
+
+    it('rounds once, half away from zero, to the currency’s minor unit', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: 62_500n,
+      });
+
+      // 0.0625 unit × £0.08 = £0.005 = 0.5 pence, rounded to 1.
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth?.amountMinor).toBe(1n);
+    });
+
+    it('is worth nothing, never a negative sum, for a balance that is owed', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: -3_000_000n,
+      });
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth?.amountMinor).toBe(0n);
+    });
+
+    it('is null for a balance held in money, however the price list is written', async () => {
+      mockPrepaidCharging.mockReturnValue(charging({ way: 'prepaid_money' }));
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect('worth' in view).toBe(true);
+      expect(view.worth).toBeNull();
+    });
+
+    it('is null when the price list has no display value in the org’s currency', async () => {
+      mockResolveOrgPricing.mockResolvedValue(
+        pricing({ packs: PACKS, unitValue: { usd: 90_000n } })
+      );
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth).toBeNull();
+    });
+
+    it('is null when no price list version has been published', async () => {
+      mockResolveOrgPricing.mockResolvedValue(null);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.worth).toBeNull();
+      expect(view.packs).toEqual([]);
+    });
+
+    it('is not in the answer at all when the app turns it off: the key is absent, not null', async () => {
+      mockPrepaidCharging.mockReturnValue(
+        chargingWith(
+          { showWorth: false },
+          { way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'], reserveMicros: 500n }
+        )
+      );
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect('worth' in view).toBe(false);
+      expect(Object.keys(view)).not.toContain('worth');
+      expect(json(view)).not.toContain('80000');
+      expect(json(view)).not.toContain('9920');
+    });
+
+    it('is absent under a balance held in money too, when the app turns it off', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ showWorth: false }));
+
+      expect('worth' in (await orgBalanceView(ORG, { limit: 10 }, NOW))).toBe(false);
+    });
+  });
+
+  describe('a grant’s reason', () => {
+    const grant = (reason: string | null = 'Goodwill for the outage') =>
+      row({ kind: 'GRANT', activityKey: null, reason });
+
+    it('is shown by default', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([grant()]);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.entries[0].reason).toBe('Goodwill for the outage');
+    });
+
+    it('is null, and nowhere in the answer, when the app turns it off', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ showGrantReason: false }));
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([grant()]);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.entries[0].reason).toBeNull();
+      expect(json(view)).not.toContain('outage');
+    });
+
+    it('does not hide the app’s own activity reason when only grants are turned off', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ showGrantReason: false }));
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.entries[0].reason).toBe('Chat');
+    });
+
+    it.each(['ADJUSTMENT', 'OFFLINE_PURCHASE', 'SHORTFALL_SETTLED'] as const)(
+      'is still never shown on a %s, whatever the setting',
+      async (kind) => {
+        mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+          row({ kind, reason: 'Internal note' }),
+        ]);
+
+        const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+        expect(view.entries[0].reason).toBeNull();
+      }
+    );
+  });
+
+  describe('orgSeesReason', () => {
+    it.each([
+      ['ACTIVITY', true, true],
+      ['ACTIVITY', false, true],
+      ['ACTIVITY_REVERSED', false, true],
+      ['GRANT', true, true],
+      ['GRANT', false, false],
+      ['ADJUSTMENT', true, false],
+      ['USAGE', true, false],
+    ] as const)('%s with showGrantReason %s is %s', (kind, show, expected) => {
+      expect(orgSeesReason(kind, show)).toBe(expected);
+    });
+  });
+
+  describe('when balance is low, and which sections', () => {
+    it('starts at twice the stopping level when the app declared nothing', async () => {
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.lowBalanceMicros).toBe(1_000n);
+      expect(view.sections).toEqual(['balance', 'packs', 'topUp', 'activity']);
+    });
+
+    it('starts at the level the app declared', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ lowBalanceMicros: 7_777n }));
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).lowBalanceMicros).toBe(7_777n);
+    });
+
+    it('is null when the app says never', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ lowBalanceMicros: null }));
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).lowBalanceMicros).toBeNull();
+    });
+
+    it('lists the sections the app chose, in its order', async () => {
+      mockPrepaidCharging.mockReturnValue(chargingWith({ sections: ['balance', 'activity'] }));
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).sections).toEqual([
+        'balance',
+        'activity',
+      ]);
+    });
+
+    it('hands over a copy of the sections, so the frozen setting cannot be changed through the answer', async () => {
+      const declared = chargingWith({ sections: ['packs'] });
+      mockPrepaidCharging.mockReturnValue(declared);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+      view.sections.push('balance');
+
+      expect(declared.display?.sections).toEqual(['packs']);
+    });
+  });
+
+  describe('belowReserve', () => {
+    it.each([
+      ['above the reserve', 970n, false],
+      ['exactly the reserve', 500n, false],
+      ['one under the reserve', 499n, true],
+      ['nothing left', 0n, true],
+    ])('is %s: %s', async (_name, balance, expected) => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: balance,
+      });
+
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).belowReserve).toBe(expected);
+    });
+
+    it('counts what can be spent: a balance only lapsed lots hold is below the reserve', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: 900n,
+      });
+      mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: 800n } });
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.balanceMicros).toBe(100n);
+      expect(view.belowReserve).toBe(true);
+    });
+  });
+
+  describe('an org the app exempts from charging', () => {
+    beforeEach(() => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'gbp',
+        balanceMicros: 0n,
+      });
+    });
+
+    it('is told neither that work is paused nor that its balance is low, though the balance is empty', async () => {
+      mockPrepaidCharging.mockReturnValue(
+        charging({ exempt: ({ orgId }) => orgId === ORG, reserveMicros: 500n })
+      );
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.balanceMicros).toBe(0n);
+      expect(view.belowReserve).toBe(false);
+      expect(view.lowBalanceMicros).toBeNull();
+    });
+
+    it('is told both for an org that is charged, on the same empty balance', async () => {
+      mockPrepaidCharging.mockReturnValue(
+        charging({
+          exempt: ({ orgId }) => orgId === 'cmsomeotherorg000000000',
+          reserveMicros: 500n,
+        })
+      );
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.belowReserve).toBe(true);
+      expect(view.lowBalanceMicros).toBe(1_000n);
+    });
+  });
+
+  describe('where an entry’s balance came from', () => {
+    it('names the plan and period for an allowance, and nothing of a payment', async () => {
+      const periodStart = new Date('2026-12-01T00:00:00.000Z');
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+        row({
+          kind: 'ALLOWANCE',
+          lot: { kind: 'ALLOWANCE', planKey: 'pro', periodStart, payment: null },
+        }),
+      ]);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.entries[0].source).toEqual({
+        lotKind: 'ALLOWANCE',
+        planKey: 'pro',
+        periodStart,
+        packKey: null,
+        topUp: false,
+        paidMinor: null,
+        taxMinor: null,
+        currency: null,
+      });
+    });
+
+    it('names the pack, what was paid and the tax, and whether automatic top-up bought it, for a pack', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+        row({
+          kind: 'PURCHASE',
+          lot: {
+            kind: 'PURCHASE',
+            planKey: null,
+            periodStart: null,
+            payment: {
+              packKey: 'starter',
+              topUp: true,
+              amountMinor: 1000n,
+              taxMinor: 200n,
+              currency: 'gbp',
+            },
+          },
+        }),
+      ]);
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.entries[0].source).toEqual({
+        lotKind: 'PURCHASE',
+        planKey: null,
+        periodStart: null,
+        packKey: 'starter',
+        topUp: true,
+        paidMinor: 1000n,
+        taxMinor: 200n,
+        currency: 'gbp',
+      });
+    });
+
+    it('is null for an entry with no lot', async () => {
+      expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).entries[0].source).toBeNull();
+    });
+
+    it('is read with the lot and its payment, and never a price, a money value, a reference or a refund', async () => {
+      await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      const select = (
+        mockPrisma.billingLedgerEntry.findMany.mock.calls[0][0] as {
+          select: { lot: { select: Record<string, unknown> } };
+        }
+      ).select.lot.select;
+      expect(Object.keys(select).sort()).toEqual(['kind', 'payment', 'periodStart', 'planKey']);
+      expect(
+        Object.keys((select.payment as { select: Record<string, true> }).select).sort()
+      ).toEqual(['amountMinor', 'currency', 'packKey', 'taxMinor', 'topUp']);
+    });
+  });
+
+  describe('the packs on sale', () => {
+    it('are the price list’s, in the org’s currency, leaving out a pack with no price in it', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+        currency: 'usd',
+        balanceMicros: 1n,
+      });
+      mockOrgCurrency.mockResolvedValue('usd');
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.packs).toEqual([
+        {
+          key: 'starter',
+          label: 'Starter',
+          currency: 'usd',
+          priceMinor: 1300n,
+          taxInclusive: false,
+          micros: 10_000_000n,
+          expiresAfterDays: 365,
+        },
+      ]);
+    });
+
+    it('carry a pack’s own price, tax basis and expiry, and a null expiry for never', async () => {
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(
+        view.packs?.map((p) => [p.key, p.priceMinor, p.taxInclusive, p.expiresAfterDays])
+      ).toEqual([
+        ['starter', 1000n, true, 365],
+        ['big', 9000n, true, null],
+      ]);
+      expect(mockOrgCurrency).toHaveBeenCalledWith(
+        ORG,
+        expect.objectContaining({ way: 'prepaid_unit' })
+      );
+    });
+
+    it('are null, with the failure logged, when the price list cannot be read; the balance is still answered', async () => {
+      mockResolveOrgPricing.mockRejectedValue(new Error('price book down'));
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.packs).toBeNull();
+      expect(view.worth).toBeNull();
+      expect(view.balanceMicros).toBe(1_240_000_000n);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('could not read the org'),
+        { orgId: ORG, error: 'price book down' }
+      );
+    });
+
+    it('log a thrown value that is not an Error as its text', async () => {
+      mockOrgCurrency.mockRejectedValue('plain string');
+
+      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
+
+      expect(view.packs).toBeNull();
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.any(String), {
+        orgId: ORG,
+        error: 'plain string',
+      });
+    });
+  });
+
+  it('carries none of the price list’s pricing, whatever the version holds', async () => {
+    const text = json(await orgBalanceView(ORG, { limit: 10 }, NOW));
+
+    for (const sentinel of ['4321', '777777', 'markupBps', 'microsPerUsd', 'premium', 'tiers']) {
+      expect(text).not.toContain(sentinel);
+    }
+  });
+});
+
+/** Both reads of the app's choice agree, as they do outside a test. */
+function appChooses(choice: AiCharging): void {
+  mockPrepaidCharging.mockReturnValue(choice);
+  mockAiCharging.mockReturnValue(choice);
+}
+
+describe('staffBalanceView: the additions (t-1219)', () => {
+  const NOW = new Date('2026-12-09T12:00:00.000Z');
+  const account = {
+    currency: 'gbp',
+    balanceMicros: 1_240_000_000n,
+    chargedThrough: new Date('2026-12-01T00:00:00.000Z'),
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  };
+
+  beforeEach(() => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(account);
+    mockPrisma.billingLot.findMany.mockResolvedValue([{ id: 'lot1' }]);
+    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
+  });
+
+  it('answers how the app charges, a copy of its unit, the reserve and whether the org sees a grant’s reason', async () => {
+    appChooses(chargingWith({ showGrantReason: false }, { way: 'prepaid_unit', unit: UNIT }));
+
+    const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+    expect(view).toMatchObject({
+      way: 'prepaid_unit',
+      unit: UNIT,
+      reserveMicros: 500n,
+      orgSeesGrantReason: false,
+    });
+    expect(view.unit).not.toBe(UNIT);
+  });
+
+  it('says the org sees a grant’s reason by default', async () => {
+    expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).orgSeesGrantReason).toBe(true);
+  });
+
+  describe('under postpaid', () => {
+    beforeEach(() => {
+      mockPrepaidCharging.mockReturnValue(null);
+      mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
+    });
+
+    it('answers the account and the entries instead of refusing, with no lots and no worth', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'u1' }]);
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(view.way).toBe('postpaid');
+      expect(view.unit).toBeNull();
+      expect(view.lots).toEqual([]);
+      expect(view.worth).toBeNull();
+      expect(view.account).toEqual(account);
+      expect(view.currency).toBe('gbp');
+      expect(view.entries.map((e) => e.id)).toEqual(['u1']);
+    });
+
+    it('does not read lots, or the price list for packs, there being none', async () => {
+      await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(mockPrisma.billingLot.findMany).not.toHaveBeenCalled();
+      expect(mockResolveOrgPricing).not.toHaveBeenCalled();
+    });
+
+    it('prices an org with no account yet in the app’s first currency', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBe('gbp');
+    });
+
+    it('has no currency when the app declares none and there is no account', async () => {
+      mockAiCharging.mockReturnValue(charging({ way: 'postpaid', currencies: [] }));
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBeNull();
+    });
+
+    it('does not aggregate lapsed lots, there being none', async () => {
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(mockPrisma.billingLot.aggregate).not.toHaveBeenCalled();
+      expect(view.spendableMicros).toBe(1_240_000_000n);
+    });
+  });
+
+  describe('what can be spent', () => {
+    beforeEach(() => {
+      appChooses(charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] }));
+      mockResolveOrgPricing.mockResolvedValue(pricing({ unitValue: { gbp: 80_000n } }));
+    });
+
+    it('is the counter less the lots past their date that no writer has lapsed yet', async () => {
+      mockPrisma.billingLot.aggregate.mockResolvedValue({
+        _sum: { remainingMicros: 240_000_000n },
+      });
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(view.spendableMicros).toBe(1_000_000_000n);
+      // The raw counter stays what it is.
+      expect(view.account?.balanceMicros).toBe(1_240_000_000n);
+      expect(mockPrisma.billingLot.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { orgId: ORG, remainingMicros: { gt: 0n }, expiresAt: { lte: NOW } },
+        })
+      );
+    });
+
+    it('is the whole counter when no lot has lapsed', async () => {
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).spendableMicros).toBe(1_240_000_000n);
+    });
+
+    it('is nothing for an org with no account yet', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).spendableMicros).toBe(0n);
+    });
+
+    it('is what the worth is worked out on, not the raw counter', async () => {
+      mockPrisma.billingLot.aggregate.mockResolvedValue({
+        _sum: { remainingMicros: 240_000_000n },
+      });
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      // 1,000,000,000 micros at 80,000 per unit, against 9,920 for the whole counter.
+      expect(view.worth?.amountMinor).toBeLessThan(9_920n);
+      expect(view.worth?.amountMinor).toBe(8_000n);
+    });
+  });
+
+  describe('what the balance is worth', () => {
+    beforeEach(() => {
+      appChooses(charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] }));
+      mockResolveOrgPricing.mockResolvedValue(pricing({ unitValue: { gbp: 80_000n } }));
+    });
+
+    it('is worked out on the account’s counter at the display value', async () => {
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(view.worth).toEqual({
+        currency: 'gbp',
+        unitValueMicros: 80_000n,
+        amountMinor: 9_920n,
+      });
+    });
+
+    it('is worked out for an org with no account yet as nothing, in the currency it would buy in', async () => {
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(view.currency).toBe('gbp');
+      expect(view.worth).toEqual({ currency: 'gbp', unitValueMicros: 80_000n, amountMinor: 0n });
+    });
+
+    it('is still shown to staff when the app turns it off for the org', async () => {
+      appChooses(
+        chargingWith({ showWorth: false }, { way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] })
+      );
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).worth?.amountMinor).toBe(9_920n);
+    });
+
+    it('is null for a balance held in money', async () => {
+      appChooses(charging({ way: 'prepaid_money' }));
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).worth).toBeNull();
+    });
+  });
+
+  describe('what each call cost the platform', () => {
+    const entry = (id: string, costLogId: string | null) => ({ id, markupBps: 1500, costLogId });
+
+    it('is the cost row’s total in US dollars to six places, read in one query for the whole page', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([
+        entry('a', 'c1'),
+        entry('b', 'c2'),
+        entry('c', null),
+      ]);
+      mockPrisma.aiCostLog.findMany.mockResolvedValue([
+        { id: 'c1', totalCostUsd: 0.0123456 },
+        { id: 'c2', totalCostUsd: 2 },
+      ]);
+
+      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(mockPrisma.aiCostLog.findMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.aiCostLog.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['c1', 'c2'] } },
+        select: { id: true, totalCostUsd: true },
+      });
+      expect(view.entries.map((e) => [e.id, e.costUsd])).toEqual([
+        ['a', '0.012346'],
+        ['b', '2.000000'],
+        ['c', null],
+      ]);
+    });
+
+    it('is null for an entry whose cost row has been pruned', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([entry('a', 'gone')]);
+      mockPrisma.aiCostLog.findMany.mockResolvedValue([]);
+
+      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).entries[0].costUsd).toBeNull();
+    });
+
+    it('is not asked for at all when no entry names a cost row', async () => {
+      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([entry('a', null)]);
+
+      await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+      expect(mockPrisma.aiCostLog.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('one kind of movement', () => {
+    it('lists only the kinds asked for', async () => {
+      await staffBalanceView(ORG, { limit: 5, kinds: ['GRANT', 'ADJUSTMENT'] }, NOW);
+
+      expect(mockPrisma.billingLedgerEntry.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { orgId: ORG, kind: { in: ['GRANT', 'ADJUSTMENT'] } } })
+      );
+    });
+
+    it('lists every kind for an empty filter, as for none', async () => {
+      await staffBalanceView(ORG, { limit: 5, kinds: [] }, NOW);
+
+      expect(mockPrisma.billingLedgerEntry.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { orgId: ORG } })
+      );
+    });
+  });
+
+  it('reads each lot with its pack payment: paid, tax, refunded and disputed', async () => {
+    await staffBalanceView(ORG, { limit: 5 }, NOW);
+
+    const select = (
+      mockPrisma.billingLot.findMany.mock.calls[0][0] as {
+        select: { payment: { select: Record<string, true> } };
+      }
+    ).select;
+    expect(Object.keys(select.payment.select).sort()).toEqual(
+      [
+        'amountMinor',
+        'dispute',
+        'disputeAppliedAt',
+        'packKey',
+        'refundedMinor',
+        'status',
+        'taxMinor',
+        'topUp',
+        'updatedAt',
+      ].sort()
+    );
   });
 });

@@ -25,6 +25,18 @@ vi.mock('@/lib/env', async (importOriginal) => {
   };
 });
 
+// An API-key session, switched on by a test (review round 2): the rest of the
+// time the real check runs.
+const apiKey = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>();
+  return {
+    ...actual,
+    isApiKeySession: (session: Parameters<typeof actual.isApiKeySession>[0]) =>
+      apiKey.on || actual.isApiKeySession(session),
+  };
+});
+
 const mockGetSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ auth: { api: { getSession: mockGetSession } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn(() => Promise.resolve(new Headers())) }));
@@ -37,12 +49,14 @@ interface MockDb {
   orgMembership: { findUnique: Mock };
   aiApiKey: { findFirst: Mock; update: Mock };
   orgSupportGrant: { findFirst: Mock };
+  user: { findUnique: Mock };
 }
 const mockDb = vi.hoisted((): MockDb => ({
   org: { findUnique: vi.fn() },
   orgMembership: { findUnique: vi.fn() },
   aiApiKey: { findFirst: vi.fn(), update: vi.fn() },
   orgSupportGrant: { findFirst: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
 
@@ -207,6 +221,7 @@ beforeEach(() => {
     name: 'Acme',
   }));
   mockGetLocale.mockResolvedValue('en');
+  mockDb.user.findUnique.mockResolvedValue({ name: 'Priya Nair' });
   mockTopUpView.mockResolvedValue(view());
   mockTopUpTerms.mockResolvedValue(terms());
   mockSetTopUp.mockResolvedValue({
@@ -593,11 +608,13 @@ describe('everyone else is refused before anything is read or written', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   }
 
-  describe.each(Object.entries(calls))('%s', (_method, call) => {
-    it.each([
-      ['an ADMIN of the org', ORG_ADMIN_ROLE],
-      ['a MEMBER of the org', DEFAULT_ORG_ROLE],
-    ])('%s gets 403', async (_name, role) => {
+  describe.each(Object.entries(calls))('%s', (method, call) => {
+    // An ADMIN of the org may read where top-up stands since t-1219 (read-only,
+    // `mayChange: false`); changing it stays the owner's (see the next describe).
+    const refusedRoles: [string, string][] = [['a MEMBER of the org', DEFAULT_ORG_ROLE]];
+    if (method !== 'GET') refusedRoles.unshift(['an ADMIN of the org', ORG_ADMIN_ROLE]);
+
+    it.each(refusedRoles)('%s gets 403', async (_name, role) => {
       actingAs(role);
       expect((await call()).status).toBe(403);
       expectUntouched();
@@ -614,6 +631,96 @@ describe('everyone else is refused before anything is read or written', () => {
       expect((await call()).status).toBe(401);
       expectUntouched();
     });
+  });
+});
+
+describe('GET: who sees it, and whether they may change it (t-1219)', () => {
+  it('lets an ADMIN of the org read the view, read-only: mayChange false', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    const res = await get();
+    const body = await json(res);
+
+    expect(res.status).toBe(200);
+    expect(mockTopUpView).toHaveBeenCalledWith(ORG);
+    expect(body.data?.mayChange).toBe(false);
+  });
+
+  it('tells the OWNER mayChange true', async () => {
+    actingAs(ORG_OWNER_ROLE);
+
+    expect((await json(await get())).data?.mayChange).toBe(true);
+  });
+
+  it('still refuses an ADMIN who tries to set top-up, and an ADMIN who turns it off', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    expect((await put(BODY)).status).toBe(403);
+    expect((await del()).status).toBe(403);
+    expect(mockSetTopUp).not.toHaveBeenCalled();
+    expect(mockTurnOff).not.toHaveBeenCalled();
+  });
+
+  it('says mayChange true on the PUT and DELETE answers, which only an owner reaches', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpTerms.mockResolvedValue(terms());
+
+    expect((await json(await put(BODY))).data?.mayChange).toBe(true);
+    expect((await json(await del())).data?.mayChange).toBe(true);
+  });
+
+  it('names whoever agreed to the consent in force, looked up by the consent’s user', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(
+      view({ state: 'on', settings: ON_SETTINGS, consent: { userId: 'user_priya' } })
+    );
+
+    const body = await json(await get());
+
+    expect(mockDb.user.findUnique).toHaveBeenCalledWith({
+      where: { id: 'user_priya' },
+      select: { name: true },
+    });
+    expect(body.data?.agreedBy).toBe('Priya Nair');
+  });
+
+  it('answers agreedBy null with no consent, without asking for a user', async () => {
+    actingAs(ORG_OWNER_ROLE);
+
+    const body = await json(await get());
+
+    expect(body.data?.agreedBy).toBeNull();
+    expect(mockDb.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('keeps who agreed from an API-key session: no name and no user id, the settings and text still read', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    apiKey.on = true;
+    mockTopUpView.mockResolvedValue(
+      view({ state: 'on', settings: ON_SETTINGS, consent: { userId: 'user_priya' } })
+    );
+    try {
+      const body = await json(await get());
+
+      expect(body.data?.agreedBy).toBeNull();
+      expect(JSON.stringify(body.data)).not.toContain('user_priya');
+      expect(JSON.stringify(body.data)).not.toContain('Priya Nair');
+      expect(body.data?.mayChange).toBe(false);
+      expect(body.data?.state).toBe('on');
+    } finally {
+      apiKey.on = false;
+    }
+  });
+
+  it('answers agreedBy null when the agreeing account has been erased since', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(
+      view({ state: 'on', settings: ON_SETTINGS, consent: { userId: null } })
+    );
+
+    const body = await json(await get());
+
+    expect(body.data?.agreedBy).toBeNull();
   });
 });
 

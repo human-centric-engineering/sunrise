@@ -1607,6 +1607,163 @@
           "card": "Each top-up is charged without you present, to the card saved at your last purchase.",
           "off": "You can turn automatic top-up off at any time on the billing page. Turning it off takes effect at once; a charge already sent is not recalled."
         }
+      },
+      "prepaid": {
+        "balance": {
+          "heading": "AI balance",
+          "worth": "Worth about {amount}.",
+          "expiresNext": "{amount} of this expire on {date}. The ones that expire soonest are used first.",
+          "paused": {
+            "title": "AI work is paused: {amount} left",
+            "body": "Chats and workflows that use AI are refused until more is added. Work already running finishes.",
+            "buy": "Add to your balance"
+          },
+          "low": {
+            "title": "Your balance is low: {amount}",
+            "body": "New AI work stops when the balance falls below {reserve}. Work already running finishes.",
+            "buy": "Add to your balance"
+          },
+          "topUp": {
+            "on": "Automatic top-up is on",
+            "notWorking": "Automatic top-up is on, but cannot top up right now",
+            "onBody": "When the balance falls below {threshold}, the {pack} pack is bought for you.",
+            "off": "Automatic top-up is off",
+            "offBody": "Turn it on to buy a pack for you whenever the balance runs low.",
+            "link": "See the settings"
+          },
+          "returned": "Thank you. What you bought is added once the payment is confirmed, usually within a minute.",
+          "refresh": "Refresh",
+          "cancelled": "The payment was cancelled. Nothing was charged.",
+          "loadFailed": "Your AI balance could not be loaded. Reload the page to try again."
+        },
+        "packs": {
+          "heading": "Buy {unit}",
+          "headingMoney": "Add to your balance",
+          "intro": "You pay on our payment provider's page and come back here. It is added once the payment is confirmed.",
+          "loadFailed": "What you can buy could not be loaded. Reload the page to try again.",
+          "none": "Nothing is on sale at the moment.",
+          "includingTax": "including tax",
+          "plusTax": "plus tax",
+          "neverExpires": "Never expires.",
+          "validFor": "Valid for {days, plural, one {# day} other {# days}} from purchase.",
+          "buy": "Buy {pack}",
+          "buying": "Opening the payment page…",
+          "failed": "The payment page could not be opened"
+        },
+        "topUp": {
+          "heading": "Automatic top-up",
+          "loadFailed": "Automatic top-up could not be loaded. Reload the page to try again.",
+          "saveFailed": "Automatic top-up could not be saved",
+          "termsFailed": "The terms could not be loaded. Change a setting or reload the page to try again.",
+          "tag": {
+            "on": "On",
+            "in_flight": "On",
+            "needs_customer": "Needs the cardholder",
+            "card_needed": "Waiting for a card",
+            "paused": "Paused",
+            "at_maximum": "Monthly maximum reached"
+          },
+          "state": {
+            "off": "Automatic top-up buys a pack for you when the balance runs low, so AI work is not paused.",
+            "on": "When the balance falls below {threshold}, the {pack} pack is bought for you.",
+            "inFlight": "A top-up was sent on {date}. The balance rises once the payment is confirmed.",
+            "needsCustomer": "Your bank wants the cardholder to confirm a top-up of {amount}. The organisation's owners were emailed a link on {date}. It works for 24 hours, after which automatic top-up pauses.",
+            "cardNeeded": "You agreed to automatic top-up, but no card is saved for it yet. Buy any pack once and top-up starts from then.",
+            "paused": "A top-up was declined on {date}, so nothing more is charged. Buy a pack to save a working card and start again.",
+            "atMaximum": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st. Raise the maximum to allow more.",
+            "unavailable": "Automatic top-up cannot be offered at the moment. You can still buy a pack.",
+            "buyLink": "Buy a pack"
+          },
+          "change": "Change settings",
+          "turnOff": "Turn off",
+          "turningOff": "Turning off…",
+          "turnOn": "Turn on automatic top-up",
+          "threshold": "When the balance falls below",
+          "pack": "We buy",
+          "maximum": "At most each month",
+          "packLine": "{pack}, {amount} for {price} {tax}",
+          "packOption": "{pack}: {amount} for {price}",
+          "includingTax": "including tax",
+          "excludingTax": "before tax",
+          "plusTax": "plus tax",
+          "thisMonth": "This month: {charged} of {maximum} charged.",
+          "thisMonthBar": "{percent} percent of this month's maximum used",
+          "agreedBy": "{name} agreed to the terms on {date}.",
+          "agreedOn": "The terms were agreed on {date}.",
+          "readAgreed": "Read the terms that were agreed",
+          "inUnit": "In {unit}",
+          "inCurrency": "In {currency}",
+          "agreeingTo": "What you are agreeing to",
+          "fillSettings": "Fill in the three settings to see the terms.",
+          "loadingTerms": "Loading the terms…",
+          "cardNote": "If no card is saved yet, buy any pack once after agreeing: that saves the card, and top-up starts from then.",
+          "agree": "I agree to these terms on behalf of {org}",
+          "agreeAndTurnOn": "Agree and turn on",
+          "agreeAndSave": "Agree and save",
+          "saving": "Saving…",
+          "cancel": "Cancel",
+          "invalidThreshold": "Enter an amount above zero.",
+          "invalidMaximum": "Enter an amount of money above zero.",
+          "invalidPack": "Choose a pack.",
+          "noTerms": "The terms for these settings are not shown yet. Wait for them, then agree.",
+          "mustAgree": "Tick the box to agree to the terms.",
+          "termsChanged": "The terms changed while this page was open. Read the new terms above, then agree again.",
+          "help": {
+            "threshold": "When a payment or AI use leaves the balance below this, the pack you choose is bought automatically.",
+            "maximum": "The most automatic top-up charges in a calendar month (UTC), {tax}. Once reached, no more top-ups are made until the 1st.",
+            "pack": "The pack bought each time, at the price on the price list when it is bought."
+          }
+        },
+        "activity": {
+          "heading": "Recent activity",
+          "intro": "Every change to your balance, newest first.",
+          "none": "Nothing has changed your balance yet.",
+          "date": "Date",
+          "what": "What happened",
+          "change": "Change",
+          "after": "Balance after",
+          "usage": "AI use: {label}",
+          "activityReversed": "Given back: {label}",
+          "topUp": "Automatic top-up: {pack} pack",
+          "purchase": "Bought: {pack} pack",
+          "paidWithTax": "{amount} with tax",
+          "offlinePurchase": "Bought from our team",
+          "allowance": "Included with your {plan} plan for {month}",
+          "allowanceNoPeriod": "Included with your {plan} plan",
+          "grant": "Added by our team: {reason}",
+          "grantNoReason": "Added by our team",
+          "adjustment": "Corrected by our team",
+          "expiredAllowance": "Expired: from your {month} plan allowance",
+          "expired": {
+            "PURCHASE": "Expired: from a pack you bought",
+            "OFFLINE_PURCHASE": "Expired: from a purchase made through our team",
+            "ALLOWANCE": "Expired: from your plan allowance",
+            "GRANT": "Expired: from what our team added",
+            "ADJUSTMENT": "Expired: from a correction by our team",
+            "unknown": "Expired"
+          },
+          "refund": "Refunded: {pack}",
+          "aPack": "a pack",
+          "dispute": "Taken back after a payment dispute",
+          "shortfallSettled": "Settled what was owed",
+          "older": "Show older activity",
+          "newest": "Back to the newest"
+        },
+        "postpaid": {
+          "heading": "AI use this period",
+          "covers": "From {from} to {to}, before tax.",
+          "invoiced": "Added to your invoice on {date}.",
+          "noSubscription": "This calendar month so far. It is invoiced with your plan.",
+          "noBalance": "You pay for AI use after each period, so there is no balance to keep topped up.",
+          "recent": "Recent charges",
+          "none": "No AI use has been charged this period.",
+          "date": "Date",
+          "what": "What happened",
+          "charge": "Charge",
+          "soFar": "Period so far",
+          "usage": "AI use: {label}",
+          "loadFailed": "This period's AI use could not be loaded. Reload the page to try again."
+        }
       }
     },
     "waitlist": {
@@ -2666,6 +2823,233 @@
         "revokePrimary": "It is the primary: the organisation’s oldest other live name, if it has one, becomes primary, and its owners are emailed.",
         "refuseReasonHelp": "Kept on the audit log entry for this refusal, so other staff can see why. The organisation does not see it.",
         "refuseBlockHint": "To stop every organisation claiming it, block the name."
+      },
+      "orgAi": {
+        "pricingHeading": "AI pricing",
+        "balanceHeading": "AI balance",
+        "pricingLoadFailed": "The org's AI pricing could not be loaded. Reload the page to try again.",
+        "balanceLoadFailed": "The org's AI balance could not be loaded. Reload the page to try again.",
+        "pricing": {
+          "term": "Term",
+          "now": "In force now",
+          "since": "Since",
+          "reason": "Reason given",
+          "action": "Change",
+          "always": "Always (the default)",
+          "noVersion": "No price list is published yet",
+          "pinned": "Pinned to version {number}",
+          "follows": "Follows the current version ({number})",
+          "tierNow": "{tier}, {markup} markup",
+          "noOverride": "None: the tier's markup",
+          "noFee": "None",
+          "missingTier": "The org's tier \"{tier}\" is not in the version it is on, so it is charged at the default tier. Change its tier.",
+          "readOnly": "These can only be changed from the install organisation.",
+          "history": "History of this org's terms ({count})",
+          "historyNote": "A term is never edited. A change is a new dated row.",
+          "takesEffect": "Takes effect",
+          "setToHeading": "Set to",
+          "kind": {
+            "version_pin": "Price list",
+            "tier": "Tier",
+            "markup_override": "Markup override",
+            "own_key_fee": "Fee on the org's own AI keys"
+          },
+          "act": {
+            "version_pin": "Pin to a version",
+            "tier": "Change tier",
+            "markup_override": "Set an override",
+            "own_key_fee": "Set a rate"
+          },
+          "setTo": {
+            "followCurrent": "Follow the current version",
+            "defaultTier": "The default tier",
+            "default": "Back to the default"
+          }
+        },
+        "balance": {
+          "worth": "Worth about {amount} to the org.",
+          "currency": "Billed in {currency}",
+          "noCurrency": "no currency yet",
+          "reserve": "New work is refused below {reserve}",
+          "readOnly": "Grants, adjustments and offline purchases can only be made from the install organisation.",
+          "postpaidHeading": "AI use this period",
+          "postpaidInvoice": "Before tax. Added to the org's invoice on {date}.",
+          "postpaidNoSubscription": "Before tax, this calendar month. The org has no subscription period.",
+          "postpaidLoadFailed": "This period's AI use could not be loaded.",
+          "topUp": {
+            "failed": "Automatic top-up could not be loaded.",
+            "off": "Automatic top-up is off.",
+            "on": "Automatic top-up is on ({state}): below {threshold} it buys {pack}, at most {maximum} a month.",
+            "agreed": "{name} agreed on {date}.",
+            "someone": "Someone whose account is gone",
+            "state": {
+              "on": "working",
+              "in_flight": "a payment on its way",
+              "needs_customer": "the bank needs the cardholder",
+              "card_needed": "waiting for a card",
+              "paused": "paused",
+              "at_maximum": "monthly maximum reached"
+            }
+          },
+          "lot": {
+            "purchase": "Pack {pack}",
+            "topUp": "(automatic top-up)",
+            "allowance": "Plan {plan}",
+            "grant": "Grant: {reason}",
+            "offline": "Offline purchase, reference {reference}",
+            "adjustment": "Adjustment: {reason}",
+            "paidWithTax": "{price} + {tax} tax",
+            "none": "None"
+          },
+          "lots": {
+            "heading": "Where the balance came from",
+            "none": "Nothing has been added yet.",
+            "added": "Added",
+            "kind": "Kind",
+            "amount": "Amount",
+            "left": "Left",
+            "paid": "Paid",
+            "expires": "Expires",
+            "never": "Never",
+            "refunded": "Refunded, taken back {date}",
+            "dispute": {
+              "OPEN": "Disputed {date}",
+              "WON": "Dispute won {date}",
+              "LOST": "Dispute lost, taken back {date}"
+            }
+          },
+          "movements": {
+            "heading": "Every movement",
+            "csv": "Download as CSV",
+            "filter": "Filter by kind",
+            "staffOnly": "Cost and markup are for staff only. The org never sees them.",
+            "none": "No movements of this kind.",
+            "when": "When",
+            "kind": "Kind",
+            "detail": "Detail",
+            "cost": "Cost to us",
+            "markup": "Markup",
+            "change": "Change",
+            "after": "Balance after",
+            "fee": "{rate} fee",
+            "older": "Older",
+            "newest": "Newest",
+            "group": {
+              "all": "All",
+              "ai_use": "AI use",
+              "purchases": "Purchases",
+              "grants_adjustments": "Grants and adjustments",
+              "expiry": "Expiry",
+              "refunds_disputes": "Refunds and disputes"
+            },
+            "kinds": {
+              "PURCHASE": "Purchase",
+              "OFFLINE_PURCHASE": "Offline purchase",
+              "ALLOWANCE": "Plan allowance",
+              "GRANT": "Grant",
+              "USAGE": "AI use",
+              "ACTIVITY": "App activity",
+              "ADJUSTMENT": "Adjustment",
+              "ACTIVITY_REVERSED": "Activity reversed",
+              "EXPIRY": "Expiry",
+              "REFUND": "Refund",
+              "DISPUTE": "Dispute",
+              "SHORTFALL_SETTLED": "Shortfall settled"
+            }
+          }
+        },
+        "forms": {
+          "cancel": "Cancel",
+          "saving": "Saving…",
+          "reason": "Reason",
+          "expiry": "Expires",
+          "never": "Never",
+          "onDate": "On a date",
+          "amountIn": "Amount in {unit}",
+          "invalidAmount": "Enter an amount above zero.",
+          "invalidMoney": "Enter an amount of money, zero or more.",
+          "invalidDate": "Choose a date.",
+          "invalidReason": "Give a reason of up to 500 characters.",
+          "invalidReference": "Give a reference of up to 200 characters.",
+          "invalidPercent": "Enter a percentage, such as 20 or 12.5.",
+          "invalidWhen": "Choose a date and time after now.",
+          "help": {
+            "reason": "Recorded with your name in the audit log.",
+            "expiry": "When what is left of it lapses. Lapsing is recorded in the org's activity.",
+            "grantAmount": "Given with no money value. A negative balance is settled from it first.",
+            "adjustDirection": "Adding makes a new lot with no money value. Taking away uses what expires soonest first, and never takes more than the balance.",
+            "offlineAmount": "What the org bought, added as a lot with the money value below.",
+            "offlinePaid": "What the org paid before tax, always in its billing currency.",
+            "offlineReference": "Your own reference, such as an invoice or bank transfer number.",
+            "takesEffect": "Now, or later. Never in the past.",
+            "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds."
+          },
+          "grant": {
+            "trigger": "Grant {unit}",
+            "title": "Grant {unit}",
+            "submit": "Grant",
+            "submitAmount": "Grant {amount}",
+            "failed": "The grant could not be made",
+            "orgSeesReason": "The org sees this reason in its activity.",
+            "orgDoesNotSeeReason": "The org does not see this reason: the app hides it."
+          },
+          "adjust": {
+            "trigger": "Adjust",
+            "title": "Adjust the balance",
+            "current": "The balance is {balance}.",
+            "direction": "Add or take away",
+            "up": "Add",
+            "down": "Take away",
+            "submitUp": "Add to the balance",
+            "submitDown": "Take from the balance",
+            "tooMuch": "This is more than the balance of {balance}.",
+            "failed": "The balance could not be adjusted"
+          },
+          "offline": {
+            "trigger": "Record an offline purchase",
+            "title": "Record an offline purchase",
+            "bought": "{unit} bought",
+            "paid": "Amount paid, in {currency}",
+            "reference": "Your reference",
+            "submit": "Record the purchase",
+            "failed": "The purchase could not be recorded"
+          },
+          "term": {
+            "never": "A term is never edited: this adds a new dated row.",
+            "submit": "Save the term",
+            "failed": "The term could not be saved",
+            "takesEffect": "Takes effect",
+            "now": "Now",
+            "later": "Later",
+            "version": "Version {number}",
+            "percentPlaceholder": "Leave empty to go back to the default",
+            "percentNote": "A percentage. Leave it empty to go back to the default.",
+            "title": {
+              "version_pin": "Change the price list",
+              "tier": "Change the tier",
+              "markup_override": "Set a markup override",
+              "own_key_fee": "Set the fee on the org's own AI keys"
+            },
+            "field": {
+              "version_pin": "Price list version",
+              "tier": "Tier",
+              "markup_override": "Markup",
+              "own_key_fee": "Fee"
+            },
+            "default": {
+              "version_pin": "Follow the current version",
+              "tier": "The default tier",
+              "markup_override": "The tier's markup",
+              "own_key_fee": "The price list's fee"
+            },
+            "help": {
+              "version_pin": "Pinned, the org stays on this version when a newer one is published. Following, it moves with each.",
+              "tier": "The tier sets the markup on cost, unless the org has an override.",
+              "markup_override": "Charged on cost in place of the tier's markup.",
+              "own_key_fee": "Charged on AI use through the org's own keys, in place of the price list's rate."
+            }
+          }
+        }
       }
     }
   }

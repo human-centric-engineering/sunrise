@@ -197,6 +197,27 @@ the count never both take an entry. Under postpaid the webhook takes the
 subscription's currency only if the app bills in it, and compares it with
 the app's first while the account has none.
 
+**What t-1219 built.** The screens. On the org's billing page
+(`/admin/billing`), below the plan: the balance, the packs, automatic top-up
+and the activity under a prepaid way, or the period's charges under postpaid
+(design `prepaid-balances-agreed-screen-designs`, sections A and B). Each of
+the four is its own component in `components/admin/billing/prepaid/`, given
+what it shows and making no request beyond its own saves, so a fork can place
+one on a page of its own; `OrgAiBilling` arranges them as Sunrise draws them.
+On the staff org page (`/admin/orgs/[id]`), **AI pricing** (the four terms,
+their history and one form to change any of them) and **AI balance** (the
+balance, top-up, grant / adjust / offline purchase, where the balance came
+from, every movement with cost and markup, a filter by kind, paging and the
+CSV). The routes gained what the screens read: the org's balance view carries
+`belowReserve`, `lowBalanceMicros`, `sections`, `worth`, `packs`, each
+entry's `source`, a grant's reason and `mayChange`; the top-up view carries
+`mayChange` and `agreedBy`, and its `GET` admits an ADMIN read-only;
+`GET /api/v1/orgs/[id]/billing/ai-use` answers a postpaid org's period; the
+staff balance read answers under postpaid, takes `group=`, and carries
+`worth`, the reserve and each entry's `costUsd`. The fork's
+[display settings](#display-settings) are new. Where it chose what the design
+left open, the call is recorded on t-1219.
+
 ## Owner rulings this spec is built on
 
 | Ruling                                                                                                                | When       |
@@ -309,6 +330,49 @@ A test proves each of these (`platform.seam-design`), and the ships-empty
 test has a row for the new seam value. The registration is in the billing
 init gate's snapshot, so an `initAppBilling()` that throws after calling
 `setAiCharging()` leaves nothing chosen.
+
+### Display settings
+
+What an org is shown of its balance is Sunrise's default, which a fork may
+change (owner, 2026-12-09). An app declares it beside its way to charge, as
+`setAiCharging({ ..., display })`, checked and frozen with the rest of the
+definition and rolled back with it by the billing init gate:
+
+| Setting            | Sunrise's default     | What it changes                                                                    |
+| ------------------ | --------------------- | ---------------------------------------------------------------------------------- |
+| `showWorth`        | `true`                | Whether the org's balance read carries `worth`, what the balance is worth in money |
+| `showGrantReason`  | `true`                | Whether a grant's entry carries the reason staff gave                              |
+| `lowBalanceMicros` | twice `reserveMicros` | Below it the org is told its balance is low; `null` for never                      |
+| `sections`         | all four              | Which of `balance`, `packs`, `topUp`, `activity` the billing page shows            |
+
+```typescript
+setAiCharging({
+  way: 'prepaid_unit',
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+  currencies: ['gbp'],
+  rule: 'cost_plus_markup',
+  reserveMicros: 5_000_000n,
+  display: { showWorth: false, lowBalanceMicros: 50_000_000n, sections: ['balance', 'activity'] },
+});
+```
+
+**The server applies them.** A worth or a grant reason turned off is not in
+the org-facing answer at all, not merely hidden by the page. `sections`
+filters only: the page keeps Sunrise's order, and a fork that wants another
+order or place puts the pieces (`PrepaidBalanceCard`, `PrepaidPacksSection`,
+`PrepaidTopUpSection`, `PrepaidActivitySection`, or `PostpaidUseSection`) on
+a page of its own, loading what they show from the same routes. With no
+`display` declared, everything is as the design draws it. The low notice
+shows only while automatic top-up is off: with it on there is nothing for
+the org to do, and its paused, waiting and maximum states say so in their
+own box. With a reserve of zero the default level is zero, so it never shows.
+
+Whatever a fork declares, **no org-facing answer carries vendor cost, a
+markup, a tier's rate or `microsPerUsd`**; the unit's display value
+(`unitValue`, as `worth.unitValueMicros`) is the only figure of the price
+list's the org is given. **No screen tests a role**: the buy buttons and
+top-up controls show when the server's `mayChange` says this viewer may use
+them, which is `assertMayChangeBilling()`'s answer.
 
 ## Amounts
 

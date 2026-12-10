@@ -21,16 +21,21 @@
 
 import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 
+import { displayOf, type BillingPageSection } from '@/lib/billing/ai-charging';
+import { unitWorthMinor } from '@/lib/billing/balance/amounts';
 import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
-import { prepaidCharging } from '@/lib/billing/balance/gate';
+import { isBelowReserve, isExemptOrg, prepaidCharging } from '@/lib/billing/balance/gate';
 import {
   AccountOrgMissingError,
   withAccountLock,
   type LockedLedger,
   type WrittenEntry,
 } from '@/lib/billing/balance/ledger';
+import { orgCurrency } from '@/lib/billing/balance/packs';
 import { aiCharging } from '@/lib/billing/plans';
+import { resolveOrgPricing } from '@/lib/billing/price-book';
 import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
 import { runAsOrg } from '@/lib/tenancy/context';
 
 function requirePrepaid() {
@@ -204,6 +209,8 @@ export async function recordOfflinePurchase(
 export interface EntryPage {
   limit: number;
   cursor?: string;
+  /** Only entries of these kinds (the staff filter, t-1219); every kind when left out. */
+  kinds?: readonly BillingEntryKind[];
 }
 
 const LOT_SELECT = {
@@ -220,15 +227,30 @@ const LOT_SELECT = {
   reference: true,
   reason: true,
   createdAt: true,
+  // A pack's payment: the pack, what was paid, and whether it was refunded or disputed (t-1219).
+  payment: {
+    select: {
+      packKey: true,
+      topUp: true,
+      status: true,
+      amountMinor: true,
+      taxMinor: true,
+      refundedMinor: true,
+      dispute: true,
+      disputeAppliedAt: true,
+      updatedAt: true,
+    },
+  },
 } as const;
 
-async function entryPage<S extends Record<string, true>>(
+async function entryPage<S extends Prisma.BillingLedgerEntrySelect>(
   orgId: string,
   page: EntryPage,
   select: S
 ) {
   const rows = await prisma.billingLedgerEntry.findMany({
-    where: { orgId },
+    where:
+      page.kinds && page.kinds.length > 0 ? { orgId, kind: { in: [...page.kinds] } } : { orgId },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: page.limit + 1,
     ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
@@ -267,21 +289,69 @@ const STAFF_ENTRY_SELECT = {
 
 /** Everything about an org's balance, for platform staff. */
 export interface StaffBalanceView {
+  /** How the app charges: under `postpaid` there are no lots and no balance to change. */
+  way: 'prepaid_unit' | 'prepaid_money' | 'postpaid';
+  unit: { key: string; singular: string; plural: string } | null;
   account: {
     currency: string | null;
     balanceMicros: bigint;
     chargedThrough: Date;
     createdAt: Date;
   } | null;
+  /**
+   * What the org can spend: the account's balance less lots past their date
+   * that no writer has lapsed yet, as the org's own view and the reserve
+   * check read it. The account's `balanceMicros` is the raw counter.
+   */
+  spendableMicros: bigint;
+  /** The org's billing currency: its account's, else what it would buy in; null when unknown. */
+  currency: string | null;
+  /** New work is refused below this balance (prepaid only). */
+  reserveMicros: bigint;
+  /** Whether the org sees the reason given for a grant (`display.showGrantReason`), for the grant form. */
+  orgSeesGrantReason: boolean;
+  /** What the balance is worth at the price list's display value; as the org's view, never left out here. */
+  worth: { currency: string; unitValueMicros: bigint; amountMinor: bigint } | null;
   lots: Prisma.BillingLotGetPayload<{ select: typeof LOT_SELECT }>[];
-  entries: Prisma.BillingLedgerEntryGetPayload<{ select: typeof STAFF_ENTRY_SELECT }>[];
+  entries: (Prisma.BillingLedgerEntryGetPayload<{ select: typeof STAFF_ENTRY_SELECT }> & {
+    /** What the cost row says the call cost the platform, in US dollars; null when it has none or was pruned. */
+    costUsd: string | null;
+  })[];
   nextCursor: string | null;
 }
 
-/** Everything about an org's balance, for platform staff. */
-export async function staffBalanceView(orgId: string, page: EntryPage): Promise<StaffBalanceView> {
+/** A balance owed reads as worth nothing, never a negative sum of money (review round 2). */
+function nonNegative(micros: bigint): bigint {
+  return micros < 0n ? 0n : micros;
+}
+
+/** The cost rows' US-dollar totals for these ids, as decimal strings (staff only). */
+async function costsOf(ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await prisma.aiCostLog.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, totalCostUsd: true },
+  });
+  // The cost row holds a float; six places is a micro-dollar, as pricing reads it.
+  return new Map(rows.map((row) => [row.id, row.totalCostUsd.toFixed(6)]));
+}
+
+/**
+ * Everything about an org's balance, for platform staff. Under `postpaid`
+ * there is no balance: the account (its currency) and the entries, each
+ * with how it was priced, are still shown (t-1219).
+ */
+export async function staffBalanceView(
+  orgId: string,
+  page: EntryPage,
+  now: Date = new Date()
+): Promise<StaffBalanceView> {
   await requireOrg(orgId);
-  requirePrepaid();
+  const charging = aiCharging();
+  if (!charging)
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
+  const prepaid = prepaidCharging();
+  const shown = prepaid ? await orgPriceListShown(orgId, prepaid, now) : null;
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
       where: { orgId },
@@ -292,18 +362,69 @@ export async function staffBalanceView(orgId: string, page: EntryPage): Promise<
         createdAt: true,
       },
     });
-    const lots = await prisma.billingLot.findMany({
-      where: { orgId },
-      orderBy: { createdAt: 'desc' },
-      select: LOT_SELECT,
-    });
+    const lots = prepaid
+      ? await prisma.billingLot.findMany({
+          where: { orgId },
+          orderBy: { createdAt: 'desc' },
+          select: LOT_SELECT,
+        })
+      : [];
     const { rows, more } = await entryPage(orgId, page, STAFF_ENTRY_SELECT);
-    return { account, lots, entries: rows, nextCursor: more ? rows[rows.length - 1].id : null };
+    const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
+    // What the org can spend, as its own view reads it: lots past their date
+    // that no writer has lapsed yet are left out (review round 1).
+    const lapsed = prepaid
+      ? await prisma.billingLot.aggregate({
+          where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
+          _sum: { remainingMicros: true },
+        })
+      : null;
+    const spendableMicros = (account?.balanceMicros ?? 0n) - (lapsed?._sum.remainingMicros ?? 0n);
+    // Postpaid prices in the app's first currency until the account has one,
+    // as `postpaidCurrency()` does.
+    const currency =
+      account?.currency ?? (prepaid ? (shown?.currency ?? null) : (charging.currencies[0] ?? null));
+    return {
+      way: charging.way,
+      spendableMicros,
+      unit: charging.unit ? { ...charging.unit } : null,
+      account,
+      currency,
+      reserveMicros: charging.reserveMicros,
+      orgSeesGrantReason: displayOf(charging).showGrantReason,
+      worth:
+        charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros
+          ? {
+              currency,
+              unitValueMicros: shown.unitValueMicros,
+              amountMinor: unitWorthMinor(
+                nonNegative(spendableMicros),
+                shown.unitValueMicros,
+                currency
+              ),
+            }
+          : null,
+      lots,
+      entries: rows.map((row) => ({
+        ...row,
+        costUsd: row.costLogId ? (costs.get(row.costLogId) ?? null) : null,
+      })),
+      nextCursor: more ? rows[rows.length - 1].id : null,
+    };
   });
 }
 
 /** The kinds whose `reason` the app wrote for the org to read. */
 const ORG_FACING_REASON: ReadonlySet<BillingEntryKind> = new Set(['ACTIVITY', 'ACTIVITY_REVERSED']);
+
+/**
+ * Whether an org-facing entry carries its `reason`: the app's own activity
+ * always, and a grant's (as staff wrote it) unless the app turned that off
+ * (`display.showGrantReason`, t-1219).
+ */
+export function orgSeesReason(kind: BillingEntryKind, showGrantReason: boolean): boolean {
+  return ORG_FACING_REASON.has(kind) || (showGrantReason && kind === 'GRANT');
+}
 
 /**
  * What an org-facing entry is labelled: the app's activity key, else the
@@ -317,6 +438,38 @@ export function entryLabel(entry: {
   return entry.activityKey ?? entry.operation ?? entry.kind.toLowerCase();
 }
 
+/**
+ * Where an org-facing entry's balance came from or went, for its row in plain
+ * words (t-1219): the lot it made or drew from, and for a pack the pack and
+ * what the org paid for it. Never a price list's rates.
+ */
+export interface OrgEntrySource {
+  lotKind: BillingLotKind;
+  /** ALLOWANCE: the plan and the period it is for. */
+  planKey: string | null;
+  periodStart: Date | null;
+  /** PURCHASE: the pack, and whether automatic top-up bought it. */
+  packKey: string | null;
+  topUp: boolean;
+  /** PURCHASE: what the org paid, before tax, and the tax, in minor units of `currency`. */
+  paidMinor: bigint | null;
+  taxMinor: bigint | null;
+  currency: string | null;
+}
+
+/** A pack the org can buy, in its billing currency, as its billing page shows it. */
+export interface OrgPackOffer {
+  key: string;
+  label: string;
+  currency: string;
+  priceMinor: bigint;
+  taxInclusive: boolean;
+  /** What it adds to the balance. */
+  micros: bigint;
+  /** Days from payment until it lapses, or `null` for never. */
+  expiresAfterDays: number | null;
+}
+
 /** An org's balance as its OWNER and ADMIN see it: no cost, markup, tier rate or conversion. */
 export interface OrgBalanceView {
   way: 'prepaid_unit' | 'prepaid_money';
@@ -324,6 +477,22 @@ export interface OrgBalanceView {
   currency: string | null;
   balanceMicros: bigint;
   reserveMicros: bigint;
+  /** New AI work is refused now: the balance is below the reserve, or none is left (t-1219). */
+  belowReserve: boolean;
+  /** Below this the org is told its balance is low; `null` for never (t-1219). */
+  lowBalanceMicros: bigint | null;
+  /** The sections the app's billing page shows, in its order (t-1219). */
+  sections: BillingPageSection[];
+  /**
+   * What the balance is worth in the org's currency, at the price list's
+   * display value of one unit (`unitValueMicros`: micros of money). `null`
+   * when there is nothing to say it in (a balance held in money, no currency
+   * yet, no display value). **Absent** when the app turned it off
+   * (`display.showWorth: false`): not sent, not merely hidden.
+   */
+  worth?: { currency: string; unitValueMicros: bigint; amountMinor: bigint } | null;
+  /** The packs on sale in the org's currency; `null` when they could not be read. */
+  packs: OrgPackOffer[] | null;
   lots: {
     id: string;
     kind: BillingLotKind;
@@ -339,15 +508,116 @@ export interface OrgBalanceView {
     balanceAfterMicros: bigint;
     label: string;
     reason: string | null;
+    source: OrgEntrySource | null;
     occurredAt: Date;
   }[];
   nextCursor: string | null;
 }
 
+/** What the org's price list gives its billing page: the packs and one unit's display value. */
+interface OrgPriceListShown {
+  currency: string | null;
+  packs: OrgPackOffer[];
+  unitValueMicros: bigint | null;
+}
+
+/**
+ * The packs on sale and the unit's display value, from the version the org
+ * is on, in its currency. Only those two: the version's rates, tiers and
+ * conversion never leave here. `null` when they could not be read, which the
+ * page says rather than failing the balance.
+ */
+async function orgPriceListShown(
+  orgId: string,
+  charging: NonNullable<ReturnType<typeof prepaidCharging>>,
+  now: Date
+): Promise<OrgPriceListShown | null> {
+  try {
+    const [currency, pricing] = await Promise.all([
+      orgCurrency(orgId, charging),
+      resolveOrgPricing(orgId, now),
+    ]);
+    if (!pricing) return { currency, packs: [], unitValueMicros: null };
+    const content = pricing.version.content;
+    return {
+      currency,
+      packs: content.packs.flatMap((pack) => {
+        const price = pack.prices[currency];
+        return price
+          ? [
+              {
+                key: pack.key,
+                label: pack.label,
+                currency,
+                priceMinor: price.priceMinor,
+                taxInclusive: price.taxInclusive,
+                micros: price.micros,
+                expiresAfterDays: pack.expiresAfterDays,
+              },
+            ]
+          : [];
+      }),
+      unitValueMicros:
+        charging.way === 'prepaid_unit' ? (content.unitValue[currency] ?? null) : null,
+    };
+  } catch (error) {
+    logger.error("billing: could not read the org's price list for its billing page", {
+      orgId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+const ORG_ENTRY_SELECT = {
+  id: true,
+  kind: true,
+  amountMicros: true,
+  balanceAfterMicros: true,
+  activityKey: true,
+  operation: true,
+  reason: true,
+  occurredAt: true,
+  lot: {
+    select: {
+      kind: true,
+      planKey: true,
+      periodStart: true,
+      payment: {
+        select: { packKey: true, topUp: true, amountMinor: true, taxMinor: true, currency: true },
+      },
+    },
+  },
+} as const satisfies Prisma.BillingLedgerEntrySelect;
+
+type OrgEntryRow = Prisma.BillingLedgerEntryGetPayload<{ select: typeof ORG_ENTRY_SELECT }>;
+
+function sourceOf(lot: OrgEntryRow['lot'] | undefined): OrgEntrySource | null {
+  if (!lot) return null;
+  const payment = lot.payment ?? null;
+  return {
+    lotKind: lot.kind,
+    planKey: lot.planKey,
+    periodStart: lot.periodStart,
+    packKey: payment?.packKey ?? null,
+    topUp: payment?.topUp ?? false,
+    paidMinor: payment?.amountMinor ?? null,
+    taxMinor: payment?.taxMinor ?? null,
+    currency: payment?.currency ?? null,
+  };
+}
+
 /** The read behind `GET /api/v1/orgs/[id]/billing/balance`. */
-export async function orgBalanceView(orgId: string, page: EntryPage): Promise<OrgBalanceView> {
+export async function orgBalanceView(
+  orgId: string,
+  page: EntryPage,
+  now: Date = new Date()
+): Promise<OrgBalanceView> {
   await requireOrg(orgId);
   const charging = requirePrepaid();
+  const display = displayOf(charging);
+  const exempt = isExemptOrg(charging, orgId);
+  const shown = await orgPriceListShown(orgId, charging, now);
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
       where: { orgId },
@@ -355,7 +625,6 @@ export async function orgBalanceView(orgId: string, page: EntryPage): Promise<Or
     });
     // What the org can spend: lots past their date that no writer has lapsed
     // yet are left out of both, as the reserve check leaves them out.
-    const now = new Date();
     const lapsed = await prisma.billingLot.aggregate({
       where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
       _sum: { remainingMicros: true },
@@ -376,23 +645,43 @@ export async function orgBalanceView(orgId: string, page: EntryPage): Promise<Or
         createdAt: true,
       },
     });
-    const { rows, more } = await entryPage(orgId, page, {
-      id: true,
-      kind: true,
-      amountMicros: true,
-      balanceAfterMicros: true,
-      activityKey: true,
-      operation: true,
-      reason: true,
-      occurredAt: true,
-    });
+    const { rows, more } = await entryPage(
+      orgId,
+      { limit: page.limit, cursor: page.cursor },
+      ORG_ENTRY_SELECT
+    );
+    const currency =
+      account?.currency ??
+      // What the packs are priced in, so the balance and the packs agree (review round 3).
+      shown?.currency ??
+      (charging.way === 'prepaid_money' ? charging.currencies[0] : null);
+    const balanceMicros = (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n);
+    const worth =
+      charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros
+        ? {
+            currency,
+            unitValueMicros: shown.unitValueMicros,
+            amountMinor: unitWorthMinor(
+              nonNegative(balanceMicros),
+              shown.unitValueMicros,
+              currency
+            ),
+          }
+        : null;
     return {
       way: charging.way === 'prepaid_unit' ? 'prepaid_unit' : 'prepaid_money',
       unit: charging.unit ? { ...charging.unit } : null,
-      currency:
-        account?.currency ?? (charging.way === 'prepaid_money' ? charging.currencies[0] : null),
-      balanceMicros: (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n),
+      currency,
+      balanceMicros,
       reserveMicros: charging.reserveMicros,
+      // An org the app never charges is refused nothing, so it is told neither
+      // that work is paused nor that its balance is low (review round 1).
+      belowReserve: !exempt && isBelowReserve(balanceMicros, charging.reserveMicros),
+      lowBalanceMicros: exempt ? null : display.lowBalanceMicros,
+      sections: [...display.sections],
+      // Off means not sent at all, not sent and hidden (owner, 2026-12-09).
+      ...(display.showWorth ? { worth } : {}),
+      packs: shown?.packs ?? null,
       lots,
       entries: rows.map((row) => ({
         id: row.id,
@@ -400,7 +689,8 @@ export async function orgBalanceView(orgId: string, page: EntryPage): Promise<Or
         amountMicros: row.amountMicros,
         balanceAfterMicros: row.balanceAfterMicros,
         label: entryLabel(row),
-        reason: ORG_FACING_REASON.has(row.kind) ? row.reason : null,
+        reason: orgSeesReason(row.kind, display.showGrantReason) ? row.reason : null,
+        source: sourceOf(row.lot),
         occurredAt: row.occurredAt,
       })),
       nextCursor: more ? rows[rows.length - 1].id : null,

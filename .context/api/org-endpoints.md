@@ -49,11 +49,12 @@ the per-admin export sub-cap noted below.
 | `GET/POST …/orgs/[id]/pricing-terms`          | `withAdminAuth` | Platform admins.                                                                                                                                       |
 | `GET …/orgs/[id]/balance`, `POST …/balance/*` | `withAdminAuth` | Platform admins; writes from the install org only.                                                                                                     |
 | `GET /api/v1/orgs/[id]/billing/balance`       | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin.                                                                             |
+| `GET /api/v1/orgs/[id]/billing/ai-use`        | `withAuth`      | As the balance: a postpaid org's AI charges this period.                                                                                               |
 | `GET /api/v1/orgs/[id]/billing`               | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
 | `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
 | `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                              |
 | `POST …/billing/packs/checkout`               | `withAuth`      | As above.                                                                                                                                              |
-| `GET`/`PUT`/`DELETE …/billing/top-up`         | `withAuth`      | As above.                                                                                                                                              |
+| `PUT`/`DELETE …/billing/top-up`               | `withAuth`      | As above. `GET` is the org's **OWNER** or **ADMIN** acting in it, and a platform admin; `mayChange` says who may set it.                               |
 | `POST /api/v1/orgs/[id]/billing/signup-plan`  | `withAuth`      | As above.                                                                                                                                              |
 | `POST /api/v1/billing/webhook/[provider]`     | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
 
@@ -873,9 +874,30 @@ needs, the lots with something left (`kind`, `amountMicros`,
 `remainingMicros`, `expiresAt`), and a page of entries (`kind`,
 `amountMicros`, `balanceAfterMicros`, `label`, `reason`, `occurredAt`). The
 label is the app's activity key, else the call's operation, else the kind;
-`reason` is shown only on an app's debit and its refund. **It never carries
-vendor cost, a markup, a tier's rate or `microsPerUsd`.** Same errors as
-above, bar 403 for a write.
+`reason` is shown on an app's debit and its refund, and on a grant unless
+the app turns that off. Also (t-1219): `belowReserve`, `lowBalanceMicros`
+(null for never), `sections`, `worth` (`{ currency, unitValueMicros,
+amountMinor }`, left out entirely when the app turns it off), `packs` (on
+sale in the org's currency, with `expiresAfterDays`), each entry's `source`
+(the lot it made or drew from: `lotKind`, `planKey`, `periodStart`,
+`packKey`, `topUp`, `paidMinor`, `taxMinor`, `currency`), and `mayChange`.
+**It never carries vendor cost, a markup, a tier's rate or `microsPerUsd`,
+whatever the app's display settings.** Same errors as above, bar 403 for a
+write.
+
+### A postpaid org's AI charges this period
+
+```
+GET /api/v1/orgs/[id]/billing/ai-use?limit=
+```
+
+`{ way: 'postpaid', currency, period: { from, to, fromSubscription },
+chargedMicros, chargedMinor, charges, more }` (§144 t-1219): what has been
+charged so far this period before tax (`chargedMinor` as the usage report
+will count it), the period (the subscription's, else this UTC month), and the
+newest charges (`label`, `chargeMicros`, `periodSoFarMicros`, `occurredAt`;
+`limit` 1 to 100, default 20). 409 `ai_charging_off`, or `not_postpaid` under
+a prepaid way. Never cost or markup.
 
 ### An org's billing, for its own admins
 
@@ -1018,6 +1040,8 @@ money in minor units of the org's currency. Each answers the view:
 | `packs`            | The packs on sale in the org's currency: `key`, `label`, `currency`, `priceMinor`, `taxInclusive`, `micros`                                         |
 | `terms`            | The text to agree to, for the query's settings (all three, or none for the settings in force): `text`, `locale`, `digest`, the pack and its price   |
 | `termsUnavailable` | When the settings in force no longer fit the price list (a pack withdrawn, a price above the maximum): `{ reason, message }`, and `terms` is `null` |
+| `mayChange`        | Whether this viewer may set top-up (t-1219): an ADMIN reads the view with `false`                                                                   |
+| `agreedBy`         | The name of whoever agreed to the consent in force; `null` when none, or their account is gone                                                      |
 
 `PUT` agrees to the terms whose `digest` `GET` gave for the same settings:
 it writes a `TopUpConsent` with that exact text and ends the earlier one,

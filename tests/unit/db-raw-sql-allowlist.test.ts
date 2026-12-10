@@ -111,6 +111,11 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'the balance\'s lock (§144 t-1216): `INSERT … ON CONFLICT ("orgId") DO NOTHING` so an org\'s first write has an account row to lock, and `SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Prisma has no call for either. Run as the org, inside its transaction, by the one org id; the table carries org_isolation',
   },
   {
+    file: 'lib/billing/balance/period-charges.ts',
+    calls: 1,
+    why: "a postpaid org's recent charges on its billing page (§144 t-1219): the newest entries the period's figure sums, by `chargedWithin()` from postpaid.ts, whose correlated `EXISTS` on `billing_usage_report` Prisma cannot express, so each row's total so far adds up to the figure. Run as the org by its `orgId`; both tables carry org_isolation; every value is a bound parameter",
+  },
+  {
     file: 'lib/billing/balance/postpaid.ts',
     calls: 4,
     why: "the postpaid meter (§144 t-1221): a period's `USAGE` sum with the correlated `EXISTS` on `billing_usage_report` that moves a late charge to the period it was written in, and the check that no cost row in a period still waits for its charge (a `NOT EXISTS` on `billing_ledger_entry` by `costLogId`, a plain column), both run as the org by its `orgId`; and config health's two cross-org reads (a `NOT EXISTS` on `org_billing_subscription`, and a join of it to `org_billing_account`), run under the audited system scope at multi. Every table carries org_isolation; every value is a bound parameter",

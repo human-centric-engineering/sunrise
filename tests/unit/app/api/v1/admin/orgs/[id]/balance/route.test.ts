@@ -188,15 +188,54 @@ describe('GET /api/v1/admin/orgs/[id]/balance', () => {
     expect((await json(res)).error?.details).toEqual({ reason: 'ai_charging_off' });
   });
 
-  it('answers 409 not_prepaid under postpaid', async () => {
+  it('answers the view under postpaid (t-1219) instead of refusing it as not_prepaid', async () => {
     mockAiCharging.mockReturnValue({ way: 'postpaid' });
-    mockStaffView.mockRejectedValue(new BalanceError('NOT_PREPAID', 'postpaid'));
+    mockStaffView.mockResolvedValue({ ...VIEW, way: 'postpaid', lots: [] });
 
     const res = await get();
+    const body = await json(res);
 
-    expect(res.status).toBe(409);
-    expect((await json(res)).error?.details).toEqual({ reason: 'not_prepaid' });
+    expect(res.status).toBe(200);
+    expect(body.data).toMatchObject({ way: 'postpaid', lots: [], orgId: OTHER });
   });
+
+  it.each([
+    ['ai_use', ['USAGE', 'ACTIVITY', 'ACTIVITY_REVERSED']],
+    ['purchases', ['PURCHASE', 'OFFLINE_PURCHASE', 'ALLOWANCE', 'SHORTFALL_SETTLED']],
+    ['grants_adjustments', ['GRANT', 'ADJUSTMENT']],
+    ['expiry', ['EXPIRY']],
+    ['refunds_disputes', ['REFUND', 'DISPUTE']],
+  ])('maps group=%s to the entry kinds it lists', async (group, kinds) => {
+    await get(OTHER, `?group=${group}`);
+
+    expect(mockStaffView).toHaveBeenCalledWith(OTHER, { limit: 50, kinds });
+  });
+
+  it('combines group with the limit and cursor', async () => {
+    await get(OTHER, '?group=expiry&limit=5&cursor=en3');
+
+    expect(mockStaffView).toHaveBeenCalledWith(OTHER, {
+      limit: 5,
+      cursor: 'en3',
+      kinds: ['EXPIRY'],
+    });
+  });
+
+  it('lists every kind when no group is asked for', async () => {
+    await get();
+
+    expect(mockStaffView.mock.calls[0][1]).not.toHaveProperty('kinds');
+  });
+
+  it.each([['nonsense'], ['USAGE'], ['']])(
+    'refuses group=%s with 400 before reading',
+    async (g) => {
+      const res = await get(OTHER, `?group=${g}`);
+
+      expect(res.status).toBe(400);
+      expect(mockStaffView).not.toHaveBeenCalled();
+    }
+  );
 
   it('answers 404 for ORG_NOT_FOUND', async () => {
     mockStaffView.mockRejectedValue(new BalanceError('ORG_NOT_FOUND', 'Organisation not found'));
