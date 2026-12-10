@@ -302,6 +302,21 @@ describe('BillingSummary', () => {
     expect(screen.queryByText(/an owner can choose/)).not.toBeInTheDocument();
   });
 
+  it('does not tell a buyer to choose the plan again while the subscription is at another provider', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          subscription: { ...billing().subscription!, status: 'INCOMPLETE', elsewhere: true },
+        })}
+      />
+    );
+
+    expect(
+      screen.getByText('Nothing changes until the first payment goes through.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/choose the plan again/)).not.toBeInTheDocument();
+  });
+
   describe('for a viewer who may not buy, under Sunrise’s rule (t-1228)', () => {
     it('still says only an owner can, which is the rule', () => {
       render(

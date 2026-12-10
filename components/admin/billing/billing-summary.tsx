@@ -67,10 +67,13 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
           ? t('status.pastDueHelp')
           : t('status.pastDueHelpNoPortal')
       : subscription?.status === 'INCOMPLETE'
-        ? // A buyer is told to retry; anyone else what happens, naming the
-          // owner only under Sunrise's rule (t-1228).
+        ? // A buyer is told to retry when a plan can be chosen here (not while
+          // the subscription is at another provider); anyone else what
+          // happens, naming the owner only under Sunrise's rule (t-1228).
           billing.mayChange
-          ? t('status.incompleteHelpBuyer')
+          ? subscription.elsewhere
+            ? t('status.incompleteHelpViewer')
+            : t('status.incompleteHelpBuyer')
           : ownerRule
             ? t('status.incompleteHelp')
             : t('status.incompleteHelpViewer')
