@@ -331,3 +331,20 @@ describe('PrepaidBalanceCard: a viewer the server says may not buy (t-1228)', ()
     ).toBeInTheDocument();
   });
 });
+
+describe('PrepaidBalanceCard: top-up off and not offered (t-1228 review)', () => {
+  it('does not tell even a buyer to turn on top-up that cannot be offered', () => {
+    render(
+      <PrepaidBalanceCard
+        balance={makeBalance()}
+        topUp={makeTopUp({ available: false })}
+        topUpHref="#top-up"
+      />
+    );
+
+    expect(screen.queryByText(/Turn it on/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('When it is on, a pack is bought whenever the balance runs low.')
+    ).toBeInTheDocument();
+  });
+});

@@ -158,8 +158,10 @@ export function PrepaidBalanceCard({
                 <>
                   <p className="font-medium">{t('topUp.off')}</p>
                   <p className="text-muted-foreground">
-                    {/* Only a viewer who may buy is told to turn it on (t-1228). */}
-                    {balance.mayChange ? t('topUp.offBody') : t('topUp.offBodyViewer')}
+                    {/* Only a viewer who may turn it on is told to (t-1228). */}
+                    {balance.mayChange && topUp.available
+                      ? t('topUp.offBody')
+                      : t('topUp.offBodyViewer')}
                   </p>
                 </>
               ) : (

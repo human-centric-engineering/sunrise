@@ -67,10 +67,12 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
           ? t('status.pastDueHelp')
           : t('status.pastDueHelpNoPortal')
       : subscription?.status === 'INCOMPLETE'
-        ? ownerRule
-          ? t('status.incompleteHelp')
-          : billing.mayChange
-            ? t('status.incompleteHelpBuyer')
+        ? // A buyer is told to retry; anyone else what happens, naming the
+          // owner only under Sunrise's rule (t-1228).
+          billing.mayChange
+          ? t('status.incompleteHelpBuyer')
+          : ownerRule
+            ? t('status.incompleteHelp')
             : t('status.incompleteHelpViewer')
         : subscription?.status === 'ENDED'
           ? // Ended but still chargeable or resumable (unpaid, paused).

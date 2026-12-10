@@ -286,6 +286,22 @@ describe('BillingSummary', () => {
     });
   });
 
+  it('tells a buyer under Sunrise’s rule to retry, not that an owner can (t-1228 review)', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          whoMayBuy: 'owner',
+          subscription: { ...billing().subscription!, status: 'INCOMPLETE' },
+        })}
+      />
+    );
+
+    expect(
+      screen.getByText(/If it did not go through, choose the plan again to retry/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/an owner can choose/)).not.toBeInTheDocument();
+  });
+
   describe('for a viewer who may not buy, under Sunrise’s rule (t-1228)', () => {
     it('still says only an owner can, which is the rule', () => {
       render(
