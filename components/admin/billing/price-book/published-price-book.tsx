@@ -339,14 +339,15 @@ export function PublishedPriceBook({
       <div className="grid gap-4 md:grid-cols-2">
         {shown.tokenRates && (
           <section
-            className="bg-card space-y-2 rounded-lg border p-4 text-sm md:col-span-2"
+            className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm md:col-span-2"
             aria-labelledby="pv-rates"
           >
             <h2 id="pv-rates" className="text-base font-semibold">
               {t('sections.tokenRates')}
             </h2>
             <p className="text-muted-foreground text-xs">{t('published.ratesIntro')}</p>
-            {/* Four prices a call is charged at, so the table may scroll inside its box. */}
+            {/* Four prices a call is charged at, so the table may scroll inside its
+                box: the card is a grid item and needs `min-w-0` to let it. */}
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -363,7 +364,7 @@ export function PublishedPriceBook({
                   {Object.entries(content.tokenRates).flatMap(([model, byKey]) =>
                     Object.entries(byKey).map(([key, rate]) => (
                       <tr key={`${model}:${key}`} className="border-b align-top last:border-0">
-                        <td className="py-1.5 pr-2 font-mono text-xs break-all">
+                        <td className="py-1.5 pr-2 font-mono text-xs whitespace-nowrap">
                           {model}
                           {balanceKeys.length > 1 && ` (${keyName(key, charging)})`}
                         </td>
@@ -409,7 +410,7 @@ export function PublishedPriceBook({
 
         {shown.planAllowances && (
           <section
-            className="bg-card space-y-2 rounded-lg border p-4 text-sm"
+            className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm"
             aria-labelledby="pv-plans"
           >
             <h2 id="pv-plans" className="text-base font-semibold">
