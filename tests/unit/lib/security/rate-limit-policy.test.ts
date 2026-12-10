@@ -324,11 +324,26 @@ describe('rate-limit-policy', () => {
         `${ORG}/balance/offline-purchases`,
         `${ORG}/providers/extra`,
         '/api/v1/admin/users',
-        '/api/v1/admin/subdomains',
+        '/api/v1/admin/subdomains/sub_1',
         '/api/v1/admin/billing/price-book',
       ]) {
         expect(findRateLimitRule(path)?.tier, path).toBe('admin');
       }
+    });
+
+    it('admits the subdomain list only when it is narrowed to one org', () => {
+      const LIST = 'http://localhost/api/v1/admin/subdomains';
+      const skip = rule()?.skip;
+      expect(findRateLimitRule('/api/v1/admin/subdomains')?.tier).toBe('admin-org-read');
+      // The org page's two reads of the org's own subdomains.
+      expect(skip?.(new Request(`${LIST}?orgId=org_1&status=LIVE&page=1&limit=100`))).toBe(false);
+      expect(skip?.(new Request(`${LIST}/?orgId=org_1`, { method: 'HEAD' }))).toBe(false);
+      // The whole list, the sidebar's count and an empty orgId keep the admin tier.
+      expect(skip?.(new Request(LIST))).toBe(true);
+      expect(skip?.(new Request(`${LIST}?status=HELD_FOR_REVIEW&limit=1`))).toBe(true);
+      expect(skip?.(new Request(`${LIST}?orgId=`))).toBe(true);
+      // And no write to it is admitted, with or without an org.
+      expect(skip?.(new Request(`${LIST}?orgId=org_1`, { method: 'POST' }))).toBe(true);
     });
 
     it('admits reads only: every write falls through to the admin tier', () => {

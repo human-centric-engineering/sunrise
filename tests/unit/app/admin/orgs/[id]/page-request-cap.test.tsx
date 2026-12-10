@@ -10,7 +10,13 @@
  * collects the requests one load really makes (the page runs; only the
  * network is faked), passes every one of them through the real
  * `applyRateLimit` with the real policy table and limiters, and reads which
- * section cap each one spent from the limiters themselves.
+ * section cap each one spent from the limiters themselves. The admin layout
+ * around the page asks for three things of its own on every load (the config
+ * health banner, the sidebar's count of subdomains held for review and its
+ * count of executions); they are counted with each load, because the staff
+ * member's browser sends them and they spend the same caps. Counted without
+ * them, the first build of this fix passed here and still met a 429 on the
+ * real page.
  *
  * The done-when: a load, three saves one after another and a reload inside
  * one minute meet no 429, and the admin tier's cap for other routes is
@@ -104,6 +110,17 @@ const BODIES: Record<string, unknown> = {
   [`/api/v1/admin/subdomains?orgId=${ID}&status=HELD_FOR_REVIEW&page=1&limit=100`]: [],
 };
 
+/**
+ * What the admin layout asks for on every admin page, from the browser: the
+ * config health banner (`config-health-global-banner.tsx`) and the sidebar's
+ * two counts (`admin-sidebar.tsx`).
+ */
+const LAYOUT_PATHS = [
+  '/api/v1/admin/config-health',
+  '/api/v1/admin/subdomains?status=HELD_FOR_REVIEW&limit=1',
+  '/api/v1/admin/orchestration/executions/counts?status=running',
+];
+
 /** Every tier a request can be counted under, built in. */
 const TIERS = Object.keys(RATE_LIMIT_TIERS);
 /** The tier this task adds for the page's own reads; absent before it. */
@@ -150,7 +167,9 @@ async function pathsOfOneLoad(): Promise<string[]> {
 /** Load the page as the proxy sees it: every request it makes, counted. */
 async function load(): Promise<Counted[]> {
   const counted: Counted[] = [];
-  for (const path of await pathsOfOneLoad()) counted.push(await send('GET', path));
+  for (const path of [...(await pathsOfOneLoad()), ...LAYOUT_PATHS]) {
+    counted.push(await send('GET', path));
+  }
   return counted;
 }
 
@@ -181,12 +200,13 @@ describe('the staff org page against the request caps (t-1227)', () => {
     const requests = await load();
 
     // Every section the page shows at `multi` under a prepaid way, and the
-    // version's tiers: nothing was skipped by a failed load.
-    expect(requests).toHaveLength(15);
+    // version's tiers (15), and the layout's three: nothing was skipped by a
+    // failed load.
+    expect(requests).toHaveLength(18);
     expect(requests.every((request) => !request.refused)).toBe(true);
 
-    // The org and its seven sections' reads: the page's own reads, counted
-    // under a tier sized for a page.
+    // The org, its seven sections and its two subdomain lists: the page's
+    // own reads, counted under a tier sized for a page.
     expect(
       requests
         .filter((request) => request.tier === ORG_READ_TIER)
@@ -202,14 +222,17 @@ describe('the staff org page against the request caps (t-1227)', () => {
         `${ORG}/pricing-terms`,
         `${ORG}/privacy`,
         `${ORG}/providers`,
+        `/api/v1/admin/subdomains?orgId=${ID}&status=LIVE&page=1&limit=100`,
+        `/api/v1/admin/subdomains?orgId=${ID}&status=HELD_FOR_REVIEW&page=1&limit=100`,
       ].sort()
     );
-    // Routes other pages read too keep the admin tier: the two subdomain
-    // lists, the price list and the version's tiers.
+    // Routes other pages read too keep the admin tier: the price list and
+    // the version's tiers, and the layout's config health and sidebar count.
     expect(countIn(requests, 'admin')).toBe(4);
-    // The provider list and the org's usage, under the orchestration tier as
-    // before; the top-up, an org's own billing route, under the general API.
-    expect(countIn(requests, 'orchestration')).toBe(2);
+    // The provider list, the org's usage and the sidebar's executions count,
+    // under the orchestration tier as before; the top-up, an org's own
+    // billing route, under the general API.
+    expect(countIn(requests, 'orchestration')).toBe(3);
     expect(countIn(requests, 'api')).toBe(1);
   });
 
