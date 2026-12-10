@@ -54,6 +54,13 @@ export const SECURITY_CONSTANTS = {
       API: envInt('RATE_LIMIT_API', 100),
       /** Admin endpoints: 30 requests per minute (override with `RATE_LIMIT_ADMIN`) */
       ADMIN: envInt('RATE_LIMIT_ADMIN', 30),
+      /**
+       * Staff org page reads: 120 requests per minute per staff member
+       * (override with `RATE_LIMIT_ADMIN_ORG_READ`). Only `GET`/`HEAD` of
+       * one org and the sections its page reads (t-1227): one load of
+       * `/admin/orgs/[id]` makes eight of them, and every save reloads it.
+       */
+      ADMIN_ORG_READ: envInt('RATE_LIMIT_ADMIN_ORG_READ', 120),
       /** Admin/orchestration endpoints: 120 requests per minute (override with `RATE_LIMIT_ORCH_ADMIN`) */
       ORCH_ADMIN: envInt('RATE_LIMIT_ORCH_ADMIN', 120),
       /**

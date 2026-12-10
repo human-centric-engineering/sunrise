@@ -296,6 +296,52 @@ describe('rate-limit-policy', () => {
     });
   });
 
+  describe('the staff org page reads (t-1227)', () => {
+    const ORG = '/api/v1/admin/orgs/cmorg00000000000000grant';
+    const rule = () => RATE_LIMIT_POLICY.find((r) => r.tier === 'admin-org-read');
+    const request = (method: string) => new Request(`http://localhost${ORG}`, { method });
+
+    it('matches the org and the seven sections its page reads, and nothing else under admin', () => {
+      for (const path of [
+        ORG,
+        `${ORG}/`,
+        `${ORG}/providers`,
+        `${ORG}/privacy`,
+        `${ORG}/entitlements`,
+        `${ORG}/meters`,
+        `${ORG}/plan`,
+        `${ORG}/pricing-terms`,
+        `${ORG}/balance`,
+      ]) {
+        expect(findRateLimitRule(path)?.tier, path).toBe('admin-org-read');
+      }
+      for (const path of [
+        '/api/v1/admin/orgs',
+        '/api/v1/admin/orgs/',
+        `${ORG}/export`,
+        `${ORG}/balance/grants`,
+        `${ORG}/balance/adjustments`,
+        `${ORG}/balance/offline-purchases`,
+        `${ORG}/providers/extra`,
+        '/api/v1/admin/users',
+        '/api/v1/admin/subdomains',
+        '/api/v1/admin/billing/price-book',
+      ]) {
+        expect(findRateLimitRule(path)?.tier, path).toBe('admin');
+      }
+    });
+
+    it('admits reads only: every write falls through to the admin tier', () => {
+      const skip = rule()?.skip;
+      expect(skip).toBeDefined();
+      expect(skip?.(request('GET'))).toBe(false);
+      expect(skip?.(request('HEAD'))).toBe(false);
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+        expect(skip?.(request(method)), method).toBe(true);
+      }
+    });
+  });
+
   describe('RATE_LIMIT_POLICY — declared order', () => {
     it('policy array is ordered from most-specific to least-specific', () => {
       // Assert — ordering IS the API. If someone reorders the array, this test
@@ -308,26 +354,32 @@ describe('rate-limit-policy', () => {
       // fallback. Both target the same `tier: 'orchestration'` cap.
       expect(RATE_LIMIT_POLICY[0]).toMatchObject({ tier: 'orchestration', key: 'api-key' });
       expect(RATE_LIMIT_POLICY[1]).toMatchObject({ tier: 'orchestration', key: 'session-user' });
-      expect(RATE_LIMIT_POLICY[2].tier).toBe('admin');
-      expect(RATE_LIMIT_POLICY[3].tier).toBe('auth'); // /api/v1/auth/
-      expect(RATE_LIMIT_POLICY[4].tier).toBe('auth'); // /api/auth/ (better-auth routes)
+      // The staff org page's reads (t-1227) — before the admin rule, which
+      // would otherwise take them first.
+      expect(RATE_LIMIT_POLICY[2]).toMatchObject({
+        tier: 'admin-org-read',
+        key: 'session-user',
+      });
+      expect(RATE_LIMIT_POLICY[3].tier).toBe('admin');
+      expect(RATE_LIMIT_POLICY[4].tier).toBe('auth'); // /api/v1/auth/
+      expect(RATE_LIMIT_POLICY[5].tier).toBe('auth'); // /api/auth/ (better-auth routes)
       // MCP transport — distinct interface, distinct tier, before the api consumer block.
-      expect(RATE_LIMIT_POLICY[5]).toMatchObject({ tier: 'mcp', key: 'api-key' }); // mcp
+      expect(RATE_LIMIT_POLICY[6]).toMatchObject({ tier: 'mcp', key: 'api-key' }); // mcp
       // Consumer-specific rules — same tier ('api') but distinct keying.
-      expect(RATE_LIMIT_POLICY[6]).toMatchObject({ tier: 'api', key: 'api-key' }); // webhooks
-      expect(RATE_LIMIT_POLICY[7]).toMatchObject({ tier: 'api', key: 'embed-token' }); // embed
-      expect(RATE_LIMIT_POLICY[8]).toMatchObject({ tier: 'api', key: 'ip' }); // inbound
-      expect(RATE_LIMIT_POLICY[9]).toMatchObject({ tier: 'api', key: 'ip' }); // billing webhook
-      expect(RATE_LIMIT_POLICY[10]).toMatchObject({ tier: 'api', key: 'ip' }); // contact
-      expect(RATE_LIMIT_POLICY[11]).toMatchObject({ tier: 'api', key: 'ip' }); // waitlist
+      expect(RATE_LIMIT_POLICY[7]).toMatchObject({ tier: 'api', key: 'api-key' }); // webhooks
+      expect(RATE_LIMIT_POLICY[8]).toMatchObject({ tier: 'api', key: 'embed-token' }); // embed
+      expect(RATE_LIMIT_POLICY[9]).toMatchObject({ tier: 'api', key: 'ip' }); // inbound
+      expect(RATE_LIMIT_POLICY[10]).toMatchObject({ tier: 'api', key: 'ip' }); // billing webhook
+      expect(RATE_LIMIT_POLICY[11]).toMatchObject({ tier: 'api', key: 'ip' }); // contact
+      expect(RATE_LIMIT_POLICY[12]).toMatchObject({ tier: 'api', key: 'ip' }); // waitlist
       // Catch-all — must remain LAST so the consumer rules above it have a chance to match.
-      expect(RATE_LIMIT_POLICY[12]).toMatchObject({ tier: 'api', key: 'session-user' });
+      expect(RATE_LIMIT_POLICY[13]).toMatchObject({ tier: 'api', key: 'session-user' });
     });
 
-    it('has exactly 13 rules (catches unintended additions or deletions)', () => {
+    it('has exactly 14 rules (catches unintended additions or deletions)', () => {
       // A length change is a signal that the policy changed. This test surfaces
       // that signal without being prescriptive about what was added/removed.
-      expect(RATE_LIMIT_POLICY).toHaveLength(13);
+      expect(RATE_LIMIT_POLICY).toHaveLength(14);
     });
   });
 

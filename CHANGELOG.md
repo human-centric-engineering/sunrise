@@ -18,6 +18,7 @@ release process.
 
 ### Added
 
+- **A rate-limit tier for the staff org page's reads** (§144 t-1227): built-in tier `admin-org-read` (120/min per staff member, `RATE_LIMIT_ADMIN_ORG_READ`, `adminOrgReadLimiter`) in `RateLimitTier` and `RATE_LIMIT_TIERS`, and a policy rule ahead of the admin rule for `GET`/`HEAD` of `/api/v1/admin/orgs/[id]` and its `providers`, `privacy`, `entitlements`, `meters`, `plan`, `pricing-terms` and `balance`. Writes to them, and every other admin route, keep the `admin` tier at 30/min. A fork that indexes the policy table by position: the admin rule is now `RATE_LIMIT_POLICY[3]`.
 - **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
 - **Who may commit an org to paying is the app's to decide** (§144 t-1225):
   `setWhoMayBuy((buyer) => boolean)` in `lib/billing/buyers.ts`, called from

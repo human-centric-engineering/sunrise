@@ -16,6 +16,7 @@ import {
   apiLimiter,
   passwordResetLimiter,
   adminLimiter,
+  adminOrgReadLimiter,
   orchestrationAdminLimiter,
   mcpLimiter,
   exportLimiter,
@@ -634,6 +635,23 @@ describe('Rate Limiter', () => {
       expect(RATE_LIMIT_TIERS.api).toBe(apiLimiter);
       expect(RATE_LIMIT_TIERS.mcp).toBe(mcpLimiter);
       expect(RATE_LIMIT_TIERS.auth).toBe(authLimiter);
+      expect(RATE_LIMIT_TIERS['admin-org-read']).toBe(adminOrgReadLimiter);
+    });
+
+    it("RATE_LIMIT_TIERS['admin-org-read'] allows 120 a minute and refuses the 121st (t-1227)", () => {
+      const token = `tier-org-read-exhaust-${Date.now()}`;
+      try {
+        for (let i = 0; i < 120; i++) {
+          expect(RATE_LIMIT_TIERS['admin-org-read'].check(token).remaining).toBe(119 - i);
+        }
+        const blocked = RATE_LIMIT_TIERS['admin-org-read'].check(token);
+        expect(blocked.success).toBe(false);
+        expect(blocked.limit).toBe(120);
+        // The admin tier is a separate bucket, still at 30.
+        expect(RATE_LIMIT_TIERS.admin.peek(token)).toMatchObject({ limit: 30, remaining: 30 });
+      } finally {
+        RATE_LIMIT_TIERS['admin-org-read'].reset(token);
+      }
     });
 
     it('RATE_LIMIT_TIERS.orchestration enforces its configured limit when the bucket is exhausted', () => {

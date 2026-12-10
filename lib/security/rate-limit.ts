@@ -266,6 +266,26 @@ export const adminLimiter = createRateLimiter({
 });
 
 /**
+ * Rate limiter for the staff org page's own reads (t-1227).
+ * Limit: 120 requests per minute. Override with `RATE_LIMIT_ADMIN_ORG_READ`.
+ *
+ * `/admin/orgs/[id]` reads the org and seven of its sections, and each form
+ * on it reloads the page after a save, so a page load spends eight requests.
+ * Under the admin tier's 30 a minute, two loads and a save spent the cap.
+ * Only `GET`/`HEAD` of `/api/v1/admin/orgs/[id]` and those sections land
+ * here (`rate-limit-policy.ts`); every write, and every other admin route,
+ * keeps the admin tier.
+ *
+ * Wired into the middleware via `RATE_LIMIT_TIERS['admin-org-read']`. Route
+ * handlers should NOT call `.check()` directly.
+ */
+export const adminOrgReadLimiter = createRateLimiter({
+  interval: SECURITY_CONSTANTS.RATE_LIMIT.DEFAULT_INTERVAL,
+  maxRequests: SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.ADMIN_ORG_READ,
+  uniqueTokenPerInterval: SECURITY_CONSTANTS.RATE_LIMIT.MAX_UNIQUE_TOKENS,
+});
+
+/**
  * Rate limiter for admin/orchestration endpoints (agents, capabilities, workflows,
  * knowledge bases, executions, etc.).
  * Limit: 120 requests per minute. Override with `RATE_LIMIT_ORCH_ADMIN`.
@@ -554,7 +574,7 @@ export const inboundLimiter = createRateLimiter({
  * {@link registerRateLimitTier} and reference them from app policy rules
  * registered through `registerRateLimitRule` (see `rate-limit-policy.ts`).
  */
-export type RateLimitTier = 'admin' | 'orchestration' | 'api' | 'mcp' | 'auth';
+export type RateLimitTier = 'admin' | 'admin-org-read' | 'orchestration' | 'api' | 'mcp' | 'auth';
 
 /**
  * Resolve a tier name to its concrete limiter instance.
@@ -570,6 +590,7 @@ export type RateLimitTier = 'admin' | 'orchestration' | 'api' | 'mcp' | 'auth';
  */
 export const RATE_LIMIT_TIERS: Readonly<Record<RateLimitTier, RateLimiter>> = {
   admin: adminLimiter,
+  'admin-org-read': adminOrgReadLimiter,
   orchestration: orchestrationAdminLimiter,
   api: apiLimiter,
   mcp: mcpLimiter,

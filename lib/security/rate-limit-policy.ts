@@ -148,6 +148,21 @@ function skipNonCredentialAuthRoutes(request: Request): boolean {
 }
 
 /**
+ * The reads the staff org page (`/admin/orgs/[id]`) makes of its own org: the
+ * org, and its providers, privacy, entitlements, meters, plan, pricing terms
+ * and balance (t-1227). Named one by one, so a section added under an org
+ * later (the org export, say) keeps the admin tier until it is listed here.
+ * The orgs list (`/api/v1/admin/orgs`) does not match: an id is required.
+ */
+const ADMIN_ORG_READ_PATTERN =
+  /^\/api\/v1\/admin\/orgs\/[^/]+(\/(providers|privacy|entitlements|meters|plan|pricing-terms|balance))?\/?$/;
+
+/** A read, which the org page's tier admits; anything else keeps the admin tier. */
+function isReadMethod(method: string): boolean {
+  return method === 'GET' || method === 'HEAD';
+}
+
+/**
  * The `/api/v1/**` catch-all rule — the final fallback before requests escape
  * the policy. Exported as a named const so:
  *   1. `getEffectiveRateLimitPolicy` can identity-compare on the last element
@@ -196,6 +211,20 @@ export const RATE_LIMIT_POLICY: readonly RateLimitRule[] = [
     match: /^\/api\/v1\/admin\/orchestration\//,
     tier: 'orchestration',
     key: 'session-user',
+  },
+
+  // The staff org page's own reads (t-1227): `GET`/`HEAD` of one org and
+  // the seven sections `/admin/orgs/[id]` loads. One load spends eight of
+  // them and every save on the page reloads it, so under the admin tier's
+  // 30/min a staff member lost the page after two loads and a save. A cap
+  // sized for a page (120/min) for these reads only. Every write to them
+  // skips this rule and falls through to the admin rule below, as does the
+  // org export and every other admin route.
+  {
+    match: ADMIN_ORG_READ_PATTERN,
+    tier: 'admin-org-read',
+    key: 'session-user',
+    skip: (req) => !isReadMethod(req.method),
   },
 
   // Core admin endpoints — users, logs, feature flags, invitations, stats.
