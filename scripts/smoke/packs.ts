@@ -23,6 +23,10 @@
  *   • **A refund's event arriving before the payment's** finds a paid,
  *     refunded payment and applies both.
  *   • **A lost dispute after a half refund** takes the other half.
+ *   • **Credits that expired unused are not taken twice** (t-1231): a pack
+ *     whose lot lapsed unused, refunded in full, takes nothing from the
+ *     org's other lot; one part spent and part lapsed, refunded in parts,
+ *     takes back the spent part alone, from the other lot.
  *   • The balance is the sum of the org's entries throughout.
  *
  * The price list version it pins its org to is published, so it cannot be
@@ -253,6 +257,16 @@ async function ledger(orgId: string) {
   });
 }
 
+/** Move a pack's lot past its date, so the next writer lapses it. */
+async function lapseLotOf(orgId: string, paymentId: string): Promise<void> {
+  await runAsOrg(orgId, () =>
+    prisma.billingLot.update({
+      where: { paymentId },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    })
+  );
+}
+
 async function checkout(orgId: string): Promise<PackCheckoutInput> {
   await startPackCheckout(orgId, PACK);
   const made = checkouts.at(-1);
@@ -435,6 +449,71 @@ async function main(): Promise<void> {
         state.payments[0].dispute === 'LOST' &&
         state.payments[0].disputeMicros === 5_000_000n,
       `DISPUTE ${disputes.map((e) => fmt(e.amountMicros)).join(', ')} once, after REFUND -5,000,000; balance ${fmt(state.balance)}`
+    );
+
+    // ─── Credits that expired unused (t-1231) ────────────────────────────────
+    console.log('\nA refund after the pack’s credits expired');
+    const orgD = await makeOrg('d', versionId);
+    orgIds.push(orgD);
+    const checkoutD = await checkout(orgD);
+    const refD = pay(checkoutD);
+    await deliver(refD, orgD).result;
+    await debitBalance(orgD, {
+      activity: 'smoke_export',
+      amountMicros: 4_000_000n,
+      idempotencyKey: `smoke-lapse-${stamp}`,
+      reason: 'smoke:packs spend before the lapse',
+    });
+    await lapseLotOf(orgD, checkoutD.purchaseId);
+    const refD2 = pay(await checkout(orgD));
+    await deliver(refD2, orgD).result;
+    state = await ledger(orgD);
+    const lapsedD = state.entries.filter((e) => e.kind === 'EXPIRY');
+    check(
+      lapsedD.length === 1 &&
+        lapsedD[0].amountMicros === -6_000_000n &&
+        state.balance === PACK_MICROS,
+      `spent 4,000,000 of the first pack, the rest lapsed: EXPIRY ${lapsedD.map((e) => fmt(e.amountMicros)).join(', ')}; a second pack bought; balance ${fmt(state.balance)}`
+    );
+    change(refD, { refundedMinor: 300n });
+    await deliver(refD, orgD).result;
+    change(refD, { refundedMinor: PRICE_MINOR });
+    await deliver(refD, orgD).result;
+    await deliver(refD, orgD).result;
+    state = await ledger(orgD);
+    const refundsD = state.entries.filter((e) => e.kind === 'REFUND');
+    const takenD = refundsD.reduce((total, e) => total - e.amountMicros, 0n);
+    const payD = state.payments.find((p) => p.id === checkoutD.purchaseId);
+    check(
+      takenD === 4_000_000n &&
+        state.balance === 6_000_000n &&
+        payD?.refundedMicros === PACK_MICROS &&
+        payD.status === 'REFUNDED' &&
+        state.sum === state.balance,
+      `refunded 300 then the rest: REFUND ${refundsD.map((e) => fmt(e.amountMicros)).join(', ')} (the spent 4,000,000 only, from the second pack); balance ${fmt(state.balance)}`
+    );
+
+    const orgE = await makeOrg('e', versionId);
+    orgIds.push(orgE);
+    const checkoutE = await checkout(orgE);
+    const refE = pay(checkoutE);
+    await deliver(refE, orgE).result;
+    await lapseLotOf(orgE, checkoutE.purchaseId);
+    const refE2 = pay(await checkout(orgE));
+    await deliver(refE2, orgE).result;
+    change(refE, { refundedMinor: PRICE_MINOR });
+    await deliver(refE, orgE).result;
+    change(refE, { refundedMinor: PRICE_MINOR, dispute: 'lost' });
+    await deliver(refE, orgE).result;
+    state = await ledger(orgE);
+    const takenE = state.entries.filter((e) => e.kind === 'REFUND' || e.kind === 'DISPUTE');
+    const otherLot = state.lots.find((l) => l.paymentId !== checkoutE.purchaseId);
+    check(
+      takenE.length === 0 &&
+        otherLot?.remainingMicros === PACK_MICROS &&
+        state.balance === PACK_MICROS &&
+        state.sum === state.balance,
+      `a pack lapsed unused, refunded in full and then lost in dispute: ${takenE.length} REFUND or DISPUTE entries; the other pack's lot left ${fmt(otherLot?.remainingMicros ?? 0n)}; balance ${fmt(state.balance)}`
     );
   } finally {
     await cleanUp(orgIds);

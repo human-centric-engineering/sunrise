@@ -31,6 +31,7 @@ Each section describes the design whether or not its task has merged.
 | The price list page for staff                                         | t-1223 | Not built |
 | Billing AI use after the period                                       | t-1221 | **Built** |
 | The ledger as a CSV                                                   | t-1222 | **Built** |
+| A refund takes nothing for credits that expired unused                | t-1231 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -1255,10 +1256,34 @@ has no refund button in this feature.
 - **A refund's share rounds half up** to a micro, and the last refund of a
   payment takes whatever is left of the lot's amount, so the shares of a
   fully refunded payment sum to the lot exactly.
+- **Credits that expired unused count as already taken back** (owner
+  ruling, t-1231). The part of a lot that lapsed (its `EXPIRY` entries) is
+  not taken again: a refund's share, and a lost dispute's, take nothing for
+  it, from the lot or from any other, under either `refundRule`. The spent
+  part is taken as above, by the app's rule for a refund and always by
+  `claw_back` for a lost dispute.
+  - **A share falls on the spent part first** and on the lapsed part last
+    (t-1231's call). The lapsed part still open is
+    `min(lapsed, lot − share accounted for so far)`, and a share takes what
+    it does not cover, so partial refunds take exactly what one full refund
+    takes, with the same rounding.
+  - **A refund before the lot lapses is as it was**: nothing had lapsed, so
+    it took its share from the lot. What then lapses is what was left, and
+    a later refund takes nothing for it.
+  - **Worked example.** An org buys 500 credits and lets them lapse unused
+    (an `EXPIRY` of 500), then buys another 500. The first pack is refunded
+    in full as goodwill: the refund takes nothing, and the balance stays
+    at 500. Had it spent 200 of the first pack before the rest lapsed, the
+    refund would take those 200 from the second pack under `claw_back` (and
+    nothing under `lot_only`, the first lot having nothing left), leaving
+    300; refunded in two halves, the first half takes the 200 and the
+    second nothing.
 
-`BillingPayment` holds how many micros have been reversed for refunds and
-whether the dispute has been applied, so each is applied once however the
-events arrive.
+`BillingPayment` holds the lot's share the refunds account for
+(`refundedMicros`) and the share a lost dispute accounts for
+(`disputeMicros`), including any part that lapsed and so took nothing, so
+the two still sum to the lot and each is applied once however the events
+arrive.
 
 ## Automatic top-up
 
@@ -1677,6 +1702,7 @@ Each is recorded on t-1214 for the owner to change.
 | A registered rule that throws falls back to cost plus markup                           | Refuse the call, or charge nothing                               |
 | Own-key calls are held to the balance only when the app charges an own-key fee         | Always, or never                                                 |
 | A dispute that is opened changes nothing until it is lost                              | Freeze the lot while it is open                                  |
+| A partial refund's share falls on the spent part before the lapsed part (t-1231)       | The lapsed part first, or pro rata (each needs a stored figure)  |
 
 ## Not decided here
 

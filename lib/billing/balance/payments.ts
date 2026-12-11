@@ -19,6 +19,12 @@
  *    the org's other lots under `claw_back`, and given away under `lot_only`.
  * 3. **A lost dispute**, once: the lot's amount less the refunds' share,
  *    always by `claw_back`.
+ * 4. **What lapsed is not taken twice** (t-1231): the part of the lot that
+ *    expired unused counts as already taken back, so a refund's or a lost
+ *    dispute's share takes nothing for it, from the lot or any other, under
+ *    either rule. A partial refund's share falls on the spent part first
+ *    ({@link lapsedShareMicros}), so partial refunds take exactly what one
+ *    full refund takes.
  *
  * Reconciling is idempotent on the provider's state, so replayed and
  * reordered events converge: a refund's event arriving before the payment's
@@ -61,7 +67,7 @@ export interface ReversalState {
   lotMicros: bigint;
   /** The lot's share the refunds so far account for. */
   refundedMicros: bigint;
-  /** What a lost dispute took; `null` until one was applied. */
+  /** The lot's share a lost dispute accounts for; `null` until one was applied. */
   disputeMicros: bigint | null;
 }
 
@@ -95,6 +101,39 @@ export function planReversal(
   return { refundMicros, disputeMicros: left > 0n ? left : 0n, appliesDispute: true };
 }
 
+/**
+ * Of a reversal's share, the part that falls on credits the lot lost to
+ * expiry, and so takes nothing (§144 t-1231). The lapsed part still open
+ * once `accounted` of the lot is accounted for is
+ * `min(lapsed, lot − accounted)`: shares fall on the spent part first and on
+ * the lapsed part last, so the parts of a payment refunded in pieces sum to
+ * one full refund's exactly. A lot that has not lapsed (`lapsedMicros` 0)
+ * excuses nothing, so a refund before expiry is as it was.
+ */
+export function lapsedShareMicros(
+  lotMicros: bigint,
+  lapsedMicros: bigint,
+  accountedMicros: bigint,
+  shareMicros: bigint
+): bigint {
+  if (lapsedMicros <= 0n || shareMicros <= 0n) return 0n;
+  const open = (accounted: bigint): bigint => {
+    const unaccounted = lotMicros - accounted;
+    const left = lapsedMicros < unaccounted ? lapsedMicros : unaccounted;
+    return left > 0n ? left : 0n;
+  };
+  return open(accountedMicros) - open(accountedMicros + shareMicros);
+}
+
+/** What of a lot expired unused: the sum of its `EXPIRY` entries, as a positive amount. */
+async function lapsedMicrosOf(tx: Prisma.TransactionClient, lotId: string): Promise<bigint> {
+  const lapses = await tx.billingLedgerEntry.findMany({
+    where: { lotId, kind: 'EXPIRY' },
+    select: { amountMicros: true },
+  });
+  return lapses.reduce((sum, entry) => sum - entry.amountMicros, 0n);
+}
+
 /** What one reconcile did, for the webhook's ledger row and audit. */
 export interface PaymentReconciled {
   /**
@@ -108,7 +147,10 @@ export interface PaymentReconciled {
   status: BillingPaymentStatus | null;
   /** The lot made by this reconcile, if any. */
   lotId: string | null;
-  /** What this reconcile took back for refunds and a dispute, in micros (zero or more). */
+  /**
+   * What this reconcile took back for refunds and a dispute, in micros (zero
+   * or more): the shares less what fell on credits that had lapsed.
+   */
   reversedMicros: bigint;
   /** What the committed transaction moved the balance by, for the gate's cache. */
   movedMicros: bigint;
@@ -328,15 +370,27 @@ export async function reconcilePayment(
           { lotMicros: lot.amountMicros, refundedMicros, disputeMicros },
           { refundedMinor, amountMinor, dispute: payment.dispute }
         );
-        await takeBack(ledger, lot.id, 'REFUND', plan.refundMicros, rule, reason);
+        // What expired unused counts as already taken back (t-1231): each
+        // share takes nothing for the lapsed part it falls on.
+        const lapsed =
+          plan.refundMicros > 0n || plan.disputeMicros > 0n ? await lapsedMicrosOf(tx, lot.id) : 0n;
+        const refundTake =
+          plan.refundMicros -
+          lapsedShareMicros(lot.amountMicros, lapsed, refundedMicros, plan.refundMicros);
+        await takeBack(ledger, lot.id, 'REFUND', refundTake, rule, reason);
         refundedMicros += plan.refundMicros;
+        let disputeTake = 0n;
         if (plan.appliesDispute) {
           // A lost dispute is always clawed back, whatever the app's rule
-          // (owner ruling): the money is gone.
-          await takeBack(ledger, lot.id, 'DISPUTE', plan.disputeMicros, 'claw_back', reason);
+          // (owner ruling): the money is gone. Its share, like a refund's,
+          // takes nothing for what lapsed.
+          disputeTake =
+            plan.disputeMicros -
+            lapsedShareMicros(lot.amountMicros, lapsed, refundedMicros, plan.disputeMicros);
+          await takeBack(ledger, lot.id, 'DISPUTE', disputeTake, 'claw_back', reason);
           disputeMicros = plan.disputeMicros;
         }
-        reversed = plan.refundMicros + plan.disputeMicros;
+        reversed = refundTake + disputeTake;
       }
 
       // A top-up once failed stays failed until it is paid: lifting it back

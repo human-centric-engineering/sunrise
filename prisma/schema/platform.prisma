@@ -718,7 +718,8 @@ model BillingPayment {
   /// The lot's share the refunds so far account for, in micros.
   refundedMicros     BigInt                @default(0)
   dispute            BillingPaymentDispute @default(NONE)
-  /// What a lost dispute took back, in micros, and when; null until applied.
+  /// The lot's share a lost dispute accounts for, in micros (what lapsed
+  /// unused is in it but was not taken, t-1231), and when; null until applied.
   disputeMicros      BigInt?
   disputeAppliedAt   DateTime?
   /// A top-up charged without the customer (t-1218), not a pack checkout.

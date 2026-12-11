@@ -36,6 +36,7 @@ const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.f
 vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
 
 import {
+  lapsedShareMicros,
   nextStatus,
   planReversal,
   reconcilePayment,
@@ -763,5 +764,320 @@ describe('reconcilePayment and automatic top-up (§144 t-1218)', () => {
     await reconcile(provider(row, { status: 'pending' }));
 
     expect(row.status).toBe('FAILED');
+  });
+});
+
+describe('reconcilePayment: credits that expired unused (§144 t-1231)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  /** Thirty-one days after the first pack is paid: its thirty-day lot has lapsed. */
+  const LAPSED = new Date(NOW.getTime() + 31 * DAY);
+
+  /** A second pack, bought twenty days on, so its lot is still live at {@link LAPSED}. */
+  async function buySecondPack() {
+    const second = addPayment();
+    await reconcile(
+      provider(second, { ref: 'pi_2', invoiceRef: 'in_2' }),
+      new Date(NOW.getTime() + 20 * DAY)
+    );
+    return second;
+  }
+
+  function lotRemaining(index: number): bigint {
+    return db.lots[index].remainingMicros;
+  }
+
+  it('a pack refunded in full after its lot lapsed unused leaves the other lot untouched', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    await buySecondPack();
+
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('EXPIRY').map((e) => e.amountMicros)).toEqual([-LOT]);
+    expect(entriesOf('REFUND')).toHaveLength(0);
+    expect(lotRemaining(1)).toBe(LOT);
+    expect(balance()).toBe(LOT);
+    expect(row).toMatchObject({ status: 'REFUNDED', refundedMicros: LOT });
+    expectInvariants();
+  });
+
+  /** Spend `micros` of the first pack's lot, as a debit would before it lapses. */
+  function spendFromFirstLot(micros: bigint, at = NOW) {
+    const lot = db.lots[0];
+    lot.remainingMicros -= micros;
+    const account = db.accounts.get(ORG);
+    if (!account) throw new Error('no account');
+    account.balanceMicros -= micros;
+    db.entries.push({
+      ...db.entries[0],
+      id: `spend_${db.entries.length}`,
+      kind: 'USAGE',
+      amountMicros: -micros,
+      lotId: lot.id,
+      occurredAt: at,
+    });
+  }
+
+  function taken(kind: 'REFUND' | 'DISPUTE'): bigint {
+    return entriesOf(kind).reduce((sum, e) => sum - e.amountMicros, 0n);
+  }
+
+  describe.each(['claw_back', 'lot_only'] as const)('under %s', (refundRule) => {
+    beforeEach(() => {
+      mockAiCharging.mockReturnValue({ refundRule });
+    });
+
+    it('a pack lapsed unused and refunded in full takes nothing', async () => {
+      const row = addPayment();
+      await reconcile(provider(row));
+      await buySecondPack();
+
+      const done = await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+      expect(entriesOf('REFUND')).toHaveLength(0);
+      expect(done).toMatchObject({ outcome: 'applied', reversedMicros: 0n });
+      expect(lotRemaining(1)).toBe(LOT);
+      expect(balance()).toBe(LOT);
+      expect(row).toMatchObject({ status: 'REFUNDED', refundedMicros: LOT });
+      expectInvariants();
+    });
+
+    it('a pack lapsed unused and refunded in parts takes nothing, and its shares sum to the lot', async () => {
+      const row = addPayment();
+      await reconcile(provider(row));
+      await buySecondPack();
+
+      await reconcile(provider(row, { refundedMinor: 300n }), LAPSED);
+      expect(row.refundedMicros).toBe(3n * M);
+      await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+      expect(entriesOf('REFUND')).toHaveLength(0);
+      expect(lotRemaining(1)).toBe(LOT);
+      expect(balance()).toBe(LOT);
+      expect(row).toMatchObject({ status: 'REFUNDED', refundedMicros: LOT });
+      expectInvariants();
+    });
+
+    it('a pack lapsed unused and lost in dispute takes nothing, and accounts for the lot', async () => {
+      const row = addPayment();
+      await reconcile(provider(row));
+      await buySecondPack();
+
+      const lost = await reconcile(provider(row, { dispute: 'lost' }), LAPSED);
+
+      expect(entriesOf('DISPUTE')).toHaveLength(0);
+      expect(lost.reversedMicros).toBe(0n);
+      expect(row).toMatchObject({ dispute: 'LOST', disputeMicros: LOT, refundedMicros: 0n });
+      expect(lotRemaining(1)).toBe(LOT);
+      expect(balance()).toBe(LOT);
+      expectInvariants();
+    });
+  });
+
+  it('a pack spent in part and lapsed in part, refunded in full, claws back the spent part alone', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    const done = await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('EXPIRY').map((e) => e.amountMicros)).toEqual([-6n * M]);
+    expect(entriesOf('REFUND').map((e) => [e.amountMicros, e.lotId])).toEqual([
+      [-4n * M, db.lots[1].id],
+    ]);
+    expect(done.reversedMicros).toBe(4n * M);
+    expect(lotRemaining(1)).toBe(6n * M);
+    expect(row.refundedMicros).toBe(LOT);
+    expectInvariants();
+  });
+
+  it('a pack spent in part and lapsed in part takes nothing more under lot_only', async () => {
+    mockAiCharging.mockReturnValue({ refundRule: 'lot_only' });
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('REFUND')).toHaveLength(0);
+    expect(lotRemaining(1)).toBe(LOT);
+    expect(row.refundedMicros).toBe(LOT);
+    expectInvariants();
+  });
+
+  it('partial refunds of a part-spent, part-lapsed lot take the spent part first and sum to a full refund, rounding half up', async () => {
+    // A 7-micro lot paid 3 minor; 3 spent, 4 lapsed. Shares 2, 3, 2 (as
+    // t-1217's rounding test). Spent first: 2 taken; then 1 (the spent part's
+    // last) and 2 lapsed; then 2 lapsed. 3 in all, as one full refund takes.
+    mockVersion.mockResolvedValue({
+      id: 'ver_1',
+      content: {
+        packs: [
+          {
+            key: 'pack_10',
+            expiresAfterDays: 30,
+            prices: { gbp: { micros: 7n, priceMinor: 3n, taxInclusive: false, taxAt: 'purchase' } },
+          },
+        ],
+      },
+    });
+    const row = addPayment({ expectedMinor: 3n });
+    const paid = provider(row, { amountMinor: 3n, taxMinor: 0n });
+    await reconcile(paid);
+    spendFromFirstLot(3n);
+    const second = addPayment({ expectedMinor: 3n });
+    await reconcile(
+      provider(second, { ref: 'pi_2', amountMinor: 3n, taxMinor: 0n }),
+      new Date(NOW.getTime() + 20 * DAY)
+    );
+
+    await reconcile({ ...paid, refundedMinor: 1n }, LAPSED);
+    await reconcile({ ...paid, refundedMinor: 2n }, LAPSED);
+    await reconcile({ ...paid, refundedMinor: 3n }, LAPSED);
+
+    expect(entriesOf('REFUND').map((e) => e.amountMicros)).toEqual([-2n, -1n]);
+    expect(taken('REFUND')).toBe(3n);
+    expect(lotRemaining(1)).toBe(4n);
+    expect(row).toMatchObject({ status: 'REFUNDED', refundedMicros: 7n });
+    expectInvariants();
+  });
+
+  it('a lost dispute on a part-spent, part-lapsed lot claws back the spent part alone, even under lot_only', async () => {
+    mockAiCharging.mockReturnValue({ refundRule: 'lot_only' });
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    await reconcile(provider(row, { dispute: 'lost' }), LAPSED);
+    await reconcile(provider(row, { dispute: 'lost' }), LAPSED);
+
+    expect(entriesOf('DISPUTE').map((e) => e.amountMicros)).toEqual([-4n * M]);
+    expect(row.disputeMicros).toBe(LOT);
+    expect(lotRemaining(1)).toBe(6n * M);
+    expectInvariants();
+  });
+
+  it('a lost dispute after a half refund of a part-spent, part-lapsed lot takes the spent part once in all', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    await reconcile(provider(row, { refundedMinor: 500n }), LAPSED);
+    await reconcile(provider(row, { refundedMinor: 500n, dispute: 'lost' }), LAPSED);
+
+    expect(taken('REFUND')).toBe(4n * M);
+    expect(taken('DISPUTE')).toBe(0n);
+    expect(row).toMatchObject({ refundedMicros: 5n * M, disputeMicros: 5n * M });
+    expect(lotRemaining(1)).toBe(6n * M);
+    expectInvariants();
+  });
+
+  it('a lost dispute on a fully spent lot that then lapsed is clawed back whole', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(LOT);
+    await buySecondPack();
+
+    await reconcile(provider(row, { dispute: 'lost' }), LAPSED);
+
+    expect(entriesOf('EXPIRY')).toHaveLength(0);
+    expect(entriesOf('DISPUTE').map((e) => e.amountMicros)).toEqual([-LOT]);
+    expect(lotRemaining(1)).toBe(0n);
+    expectInvariants();
+  });
+
+  it('a refund before expiry takes from the lot as today, and the rest after the lapse takes nothing', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    await buySecondPack();
+
+    await reconcile(provider(row, { refundedMinor: 500n }), new Date(NOW.getTime() + DAY));
+    expect(entriesOf('REFUND').map((e) => [e.amountMicros, e.lotId])).toEqual([
+      [-5n * M, db.lots[0].id],
+    ]);
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('EXPIRY').map((e) => e.amountMicros)).toEqual([-5n * M]);
+    expect(entriesOf('REFUND')).toHaveLength(1);
+    expect(lotRemaining(1)).toBe(LOT);
+    expect(row.refundedMicros).toBe(LOT);
+    expectInvariants();
+  });
+
+  it('a refund in full before expiry is as today, and the lapse that never comes changes nothing', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    await reconcile(provider(row, { refundedMinor: 1000n }), new Date(NOW.getTime() + DAY));
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('REFUND').map((e) => [e.amountMicros, e.lotId])).toEqual([
+      [-6n * M, db.lots[0].id],
+      [-4n * M, db.lots[1].id],
+    ]);
+    expect(entriesOf('EXPIRY')).toHaveLength(0);
+    expectInvariants();
+  });
+
+  it('replayed and reordered events after a lapse write nothing twice', async () => {
+    const row = addPayment();
+    await reconcile(provider(row));
+    spendFromFirstLot(4n * M);
+    await buySecondPack();
+
+    // The full refund's event, then a stale partial one, then each replayed.
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+    const stale = await reconcile(provider(row, { refundedMinor: 300n }), LAPSED);
+    const replay = await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+    const again = await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+    await reconcile(provider(row, { refundedMinor: 1000n, dispute: 'lost' }), LAPSED);
+    await reconcile(provider(row, { refundedMinor: 1000n, dispute: 'lost' }), LAPSED);
+
+    expect(stale.reversedMicros).toBe(0n);
+    expect(replay.reversedMicros).toBe(0n);
+    expect(again).toMatchObject({ outcome: 'unchanged', reversedMicros: 0n });
+    expect(entriesOf('EXPIRY')).toHaveLength(1);
+    expect(taken('REFUND')).toBe(4n * M);
+    expect(entriesOf('DISPUTE')).toHaveLength(0);
+    expect(row).toMatchObject({ refundedMicros: LOT, disputeMicros: 0n });
+    expectInvariants();
+  });
+
+  it('a refund event arriving after the lapse but before the payment’s own makes the lot and refunds it as before', async () => {
+    // The lot is made by this reconcile, so nothing of it has lapsed.
+    const row = addPayment();
+    await reconcile(provider(row, { refundedMinor: 1000n }), LAPSED);
+
+    expect(entriesOf('EXPIRY')).toHaveLength(0);
+    expect(taken('REFUND')).toBe(LOT);
+    expect(balance()).toBe(0n);
+    expectInvariants();
+  });
+});
+
+describe('lapsedShareMicros', () => {
+  it('excuses nothing for a lot that has not lapsed, or a share of nothing', () => {
+    expect(lapsedShareMicros(10n, 0n, 0n, 10n)).toBe(0n);
+    expect(lapsedShareMicros(10n, 6n, 0n, 0n)).toBe(0n);
+  });
+
+  it('falls on the spent part first and the lapsed part last', () => {
+    // 10 bought, 4 spent, 6 lapsed.
+    expect(lapsedShareMicros(10n, 6n, 0n, 3n)).toBe(0n);
+    expect(lapsedShareMicros(10n, 6n, 3n, 3n)).toBe(2n);
+    expect(lapsedShareMicros(10n, 6n, 6n, 4n)).toBe(4n);
+    expect(lapsedShareMicros(10n, 6n, 0n, 10n)).toBe(6n);
+  });
+
+  it('never excuses more than the share, nor past the lot', () => {
+    expect(lapsedShareMicros(10n, 10n, 0n, 4n)).toBe(4n);
+    expect(lapsedShareMicros(10n, 12n, 8n, 2n)).toBe(2n);
+    expect(lapsedShareMicros(10n, 6n, 10n, 0n)).toBe(0n);
   });
 });
