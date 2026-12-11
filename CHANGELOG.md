@@ -231,7 +231,8 @@ release process.
   `OrgBillingAccount.chargeSweepFailingSince` (migration
   `20261207140000_charge_sweep_failure`), set on the first failed run and
   cleared by the next that succeeds; `failingChargeSweeps()` in
-  `lib/billing/balance/charge.ts` lists them by id and name.
+  `lib/billing/balance/charge.ts` lists them by id and name. (Changed by
+  t-1233, under Changed below: the warning now comes at an hour.)
 - **Balance routes** (§144 t-1216): `GET /api/v1/admin/orgs/[id]/balance` and
   `POST …/balance/grants`, `…/balance/adjustments` and
   `…/balance/offline-purchases` (platform admin only, from the install org,
