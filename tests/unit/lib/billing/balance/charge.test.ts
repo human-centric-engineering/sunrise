@@ -989,3 +989,47 @@ describe('failingChargeSweeps: charges waiting the app’s level (t-1233)', () =
     expect(state.systemReads).toBe(1);
   });
 });
+
+describe('review round 1 (t-1233)', () => {
+  it('marks the run failing when a row failed and its record could not be written', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(row);
+    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('db down'));
+    vi.spyOn(db().tx.failedAiCharge, 'upsert').mockRejectedValueOnce(new Error('write failed'));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+
+    expect(db().failed).toHaveLength(0);
+    expect(db().accounts.get(ORG)?.chargeSweepFailingSince).toEqual(NOW);
+  });
+
+  it('moves a retried record that could not be priced to the back of the queue', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+    state.pricing = null;
+
+    await aiChargeSweep(NOW);
+
+    expect(db().failed).toEqual([
+      expect.objectContaining({ lastError: 'no_price_book', lastFailedAt: NOW }),
+    ]);
+  });
+
+  it('does not bring back a record staff wrote off while its retry was failing', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+    vi.mocked(resolveOrgPricing).mockImplementationOnce(() => {
+      // Staff write it off meanwhile: the record is deleted.
+      db().failed.splice(0, db().failed.length);
+      return Promise.reject(new Error('db down'));
+    });
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+
+    expect(db().failed).toHaveLength(0);
+  });
+});

@@ -251,14 +251,28 @@ export function failureCodeOf(error: unknown): string {
  * `FailedAiCharge` the first time, its last failure and code after that. A
  * statement of its own after the failed charge, as the org, so the failure
  * cannot take the record with it. Never throws: a record that cannot be
- * written is logged, and the row is still found by the sweep within its day.
+ * written is logged and answers `false`, so the sweep can mark its run as
+ * failing rather than let the row age out unseen.
+ *
+ * With `create: false` (the retry pass) it only moves a record that still
+ * exists: one staff wrote off, or a charge that went through, while the retry
+ * was failing is not brought back (review round 1).
  */
-export async function recordChargeFailure(row: AiCostLog, code: string, now: Date): Promise<void> {
+export async function recordChargeFailure(
+  row: AiCostLog,
+  code: string,
+  now: Date,
+  options: { create?: boolean } = {}
+): Promise<boolean> {
   const orgId = row.orgId;
-  if (orgId === null) return;
+  if (orgId === null) return true;
   const update = { lastFailedAt: now, lastError: code };
   try {
     await runAsOrg(orgId, async () => {
+      if (options.create === false) {
+        await prisma.failedAiCharge.updateMany({ where: { costLogId: row.id }, data: update });
+        return;
+      }
       try {
         await prisma.failedAiCharge.upsert({
           where: { costLogId: row.id },
@@ -283,12 +297,14 @@ export async function recordChargeFailure(row: AiCostLog, code: string, now: Dat
         throw error;
       }
     });
+    return true;
   } catch (error) {
     logger.error('billing: a failed AI charge could not be recorded', {
       costLogId: row.id,
       orgId,
       error: error instanceof Error ? error.message : String(error),
     });
+    return false;
   }
 }
 
@@ -317,7 +333,9 @@ const EMPTY: ChargeSweepResult = { charged: 0, failed: 0, settled: 0, waiting: f
  * when it is not set; a run that completes clears it. A row whose own charge
  * fails is not a failed run: it is recorded as a `FailedAiCharge`
  * ({@link recordChargeFailure}) and retried, and config health lists the org
- * while one has waited the app's level ({@link failingChargeSweeps}). Each
+ * while one has waited the app's level ({@link failingChargeSweeps}). Unless
+ * that record could not be written: then the run is a failed one too, so a
+ * row neither charged nor remembered is still shown (review round 1). Each
  * write is a statement of its own after the run, outside any charge's
  * transaction, so a failing charge cannot take the record with it.
  */
@@ -336,7 +354,8 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
     await recordSweepOutcome(orgId, false, now, seen);
     throw error;
   }
-  if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now, seen);
+  if (seen.unrecorded) await recordSweepOutcome(orgId, false, now, seen);
+  else if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now, seen);
   return result;
 }
 
@@ -345,6 +364,8 @@ interface SweepSeen {
   /** Whether the run read the account row (it existed). */
   read: boolean;
   failingSince: Date | null;
+  /** A row's charge failed and its record could not be written (review round 1). */
+  unrecorded?: boolean;
 }
 
 /**
@@ -516,7 +537,7 @@ async function sweepOrg(
         orgId,
         error: error instanceof Error ? error.message : String(error),
       });
-      await recordChargeFailure(row, failureCodeOf(error), now);
+      if (!(await recordChargeFailure(row, failureCodeOf(error), now))) seen.unrecorded = true;
       failedThisRun.add(row.id);
       outcome = 'failed';
     }
@@ -558,7 +579,7 @@ async function sweepOrg(
     });
   }
   // Rows waiting for a price book wait whatever their age: so do the retries.
-  if (!result.waiting) await retryFailedCharges(orgId, now, result, failedThisRun);
+  if (!result.waiting) await retryFailedCharges(orgId, now, result, failedThisRun, seen);
   return result;
 }
 
@@ -582,7 +603,8 @@ async function retryFailedCharges(
   orgId: string,
   now: Date,
   result: ChargeSweepResult,
-  triedThisRun: ReadonlySet<string>
+  triedThisRun: ReadonlySet<string>,
+  seen: SweepSeen
 ): Promise<void> {
   const records = await prisma.failedAiCharge.findMany({
     // Not one this run has just recorded: it was tried a moment ago.
@@ -615,11 +637,18 @@ async function retryFailedCharges(
         orgId,
         error: error instanceof Error ? error.message : String(error),
       });
-      await recordChargeFailure(row, failureCodeOf(error), now);
+      // Update only: a record staff wrote off meanwhile stays written off.
+      const kept = await recordChargeFailure(row, failureCodeOf(error), now, { create: false });
+      if (!kept) seen.unrecorded = true;
       result.failed += 1;
       continue;
     }
-    if (!SETTLES.has(outcome)) continue;
+    if (!SETTLES.has(outcome)) {
+      // Not charged and not failed (no price book for it): moved to the back
+      // of the queue, so it cannot hold the batch's places every run.
+      await recordChargeFailure(row, outcome, now, { create: false });
+      continue;
+    }
     await prisma.failedAiCharge.deleteMany({ where: { costLogId } });
     if (outcome === 'charged') result.charged += 1;
     else result.settled += 1;

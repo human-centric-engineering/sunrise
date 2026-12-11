@@ -13,7 +13,7 @@
  * so it adds no request to the page. Renders nothing while none waits.
  */
 
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useNow, useTranslations } from 'next-intl';
 
 import type { StaffBalanceJson } from '@/components/admin/billing/prepaid/types';
 import { WriteOffChargesDialog } from '@/components/admin/orgs/org-balance-forms';
@@ -30,6 +30,8 @@ export interface OrgWaitingChargesProps {
 export function OrgWaitingCharges({ orgId, charges, total, mayChange }: OrgWaitingChargesProps) {
   const t = useTranslations('englishOnly.staff.orgAi.balance.waiting');
   const format = useFormatter();
+  // Given, so the time ago is measured from this render (review round 1).
+  const now = useNow();
   if (charges.length === 0) return null;
 
   return (
@@ -66,7 +68,7 @@ export function OrgWaitingCharges({ orgId, charges, total, mayChange }: OrgWaiti
               {t('line', {
                 what: charge.activityKey ?? charge.operation,
                 when: format.dateTime(new Date(charge.occurredAt), 'dateTime'),
-                since: format.relativeTime(new Date(charge.firstFailedAt)),
+                since: format.relativeTime(new Date(charge.firstFailedAt), now),
                 error: charge.lastError,
               })}
             </p>

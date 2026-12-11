@@ -544,7 +544,8 @@ model OrgBillingAccount {
 ///
 /// A financial record: SetNull on the org, so erasing the org detaches it
 /// rather than deleting it, and the retention job deletes it once it is older
-/// than `FINANCIAL_RECORD_RETENTION_YEARS`. Holds no `userId`: the admin audit
+/// than the app's period (`setFinancialRecordRetention()`, seven years by
+/// default). Holds no `userId`: the admin audit
 /// log says who granted it.
 model BillingLot {
   id                 String            @id @default(cuid())
