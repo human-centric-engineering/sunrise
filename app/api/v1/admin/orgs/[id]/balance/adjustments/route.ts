@@ -6,6 +6,9 @@
  *      no money value; down draws from lots in debit order and is refused
  *      (400) past what the org can spend. Answers 201 `{ lotId, entryIds,
  *      balanceAfterMicros }`.
+ *      With `refundFailurePaymentId` (t-1232), an adjustment up that gives
+ *      back the credits a pack's failed refund took, clearing that payment's
+ *      mark in the same transaction; 404 when it carries none.
  *
  * Platform admin only, from the install org; audited (`org.balance.adjust`).
  * 409 `ai_charging_off` / `not_prepaid`.
@@ -20,5 +23,9 @@ export const POST = staffBalanceRoute({
   logLine: 'Org balance adjusted',
   schema: adjustBalanceSchema,
   act: (orgId, body) => adjustBalance(orgId, body),
-  audit: (body) => ({ amountMicros: body.amountMicros, reason: body.reason }),
+  audit: (body) => ({
+    amountMicros: body.amountMicros,
+    reason: body.reason,
+    ...(body.refundFailurePaymentId ? { refundFailurePaymentId: body.refundFailurePaymentId } : {}),
+  }),
 });

@@ -729,6 +729,15 @@ model BillingPayment {
   savesPaymentMethod Boolean               @default(false)
   /// When the webhook first saw it paid.
   paidAt             DateTime?
+  /// A refund that failed or was cancelled at the provider after the platform
+  /// took credits for it (t-1232): the lot's share taken for it, the amount
+  /// the provider reports failed (before tax; null when it says none), and
+  /// when it was recorded. Null when no mark is unresolved. No ledger entry.
+  refundFailedMicros BigInt?
+  refundFailedMinor  BigInt?
+  refundFailedAt     DateTime?
+  /// Of the refunds' share: what staff marked settled another way (t-1232).
+  otherRefundMicros  BigInt                @default(0)
 
   lot BillingLot?
 

@@ -148,7 +148,10 @@ export const STRIPE_WEBHOOK_EVENTS = [
   'charge.refunded',
   'charge.dispute.created',
   'charge.dispute.closed',
-] as const;
+  // A pack's refund that failed or was cancelled after it was made (§144 t-1232).
+  'charge.refund.updated',
+  'refund.failed',
+] as const satisfies readonly Stripe.Event.Type[];
 
 /** A `payment_changed` event, or `ignored` when it names no payment to fetch. */
 function paymentChanged(
@@ -228,6 +231,13 @@ export function toBillingEvent(event: Stripe.Event): BillingEvent {
       const charge = event.data.object;
       return paymentChanged(base, charge.customer, charge.payment_intent);
     }
+    case 'charge.refund.updated':
+    case 'refund.failed': {
+      // A refund names no customer: the webhook finds the org from the
+      // payment's metadata, as for a dispute (t-1232).
+      const refund = event.data.object;
+      return paymentChanged(base, null, refund.payment_intent);
+    }
     case 'charge.dispute.created':
     case 'charge.dispute.closed': {
       // A dispute names no customer: the webhook finds the org from the
@@ -286,14 +296,47 @@ export interface StripePaymentParts {
   session: Stripe.Checkout.Session | null;
   invoice: Stripe.Invoice | null;
   disputes: readonly Pick<Stripe.Dispute, 'status'>[];
+  /**
+   * The payment's refunds (t-1232). Left out or empty, the latest charge's
+   * `amount_refunded` is the refunded amount, as before.
+   */
+  refunds?: readonly Pick<Stripe.Refund, 'amount' | 'status'>[];
+}
+
+/** A refund's statuses that mean it did not reach the customer (t-1232). */
+const REFUND_DID_NOT_REACH: ReadonlySet<string> = new Set(['failed', 'canceled']);
+
+/**
+ * What the payment's refunds come to, tax included as Stripe holds them:
+ * those that stand (pending, needing action, or succeeded) and those that
+ * failed or were cancelled (t-1232). With no refunds listed, the latest
+ * charge's `amount_refunded` stands and nothing failed.
+ */
+export function refundTotals(
+  refunds: readonly Pick<Stripe.Refund, 'amount' | 'status'>[],
+  chargeRefunded: bigint
+): { standing: bigint; failed: bigint } {
+  if (refunds.length === 0) return { standing: chargeRefunded, failed: 0n };
+  let standing = 0n;
+  let failed = 0n;
+  for (const refund of refunds) {
+    if (refund.status !== null && REFUND_DID_NOT_REACH.has(refund.status)) {
+      failed += BigInt(refund.amount);
+    } else {
+      standing += BigInt(refund.amount);
+    }
+  }
+  return { standing, failed };
 }
 
 /**
  * A Stripe payment in the neutral shape (the spec's mapping table). Amounts
  * come from the invoice when there is one (`total_excluding_tax`, and the
  * sum of `total_taxes`), else from the Checkout Session's totals, else from
- * the PaymentIntent with no tax. The refunded amount is the latest charge's,
- * before tax. A failed async payment, a cancelled intent, or an expired
+ * the PaymentIntent with no tax. The refunded amount is the payment's
+ * refunds that stand, and the failed amount those that failed or were
+ * cancelled (t-1232), each before tax; with no refunds listed, the latest
+ * charge's `amount_refunded`. A failed async payment, a cancelled intent, or an expired
  * session that was never paid reads as `failed`.
  */
 export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
@@ -314,7 +357,7 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
     typeof intent.latest_charge === 'object' && intent.latest_charge !== null
       ? intent.latest_charge
       : null;
-  const refunded = BigInt(charge?.amount_refunded ?? 0);
+  const refunded = refundTotals(parts.refunds ?? [], BigInt(charge?.amount_refunded ?? 0));
 
   let status: ProviderPayment['status'] = 'pending';
   if (intent.status === 'succeeded') status = 'paid';
@@ -350,7 +393,8 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
     currency: intent.currency.toLowerCase(),
     amountMinor: amount,
     taxMinor: tax,
-    refundedMinor: refundedBeforeTax(refunded, amount, tax),
+    refundedMinor: refundedBeforeTax(refunded.standing, amount, tax),
+    refundFailedMinor: refundedBeforeTax(refunded.failed, amount, tax),
     dispute: disputeOf(parts.disputes),
     invoiceRef: invoice?.id ?? null,
   };
@@ -799,7 +843,16 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
       }
       const invoice = invoiceRef === null ? null : await stripe.invoices.retrieve(invoiceRef);
       const disputes = await stripe.disputes.list({ payment_intent: paymentRef, limit: 10 });
-      return toProviderPayment({ intent, session, invoice, disputes: disputes.data });
+      // Every refund with its status, so one that failed after it was made
+      // is told apart from one that stands (t-1232).
+      const refunds = await stripe.refunds.list({ payment_intent: paymentRef, limit: 100 });
+      return toProviderPayment({
+        intent,
+        session,
+        invoice,
+        disputes: disputes.data,
+        refunds: refunds.data,
+      });
     },
 
     async cancelSubscription(subscriptionRef) {

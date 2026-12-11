@@ -26,6 +26,10 @@
  *    ({@link lapsedShareMicros}), so partial refunds take exactly what one
  *    full refund takes.
  *
+ * 5. **A refund that failed** at the provider after credits were taken for
+ *    it (t-1232) is marked on the payment, with no ledger entry and no
+ *    balance change: staff decide ({@link refundFailureMark}).
+ *
  * Reconciling is idempotent on the provider's state, so replayed and
  * reordered events converge: a refund's event arriving before the payment's
  * finds a paid, refunded payment and applies both.
@@ -41,7 +45,9 @@ import { Movement, withAccountLockIn, type LockedLedger } from '@/lib/billing/ba
 import { aiCharging } from '@/lib/billing/plans';
 import { publishedPriceBookVersion } from '@/lib/billing/price-book';
 import type { ProviderPayment } from '@/lib/billing/provider';
+import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
+import { isMultiTenant, runAsSystem } from '@/lib/tenancy/context';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -125,6 +131,47 @@ export function lapsedShareMicros(
   return open(accountedMicros) - open(accountedMicros + shareMicros);
 }
 
+/** A payment's unresolved mark for refunds that failed at the provider (t-1232). */
+export interface RefundFailureMark {
+  /** The lot's share taken for refunds that no longer stand, in micros. */
+  micros: bigint;
+  /** What the provider reports failed, before tax; `null` when it says none. */
+  minor: bigint | null;
+  /** When it was recorded, or last grew. */
+  at: Date;
+}
+
+/**
+ * Whether a payment carries a mark for refunds that failed or were
+ * cancelled at the provider after the platform took credits for them
+ * (§144 t-1232), and for how much. The refunds' share never shrinks
+ * ({@link planReversal}), so what it holds past the share of the refunds
+ * that still stand, less what staff settled another way, was taken for
+ * refunds that did not reach the customer. No mark once a lost dispute
+ * accounts for the lot, or when the refunds that stand cover the share
+ * again (a retry that succeeded). A mark already held keeps its date unless
+ * it grows.
+ */
+export function refundFailureMark(input: {
+  lotMicros: bigint;
+  refundedMicros: bigint;
+  otherRefundMicros: bigint;
+  disputeApplied: boolean;
+  standingMinor: bigint;
+  amountMinor: bigint;
+  failedMinor: bigint | null;
+  held: RefundFailureMark | null;
+  now: Date;
+}): RefundFailureMark | null {
+  if (input.disputeApplied) return null;
+  const standing = refundShareMicros(input.lotMicros, input.standingMinor, input.amountMinor);
+  const excess = input.refundedMicros - standing - input.otherRefundMicros;
+  if (excess <= 0n) return null;
+  const held = input.held;
+  const at = held !== null && held.micros >= excess ? held.at : input.now;
+  return { micros: excess, minor: input.failedMinor, at };
+}
+
 /** What of a lot expired unused: the sum of its `EXPIRY` entries, as a positive amount. */
 async function lapsedMicrosOf(tx: Prisma.TransactionClient, lotId: string): Promise<bigint> {
   const lapses = await tx.billingLedgerEntry.findMany({
@@ -182,6 +229,10 @@ const PAYMENT_SELECT = {
   dispute: true,
   disputeMicros: true,
   paidAt: true,
+  refundFailedMicros: true,
+  refundFailedMinor: true,
+  refundFailedAt: true,
+  otherRefundMicros: true,
   topUp: true,
   savesPaymentMethod: true,
   createdAt: true,
@@ -393,6 +444,37 @@ export async function reconcilePayment(
         reversed = refundTake + disputeTake;
       }
 
+      // A refund that failed after its credits were taken (t-1232): marked
+      // for staff, with no ledger entry and no balance change.
+      const held =
+        row.refundFailedMicros !== null && row.refundFailedAt !== null
+          ? { micros: row.refundFailedMicros, minor: row.refundFailedMinor, at: row.refundFailedAt }
+          : null;
+      const mark =
+        lot === null
+          ? held
+          : refundFailureMark({
+              lotMicros: lot.amountMicros,
+              refundedMicros,
+              otherRefundMicros: row.otherRefundMicros,
+              disputeApplied: disputeMicros !== null,
+              standingMinor: refundedMinor,
+              amountMinor,
+              failedMinor: payment.refundFailedMinor ?? null,
+              held,
+              now,
+            });
+      if (mark !== null && (held === null || mark.micros > held.micros)) {
+        logger.warn(
+          'billing: a pack’s refund failed at the provider after its credits were taken',
+          {
+            ...fields,
+            paymentId: row.id,
+            refundFailedMicros: mark.micros.toString(),
+          }
+        );
+      }
+
       // A top-up once failed stays failed until it is paid: lifting it back
       // to PENDING could put two in flight (review round 2).
       const next = nextStatus(row.status, lot !== null, payment, refundedMinor);
@@ -421,6 +503,9 @@ export async function reconcilePayment(
         dispute: DISPUTE[payment.dispute],
         refundedMicros,
         disputeMicros,
+        refundFailedMicros: mark?.micros ?? null,
+        refundFailedMinor: mark?.minor ?? null,
+        refundFailedAt: mark?.at ?? null,
         ...(lot !== null
           ? {
               amountMinor,
@@ -438,6 +523,9 @@ export async function reconcilePayment(
         row.dispute !== data.dispute ||
         row.refundedMicros !== data.refundedMicros ||
         row.disputeMicros !== data.disputeMicros ||
+        row.refundFailedMicros !== data.refundFailedMicros ||
+        row.refundFailedMinor !== data.refundFailedMinor ||
+        row.refundFailedAt?.getTime() !== data.refundFailedAt?.getTime() ||
         (lot !== null &&
           (row.amountMinor !== amountMinor ||
             row.taxMinor !== payment.taxMinor ||
@@ -509,4 +597,35 @@ export function nextStatus(
   }
   if (current === 'NEEDS_CUSTOMER') return current;
   return payment.status === 'failed' ? 'FAILED' : 'PENDING';
+}
+
+/** An org with a pack's refund that failed at the provider, unresolved (t-1232). */
+export interface OrgWithFailedRefund {
+  orgId: string;
+  orgName: string;
+}
+
+/**
+ * Orgs holding a payment whose refund failed at the provider after its
+ * credits were taken, and that staff have not yet resolved (§144 t-1232),
+ * by id and name only, oldest mark first, at most 100: config health's
+ * presence check. Amounts are on the org's staff page, not here.
+ */
+export async function orgsWithFailedRefunds(): Promise<OrgWithFailedRefund[]> {
+  const read = () =>
+    prisma.billingPayment.findMany({
+      where: { refundFailedAt: { not: null }, orgId: { not: null } },
+      orderBy: [{ refundFailedAt: 'asc' }, { id: 'asc' }],
+      select: { orgId: true, org: { select: { name: true } } },
+    });
+  const rows = isMultiTenant()
+    ? await runAsSystem('billing: orgs with a pack refund that failed', read)
+    : await read();
+  const seen = new Map<string, string>();
+  for (const row of rows) {
+    if (row.orgId !== null && row.org !== null && !seen.has(row.orgId)) {
+      seen.set(row.orgId, row.org.name);
+    }
+  }
+  return [...seen].slice(0, 100).map(([orgId, orgName]) => ({ orgId, orgName }));
 }

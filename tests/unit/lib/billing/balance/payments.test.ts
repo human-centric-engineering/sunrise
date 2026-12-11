@@ -40,6 +40,7 @@ import {
   nextStatus,
   planReversal,
   reconcilePayment,
+  refundFailureMark,
   refundShareMicros,
 } from '@/lib/billing/balance/payments';
 import type { ProviderPayment } from '@/lib/billing/provider';
@@ -69,6 +70,10 @@ interface PaymentRowFake {
   disputeMicros: bigint | null;
   disputeAppliedAt: Date | null;
   paidAt: Date | null;
+  refundFailedMicros: bigint | null;
+  refundFailedMinor: bigint | null;
+  refundFailedAt: Date | null;
+  otherRefundMicros: bigint;
   topUp: boolean;
   savesPaymentMethod: boolean;
   createdAt: Date;
@@ -158,6 +163,10 @@ function addPayment(over: Partial<PaymentRowFake> = {}): PaymentRowFake {
     disputeMicros: null,
     disputeAppliedAt: null,
     paidAt: null,
+    refundFailedMicros: null,
+    refundFailedMinor: null,
+    refundFailedAt: null,
+    otherRefundMicros: 0n,
     topUp: false,
     savesPaymentMethod: false,
     createdAt: new Date('2026-12-07T11:00:00Z'),
@@ -1079,5 +1088,214 @@ describe('lapsedShareMicros', () => {
     expect(lapsedShareMicros(10n, 10n, 0n, 4n)).toBe(4n);
     expect(lapsedShareMicros(10n, 12n, 8n, 2n)).toBe(2n);
     expect(lapsedShareMicros(10n, 6n, 10n, 0n)).toBe(0n);
+  });
+});
+
+describe('reconcilePayment: a refund that fails at the provider (§144 t-1232)', () => {
+  const LATER = new Date('2026-12-08T09:00:00Z');
+  const LATEST = new Date('2026-12-09T09:00:00Z');
+
+  /** A paid pack refunded `refundedMinor` of 1,000: the share is taken. */
+  async function refunded(refundedMinor: bigint) {
+    const row = addPayment();
+    await reconcile(provider(row));
+    await reconcile(provider(row, { refundedMinor }));
+    return row;
+  }
+
+  function ledgerSnapshot() {
+    return { entries: db.entries.length, balance: balance(), lot: db.lots[0].remainingMicros };
+  }
+
+  it('a refund that succeeds marks nothing', async () => {
+    const row = await refunded(400n);
+    await reconcile(provider(row, { refundedMinor: 400n, refundFailedMinor: 0n }));
+
+    expect(row).toMatchObject({
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+    });
+  });
+
+  it('a full refund that fails marks its share, amount and date, with no ledger entry and no balance change', async () => {
+    const row = await refunded(1000n);
+    const before = ledgerSnapshot();
+
+    const failed = await reconcile(
+      provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }),
+      LATER
+    );
+
+    expect(failed).toMatchObject({ outcome: 'applied', reversedMicros: 0n, movedMicros: 0n });
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(row).toMatchObject({
+      refundFailedMicros: LOT,
+      refundFailedMinor: 1000n,
+      refundFailedAt: LATER,
+      refundedMicros: LOT,
+    });
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'billing: a pack’s refund failed at the provider after its credits were taken',
+      expect.objectContaining({ paymentId: row.id, refundFailedMicros: LOT.toString() })
+    );
+    expectInvariants();
+  });
+
+  it('marks once on replay: the same state later changes nothing, its date included', async () => {
+    const row = await refunded(1000n);
+    const failure = provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n });
+    await reconcile(failure, LATER);
+    const before = ledgerSnapshot();
+
+    const replay = await reconcile(failure, LATEST);
+
+    expect(replay.outcome).toBe('unchanged');
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(row.refundFailedAt).toEqual(LATER);
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refund already failed when first seen took nothing, so nothing is marked and nothing moves', async () => {
+    // The failure's event arriving first, or both arriving after the failure:
+    // either way the fetch finds the refund failed, and no share was taken.
+    const row = addPayment();
+    await reconcile(provider(row));
+    const before = ledgerSnapshot();
+
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATEST);
+
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(entriesOf('REFUND')).toHaveLength(0);
+    expect(row).toMatchObject({ refundFailedMicros: null, refundedMicros: 0n });
+  });
+
+  it('a partial refund that fails marks its own amount, beside one that stands', async () => {
+    // 300 and 200 refunded; the 200 fails.
+    const row = await refunded(500n);
+    const before = ledgerSnapshot();
+
+    await reconcile(provider(row, { refundedMinor: 300n, refundFailedMinor: 200n }), LATER);
+
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(row).toMatchObject({
+      refundFailedMicros: 2n * M,
+      refundFailedMinor: 200n,
+      refundFailedAt: LATER,
+      refundedMicros: 5n * M,
+      status: 'PAID',
+    });
+  });
+
+  it('a second failure grows the mark and moves its date; a retry that succeeds clears it and takes nothing more', async () => {
+    const row = await refunded(500n);
+    await reconcile(provider(row, { refundedMinor: 300n, refundFailedMinor: 200n }), LATER);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 500n }), LATEST);
+    expect(row).toMatchObject({ refundFailedMicros: 5n * M, refundFailedAt: LATEST });
+    const before = ledgerSnapshot();
+
+    await reconcile(provider(row, { refundedMinor: 500n, refundFailedMinor: 500n }), LATEST);
+
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(row).toMatchObject({ refundFailedMicros: null, refundFailedAt: null });
+  });
+
+  it('after staff give the credits back, a retry that succeeds takes its share again', async () => {
+    const row = await refunded(1000n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
+    // What giving back does to the payment (staff.ts): the share leaves what the refunds account for.
+    Object.assign(row, {
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+      refundedMicros: row.refundedMicros - LOT,
+    });
+    const replay = await reconcile(
+      provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }),
+      LATEST
+    );
+    expect(replay.outcome).toBe('unchanged');
+
+    await reconcile(provider(row, { refundedMinor: 1000n, refundFailedMinor: 1000n }), LATEST);
+
+    expect(entriesOf('REFUND').map((e) => e.amountMicros)).toEqual([-LOT, -LOT]);
+    expect(row).toMatchObject({ refundedMicros: LOT, refundFailedMicros: null });
+  });
+
+  it('after staff settle it another way, a replay does not mark it again and a retry takes nothing', async () => {
+    const row = await refunded(1000n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
+    Object.assign(row, {
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+      otherRefundMicros: LOT,
+    });
+
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATEST);
+    expect(row.refundFailedMicros).toBeNull();
+    await reconcile(provider(row, { refundedMinor: 1000n, refundFailedMinor: 1000n }), LATEST);
+
+    expect(entriesOf('REFUND')).toHaveLength(1);
+    expect(row.refundFailedMicros).toBeNull();
+  });
+
+  it('a lost dispute after the failure accounts for the lot and clears the mark', async () => {
+    const row = await refunded(1000n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
+
+    await reconcile(
+      provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n, dispute: 'lost' }),
+      LATEST
+    );
+
+    expect(entriesOf('DISPUTE')).toHaveLength(0);
+    expect(row).toMatchObject({ refundFailedMicros: null, disputeMicros: 0n });
+  });
+
+  it('names no amount when the adapter does not report the failed figure, and still marks', async () => {
+    const row = await refunded(1000n);
+
+    await reconcile(provider(row, { refundedMinor: 0n }), LATER);
+
+    expect(row).toMatchObject({ refundFailedMicros: LOT, refundFailedMinor: null });
+  });
+});
+
+describe('refundFailureMark', () => {
+  const NOW_MARK = new Date('2026-12-10T00:00:00Z');
+  const HELD_AT = new Date('2026-12-09T00:00:00Z');
+  const base = {
+    lotMicros: 10n,
+    refundedMicros: 10n,
+    otherRefundMicros: 0n,
+    disputeApplied: false,
+    standingMinor: 400n,
+    amountMinor: 1000n,
+    failedMinor: 600n,
+    held: null,
+    now: NOW_MARK,
+  };
+
+  it('is what the share holds past the refunds that stand', () => {
+    expect(refundFailureMark(base)).toEqual({ micros: 6n, minor: 600n, at: NOW_MARK });
+  });
+
+  it('less what staff settled another way', () => {
+    expect(refundFailureMark({ ...base, otherRefundMicros: 6n })).toBeNull();
+    expect(refundFailureMark({ ...base, otherRefundMicros: 2n })?.micros).toBe(4n);
+  });
+
+  it('is none once a dispute is applied, or while the refunds that stand cover the share', () => {
+    expect(refundFailureMark({ ...base, disputeApplied: true })).toBeNull();
+    expect(refundFailureMark({ ...base, standingMinor: 1000n })).toBeNull();
+  });
+
+  it('keeps a held mark’s date unless it grows', () => {
+    const held = { micros: 6n, minor: 600n, at: HELD_AT };
+    expect(refundFailureMark({ ...base, held })?.at).toEqual(HELD_AT);
+    expect(refundFailureMark({ ...base, held: { ...held, micros: 8n } })?.at).toEqual(HELD_AT);
+    expect(refundFailureMark({ ...base, held: { ...held, micros: 5n } })?.at).toEqual(NOW_MARK);
   });
 });

@@ -69,8 +69,17 @@ export interface ProviderPayment {
   /**
    * Of `amountMinor`: refunded so far, before tax. An adapter whose refunds
    * include tax scales them (`billing.md`, "What a payment record keeps").
+   * A refund the provider reports failed or cancelled is not counted
+   * (§144 t-1232): it is in {@link refundFailedMinor}.
    */
   refundedMinor: bigint;
+  /**
+   * Of `amountMinor`: refunds the provider reports failed or cancelled,
+   * before tax, in total (§144 t-1232). Optional, so an adapter written
+   * before it still compiles; left out, the platform still notices a refund
+   * that no longer stands, from `refundedMinor` falling, and names no amount.
+   */
+  refundFailedMinor?: bigint;
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
 }
@@ -176,7 +185,8 @@ export interface BillingCapabilities {
   readonly oneOffCheckout?: boolean;
   /**
    * It reports refunds and disputes of a one-off payment as `payment_changed`
-   * events, and `fetchPayment` reads them (§144 t-1217).
+   * events, and `fetchPayment` reads them (§144 t-1217), including a refund
+   * that later fails or is cancelled (t-1232).
    */
   readonly refundEvents?: boolean;
   /**

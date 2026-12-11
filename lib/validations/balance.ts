@@ -48,7 +48,19 @@ export const grantBalanceSchema = z
   .strict();
 
 /** `POST /api/v1/admin/orgs/[id]/balance/adjustments`: up (a lot) or down (drawn in debit order). */
-export const adjustBalanceSchema = z.object({ amountMicros: signedMicros, reason }).strict();
+export const adjustBalanceSchema = z
+  .object({
+    amountMicros: signedMicros,
+    reason,
+    /** Give back the credits this payment's failed refund took, clearing its mark (t-1232). */
+    refundFailurePaymentId: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+
+/** `POST /api/v1/admin/orgs/[id]/balance/refund-failures`: a failed refund settled another way (t-1232). */
+export const settleRefundFailureSchema = z
+  .object({ paymentId: z.string().trim().min(1).max(64), reason })
+  .strict();
 
 /** `POST /api/v1/admin/orgs/[id]/balance/offline-purchases`. */
 export const offlinePurchaseSchema = z
