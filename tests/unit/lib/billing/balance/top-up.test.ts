@@ -10,11 +10,15 @@
  * @see lib/billing/balance/top-up.ts
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+
+/** What the app's `initAppMessages()` does in a test: nothing, unless a test overrides (t-1229). */
+const appMessagesInit = vi.hoisted(() => ({ run: (): void => {} }));
+vi.mock('@/lib/app/messages', () => ({ initAppMessages: () => appMessagesInit.run() }));
 
 const fake = vi.hoisted((): { provider: unknown; charging: unknown; chargesWithout: boolean } => ({
   provider: null,
@@ -85,6 +89,7 @@ import {
   type CountedTopUp,
 } from '@/lib/billing/balance/top-up';
 import type { BillingProvider } from '@/lib/billing/provider';
+import { overridePlatformMessages, __resetAppMessagesForTests } from '@/lib/i18n/registry';
 
 const ORG = 'org_a';
 const USER = 'user_1';
@@ -642,6 +647,7 @@ describe('setTopUp', () => {
         topUpPackKey: 'starter',
         topUpMonthlyMaximumMinor: 5000n,
         topUpPausedAt: null,
+        topUpPriceRoseAt: null,
         topUpDueAt: null,
         topUpMaximumNotifiedAt: null,
       },
@@ -1061,5 +1067,234 @@ describe('topUpChargeable', () => {
   it('is false when packs are on sale and the provider cannot charge without the customer', async () => {
     mockPriceBookVersionAt.mockResolvedValue({ content: { packs: [{ key: 'starter' }] } });
     expect(await topUpChargeable()).toBe(false);
+  });
+});
+
+// ─── t-1229: a price rise, and the wording that says what it does ───────────
+
+describe('topUpTerms: the price paragraph follows the app’s topUpPriceRise (t-1229)', () => {
+  const PAUSE =
+    'The pack’s price can change. If it rises above this price, no top-up is charged: automatic top-up pauses until the new price is agreed to on the billing page. A price that stays the same or falls is charged as it is when each top-up is made.';
+  const CHARGE =
+    'The pack’s price can change. Each top-up is charged at the price in force when it is made, and never past the monthly maximum.';
+
+  it('with nothing declared, says a rise pauses top-up, and promises no notice', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(terms.text.split('\n\n')[1]).toBe(PAUSE);
+    expect(terms.text).not.toMatch(/told before/i);
+  });
+
+  it('says so too under an explicit pause', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'pause' };
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(terms.text.split('\n\n')[1]).toBe(PAUSE);
+  });
+
+  it('under charge, says each top-up is charged at the price in force, never past the maximum', async () => {
+    const paused = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    const charged = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(charged.text.split('\n\n')[1]).toBe(CHARGE);
+    expect(charged.text).not.toMatch(/told before/i);
+    // The wording is part of what is agreed: a different rule, a different digest.
+    expect(charged.digest).not.toBe(paused.digest);
+  });
+});
+
+describe('an app’s override of a terms paragraph (t-1229)', () => {
+  const OVERRIDE =
+    'Prices may change. We email every owner a week before a new price applies, and charge the new price from then.';
+
+  beforeEach(() => {
+    __resetAppMessagesForTests();
+    appMessagesInit.run = () => {
+      overridePlatformMessages('en', {
+        admin: { billing: { topUp: { terms: { priceRisePause: OVERRIDE } } } },
+      });
+    };
+  });
+
+  afterEach(() => {
+    appMessagesInit.run = () => {};
+    __resetAppMessagesForTests();
+  });
+
+  it('is what topUpTerms returns, what the digest is made from, and what the consent stores', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    const paragraphs = terms.text.split('\n\n');
+    expect(paragraphs[1]).toBe(OVERRIDE);
+    expect(paragraphs).toHaveLength(5);
+    expect(terms.digest).toBe(termsDigest('en', terms.text, SETTINGS));
+
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    await setTopUp({
+      orgId: ORG,
+      userId: USER,
+      settings: SETTINGS,
+      locale: 'en',
+      agreedDigest: terms.digest,
+      now: NOW,
+    });
+    const stored = mockPrisma.topUpConsent.create.mock.calls[0][0] as { data: { text: string } };
+    expect(stored.data.text).toBe(terms.text);
+    expect(stored.data.text.split('\n\n')[1]).toBe(OVERRIDE);
+  });
+
+  it('refuses the digest of the platform’s own wording once the app rewords it', async () => {
+    appMessagesInit.run = () => {};
+    __resetAppMessagesForTests();
+    const platform = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    appMessagesInit.run = () => {
+      overridePlatformMessages('en', {
+        admin: { billing: { topUp: { terms: { priceRisePause: OVERRIDE } } } },
+      });
+    };
+    __resetAppMessagesForTests();
+    const error = await refusal(
+      setTopUp({
+        orgId: ORG,
+        userId: USER,
+        settings: SETTINGS,
+        locale: 'en',
+        agreedDigest: platform.digest,
+        now: NOW,
+      })
+    );
+    expect(error.code).toBe('TERMS_CHANGED');
+    expect(mockPrisma.topUpConsent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('setTopUp: agreeing again lifts a price-rise pause, and only that (t-1229)', () => {
+  async function agree(): Promise<void> {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    await setTopUp({
+      orgId: ORG,
+      userId: USER,
+      settings: SETTINGS,
+      locale: 'en',
+      agreedDigest: terms.digest,
+      now: NOW,
+    });
+  }
+
+  function written(): Record<string, unknown> {
+    const call = mockPrisma.orgBillingAccount.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    return call.data;
+  }
+
+  it('writes a new consent at the price now, ends the old one, and clears the price-rise pause', async () => {
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: null,
+      topUpMonthlyMaximumMinor: 5000n,
+      topUpPriceRoseAt: new Date('2026-12-06T00:00:00.000Z'),
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_old' });
+
+    await agree();
+
+    expect(mockPrisma.topUpConsent.update).toHaveBeenCalledWith({
+      where: { id: 'consent_old' },
+      data: { endedAt: NOW },
+    });
+    expect(mockPrisma.topUpConsent.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ priceMinor: 1000n }) })
+    );
+    expect(written()).toMatchObject({ topUpPriceRoseAt: null, topUpPausedAt: null });
+  });
+
+  it('keeps a declined card’s pause: agreeing again does not resume it', async () => {
+    const declinedAt = new Date('2026-12-05T00:00:00.000Z');
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: declinedAt,
+      topUpMonthlyMaximumMinor: 5000n,
+      topUpPriceRoseAt: new Date('2026-12-06T00:00:00.000Z'),
+    });
+
+    await agree();
+
+    expect(written()).toMatchObject({ topUpPriceRoseAt: null, topUpPausedAt: declinedAt });
+  });
+});
+
+describe('topUpView: paused for a price rise (t-1229)', () => {
+  const ROSE_AT = new Date('2026-12-06T08:00:00.000Z');
+  const ACCOUNT = {
+    topUpEnabled: true,
+    topUpThresholdMicros: 5_000_000n,
+    topUpPackKey: 'starter',
+    topUpMonthlyMaximumMinor: 5000n,
+    topUpPausedAt: null,
+    topUpDueAt: null,
+    topUpMaximumNotifiedAt: null,
+    topUpPriceRoseAt: ROSE_AT,
+  };
+  const CONSENT = {
+    id: 'consent_1',
+    agreedAt: NOW,
+    userId: USER,
+    text: 'terms',
+    locale: 'en',
+    packKey: 'starter',
+    currency: 'usd',
+    priceMinor: 800n,
+  };
+
+  it('is price_rose, with the price agreed and the price now in the consent’s currency', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.state).toBe('price_rose');
+    expect(view.priceRise).toEqual({
+      pausedAt: ROSE_AT,
+      currency: 'usd',
+      agreedMinor: 800n,
+      currentMinor: 1000n,
+    });
+    // The consent is shown as agreed, without the columns the view reads it by.
+    expect(view.consent).toEqual({
+      id: 'consent_1',
+      agreedAt: NOW,
+      userId: USER,
+      text: 'terms',
+      locale: 'en',
+    });
+  });
+
+  it('is price_rose before a declined pause, which shows once the price is agreed again', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      ...ACCOUNT,
+      topUpPausedAt: new Date('2026-12-05T00:00:00.000Z'),
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    expect((await topUpView(ORG, NOW)).state).toBe('price_rose');
+  });
+
+  it('has no price now when the pack is no longer on sale in the consent’s currency', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.priceRise).toMatchObject({
+      currency: 'gbp',
+      agreedMinor: 800n,
+      currentMinor: null,
+    });
+  });
+
+  it('has no price rise in any other state', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      ...ACCOUNT,
+      topUpPriceRoseAt: null,
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('on');
+    expect(view.priceRise).toBeNull();
   });
 });

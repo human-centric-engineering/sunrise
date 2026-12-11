@@ -24,10 +24,16 @@
  * 1. stop if a top-up is in flight: never two at once, by the check and by
  *    the partial unique index `billing_payment_one_top_up_in_flight`;
  * 2. stop, and clear the mark, if the balance is back at or above the threshold;
- * 3. stop, clear the mark, and tell the OWNERs once a month, if the pack
+ * 3. under the app's `topUpPriceRise` of `pause` (Sunrise's default,
+ *    t-1229), stop if the pack costs more in the price list in force, in the
+ *    consent's currency and before tax, than the open consent's `priceMinor`:
+ *    pause top-up for the price rise (`topUpPriceRoseAt`, which only agreeing
+ *    to the terms again lifts), write no payment, and tell the OWNERs once;
+ *    an equal or lower price, or `charge`, charges the price in force;
+ * 4. stop, clear the mark, and tell the OWNERs once a month, if the pack
  *    would take the month's top-ups past the maximum (with tax as the app's
  *    `topUpMaximumIncludesTax` says);
- * 4. insert the `BillingPayment` (`PENDING`, `topUp`) and commit; then,
+ * 5. insert the `BillingPayment` (`PENDING`, `topUp`) and commit; then,
  *    outside the lock, call `chargeForPack` and record the answer.
  *
  * **The answer.** `paid` and `pending` record the reference and credit
@@ -40,6 +46,7 @@
 
 import { Prisma } from '@prisma/client';
 
+import { topUpPriceRiseOf } from '@/lib/billing/ai-charging';
 import TopUpNeedsYouEmail from '@/emails/top-up-needs-you';
 import TopUpStoppedEmail, { type TopUpStoppedReason } from '@/emails/top-up-stopped';
 import { isExemptOrg, prepaidCharging, readSpendableBalance } from '@/lib/billing/balance/gate';
@@ -132,6 +139,7 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
     select: {
       topUpEnabled: true,
       topUpPausedAt: true,
+      topUpPriceRoseAt: true,
       topUpDueAt: true,
       topUpThresholdMicros: true,
       topUpMaximumNotifiedAt: true,
@@ -154,7 +162,12 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
   }
 
   const threshold = account.topUpThresholdMicros;
-  if (!account.topUpEnabled || account.topUpPausedAt !== null || threshold === null) {
+  if (
+    !account.topUpEnabled ||
+    account.topUpPausedAt !== null ||
+    account.topUpPriceRoseAt !== null ||
+    threshold === null
+  ) {
     return result;
   }
   // Marked by a debit, or below the threshold with no mark (a mark lost).
@@ -289,6 +302,14 @@ type Reserved =
       payment: null;
       /** The maximum stopped it and the OWNERs are to be told (once a month). */
       tellMaximum?: { packLabel: string; maximumMinor: bigint; currency: string; month: Date };
+      /** The price rose above the consent's and paused top-up: tell them, once (t-1229). */
+      tellPriceRise?: {
+        packLabel: string;
+        currency: string;
+        agreedMinor: bigint;
+        currentMinor: bigint;
+        once: string;
+      };
     };
 
 async function reserve(
@@ -318,6 +339,7 @@ async function reserve(
         currency: true,
         topUpEnabled: true,
         topUpPausedAt: true,
+        topUpPriceRoseAt: true,
         topUpPackKey: true,
         topUpMonthlyMaximumMinor: true,
         topUpMaximumNotifiedAt: true,
@@ -325,13 +347,14 @@ async function reserve(
     });
     const consent = await tx.topUpConsent.findFirst({
       where: { orgId, endedAt: null },
-      select: { currency: true },
+      select: { id: true, currency: true, priceMinor: true },
     });
     // No charge without consent: an account on with no open consent is
     // never charged (it cannot be made so through the API).
     if (
       !account?.topUpEnabled ||
       account.topUpPausedAt !== null ||
+      account.topUpPriceRoseAt !== null ||
       !account.topUpPackKey ||
       account.topUpMonthlyMaximumMinor === null ||
       !consent ||
@@ -356,6 +379,37 @@ async function reserve(
       });
       return none;
     }
+    // Step 3 (t-1229): a price above the one agreed is not charged under
+    // `pause`. Compared in the consent's currency and before tax: the list's
+    // price against the price the consent recorded, as shown when agreed.
+    // A pack with no price in that currency cannot be shown not to have
+    // risen, so it is not charged either. Under the lock, so racing ticks
+    // pause once, and the conditional write tells the OWNERs once.
+    if (topUpPriceRiseOf(charging) === 'pause') {
+      const agreed = pack.prices[consent.currency];
+      if (!agreed || agreed.priceMinor > consent.priceMinor) {
+        const paused = await tx.orgBillingAccount.updateMany({
+          where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
+          data: { topUpPriceRoseAt: now, topUpDueAt: null },
+        });
+        if (paused.count === 0 || !agreed) return none;
+        logger.info('billing: the top-up pack’s price rose above the price agreed; paused', {
+          orgId,
+          packKey: pack.key,
+          consentId: consent.id,
+        });
+        return {
+          payment: null,
+          tellPriceRise: {
+            packLabel: pack.label,
+            currency: consent.currency,
+            agreedMinor: consent.priceMinor,
+            currentMinor: agreed.priceMinor,
+            once: `price:${consent.id}:${pricing.version.id}`,
+          },
+        };
+      }
+    }
     // A tax the provider cannot honour charges nothing, and writes no
     // payment: config health's billing_tax_unsupported says why (review round 1).
     try {
@@ -374,7 +428,7 @@ async function reserve(
       return none;
     }
 
-    // Step 3: the month's maximum, with tax as the app chose.
+    // Step 4: the month's maximum, with tax as the app chose.
     const month = await monthTopUpsMinor(tx, orgId, now, includesTax);
     const next = {
       expectedMinor: price.priceMinor,
@@ -412,7 +466,7 @@ async function reserve(
         : none;
     }
 
-    // Step 4: the payment, committed before the provider is called.
+    // Step 5: the payment, committed before the provider is called.
     await tx.orgBillingAccount.update({ where: { orgId }, data: { topUpDueAt: null } });
     const payment = await tx.billingPayment.create({
       data: {
@@ -452,6 +506,17 @@ async function chargeNew(
     if (tell) {
       await sendQuietly(() =>
         emailStopped(orgId, 'monthly_maximum', tell, `month:${tell.month.toISOString()}`)
+      );
+    }
+    const rose = reserved.tellPriceRise;
+    if (rose) {
+      await sendQuietly(() =>
+        emailStopped(
+          orgId,
+          'price_rise',
+          { packLabel: rose.packLabel, maximumMinor: 0n, currency: rose.currency, prices: rose },
+          rose.once
+        )
       );
     }
     return;
@@ -738,8 +803,14 @@ async function emailNeedsYou(
 async function emailStopped(
   orgId: string,
   reason: TopUpStoppedReason,
-  detail: { packLabel: string; maximumMinor: bigint; currency: string },
-  /** What makes the email once-only: the payment, or the month. */
+  detail: {
+    packLabel: string;
+    maximumMinor: bigint;
+    currency: string;
+    /** For `price_rise`: the price agreed and the price now, in `currency`. */
+    prices?: { agreedMinor: bigint; currentMinor: bigint };
+  },
+  /** What makes the email once-only: the payment, the month, or the consent and price list. */
   once: string
 ): Promise<void> {
   const found = await owners(orgId);
@@ -756,6 +827,12 @@ async function emailStopped(
         reason,
         packLabel: detail.packLabel,
         maximum: moneyIn(owner.where.locale, detail.maximumMinor, detail.currency),
+        ...(detail.prices
+          ? {
+              agreedPrice: moneyIn(owner.where.locale, detail.prices.agreedMinor, detail.currency),
+              newPrice: moneyIn(owner.where.locale, detail.prices.currentMinor, detail.currency),
+            }
+          : {}),
         billingUrl: billingUrl(reason === 'monthly_maximum' ? '' : '?topUp=paused'),
         ...owner.where,
       }),

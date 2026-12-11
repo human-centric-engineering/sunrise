@@ -121,6 +121,7 @@ export function makeTopUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
       maximumMinor: null,
     },
     consent: null,
+    priceRise: null,
     packs: [
       {
         key: 'starter',

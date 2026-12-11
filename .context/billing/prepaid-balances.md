@@ -665,6 +665,11 @@ org, with a zero balance and `chargedThrough` at that moment. Its currency
 is null until the first thing that fixes it: a purchase, a subscription's
 sync, or staff setting it ([Currency](#currency)).
 
+`OrgBillingAccount.topUpPriceRoseAt` (t-1229) is top-up's second pause, set
+when the pack's price rose above the consent's: apart from `topUpPausedAt`,
+because only agreeing to the terms again lifts it ([When a charge does not
+go through](#when-a-charge-does-not-go-through)).
+
 **A payment's `status`** is one of `PENDING` (made, the provider has not
 said), `NEEDS_CUSTOMER` (a top-up the bank wants the cardholder for), `PAID`,
 `FAILED` (declined, abandoned or timed out) and `REFUNDED` (wholly). A
@@ -1275,7 +1280,7 @@ Card networks require the cardholder's agreement before a merchant charges a
 saved card on its own initiative, and a record of what was agreed. Turning
 top-up on, and any change to its three settings, shows:
 
-- the pack and its price, and that the price can change with notice;
+- the pack and its price, and what a price rise does (below);
 - the threshold that triggers a charge;
 - the most that can be charged in a month, and whether that includes tax;
 - that charges are made without the owner present, to the card saved at
@@ -1294,6 +1299,27 @@ answers the text and its SHA-256 `digest`, and `PUT` with the settings and
 that digest renders them again and stores them only when the digest
 matches. So what is recorded is what was shown, and a price that changed in
 between is refused (`terms_changed`) rather than agreed to unseen.
+
+**What a price rise does is the app's choice, and the terms say only that**
+(t-1229, owner ruling: Sunrise's default text promises only what its own
+code enforces). `topUpPriceRise` beside the rest of `setAiCharging()`:
+
+| `topUpPriceRise`  | The job, when the pack costs more than the consent's `priceMinor`  | The price paragraph (`admin.billing.topUp.terms.…`)                                                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pause` (default) | Charges nothing and pauses top-up until the terms are agreed again | `priceRisePause`: "The pack’s price can change. If it rises above this price, no top-up is charged: automatic top-up pauses until the new price is agreed to on the billing page. A price that stays the same or falls is charged as it is when each top-up is made." |
+| `charge`          | Charges the price in force, never past the monthly maximum         | `priceRiseCharge`: "The pack’s price can change. Each top-up is charged at the price in force when it is made, and never past the monthly maximum."                                                                                                                   |
+
+The consent stores the wording for the rule in force when it was agreed. A
+consent agreed before t-1229 keeps the text it was agreed under (which
+promised notice); the job applies the rule in force now, so under `pause`
+such an org is paused by a rise and shown the new terms to agree to.
+
+**A fork can reword any paragraph.** The terms are rendered through
+`messagesFor(locale)`, so an app's `overridePlatformMessages()` of a
+paragraph is what is shown, what the digest is made from and what the
+consent stores. Reword it to say what your code does: **an app whose
+wording promises notice of a price change sends that notice itself**;
+Sunrise sends none before a price applies.
 
 It needs a saved payment method: if the org has none for top-ups (a paid
 pack whose checkout saved the card, or a paid top-up, at the provider in
@@ -1314,6 +1340,15 @@ next section says. A card removed at the provider is found by the charge
      `PENDING` or `NEEDS_CUSTOMER`): **never two at once**, by a partial
      unique index as well as the check;
    - stops if the balance is back above the threshold;
+   - under `topUpPriceRise: 'pause'` (the default, t-1229), stops if the
+     pack costs more, in the price list in force for the org (its pinned
+     version, if staff pinned it) and in the consent's currency, before
+     tax, than the open consent's `priceMinor`: no payment is written,
+     `topUpPriceRoseAt` is set, and the OWNERs get
+     `emails/top-up-stopped.tsx` (`price_rise`) once per consent and price
+     list version. A pack with no price in the consent's currency is not
+     charged either. An equal or lower price is charged at the price in
+     force, as is any price under `charge`;
    - stops, and notifies once, if this pack would take the month's top-ups
      (paid and in flight, with tax as the app set) past the maximum. A paid
      top-up counts what was charged; one not yet paid counts its price,
@@ -1383,6 +1418,16 @@ it is logged, not raised), and never one with no open consent.
 - **A price missing at the provider** fails the top-up and pauses top-up
   with no email: it is the operator's setup, logged as an error, and the
   owner cannot fix it by buying a pack that cannot be sold either.
+- **A price above the one agreed** (t-1229, under `pause`): nothing is
+  charged and top-up pauses with its own reason, `topUpPriceRoseAt`, kept
+  apart from the pause above. **Only agreeing to the terms again lifts it**
+  (the settings `PUT`, which renders the terms at the new price and writes
+  a new consent); a pack bought through checkout does not. Agreeing again
+  lifts only this pause: a declined card's stays until a pack is bought.
+  The billing page shows both prices and the way to agree again to a
+  viewer who may buy, and the same facts read-only to one who may not; the
+  staff org page's top-up line says why it is paused. The email is a
+  courtesy: nothing depends on it arriving.
 - Either way the org's limits hold: with a balance below the reserve, new
   work is refused until it is topped up.
 

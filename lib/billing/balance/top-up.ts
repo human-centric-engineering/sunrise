@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { createTranslator } from 'next-intl';
 import { Prisma, type BillingPaymentStatus } from '@prisma/client';
 
-import type { AiCharging } from '@/lib/billing/ai-charging';
+import { topUpPriceRiseOf, type AiCharging } from '@/lib/billing/ai-charging';
 import { prepaidCharging } from '@/lib/billing/balance/gate';
 import { lockAccount } from '@/lib/billing/balance/ledger';
 import { MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
@@ -288,10 +288,16 @@ function balanceAmount(
 
 /**
  * The terms an OWNER agrees to for these settings, in `locale`, from the
- * catalogue (`admin.billing.topUp.terms`): the pack and its price and that
- * the price can change with notice; the threshold; the monthly maximum and
- * whether it includes tax; that charges are made without them, to the card
- * saved at their last purchase; and how to turn it off, at once.
+ * catalogue (`admin.billing.topUp.terms`): the pack and its price; what a
+ * price rise does, in the wording for the app's `topUpPriceRise` (t-1229:
+ * `priceRisePause`, or `priceRiseCharge`), each saying only what the job
+ * then does; the threshold; the monthly maximum and whether it includes tax;
+ * that charges are made without them, to the card saved at their last
+ * purchase; and how to turn it off, at once.
+ *
+ * Read through `messagesFor(locale)`, so an app's `overridePlatformMessages()`
+ * of a paragraph is what is shown, digested and stored. An app that promises
+ * notice of a price change in its wording sends that notice itself.
  *
  * @throws {TopUpError} as {@link setTopUp} refuses.
  */
@@ -316,7 +322,7 @@ export async function topUpTerms(
       price,
       taxInclusive: String(priced.taxInclusive),
     }),
-    t('priceChanges'),
+    topUpPriceRiseOf(charging) === 'pause' ? t('priceRisePause') : t('priceRiseCharge'),
     t('maximum', {
       maximum: money(locale, settings.monthlyMaximumMinor, priced.currency),
       includesTax: String(charging.topUpMaximumIncludesTax),
@@ -522,7 +528,7 @@ export async function setTopUp(input: {
       const account = await lockAccount(tx, input.orgId, now);
       const current = await tx.orgBillingAccount.findUnique({
         where: { orgId: input.orgId },
-        select: { topUpPausedAt: true, topUpMonthlyMaximumMinor: true },
+        select: { topUpPausedAt: true, topUpMonthlyMaximumMinor: true, topUpPriceRoseAt: true },
       });
       const open = await tx.topUpConsent.findFirst({
         where: { orgId: input.orgId, endedAt: null },
@@ -551,7 +557,8 @@ export async function setTopUp(input: {
       const cardNeeded = !(await hasSavedCard(tx, input.orgId, providerKey));
       // Already paused stays paused, even across turning it off and on: a
       // declined charge is lifted only by a pack bought with the card saved,
-      // never by changing a setting (review round 2).
+      // never by changing a setting (review round 2). A price-rise pause is
+      // the one agreeing lifts (t-1229): its own column, cleared below.
       const pausedAt = current?.topUpPausedAt ?? (cardNeeded ? now : null);
       // A higher maximum may leave room this month, so the owners may be
       // told again; any other change keeps this month's notice (round 2).
@@ -566,6 +573,7 @@ export async function setTopUp(input: {
           topUpPackKey: terms.packKey,
           topUpMonthlyMaximumMinor: input.settings.monthlyMaximumMinor,
           topUpPausedAt: pausedAt,
+          topUpPriceRoseAt: null,
           // The job decides afresh against the new threshold.
           topUpDueAt: null,
           ...(raised ? { topUpMaximumNotifiedAt: null } : {}),
@@ -653,6 +661,8 @@ export type TopUpState =
   | 'card_needed'
   /** A charge was declined, or no card was found: buy a pack to resume. */
   | 'paused'
+  /** The pack's price rose above the price agreed (t-1229): agree to the terms again to resume. */
+  | 'price_rose'
   /** This month's top-ups have reached the monthly maximum. */
   | 'at_maximum';
 
@@ -696,6 +706,17 @@ export interface TopUpView {
   /** The packs on sale in the org's currency. */
   packs: TopUpPackChoice[];
   currency: string | null;
+  /**
+   * While top-up is paused for a price rise (t-1229): when, the price the
+   * consent in force agreed, and the pack's price now in the consent's
+   * currency (`null` when the pack is no longer on sale in it). Else `null`.
+   */
+  priceRise: {
+    pausedAt: Date;
+    currency: string;
+    agreedMinor: bigint;
+    currentMinor: bigint | null;
+  } | null;
 }
 
 /**
@@ -745,6 +766,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
           topUpPausedAt: true,
           topUpDueAt: true,
           topUpMaximumNotifiedAt: true,
+          topUpPriceRoseAt: true,
         },
       }),
       prisma.billingPayment.findFirst({
@@ -753,7 +775,16 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       }),
       prisma.topUpConsent.findFirst({
         where: { orgId, endedAt: null },
-        select: { id: true, agreedAt: true, userId: true, text: true, locale: true },
+        select: {
+          id: true,
+          agreedAt: true,
+          userId: true,
+          text: true,
+          locale: true,
+          packKey: true,
+          currency: true,
+          priceMinor: true,
+        },
       }),
       monthTopUpsMinor(prisma, orgId, now, includesTax),
     ]);
@@ -766,6 +797,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
     let state: TopUpState = 'off';
     if (enabled) {
       if (inFlight) state = inFlight.status === 'NEEDS_CUSTOMER' ? 'needs_customer' : 'in_flight';
+      else if (account.topUpPriceRoseAt) state = 'price_rose';
       else if (account.topUpPausedAt) {
         const provider = await billingProvider();
         const saved = await hasSavedCard(prisma, orgId, provider?.key ?? '');
@@ -795,9 +827,29 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
         chargedMinor: month.chargedMinor,
         maximumMinor: account?.topUpMonthlyMaximumMinor ?? null,
       },
-      consent,
+      consent: consent
+        ? {
+            id: consent.id,
+            agreedAt: consent.agreedAt,
+            userId: consent.userId,
+            text: consent.text,
+            locale: consent.locale,
+          }
+        : null,
       packs,
       currency,
+      priceRise:
+        state === 'price_rose' && account?.topUpPriceRoseAt && consent
+          ? {
+              pausedAt: account.topUpPriceRoseAt,
+              currency: consent.currency,
+              agreedMinor: consent.priceMinor,
+              currentMinor:
+                version?.version.content.packs.find((p) => p.key === consent.packKey)?.prices[
+                  consent.currency
+                ]?.priceMinor ?? null,
+            }
+          : null,
     };
   });
 }

@@ -57,6 +57,24 @@ describe('TopUpStoppedEmail', () => {
     expect(out).not.toContain('Buy a pack');
   });
 
+  it('says the price rose above the price agreed, with both prices, and that buying does not resume it (t-1229)', async () => {
+    const out = await render(
+      <TopUpStoppedEmail {...base} reason="price_rise" agreedPrice="£10.00" newPrice="£12.50" />
+    );
+
+    expect(out).toContain('Automatic top-up is paused: the price rose');
+    expect(out).toContain(
+      'The Standard pack now costs £12.50, more than the £10.00 agreed to for automatic top-up, so it was not bought.'
+    );
+    expect(out).toContain('until the terms at the new price are agreed to on the billing page');
+    expect(out).toContain('Buying a pack does not resume it.');
+    expect(out).toContain('Open billing');
+    expect(out).toMatch(/<a[^>]*href="https:\/\/app\.example\.com\/admin\/billing"[^>]*>/);
+    expect(out).not.toContain('Buy a pack');
+    expect(out).not.toContain('£250.00');
+    expect(out).not.toContain('declined');
+  });
+
   it('names the org, the pack, and warns that new work may be refused', async () => {
     const out = await html('declined');
 

@@ -18,6 +18,7 @@ release process.
 
 ### Added
 
+- **What a price rise does to automatic top-up is the app's to choose** (§144 t-1229): `topUpPriceRise` beside the rest of `setAiCharging()` (`lib/billing/ai-charging.ts`, `TOP_UP_PRICE_RISE_RULES`, read with `topUpPriceRiseOf()`), checked, frozen and rolled back by the billing init gate: `'pause'` (the default) or `'charge'`. New column `OrgBillingAccount.topUpPriceRoseAt` (migration `20261211130000_top_up_price_rise`), new `TopUpState` `price_rose` and `TopUpView.priceRise` (when, the price agreed, the price now), and `price_rise` in `TopUpStoppedReason` with `agreedPrice` and `newPrice` on `TopUpStoppedEmail`. The terms' price paragraph is now one key per rule, `admin.billing.topUp.terms.priceRisePause` and `priceRiseCharge`; `priceChanges` is removed, so a fork that overrode it rewords the key for its rule instead (an override of the old key is dropped with a warning).
 - **The billing read says whose rule decides who may buy** (§144 t-1228): `GET /api/v1/orgs/[id]/billing` answers `whoMayBuy`, `'owner'` when the app set no answer and `'app'` when it set one with `setWhoMayBuy()`, read by `whoMayBuyRule()` in `lib/billing/buyers.ts`. The billing page names the owner to a viewer who may not buy only under `'owner'` (new catalogue key `admin.billing.mayNotBuy` and `admin.billing.status.pastDueHelpViewer` / `incompleteHelpBuyer` / `incompleteHelpViewer`); the balance card and top-up section never tell such a viewer to buy, turn on, raise or agree (`…Viewer` keys under `admin.billing.prepaid`). A fork that reworded `admin.billing.ownerOnly` for its own answer can reword `admin.billing.mayNotBuy` instead.
 - **A rate-limit tier for the staff org page's reads** (§144 t-1227): built-in tier `admin-org-read` (120/min per staff member, `RATE_LIMIT_ADMIN_ORG_READ`, `adminOrgReadLimiter`) in `RateLimitTier` and `RATE_LIMIT_TIERS`, and a policy rule ahead of the admin rule for `GET`/`HEAD` of `/api/v1/admin/orgs/[id]` and its `providers`, `privacy`, `entitlements`, `meters`, `plan`, `pricing-terms` and `balance`, and of `/api/v1/admin/subdomains` when narrowed to one org with `orgId`. Writes to them, and every other admin route, keep the `admin` tier at 30/min. A fork that indexes the policy table by position: the admin rule is now `RATE_LIMIT_POLICY[3]`.
 - **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
@@ -255,6 +256,10 @@ release process.
   `GET /api/v1/admin/orgs/[id]/balance` takes `group=`, adds `worth`, the
   reserve and each entry's `costUsd`, and answers under postpaid where it
   answered `not_prepaid`.
+
+### Changed
+
+- **Automatic top-up no longer charges a pack whose price rose above the price agreed** (§144 t-1229). Under the default `topUpPriceRise: 'pause'`, the job compares the pack's price in the price list in force for the org, in the consent's currency and before tax, with the open `TopUpConsent.priceMinor`: higher charges nothing, writes no payment, pauses top-up (`topUpPriceRoseAt`) and emails the OWNERs once; only agreeing to the terms again resumes it, and a pack bought does not. Until now it charged whatever the pack cost. The default terms no longer promise notice before a new price applies, which nothing sent; an app whose own wording promises notice sends it itself. Declare `topUpPriceRise: 'charge'` to keep charging the price in force.
 
 ## [0.24.0] — 2026-12-05
 

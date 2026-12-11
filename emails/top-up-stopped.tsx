@@ -12,8 +12,12 @@ import {
 } from '@react-email/components';
 import { DEFAULT_EMAIL_LOCALE, emailTranslator } from '@/lib/email/translate';
 
-/** Why automatic top-up stopped: a declined charge, no saved card, or the month's maximum. */
-export type TopUpStoppedReason = 'declined' | 'no_payment_method' | 'monthly_maximum';
+/**
+ * Why automatic top-up stopped: a declined charge, no saved card, the month's
+ * maximum, or the pack's price rising above the price agreed (t-1229).
+ */
+export type TopUpStoppedReason =
+  'declined' | 'no_payment_method' | 'monthly_maximum' | 'price_rise';
 
 /**
  * Automatic top-up stopped (§144 t-1218,
@@ -22,6 +26,10 @@ export type TopUpStoppedReason = 'declined' | 'no_payment_method' | 'monthly_max
  * saved card (top-up is paused, and is never retried; buying a pack, which
  * saves the card again, resumes it), and once a month when the monthly
  * maximum stops a top-up. The balance has not changed either way.
+ *
+ * `price_rise` (t-1229): the pack costs more than the price the terms in
+ * force agreed, so top-up paused until they are agreed to again. Sent once
+ * per price change, as a courtesy: the pause does not depend on it arriving.
  */
 export interface TopUpStoppedEmailProps {
   orgName: string;
@@ -30,6 +38,9 @@ export interface TopUpStoppedEmailProps {
   packLabel: string;
   /** The monthly maximum, already written as money in the recipient's language. */
   maximum: string;
+  /** For `price_rise`: the price agreed and the price now, already written as money. */
+  agreedPrice?: string;
+  newPrice?: string;
   /** The org's billing page, where a pack is bought. */
   billingUrl: string;
   /** The recipient's language and time zone (`lib/email/locale.ts`). Absent ⇒ English, UTC. */
@@ -42,12 +53,14 @@ export function TopUpStoppedEmail({
   reason,
   packLabel,
   maximum,
+  agreedPrice = '',
+  newPrice = '',
   billingUrl,
   locale = DEFAULT_EMAIL_LOCALE.locale,
   timeZone = DEFAULT_EMAIL_LOCALE.timeZone,
 }: TopUpStoppedEmailProps): React.ReactElement {
   const t = emailTranslator({ locale, timeZone }, 'emails.topUpStopped');
-  const values = { org: orgName, reason, pack: packLabel, maximum };
+  const values = { org: orgName, reason, pack: packLabel, maximum, agreedPrice, newPrice };
 
   return (
     <Html lang={locale}>

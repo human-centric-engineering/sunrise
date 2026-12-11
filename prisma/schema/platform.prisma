@@ -518,6 +518,10 @@ model OrgBillingAccount {
   topUpMonthlyMaximumMinor BigInt?
   topUpDueAt               DateTime?
   topUpPausedAt            DateTime?
+  /// When top-up paused because the pack's price rose above the price the
+  /// open consent agreed (t-1229). Its own column, not `topUpPausedAt`: only
+  /// agreeing to the terms again lifts it, and a pack bought never does.
+  topUpPriceRoseAt         DateTime?
   /// The UTC month (its first instant) whose top-ups last reached the monthly
   /// maximum and told the OWNERs, so they are told once a month (t-1218).
   topUpMaximumNotifiedAt   DateTime?

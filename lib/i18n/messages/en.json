@@ -1606,7 +1606,8 @@
       "topUp": {
         "terms": {
           "pack": "When this organisation’s balance falls below {threshold}, the {pack} pack is bought automatically for {price}{taxInclusive, select, true {, tax included} other { plus any tax due}}.",
-          "priceChanges": "The pack’s price can change. You will be told before a new price applies, and each top-up is charged at the price in force when it is made.",
+          "priceRisePause": "The pack’s price can change. If it rises above this price, no top-up is charged: automatic top-up pauses until the new price is agreed to on the billing page. A price that stays the same or falls is charged as it is when each top-up is made.",
+          "priceRiseCharge": "The pack’s price can change. Each top-up is charged at the price in force when it is made, and never past the monthly maximum.",
           "maximum": "At most {maximum} is charged in a calendar month (UTC){includesTax, select, true {, including tax} other {, before tax}}. A top-up that would go past it is not made, and the organisation’s owners are told.",
           "card": "Each top-up is charged without you present, to the card saved at your last purchase.",
           "off": "You can turn automatic top-up off at any time on the billing page. Turning it off takes effect at once; a charge already sent is not recalled."
@@ -1666,6 +1667,7 @@
             "needs_customer": "Needs the cardholder",
             "card_needed": "Waiting for a card",
             "paused": "Paused",
+            "price_rose": "Paused: the price rose",
             "at_maximum": "Monthly maximum reached"
           },
           "state": {
@@ -1678,6 +1680,11 @@
             "cardNeededViewer": "Automatic top-up was agreed, but no card is saved for it yet. It starts once a pack is bought.",
             "paused": "A top-up was declined on {date}, so nothing more is charged. Buy a pack to save a working card and start again.",
             "pausedViewer": "A top-up was declined on {date}, so nothing more is charged. It starts again once a pack is bought.",
+            "priceRose": "The {pack} pack now costs {current}, more than the {agreed} agreed to, so since {date} no top-up has been charged. Read the terms at the new price and agree to them to start again.",
+            "priceRoseViewer": "The {pack} pack now costs {current}, more than the {agreed} agreed to, so since {date} no top-up has been charged. It starts again once the new price is agreed to.",
+            "priceRoseGone": "The {pack} pack is no longer on sale at the {agreed} agreed to, so since {date} no top-up has been charged. Choose a pack and agree to its terms to start again.",
+            "priceRoseGoneViewer": "The {pack} pack is no longer on sale at the {agreed} agreed to, so since {date} no top-up has been charged. It starts again once new terms are agreed to.",
+            "agreeAgain": "Read the new terms",
             "atMaximum": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st. Raise the maximum to allow more.",
             "atMaximumViewer": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st.",
             "unavailable": "Automatic top-up cannot be offered at the moment. You can still buy a pack.",
@@ -2280,13 +2287,13 @@
       "fineprint": "You are receiving this because you are an owner of {org}."
     },
     "topUpStopped": {
-      "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} other {automatic top-up is paused}}",
-      "preview": "{reason, select, monthly_maximum {This month’s top-ups reached their maximum} other {A top-up could not be charged}}",
-      "heading": "{reason, select, monthly_maximum {This month’s maximum is reached} other {Automatic top-up is paused}}",
-      "why": "{reason, select, declined {The {pack} pack could not be charged to the saved card: the payment was declined. The balance has not changed, and the charge will not be tried again.} no_payment_method {The {pack} pack could not be charged: no saved card was found. The balance has not changed.} other {This month’s top-ups have reached the maximum of {maximum}, so the {pack} pack was not bought. Top-up starts again next month.}}",
-      "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
+      "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} price_rise {automatic top-up is paused because the price rose} other {automatic top-up is paused}}",
+      "preview": "{reason, select, monthly_maximum {This month’s top-ups reached their maximum} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to} other {A top-up could not be charged}}",
+      "heading": "{reason, select, monthly_maximum {This month’s maximum is reached} price_rise {Automatic top-up is paused: the price rose} other {Automatic top-up is paused}}",
+      "why": "{reason, select, declined {The {pack} pack could not be charged to the saved card: the payment was declined. The balance has not changed, and the charge will not be tried again.} no_payment_method {The {pack} pack could not be charged: no saved card was found. The balance has not changed.} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to for automatic top-up, so it was not bought. Nothing was charged and the balance has not changed.} other {This month’s top-ups have reached the maximum of {maximum}, so the {pack} pack was not bought. Top-up starts again next month.}}",
+      "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} price_rise {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
       "limits": "Until the balance is topped up, new work may be refused when it runs low.",
-      "button": "{reason, select, monthly_maximum {Open billing} other {Buy a pack}}",
+      "button": "{reason, select, monthly_maximum {Open billing} price_rise {Open billing} other {Buy a pack}}",
       "fineprint": "You are receiving this because you are an owner of {org}."
     }
   },
@@ -2899,6 +2906,7 @@
               "needs_customer": "the bank needs the cardholder",
               "card_needed": "waiting for a card",
               "paused": "paused",
+              "price_rose": "paused because the pack’s price rose above the price agreed",
               "at_maximum": "monthly maximum reached"
             }
           },
