@@ -53,8 +53,8 @@ vi.mock('@/lib/logging', () => ({
 
 import {
   SWEEP_BATCH,
-  SWEEP_FAILING_ALERT_MS,
   SWEEP_MAX_LOOKBACK_MS,
+  SWEEP_RETRY_BATCH,
   SWEEP_TRAIL_MS,
   activityOf,
   aiChargeSweep,
@@ -62,6 +62,8 @@ import {
   chargeCostRowQuietly,
   costRowOf,
   failingChargeSweeps,
+  failureCodeOf,
+  recordChargeFailure,
 } from '@/lib/billing/balance/charge';
 import { withAccountLock } from '@/lib/billing/balance/ledger';
 import { resolveOrgPricing } from '@/lib/billing/price-book';
@@ -159,6 +161,12 @@ async function grant(amount: bigint): Promise<void> {
   await withAccountLock(ORG, (ledger) => ledger.credit('GRANT', 'GRANT', amount, {}, {}));
 }
 
+/** Put the org's watermark at `at`, as if its sweep had run then. */
+function watermarkAt(at: Date): void {
+  const account = db().accounts.get(ORG);
+  if (account) account.chargedThrough = at;
+}
+
 beforeEach(() => {
   state.db = createFakeLedgerDb({ orgs: [ORG] });
   state.charging = charging();
@@ -181,11 +189,25 @@ beforeEach(() => {
           r.createdAt <= upTo &&
           !r.isLocal &&
           (ownKeyFee || !r.ownKey) &&
-          !db().entries.some((e) => e.costLogId === r.id && e.part === 0)
+          !db().entries.some((e) => e.costLogId === r.id && e.part === 0) &&
+          // A row with a failed charge recorded is the retry pass's (t-1233).
+          !db().failed.some((f) => f.costLogId === r.id)
       )
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, limit);
   }) as unknown as typeof state.db.client.$queryRaw;
+  // The retry pass reads its rows by id (t-1233); config health reads org names.
+  Object.assign(state.db.client, {
+    aiCostLog: {
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        state.costRows.filter((r) => where.id.in.includes(r.id)),
+    },
+    org: {
+      ...state.db.client.org,
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.map((id) => ({ id, name: `Name of ${id}` })),
+    },
+  });
 });
 
 describe('chargeCostRow', () => {
@@ -480,34 +502,11 @@ describe('the cost row as pricing reads it', () => {
   });
 });
 
-describe('aiChargeSweep records whether it is failing (t-1224)', () => {
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+
+describe('aiChargeSweep records whether its runs fail as a whole (t-1224, narrowed by t-1233)', () => {
   const failingSince = () => db().accounts.get(ORG)?.chargeSweepFailingSince ?? null;
-
-  it('sets the time of the first failed run, and keeps it while runs keep failing', async () => {
-    state.costRows.push(costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) }));
-    vi.mocked(resolveOrgPricing).mockRejectedValue(new Error('db down'));
-
-    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
-    expect(failingSince()).toEqual(NOW);
-
-    const later = new Date(NOW.getTime() + 5 * 60_000);
-    expect(await aiChargeSweep(later)).toMatchObject({ failed: 1 });
-    expect(failingSince()).toEqual(NOW);
-  });
-
-  it('clears it when a run next succeeds, and the failed row is then charged', async () => {
-    const row = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
-    state.costRows.push(row);
-    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('db down'));
-    await aiChargeSweep(NOW);
-    expect(failingSince()).toEqual(NOW);
-
-    const next = await aiChargeSweep(new Date(NOW.getTime() + 60_000));
-
-    expect(next).toMatchObject({ charged: 1, failed: 0 });
-    expect(failingSince()).toBeNull();
-    expect(entriesFor(row.id)).toHaveLength(1);
-  });
 
   it('records a run that throws outside a row’s charge, and the error still reaches the job', async () => {
     await openAccount(NOW);
@@ -517,6 +516,27 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
 
     await expect(aiChargeSweep(NOW)).rejects.toThrow('query failed');
     expect(failingSince()).toEqual(NOW);
+  });
+
+  it('does not record a run as failing when only a row’s charge failed: the row is recorded instead', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(row);
+    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('db down'));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+
+    expect(failingSince()).toBeNull();
+    expect(db().failed).toEqual([expect.objectContaining({ costLogId: row.id, orgId: ORG })]);
+  });
+
+  it('clears it when a run next completes, even one in which a row’s charge failed', async () => {
+    await openAccount(NOW);
+    db().accounts.get(ORG)!.chargeSweepFailingSince = new Date(NOW.getTime() - HOUR);
+    state.costRows.push(costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) }));
+    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('db down'));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+    expect(failingSince()).toBeNull();
   });
 
   it('records a failure for an org with no account yet by opening one, an hour back', async () => {
@@ -533,23 +553,21 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
 
   it('leaves an earlier failure time as it is when the record is already set', async () => {
     await openAccount(NOW);
-    const earlier = new Date(NOW.getTime() - 3_600_000);
+    const earlier = new Date(NOW.getTime() - HOUR);
     db().accounts.get(ORG)!.chargeSweepFailingSince = earlier;
     db().client.$queryRaw = async () => {
       throw new Error('query failed');
     };
-
     const updateMany = vi.spyOn(db().client.orgBillingAccount, 'updateMany');
     const upsert = vi.spyOn(db().client.orgBillingAccount, 'upsert');
 
     await expect(aiChargeSweep(NOW)).rejects.toThrow('query failed');
     expect(failingSince()).toEqual(earlier);
-    // Already failing: nothing is written.
     expect(updateMany).not.toHaveBeenCalled(); // test-review:accept no_arg_called — no write while already failing
     expect(upsert).not.toHaveBeenCalled(); // test-review:accept no_arg_called — no write while already failing
   });
 
-  it('writes nothing on a run that succeeds with no failure to clear', async () => {
+  it('writes nothing on a run that completes with no failure to clear', async () => {
     await openAccount(NOW);
     const updateMany = vi.spyOn(db().client.orgBillingAccount, 'updateMany');
 
@@ -557,24 +575,6 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
     expect(updateMany.mock.calls.some(([args]) => 'chargeSweepFailingSince' in args.data)).toBe(
       false
     );
-  });
-
-  it('keeps the record through a run that stopped waiting for a price book', async () => {
-    await openAccount(NOW);
-    db().accounts.get(ORG)!.chargeSweepFailingSince = NOW;
-    state.pricing = null;
-    state.costRows.push(costRow());
-
-    expect(await aiChargeSweep(NOW)).toMatchObject({ waiting: true, failed: 0 });
-    expect(failingSince()).toEqual(NOW);
-  });
-
-  it('does not count rows waiting for a price book as a failure', async () => {
-    state.pricing = null;
-    state.costRows.push(costRow());
-
-    expect(await aiChargeSweep(NOW)).toMatchObject({ waiting: true, failed: 0 });
-    expect(failingSince()).toBeNull();
   });
 
   it('does not touch the record for an exempt org (the sweep does not visit it)', async () => {
@@ -602,85 +602,390 @@ describe('aiChargeSweep records whether it is failing (t-1224)', () => {
   });
 });
 
-describe('failingChargeSweeps (t-1224)', () => {
-  interface FindManyArgs {
-    where: { chargeSweepFailingSince: { lte: Date } };
-    orderBy: unknown;
-    select: unknown;
-  }
-  let accounts: { orgId: string; name: string; failingSince: Date | null }[];
-  let findMany: ReturnType<typeof vi.fn>;
+describe('a failed charge is remembered (t-1233)', () => {
+  it('records an inline failure once: first and last failure, and the error’s code, never its message', async () => {
+    const row = costRow({ metadata: { activity: 'report_draft' } });
+    vi.mocked(resolveOrgPricing).mockRejectedValue(new Error('secret prompt text'));
 
-  beforeEach(() => {
-    accounts = [];
-    findMany = vi.fn(async ({ where }: FindManyArgs) =>
-      accounts
-        .filter(
-          (a) =>
-            a.failingSince !== null &&
-            a.failingSince.getTime() <= where.chargeSweepFailingSince.lte.getTime()
-        )
-        .sort((a, b) => (a.failingSince?.getTime() ?? 0) - (b.failingSince?.getTime() ?? 0))
-        .map((a) => ({ orgId: a.orgId, org: { name: a.name } }))
-    );
-    Object.assign(db().client.orgBillingAccount, { findMany });
-    state.systemReads = 0;
+    expect(await chargeCostRowQuietly(row)).toBe('failed');
+    const first = db().failed[0]?.firstFailedAt;
+    expect(await chargeCostRowQuietly(row)).toBe('failed');
+
+    expect(db().failed).toHaveLength(1);
+    const [record] = db().failed;
+    expect(record).toMatchObject({
+      costLogId: row.id,
+      orgId: ORG,
+      operation: 'chat',
+      activityKey: 'report_draft',
+      ownKey: false,
+      occurredAt: row.createdAt,
+      lastError: 'Error',
+    });
+    expect(record.firstFailedAt).toEqual(first);
+    expect(record.lastFailedAt.getTime()).toBeGreaterThanOrEqual(first.getTime());
+    expect(JSON.stringify(record)).not.toContain('secret');
   });
 
-  const at = (msBeforeNow: number) => new Date(NOW.getTime() - msBeforeNow);
+  it('records a sweep failure, and the sweep does not take the recorded row again as a new one', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(row);
+    vi.mocked(resolveOrgPricing).mockRejectedValue(new Error('db down'));
 
-  it('lists an org failing for 24 hours or more, by id and name only, oldest first', async () => {
-    accounts.push(
-      { orgId: 'org_b', name: 'Beta', failingSince: at(SWEEP_FAILING_ALERT_MS) },
-      { orgId: 'org_a', name: 'Alpha', failingSince: at(3 * SWEEP_FAILING_ALERT_MS) }
+    await aiChargeSweep(NOW);
+    const later = new Date(NOW.getTime() + 60_000);
+    // Tried once a run: by the retry pass, not again by the new rows' pass.
+    vi.mocked(resolveOrgPricing).mockClear();
+    expect(await aiChargeSweep(later)).toMatchObject({ failed: 1 });
+    expect(resolveOrgPricing).toHaveBeenCalledTimes(1);
+    expect(db().failed).toHaveLength(1);
+    expect(db().failed[0]).toMatchObject({ firstFailedAt: NOW, lastFailedAt: later });
+  });
+
+  it('retries a failed charge past the day’s look-back until it succeeds, then charges it once', async () => {
+    await grant(10n * M);
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(row);
+    vi.mocked(resolveOrgPricing).mockRejectedValue(new Error('db down'));
+    await chargeCostRowQuietly(row);
+
+    // A day, two days and three days on, it still fails: it is still tried.
+    for (const after of [HOUR, DAY + HOUR, 2 * DAY + HOUR, 3 * DAY]) {
+      vi.mocked(resolveOrgPricing).mockClear();
+      expect(await aiChargeSweep(new Date(NOW.getTime() + after))).toMatchObject({ failed: 1 });
+      expect(resolveOrgPricing).toHaveBeenCalledTimes(1);
+    }
+    expect(entriesFor(row.id)).toHaveLength(0);
+
+    // The cause is fixed.
+    vi.mocked(resolveOrgPricing).mockImplementation(() => Promise.resolve(state.pricing));
+    const fixed = new Date(NOW.getTime() + 3 * DAY + HOUR);
+    expect(await aiChargeSweep(fixed)).toMatchObject({ charged: 1, failed: 0 });
+    expect(await aiChargeSweep(new Date(fixed.getTime() + HOUR))).toMatchObject({ charged: 0 });
+
+    expect(entriesFor(row.id)).toEqual([
+      expect.objectContaining({ kind: 'USAGE', part: 0, amountMicros: -5_473_000n }),
+    ]);
+    // Dated when the call was made, three days before it was charged.
+    expect(entriesFor(row.id)[0].occurredAt).toEqual(row.createdAt);
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('takes a late charge past zero under a prepaid way: use already had is never refused', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 2 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - 2 * DAY));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(-5_473_000n);
+    expect(entriesFor(row.id)).toEqual([
+      expect.objectContaining({
+        amountMicros: -5_473_000n,
+        lotId: null,
+        occurredAt: row.createdAt,
+      }),
+    ]);
+  });
+
+  it('records a late charge under postpaid dated when the call was made, as the LATE rule reads it', async () => {
+    state.charging = charging({ way: 'postpaid', unit: null });
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 40 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - 40 * DAY));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+
+    // A USAGE entry whose occurredAt is in a period already counted and whose
+    // createdAt is now: the existing LATE rule (postpaid.ts) bills it in the
+    // period it is written in. No balance moves.
+    const [entry] = entriesFor(row.id);
+    expect(entry).toMatchObject({ kind: 'USAGE', amountMicros: -43_237n, lotId: null });
+    expect(entry.occurredAt).toEqual(row.createdAt);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
+  });
+
+  it('charges a recorded row once under racing sweeps: the part-0 unique entry holds', async () => {
+    await grant(10n * M);
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - 2 * DAY));
+    // Neither sweep sees the other's part 0 before it writes: the unique key decides.
+    vi.spyOn(db().tx.billingLedgerEntry, 'findUnique').mockResolvedValue(null);
+
+    const [a, b] = await Promise.all([aiChargeSweep(NOW), aiChargeSweep(NOW)]);
+
+    expect(a.charged + b.charged).toBe(1);
+    expect(a.settled + b.settled).toBe(1);
+    expect(entriesFor(row.id)).toHaveLength(1);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(10n * M - 5_473_000n);
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it(`retries at most ${SWEEP_RETRY_BATCH} a run, longest since tried first, after the new rows`, async () => {
+    await grant(1_000n * M);
+    const waiting = Array.from({ length: SWEEP_RETRY_BATCH + 10 }, (_, i) =>
+      costRow({ createdAt: new Date(NOW.getTime() - 5 * DAY + i) })
     );
+    state.costRows.push(...waiting);
+    for (const [i, row] of waiting.entries()) {
+      // The last ten were tried longest ago: they come first.
+      const at = i >= SWEEP_RETRY_BATCH ? NOW.getTime() - 3 * DAY + i : NOW.getTime() - DAY + i;
+      await recordChargeFailure(row, 'P2034', new Date(at));
+    }
+    const fresh = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
+    state.costRows.push(fresh);
+    watermarkAt(new Date(NOW.getTime() - HOUR));
+
+    const first = await aiChargeSweep(NOW);
+
+    expect(first.charged).toBe(SWEEP_RETRY_BATCH + 1);
+    expect(entriesFor(fresh.id)).toHaveLength(1);
+    expect(waiting.slice(SWEEP_RETRY_BATCH).every((row) => entriesFor(row.id).length === 1)).toBe(
+      true
+    );
+    expect(db().failed).toHaveLength(10);
+    expect((await aiChargeSweep(new Date(NOW.getTime() + 60_000))).charged).toBe(10);
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('keeps a record whose cost row was pruned, for staff to write off', async () => {
+    const gone = costRow({ createdAt: new Date(NOW.getTime() - 100 * DAY) });
+    await recordChargeFailure(gone, 'P2034', new Date(NOW.getTime() - DAY));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+    expect(db().failed).toEqual([
+      expect.objectContaining({
+        costLogId: gone.id,
+        lastError: 'cost_row_missing',
+        lastFailedAt: NOW,
+      }),
+    ]);
+  });
+
+  it('leaves the records alone while no price book is published', async () => {
+    state.pricing = null;
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    state.costRows.push(costRow());
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ waiting: true });
+    expect(db().failed).toEqual([
+      expect.objectContaining({ costLogId: row.id, lastError: 'P2034' }),
+    ]);
+  });
+
+  it('deletes the record when the org was erased meanwhile: nothing is left to charge', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+    db().orgs.delete(ORG);
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ settled: 1 });
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('does not retry while the org is exempt: the record waits for staff or the exemption’s end', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    state.charging = charging({ exempt: () => true });
+
+    await aiChargeSweep(NOW);
+    expect(db().failed).toHaveLength(1);
+    expect(resolveOrgPricing).not.toHaveBeenCalled();
+
+    state.charging = charging();
+    expect(await aiChargeSweep(new Date(NOW.getTime() + DAY))).toMatchObject({ charged: 1 });
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('logs and swallows a record that cannot be written', async () => {
+    const row = costRow();
+    vi.spyOn(db().tx.failedAiCharge, 'upsert').mockRejectedValueOnce(new Error('write failed'));
+
+    await recordChargeFailure(row, 'P2034', NOW);
+
+    expect(db().failed).toHaveLength(0);
+    expect(logger.error).toHaveBeenCalledWith('billing: a failed AI charge could not be recorded', {
+      costLogId: row.id,
+      orgId: ORG,
+      error: 'write failed',
+    });
+  });
+
+  it('updates the record another failure made first when two race to create it', async () => {
+    const row = costRow();
+    await recordChargeFailure(row, 'P2034', NOW);
+    vi.spyOn(db().tx.failedAiCharge, 'upsert').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' })
+    );
+    const later = new Date(NOW.getTime() + 60_000);
+
+    await recordChargeFailure(row, 'P1001', later);
+
+    expect(db().failed).toEqual([
+      expect.objectContaining({ firstFailedAt: NOW, lastFailedAt: later, lastError: 'P1001' }),
+    ]);
+  });
+
+  it('records nothing for a row with no org', async () => {
+    await recordChargeFailure(costRow({ orgId: null }), 'P2034', NOW);
+    expect(db().failed).toHaveLength(0);
+  });
+});
+
+describe('use from a period the org was exempt is never charged (t-1233: the floor is unchanged)', () => {
+  it('charges none of a week’s exempt use older than the day’s look-back when the exemption ends', async () => {
+    await openAccount(new Date(NOW.getTime() - 8 * DAY));
+    state.charging = charging({ exempt: () => true });
+    const week = Array.from({ length: 7 }, (_, day) =>
+      costRow({ createdAt: new Date(NOW.getTime() - (8 - day) * DAY) })
+    );
+    state.costRows.push(...week);
+    // While exempt the inline charge settles each with no entry and no record.
+    for (const row of week) expect(await chargeCostRowQuietly(row)).toBe('not_charged');
+    expect(db().failed).toHaveLength(0);
+
+    state.charging = charging();
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 0, failed: 0 });
+
+    expect(db().entries.filter((e) => e.kind === 'USAGE')).toHaveLength(0);
+  });
+});
+
+describe('failureCodeOf (t-1233)', () => {
+  it('keeps a Prisma error’s code, else the error’s name, never its message', () => {
+    expect(
+      failureCodeOf(
+        new Prisma.PrismaClientKnownRequestError('deadlock on order 42', {
+          code: 'P2034',
+          clientVersion: 'test',
+        })
+      )
+    ).toBe('P2034');
+    expect(failureCodeOf(new TypeError('cannot read x of y'))).toBe('TypeError');
+    const nameless = new Error('m');
+    nameless.name = '';
+    expect(failureCodeOf(nameless)).toBe('unknown');
+    expect(failureCodeOf('a string')).toBe('unknown');
+    const long = new Error('m');
+    long.name = 'X'.repeat(100);
+    expect(failureCodeOf(long)).toHaveLength(64);
+  });
+});
+
+describe('failingChargeSweeps: charges waiting the app’s level (t-1233)', () => {
+  const at = (ms: number) => new Date(NOW.getTime() - ms);
+
+  async function waitSince(orgId: string, since: Date): Promise<void> {
+    await recordChargeFailure(costRow({ orgId }), 'P2034', since);
+  }
+
+  it('lists an org with a charge waiting an hour or more, by id and name only, longest first', async () => {
+    await waitSince('org_b', at(HOUR));
+    await waitSince('org_a', at(3 * HOUR));
+    await waitSince('org_c', at(HOUR - 1));
 
     expect(await failingChargeSweeps(NOW)).toEqual([
-      { orgId: 'org_a', orgName: 'Alpha' },
-      { orgId: 'org_b', orgName: 'Beta' },
+      { orgId: 'org_a', orgName: 'Name of org_a' },
+      { orgId: 'org_b', orgName: 'Name of org_b' },
     ]);
-    // A suspended org is never visited by the job, so it would never clear.
+  });
+
+  it('reports a lone failing row among charging ones at an hour, and keeps reporting it', async () => {
+    await grant(1_000n * M);
+    watermarkAt(new Date(NOW.getTime() - HOUR));
+    const lone = costRow({ createdAt: new Date(NOW.getTime() - 2 * 60_000 - 1) });
+    state.costRows.push(lone);
+    // Only the lone row fails: pricing is asked as of each row's own time.
+    vi.mocked(resolveOrgPricing).mockImplementation((_orgId, when) =>
+      when.getTime() === lone.createdAt.getTime()
+        ? Promise.reject(new Error('bad row'))
+        : Promise.resolve(state.pricing)
+    );
+
+    // Every ten minutes for thirty hours, a new row charges and the lone one fails.
+    const listedAt: Record<string, boolean> = {};
+    for (let t = 0; t <= 30 * HOUR; t += 10 * 60_000) {
+      const tick = new Date(NOW.getTime() + t);
+      state.costRows.push(costRow({ createdAt: new Date(tick.getTime() - 2 * 60_000) }));
+      expect((await aiChargeSweep(tick)).charged).toBe(1);
+      listedAt[t] = (await failingChargeSweeps(tick)).some((org) => org.orgId === ORG);
+    }
+
+    expect(listedAt[50 * 60_000]).toBe(false);
+    expect(listedAt[HOUR]).toBe(true);
+    expect(listedAt[25 * HOUR]).toBe(true);
+    expect(listedAt[30 * HOUR]).toBe(true);
+    expect(entriesFor(lone.id)).toHaveLength(0);
+
+    // Fixed: charged, and no longer reported.
+    vi.mocked(resolveOrgPricing).mockImplementation(() => Promise.resolve(state.pricing));
+    const fixed = new Date(NOW.getTime() + 31 * HOUR);
+    await aiChargeSweep(fixed);
+    expect(entriesFor(lone.id)).toHaveLength(1);
+    expect(await failingChargeSweeps(fixed)).toEqual([]);
+  });
+
+  it('uses the app’s level both ways: three hours, and fifteen minutes', async () => {
+    await waitSince('org_a', at(2 * HOUR));
+    state.charging = charging({ waitingChargeAlertMinutes: 180 });
+    expect(await failingChargeSweeps(NOW)).toEqual([]);
+    expect(await failingChargeSweeps(new Date(NOW.getTime() + HOUR))).toHaveLength(1);
+
+    state.charging = charging({ waitingChargeAlertMinutes: 15 });
+    await waitSince('org_b', at(20 * 60_000));
+    expect((await failingChargeSweeps(NOW)).map((org) => org.orgId)).toEqual(['org_a', 'org_b']);
+  });
+
+  it('lists a waiting charge whatever the org’s status or exemption: only a person ends its wait', async () => {
+    await waitSince('org_a', at(2 * HOUR));
+    state.charging = charging({ exempt: ({ orgId }) => orgId === 'org_a' });
+    expect(await failingChargeSweeps(NOW)).toEqual([{ orgId: 'org_a', orgName: 'Name of org_a' }]);
+  });
+
+  it('also lists an active, charged org whose runs have failed as a whole for the level', async () => {
+    const findMany = vi.fn(async () => [
+      { orgId: 'org_run', chargeSweepFailingSince: at(2 * HOUR) },
+      { orgId: 'org_exempt', chargeSweepFailingSince: at(5 * HOUR) },
+    ]);
+    Object.assign(db().client.orgBillingAccount, { findMany });
+    await waitSince('org_a', at(HOUR));
+    await waitSince('org_run', at(HOUR));
+    state.charging = charging({ exempt: ({ orgId }) => orgId === 'org_exempt' });
+
+    expect(await failingChargeSweeps(NOW)).toEqual([
+      { orgId: 'org_run', orgName: 'Name of org_run' },
+      { orgId: 'org_a', orgName: 'Name of org_a' },
+    ]);
+    // A suspended org is never visited by the job, so its run record would never clear.
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ org: { status: 'ACTIVE' } }),
+        where: { chargeSweepFailingSince: { lte: at(HOUR) }, org: { status: 'ACTIVE' } },
       })
     );
-    expect(SWEEP_FAILING_ALERT_MS).toBe(24 * 60 * 60 * 1000);
   });
 
-  it('does not list an org failing for less than 24 hours, or not failing', async () => {
-    accounts.push(
-      { orgId: 'org_a', name: 'Alpha', failingSince: at(SWEEP_FAILING_ALERT_MS - 1) },
-      { orgId: 'org_b', name: 'Beta', failingSince: null }
-    );
-
+  it('answers nothing at rest, and drops an org gone before its name was read', async () => {
+    await waitSince('org_a', at(2 * HOUR));
+    Object.assign(db().client.org, { findMany: async () => [] });
     expect(await failingChargeSweeps(NOW)).toEqual([]);
-  });
-
-  it('leaves out an exempt org, and answers nothing at rest', async () => {
-    accounts.push({ orgId: 'org_a', name: 'Alpha', failingSince: at(SWEEP_FAILING_ALERT_MS) });
-    state.charging = charging({ exempt: ({ orgId }) => orgId === 'org_a' });
-    expect(await failingChargeSweeps(NOW)).toEqual([]);
-
     state.charging = null;
     expect(await failingChargeSweeps(NOW)).toEqual([]);
-    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it('reads across orgs at multi, and lists at most 100', async () => {
     state.multi = true;
-    for (let i = 0; i < 101; i++) {
-      accounts.push({
-        orgId: `org_${i}`,
-        name: `Org ${i}`,
-        failingSince: at(SWEEP_FAILING_ALERT_MS + i),
-      });
-    }
+    state.systemReads = 0;
+    for (let i = 0; i < 101; i++) await waitSince(`org_${i}`, at(HOUR + i));
 
     const listed = await failingChargeSweeps(NOW);
 
     expect(listed).toHaveLength(100);
+    expect(listed[0].orgId).toBe('org_100');
     expect(state.systemReads).toBe(1);
-    state.multi = false;
   });
 });

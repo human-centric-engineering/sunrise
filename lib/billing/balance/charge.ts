@@ -18,6 +18,16 @@
  * checked under the account row: the inline charge and the sweep can both
  * try, and the second finds part 0 written and does nothing.
  *
+ * **A charge that fails is remembered** (t-1233): the cost row gets a
+ * `FailedAiCharge` record, written after the failed charge in a statement of
+ * its own (never inside its transaction), with when it first and last
+ * failed and the error's class or code. The sweep retries recorded rows
+ * whatever their age, {@link SWEEP_RETRY_BATCH} a run after the new rows, and
+ * deletes the record once the charge goes through; staff may write one off
+ * instead (`writeOffWaitingCharges`, `staff.ts`). The day's look-back
+ * ({@link SWEEP_MAX_LOOKBACK_MS}) still bounds rows never tried, so use from a
+ * time the org was exempt, or charging was off, is never charged.
+ *
  * **Not charged, no entry**: a local call, a call on the org's own key with
  * no own-key fee, an exempt org. Pricing them again gives the same answer, so
  * they are settled without one. **Charged and zero** (rounds to nothing, or
@@ -27,7 +37,7 @@
 
 import { Prisma, type AiCostLog } from '@prisma/client';
 
-import type { AiCharging, AiCostRow } from '@/lib/billing/ai-charging';
+import { waitingChargeAlertMsOf, type AiCharging, type AiCostRow } from '@/lib/billing/ai-charging';
 import { isExemptOrg } from '@/lib/billing/balance/gate';
 import {
   AccountOrgMissingError,
@@ -55,6 +65,12 @@ export const SWEEP_MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 /** The most cost rows one org's sweep charges in a tick. */
 export const SWEEP_BATCH = 200;
+
+/**
+ * The most recorded failed charges one org's sweep retries in a tick (t-1233),
+ * after the new rows, so a pile of them cannot starve the rows behind them.
+ */
+export const SWEEP_RETRY_BATCH = 50;
 
 /** What charging one cost row did. */
 export type ChargeOutcome =
@@ -198,7 +214,7 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
 
 /**
  * {@link chargeCostRow} for `writeCostLog`: never throws. A failure is
- * logged and left to the sweep.
+ * logged, recorded for the sweep to retry (t-1233), and left to it.
  */
 export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcome | 'failed'> {
   try {
@@ -209,13 +225,78 @@ export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcom
       orgId: row.orgId,
       error: error instanceof Error ? error.message : String(error),
     });
+    await recordChargeFailure(row, failureCodeOf(error), new Date());
     return 'failed';
+  }
+}
+
+/** The longest error code a record keeps. */
+const MAX_FAILURE_CODE = 64;
+
+/**
+ * What a failed charge's record keeps of its error: its class or code, never
+ * its message, which could carry what the call was about (t-1233). A Prisma
+ * error's code (`P2034`), else the error's name (`Error`, `TypeError`).
+ */
+export function failureCodeOf(error: unknown): string {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code;
+  if (error instanceof Error && error.name.length > 0) {
+    return error.name.slice(0, MAX_FAILURE_CODE);
+  }
+  return 'unknown';
+}
+
+/**
+ * Remember that a cost row's charge was tried and failed (t-1233): a
+ * `FailedAiCharge` the first time, its last failure and code after that. A
+ * statement of its own after the failed charge, as the org, so the failure
+ * cannot take the record with it. Never throws: a record that cannot be
+ * written is logged, and the row is still found by the sweep within its day.
+ */
+export async function recordChargeFailure(row: AiCostLog, code: string, now: Date): Promise<void> {
+  const orgId = row.orgId;
+  if (orgId === null) return;
+  const update = { lastFailedAt: now, lastError: code };
+  try {
+    await runAsOrg(orgId, async () => {
+      try {
+        await prisma.failedAiCharge.upsert({
+          where: { costLogId: row.id },
+          create: {
+            costLogId: row.id,
+            orgId,
+            operation: row.operation,
+            activityKey: activityOf(row.metadata),
+            ownKey: row.ownKey,
+            occurredAt: row.createdAt,
+            firstFailedAt: now,
+            ...update,
+          },
+          update,
+        });
+      } catch (error) {
+        // Two failures racing to create it: the other made it, so update it.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          await prisma.failedAiCharge.updateMany({ where: { costLogId: row.id }, data: update });
+          return;
+        }
+        throw error;
+      }
+    });
+  } catch (error) {
+    logger.error('billing: a failed AI charge could not be recorded', {
+      costLogId: row.id,
+      orgId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
 /** What one org's sweep did. */
 export interface ChargeSweepResult {
+  /** Rows charged, recorded failures among them. */
   charged: number;
+  /** Rows whose charge failed this run, recorded failures retried among them. */
   failed: number;
   /** Rows priced as never charged, settled with no entry. */
   settled: number;
@@ -230,22 +311,23 @@ const EMPTY: ChargeSweepResult = { charged: 0, failed: 0, settled: 0, waiting: f
  * Runs as the org the job visits. At rest, under no way to charge, and for an
  * exempt org it makes no query.
  *
- * **Whether it is failing** (t-1224). A run that throws, or leaves a row it
- * could not charge (`failed`), is a failed run; one that does neither
- * succeeded. A row waiting for a price book is neither: config health says
- * that already. The first failed run sets the account's
- * `chargeSweepFailingSince`, later ones keep it, and a run that succeeds
- * clears it, each in a write of its own after the run, outside any charge's
- * transaction, so a failing charge cannot take the record with it. Config
- * health lists an org whose value is 24 hours old ({@link failingChargeSweeps}).
+ * **Whether its runs are failing** (t-1224, narrowed by t-1233). A run that
+ * throws before it could try its rows (the account or the rows could not be
+ * read) is a failed run, and sets the account's `chargeSweepFailingSince`
+ * when it is not set; a run that completes clears it. A row whose own charge
+ * fails is not a failed run: it is recorded as a `FailedAiCharge`
+ * ({@link recordChargeFailure}) and retried, and config health lists the org
+ * while one has waited the app's level ({@link failingChargeSweeps}). Each
+ * write is a statement of its own after the run, outside any charge's
+ * transaction, so a failing charge cannot take the record with it.
  */
 export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweepResult> {
   const charging = aiCharging();
   const orgId = orgIdForCall();
   if (!charging || orgId === null || isExemptOrg(charging, orgId)) return EMPTY;
 
-  // What the run read of the record, so a run that succeeds writes only when
-  // there is something to clear.
+  // What the run read of the record, so a run that completes writes only
+  // when there is something to clear.
   const seen: SweepSeen = { read: false, failingSince: null };
   let result: ChargeSweepResult;
   try {
@@ -254,12 +336,7 @@ export async function aiChargeSweep(now: Date = new Date()): Promise<ChargeSweep
     await recordSweepOutcome(orgId, false, now, seen);
     throw error;
   }
-  if (result.failed > 0) await recordSweepOutcome(orgId, false, now, seen);
-  // A run that stopped at a row waiting for a price book did not try the rows
-  // after it: neither a failure nor a success, so the record stands.
-  else if (seen.failingSince !== null && !result.waiting) {
-    await recordSweepOutcome(orgId, true, now, seen);
-  }
+  if (seen.failingSince !== null) await recordSweepOutcome(orgId, true, now, seen);
   return result;
 }
 
@@ -271,8 +348,8 @@ interface SweepSeen {
 }
 
 /**
- * Record whether an org's sweep run succeeded: a failure sets
- * `chargeSweepFailingSince` when it is not set, a success clears it. A
+ * Record whether an org's sweep run completed: a run that threw sets
+ * `chargeSweepFailingSince` when it is not set, one that completed clears it. A
  * failure for an org with no account yet (the run failed opening it) opens
  * one with the record set, so it is not lost. Never throws: a record that
  * cannot be written is logged, and the sweep's own answer (or error) stands.
@@ -319,40 +396,74 @@ async function recordSweepOutcome(
   }
 }
 
-/** How long an org's sweep must have been failing before config health lists it. */
-export const SWEEP_FAILING_ALERT_MS = 24 * 60 * 60 * 1000;
-
-/** An org whose charge sweep has failed for {@link SWEEP_FAILING_ALERT_MS} or more. */
+/** An org with a charge waiting, or whose sweep runs fail, for the app's warning level or more. */
 export interface FailingChargeSweep {
   orgId: string;
   orgName: string;
 }
 
+/** The most orgs {@link failingChargeSweeps} lists. */
+const MAX_LISTED = 100;
+
 /**
- * Orgs whose AI charge sweep has been failing for 24 hours or more, by id
- * and name only, oldest failure first, at most 100. Exempt and suspended orgs
- * are left out (the sweep no longer visits them, so their record would never
- * clear).
- * Empty when the app chose no way to charge.
+ * Orgs config health lists under `ai_charging_sweep_failing` (t-1224, t-1233),
+ * by id and name only, longest waiting first, at most 100. Empty when the app
+ * chose no way to charge. An org is listed when, for the app's warning level
+ * (`waitingChargeAlertMinutes`, an hour by default) or more:
+ *
+ * - **a charge has waited**: a `FailedAiCharge` first recorded that long ago,
+ *   whatever the org's status or exemption, until it is charged or staff
+ *   write it off. A suspended or exempt org's sweep does not run, so only a
+ *   person ends its wait, and the list says so until one does; or
+ * - **its sweep's runs have failed as a whole** (`chargeSweepFailingSince`).
+ *   Exempt and suspended orgs are left out of this part: the sweep no longer
+ *   visits them, so their record would never clear, and their rows wait for
+ *   nothing.
  */
 export async function failingChargeSweeps(now: Date = new Date()): Promise<FailingChargeSweep[]> {
   const charging = aiCharging();
   if (!charging) return [];
-  const before = new Date(now.getTime() - SWEEP_FAILING_ALERT_MS);
-  const read = () =>
-    prisma.orgBillingAccount.findMany({
+  const before = new Date(now.getTime() - waitingChargeAlertMsOf(charging));
+  const read = async () => {
+    const waiting = await prisma.failedAiCharge.groupBy({
+      by: ['orgId'],
+      where: { firstFailedAt: { lte: before } },
+      _min: { firstFailedAt: true },
+      orderBy: [{ _min: { firstFailedAt: 'asc' } }, { orgId: 'asc' }],
+      take: MAX_LISTED,
+    });
+    const failingRuns = await prisma.orgBillingAccount.findMany({
       // An org the job no longer visits (suspended) would never clear.
       where: { chargeSweepFailingSince: { lte: before }, org: { status: 'ACTIVE' } },
       orderBy: [{ chargeSweepFailingSince: 'asc' }, { orgId: 'asc' }],
-      select: { orgId: true, org: { select: { name: true } } },
+      select: { orgId: true, chargeSweepFailingSince: true },
     });
-  const rows = isMultiTenant()
-    ? await runAsSystem('billing: orgs whose charge sweep is failing', read)
-    : await read();
-  return rows
-    .filter((row) => !isExemptOrg(charging, row.orgId))
-    .slice(0, 100)
-    .map((row) => ({ orgId: row.orgId, orgName: row.org.name }));
+    const since = new Map<string, number>();
+    for (const row of waiting) {
+      since.set(row.orgId, row._min.firstFailedAt?.getTime() ?? before.getTime());
+    }
+    for (const row of failingRuns) {
+      if (isExemptOrg(charging, row.orgId)) continue;
+      const at = row.chargeSweepFailingSince?.getTime() ?? before.getTime();
+      const known = since.get(row.orgId);
+      since.set(row.orgId, known === undefined ? at : Math.min(known, at));
+    }
+    const listed = [...since.entries()]
+      .sort(([orgA, a], [orgB, b]) => a - b || orgA.localeCompare(orgB))
+      .slice(0, MAX_LISTED);
+    if (listed.length === 0) return [];
+    // `Org` is a system model: its names need no tenant scope.
+    const orgs = await prisma.org.findMany({
+      where: { id: { in: listed.map(([orgId]) => orgId) } },
+      select: { id: true, name: true },
+    });
+    const names = new Map(orgs.map((org) => [org.id, org.name]));
+    return listed.flatMap(([orgId]) => {
+      const orgName = names.get(orgId);
+      return orgName === undefined ? [] : [{ orgId, orgName }];
+    });
+  };
+  return isMultiTenant() ? runAsSystem('billing: orgs whose AI charges are waiting', read) : read();
 }
 
 /** One run of {@link aiChargeSweep} for `orgId`. Throws on a failure outside a row's charge. */
@@ -387,11 +498,14 @@ async function sweepOrg(
       AND NOT EXISTS (
         SELECT 1 FROM "billing_ledger_entry" e WHERE e."costLogId" = c."id" AND e."part" = 0
       )
+      AND NOT EXISTS (SELECT 1 FROM "failed_ai_charge" f WHERE f."costLogId" = c."id")
     ORDER BY c."createdAt" ASC, c."id" ASC
     LIMIT ${SWEEP_BATCH}`;
 
   const result: ChargeSweepResult = { ...EMPTY };
   let firstUnsettled: Date | null = null;
+  // Rows this run has just tried and recorded: the retry pass leaves them be.
+  const failedThisRun = new Set<string>();
   for (const row of rows) {
     let outcome: ChargeOutcome | 'failed';
     try {
@@ -402,6 +516,8 @@ async function sweepOrg(
         orgId,
         error: error instanceof Error ? error.message : String(error),
       });
+      await recordChargeFailure(row, failureCodeOf(error), now);
+      failedThisRun.add(row.id);
       outcome = 'failed';
     }
     if (outcome === 'no_price_book') {
@@ -441,5 +557,71 @@ async function sweepOrg(
       data: { chargedThrough: candidate },
     });
   }
+  // Rows waiting for a price book wait whatever their age: so do the retries.
+  if (!result.waiting) await retryFailedCharges(orgId, now, result, failedThisRun);
   return result;
+}
+
+/** The outcomes that settle a recorded failure: the row needs nothing more. */
+const SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
+  'charged',
+  'already_charged',
+  'not_charged',
+  'no_org',
+]);
+
+/**
+ * Retry the org's recorded failed charges, whatever their age (t-1233): at
+ * most {@link SWEEP_RETRY_BATCH}, the longest since tried first, so every
+ * record is reached in turn. A charge that goes through, or finds the row
+ * settled, deletes the record; one that fails again moves its last failure.
+ * A record whose cost row has been pruned cannot be charged: it stays, failed
+ * with `cost_row_missing`, for staff to write off. Adds to `result`.
+ */
+async function retryFailedCharges(
+  orgId: string,
+  now: Date,
+  result: ChargeSweepResult,
+  triedThisRun: ReadonlySet<string>
+): Promise<void> {
+  const records = await prisma.failedAiCharge.findMany({
+    // Not one this run has just recorded: it was tried a moment ago.
+    where: { orgId, costLogId: { notIn: [...triedThisRun] } },
+    orderBy: [{ lastFailedAt: 'asc' }, { costLogId: 'asc' }],
+    take: SWEEP_RETRY_BATCH,
+    select: { costLogId: true },
+  });
+  if (records.length === 0) return;
+  const rows = await prisma.aiCostLog.findMany({
+    where: { id: { in: records.map((record) => record.costLogId) } },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const { costLogId } of records) {
+    const row = byId.get(costLogId);
+    if (!row) {
+      await prisma.failedAiCharge.updateMany({
+        where: { costLogId },
+        data: { lastFailedAt: now, lastError: 'cost_row_missing' },
+      });
+      result.failed += 1;
+      continue;
+    }
+    let outcome: ChargeOutcome;
+    try {
+      outcome = await chargeCostRow(row);
+    } catch (error) {
+      logger.error('billing: a waiting AI charge failed again; it is retried next tick', {
+        costLogId,
+        orgId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await recordChargeFailure(row, failureCodeOf(error), now);
+      result.failed += 1;
+      continue;
+    }
+    if (!SETTLES.has(outcome)) continue;
+    await prisma.failedAiCharge.deleteMany({ where: { costLogId } });
+    if (outcome === 'charged') result.charged += 1;
+    else result.settled += 1;
+  }
 }

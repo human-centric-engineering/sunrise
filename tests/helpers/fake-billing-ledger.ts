@@ -8,7 +8,8 @@
  *
  * Unique keys it enforces as Postgres would, throwing a P2002-shaped error:
  * `(costLogId, part)`, `(orgId, activityKey, idempotencyKey)` with nulls
- * distinct, and `reversesEntryId`.
+ * distinct, and `reversesEntryId`. Failed charges (t-1233) are unique on
+ * `costLogId`.
  */
 
 import { Prisma } from '@prisma/client';
@@ -68,6 +69,20 @@ export interface FakeAccount {
   chargeSweepFailingSince: Date | null;
 }
 
+/** A failed AI charge waiting to be charged or written off (t-1233). */
+export interface FakeFailedCharge {
+  id: string;
+  costLogId: string;
+  operation: string;
+  activityKey: string | null;
+  ownKey: boolean;
+  occurredAt: Date;
+  firstFailedAt: Date;
+  lastFailedAt: Date;
+  lastError: string;
+  orgId: string;
+}
+
 type Where = Record<string, unknown>;
 
 function uniqueViolation(target: string): Prisma.PrismaClientKnownRequestError {
@@ -110,6 +125,8 @@ function matches(row: Record<string, unknown>, where: Where | undefined): boolea
           return false;
         if (op === 'not' && value === operand) return false;
         if (op === 'in' && !(operand as unknown[]).includes(value)) return false;
+        if (op === 'notIn' && (operand as unknown[]).includes(value)) return false;
+        if (op === 'gte' && !(value !== null && (value as Date) >= (operand as Date))) return false;
       }
       continue;
     }
@@ -135,6 +152,7 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
   const accounts = new Map<string, FakeAccount>();
   const lots: FakeLot[] = [];
   const entries: FakeEntry[] = [];
+  const failed: FakeFailedCharge[] = [];
   let seq = 0;
   let clock = 0;
   const nextId = (prefix: string) => `${prefix}${(++seq).toString().padStart(6, '0')}`;
@@ -158,6 +176,10 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     org: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         orgs.has(where.id) ? { id: where.id } : null,
+    },
+    // Hoisted below: a function declaration's object, filled before first use.
+    get failedAiCharge() {
+      return failedAiCharge;
     },
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
@@ -220,6 +242,11 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
         accounts.set(where.orgId, account);
         return { ...account };
       },
+      // `org: { status }` is not modelled: every org here is active.
+      findMany: async ({ where, select }: { where?: Where; select?: unknown }) =>
+        [...accounts.values()]
+          .filter((account) => matches(account as unknown as Record<string, unknown>, where))
+          .map((account) => pick(account as unknown as Record<string, unknown>, select)),
       updateMany: async ({ where, data }: { where: Where; data: Partial<FakeAccount> }) => {
         let count = 0;
         for (const account of accounts.values()) {
@@ -371,6 +398,93 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     },
   };
 
+  /** Order rows by a Prisma-style `orderBy` list of `{ field: 'asc' | 'desc' }`. */
+  function ordered<T>(rows: T[], orderBy: unknown): T[] {
+    const keys = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Record<
+      string,
+      'asc' | 'desc'
+    >[];
+    return [...rows].sort((a, b) => {
+      for (const key of keys) {
+        const [field, dir] = Object.entries(key)[0];
+        const x = (a as Record<string, unknown>)[field] as Date | string;
+        const y = (b as Record<string, unknown>)[field] as Date | string;
+        if (x < y) return dir === 'asc' ? -1 : 1;
+        if (x > y) return dir === 'asc' ? 1 : -1;
+      }
+      return 0;
+    });
+  }
+
+  const failedAiCharge = {
+    upsert: async ({
+      where,
+      create,
+      update,
+    }: {
+      where: { costLogId: string };
+      create: Omit<FakeFailedCharge, 'id'>;
+      update: Partial<FakeFailedCharge>;
+    }) => {
+      const existing = failed.find((f) => f.costLogId === where.costLogId);
+      if (existing) {
+        Object.assign(existing, update);
+        return { ...existing };
+      }
+      const row: FakeFailedCharge = { id: nextId('fail'), ...create };
+      failed.push(row);
+      return { ...row };
+    },
+    updateMany: async ({ where, data }: { where: Where; data: Partial<FakeFailedCharge> }) => {
+      let count = 0;
+      for (const row of failed) {
+        if (matches(row as unknown as Record<string, unknown>, where)) {
+          Object.assign(row, data);
+          count += 1;
+        }
+      }
+      return { count };
+    },
+    deleteMany: async ({ where }: { where: Where }) => {
+      const gone = failed.filter((row) =>
+        matches(row as unknown as Record<string, unknown>, where)
+      );
+      for (const row of gone) failed.splice(failed.indexOf(row), 1);
+      return { count: gone.length };
+    },
+    findMany: async ({
+      where,
+      select,
+      orderBy,
+      take,
+    }: {
+      where?: Where;
+      select?: unknown;
+      orderBy?: unknown;
+      take?: number;
+    }) =>
+      ordered(
+        failed.filter((row) => matches(row as unknown as Record<string, unknown>, where)),
+        orderBy
+      )
+        .slice(0, take ?? failed.length)
+        .map((row) => pick(row as unknown as Record<string, unknown>, select)),
+    count: async ({ where }: { where?: Where }) =>
+      failed.filter((row) => matches(row as unknown as Record<string, unknown>, where)).length,
+    groupBy: async ({ where, take }: { where?: Where; take?: number }) => {
+      const first = new Map<string, Date>();
+      for (const row of failed) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        const known = first.get(row.orgId);
+        if (!known || row.firstFailedAt < known) first.set(row.orgId, row.firstFailedAt);
+      }
+      return [...first.entries()]
+        .sort(([oa, a], [ob, b]) => a.getTime() - b.getTime() || oa.localeCompare(ob))
+        .slice(0, take ?? first.size)
+        .map(([orgId, firstFailedAt]) => ({ orgId, _min: { firstFailedAt } }));
+    },
+  };
+
   const client = {
     ...tx,
     $transaction: async <T>(fn: (client: typeof tx) => Promise<T>): Promise<T> => fn(tx),
@@ -392,7 +506,7 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     };
   }
 
-  return { client, tx, accounts, lots, entries, orgs, invariants };
+  return { client, tx, accounts, lots, entries, failed, orgs, invariants };
 }
 
 export type FakeLedgerDb = ReturnType<typeof createFakeLedgerDb>;

@@ -10,7 +10,9 @@
  * kind, paged, and downloadable as CSV. Refunds and disputes have no screen
  * of their own: they are rows here. A pack's refund that failed at the
  * provider after the balance was reduced for it is a line above the lots,
- * with staff's two ways to resolve it (t-1232).
+ * with staff's two ways to resolve it (t-1232). AI charges that failed and
+ * wait to be charged are a list above that, under every way to charge, each
+ * with staff's write-off (t-1233).
  *
  * Under postpaid there is no balance: the card reads "AI use this period",
  * and there are no acts and no lots. Every movement is the same.
@@ -37,6 +39,7 @@ import {
   OfflinePurchaseDialog,
 } from '@/components/admin/orgs/org-balance-forms';
 import { OrgRefundFailures } from '@/components/admin/orgs/org-refund-failures';
+import { OrgWaitingCharges } from '@/components/admin/orgs/org-waiting-charges';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -202,6 +205,13 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
             ` ${t('topUp.agreed', { name: topUp.agreedBy ?? t('topUp.someone'), date: date(topUp.consent.agreedAt) })}`}
         </p>
       )}
+
+      <OrgWaitingCharges
+        orgId={orgId}
+        charges={balance.waitingCharges}
+        total={balance.waitingChargesTotal}
+        mayChange={balance.mayChange}
+      />
 
       {prepaid && (
         <OrgRefundFailures

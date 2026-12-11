@@ -54,6 +54,8 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
     orgSeesGrantReason: true,
     worth: { currency: 'gbp', unitValueMicros: '10000', amountMinor: '1240' },
     lots: [],
+    waitingCharges: [],
+    waitingChargesTotal: 0,
     entries: [],
     nextCursor: null,
     ...overrides,

@@ -506,9 +506,11 @@ model OrgBillingAccount {
   balanceMicros            BigInt    @default(0)
   /// The sweep's watermark: every cost row created at or before it is settled.
   chargedThrough           DateTime
-  /// When the AI charge sweep began failing for this org (t-1224): set on the
-  /// first failed run, kept until a run succeeds, which clears it. Config
-  /// health lists the org once it is 24 hours old.
+  /// When the AI charge sweep's runs began failing as a whole for this org
+  /// (t-1224, narrowed by t-1233): set by a run that throws before it could
+  /// try its rows, kept while runs keep throwing, cleared by a run that
+  /// completes. A row whose own charge fails is a `FailedAiCharge` instead.
+  /// Config health lists the org once it is as old as the app's warning level.
   chargeSweepFailingSince  DateTime?
   /// Automatic top-up (t-1218): whether it is on, the balance that triggers a
   /// charge (micros), the pack, and the most charged in a UTC month (minor units).
@@ -669,6 +671,49 @@ model BillingLedgerEntry {
   @@index([priceBookVersionId])
   @@index([createdAt])
   @@map("billing_ledger_entry")
+}
+
+/// A cost row whose AI charge was tried and failed, kept until it is charged
+/// or staff write it off (§144 t-1233,
+/// `.context/billing/prepaid-balances.md#where-a-debit-happens`). The sweep
+/// retries it whatever its age, a batch a run, and deletes it when the charge
+/// goes through; a write-off records a zero USAGE entry (`notCharged`
+/// `written_off`) and deletes it. Config health warns once one has waited the
+/// app's level (an hour by default).
+///
+/// Live state, not a financial record: Cascade on the org, so erasing the org
+/// ends it. Its own table rather than a mark on `AiCostLog`, which is pruned
+/// on its own schedule and is not billing's: what it needs to be written off
+/// after its cost row is gone is copied here. `costLogId` is a plain column,
+/// as the ledger's is. Holds no error message, only its class or code.
+model FailedAiCharge {
+  id            String   @id @default(cuid())
+  /// The cost row whose charge failed. One record per row.
+  costLogId     String   @unique
+  /// The cost row's operation and the app's activity key, for the staff list
+  /// and for a write-off's entry.
+  operation     String
+  activityKey   String?
+  /// The call went out on the org's own key (an own-key fee).
+  ownKey        Boolean  @default(false)
+  /// When the call was made: the cost row's `createdAt`.
+  occurredAt    DateTime
+  firstFailedAt DateTime
+  lastFailedAt  DateTime
+  /// The last failure's class or code (a Prisma code, an error's name); never its message.
+  lastError     String
+
+  orgId String
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// The sweep's retry batch: the org's records, longest since tried first.
+  @@index([orgId, lastFailedAt])
+  /// Config health: records waiting since before the level, across orgs.
+  @@index([firstFailedAt])
+  @@map("failed_ai_charge")
 }
 
 /// What moved an org's balance, and which way.
