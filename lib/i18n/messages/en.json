@@ -2948,6 +2948,13 @@
             "readOnly": "Resolve it from the install organisation.",
             "topUp": "top-up"
           },
+          "waiting": {
+            "heading": "{count, plural, one {# AI charge waiting} other {# AI charges waiting}}",
+            "explain": "Charging these calls failed. The charge sweep tries them again on each run, however old they are, until they go through. Nothing is dropped unless you write it off.",
+            "more": "Showing the {shown} waiting longest of {total}.",
+            "line": "{what}, used {when}. First failed {since}; last error {error}.",
+            "readOnly": "Write them off from the install organisation."
+          },
           "movements": {
             "heading": "Every movement",
             "csv": "Download as CSV",
@@ -3014,7 +3021,8 @@
             "takesEffect": "Now, or later. Never in the past.",
             "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds.",
             "giveBackAmount": "Filled with the share the refund took. If part of the pack had expired unused, or the app keeps refunds to the pack's own credits, the refund took less: check its movements before saving.",
-            "settleReason": "How the customer was paid instead. Recorded with your name in the audit log."
+            "settleReason": "How the customer was paid instead. Recorded with your name in the audit log.",
+            "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry."
           },
           "grant": {
             "trigger": "Grant {unit}",
@@ -3047,6 +3055,15 @@
             "settleDescription": "The customer was paid some other way, so the credits stay taken. Nothing is added to the balance; the mark clears.",
             "settleSubmit": "Mark settled",
             "settleFailed": "The refund could not be marked settled"
+          },
+          "writeOff": {
+            "one": "Write off",
+            "all": "Write off all {count}",
+            "oneTitle": "Write off this charge",
+            "allTitle": "Write off {count} waiting charges",
+            "description": "The call is not charged, and it is never tried again. The ledger records an entry of zero marked written off, with your reason.",
+            "submit": "Write off",
+            "failed": "The charges could not be written off"
           },
           "offline": {
             "trigger": "Record an offline purchase",

@@ -837,6 +837,7 @@ POST /api/v1/admin/orgs/[id]/balance/grants
 POST /api/v1/admin/orgs/[id]/balance/adjustments
 POST /api/v1/admin/orgs/[id]/balance/offline-purchases
 POST /api/v1/admin/orgs/[id]/balance/refund-failures
+POST /api/v1/admin/orgs/[id]/balance/waiting-charges
 ```
 
 The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-balances.md#grants-adjustments-and-offline-purchases)).
@@ -845,7 +846,11 @@ unit). `GET` returns `{ orgId, account, lots, entries, nextCursor, mayChange }`:
 the account (`currency`, `balanceMicros`, `chargedThrough`), every lot (a
 pack's with its payment, including a failed refund's mark, t-1232), and a
 page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
-entry id), each with how it was priced. The writes take a `reason`:
+entry id), each with how it was priced. It also carries `waitingCharges`,
+the AI charges that failed and wait to be charged or written off (t-1233),
+longest waiting first and at most 100 (`{ costLogId, operation, activityKey,
+occurredAt, firstFailedAt, lastFailedAt, lastError }`, `lastError` a class or
+code, never a message), and `waitingChargesTotal`. The writes take a `reason`:
 
 - **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
 - **adjustments**: `{ amountMicros, reason, refundFailurePaymentId?, refundFailureMicros? }`,
@@ -858,6 +863,12 @@ entry id), each with how it was priced. The writes take a `reason`:
   a pack's failed refund settled another way: no entry, the mark clears;
   `404` when the payment carries none. Both answer `400` when the mark has
   changed since staff saw it. Audited as `org.balance.refund_failure_settled`;
+- **waiting-charges**: `{ costLogIds, reason }` (t-1233), 1 to 100 waiting
+  charges written off: each gets a USAGE entry of zero with `notCharged:
+written_off` and the reason, and is never retried. `400` when any is no
+  longer waiting, and none is written off. Answers `writtenOff` beside the
+  usual fields. Audited as `org.balance.charges_written_off`; under every way
+  to charge, postpaid included;
 - **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
 reason?, expiresAt? }`; the currency must be the org's billing currency (an
   account with none takes this one).

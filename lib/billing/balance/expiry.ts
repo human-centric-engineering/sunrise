@@ -12,26 +12,21 @@
  * is on when the period starts.
  *
  * {@link pruneDetachedFinancialRecords} is the system job that deletes an
- * erased org's lots and entries once they are older than
- * {@link FINANCIAL_RECORD_RETENTION_YEARS}. The ledger's trigger lets it,
- * because their org is null; a live org's records are never pruned.
+ * erased org's lots, entries and payments once they are older than the app's
+ * retention period (`setFinancialRecordRetention()`, t-1230; seven years
+ * unless it declares another). The ledger's trigger lets it, because their
+ * org is null; a live org's records are never pruned.
  */
 
 import { Prisma } from '@prisma/client';
 
 import { isExemptOrg, prepaidCharging } from '@/lib/billing/balance/gate';
 import { withAccountLock } from '@/lib/billing/balance/ledger';
-import { aiCharging } from '@/lib/billing/plans';
+import { aiCharging, billingPlansFailed, financialRecordRetentionYears } from '@/lib/billing/plans';
 import { balanceKeyOf, resolveOrgPricing } from '@/lib/billing/price-book';
 import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
 import { orgIdForCall } from '@/lib/tenancy/context';
-
-/**
- * How long a detached financial record is kept: six years from the end of
- * the financial year it falls in, which UK company and tax law ask for,
- * rounded up.
- */
-export const FINANCIAL_RECORD_RETENTION_YEARS = 7;
 
 /** The most detached rows of each table one run deletes. */
 export const RETENTION_BATCH = 1000;
@@ -180,19 +175,48 @@ export async function balanceExpiry(now: Date = new Date()): Promise<BalanceExpi
   return { lapsed, allowances };
 }
 
+/** What one run of the retention job deleted, of each kind (its log line also says the cutoff). */
+export interface FinancialRecordPruneResult {
+  entriesDeleted: number;
+  lotsDeleted: number;
+  paymentsDeleted: number;
+}
+
+const NONE_DELETED: FinancialRecordPruneResult = {
+  entriesDeleted: 0,
+  lotsDeleted: 0,
+  paymentsDeleted: 0,
+};
+
 /**
  * Delete detached lots, entries and payments (an erased org's) older than
- * the retention period, a batch at a time. A system job: a detached row is no
- * org's, so no org's scope can see it. An entry is deleted with the entry
- * reversing it, and a lot only once no entry names it. At rest (no way to
- * charge chosen) it makes no query, as every job here does.
+ * the app's retention period (t-1230), a batch at a time. A system job: a
+ * detached row is no org's, so no org's scope can see it. An entry is deleted
+ * with the entry reversing it, and a lot only once no entry names it. At rest
+ * (no way to charge chosen) it makes no query, as every job here does, so a
+ * declared period applies while the app charges in some way: an app that
+ * stops charging keeps its detached records until it charges again (review
+ * round 2).
+ *
+ * **A failed billing init deletes nothing.** Its period was rolled back to
+ * Sunrise's default, which may be shorter than the app meant, so the run
+ * stops and logs why. **Each run logs** how many rows of each kind it
+ * deleted and the cutoff it used, so a shortened period leaves a record of
+ * what went.
  */
 export async function pruneDetachedFinancialRecords(
   now: Date = new Date()
-): Promise<{ entriesDeleted: number; lotsDeleted: number; paymentsDeleted: number }> {
-  if (!aiCharging()) return { entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 0 };
+): Promise<FinancialRecordPruneResult> {
+  if (billingPlansFailed()) {
+    logger.error(
+      'billing: the app’s billing init failed, so its financial record retention period is unknown; no financial record was deleted this run'
+    );
+    return NONE_DELETED;
+  }
+  if (!aiCharging()) return NONE_DELETED;
+  const years = financialRecordRetentionYears();
   const cutoff = new Date(now);
-  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - FINANCIAL_RECORD_RETENTION_YEARS);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - years);
   const old = { orgId: null, createdAt: { lt: cutoff } };
   const entries = await prisma.billingLedgerEntry.findMany({
     where: {
@@ -235,9 +259,15 @@ export async function pruneDetachedFinancialRecords(
       },
     },
   });
-  return {
+  const result: FinancialRecordPruneResult = {
     entriesDeleted: deletedEntries.count,
     lotsDeleted: lots.count,
     paymentsDeleted: payments.count,
   };
+  logger.info('billing: detached financial records past retention deleted', {
+    retentionYears: years,
+    cutoff: cutoff.toISOString(),
+    ...result,
+  });
+  return result;
 }

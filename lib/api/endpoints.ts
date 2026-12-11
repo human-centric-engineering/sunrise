@@ -141,6 +141,9 @@ export const API = {
     orgBalanceAdjustments: (id: string): string => `/api/v1/admin/orgs/${id}/balance/adjustments`,
     orgBalanceRefundFailures: (id: string): string =>
       `/api/v1/admin/orgs/${id}/balance/refund-failures`,
+    /** Write off an org's AI charges that failed and wait (§144 t-1233) */
+    orgBalanceWaitingCharges: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/waiting-charges`,
     orgBalanceOfflinePurchases: (id: string): string =>
       `/api/v1/admin/orgs/${id}/balance/offline-purchases`,
     /** The prepaid ledger as a CSV, for one org or every org (§144) */

@@ -33,6 +33,9 @@ const mocks = vi.hoisted(() => ({
   prepaidCharging: vi.fn(),
   isExemptOrg: vi.fn(),
   aiCharging: vi.fn(),
+  billingPlansFailed: vi.fn(),
+  retentionYears: vi.fn(),
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   resolveOrgPricing: vi.fn(),
   orgIdForCall: vi.fn(),
 }));
@@ -43,7 +46,12 @@ vi.mock('@/lib/billing/balance/gate', () => ({
   prepaidCharging: mocks.prepaidCharging,
   isExemptOrg: mocks.isExemptOrg,
 }));
-vi.mock('@/lib/billing/plans', () => ({ aiCharging: mocks.aiCharging }));
+vi.mock('@/lib/billing/plans', () => ({
+  aiCharging: mocks.aiCharging,
+  billingPlansFailed: mocks.billingPlansFailed,
+  financialRecordRetentionYears: mocks.retentionYears,
+}));
+vi.mock('@/lib/logging', () => ({ logger: mocks.logger }));
 vi.mock('@/lib/billing/price-book', () => ({
   resolveOrgPricing: mocks.resolveOrgPricing,
   balanceKeyOf: (charging: { way: string; currencies: string[] }, currency?: string | null) =>
@@ -53,7 +61,6 @@ vi.mock('@/lib/tenancy/context', () => ({ orgIdForCall: mocks.orgIdForCall }));
 
 import type { AiCharging, AiChargingWay } from '@/lib/billing/ai-charging';
 import {
-  FINANCIAL_RECORD_RETENTION_YEARS,
   RETENTION_BATCH,
   allowancePeriodOf,
   balanceExpiry,
@@ -508,6 +515,11 @@ describe('balanceExpiry', () => {
 describe('pruneDetachedFinancialRecords', () => {
   const CUTOFF = new Date('2019-12-07T10:00:00.000Z');
 
+  beforeEach(() => {
+    mocks.billingPlansFailed.mockReturnValue(false);
+    mocks.retentionYears.mockReturnValue(7);
+  });
+
   it('makes no query at rest', async () => {
     mocks.aiCharging.mockReturnValue(null);
 
@@ -531,7 +543,6 @@ describe('pruneDetachedFinancialRecords', () => {
 
     await pruneDetachedFinancialRecords(NOW);
 
-    expect(FINANCIAL_RECORD_RETENTION_YEARS).toBe(7);
     expect(NOW.getTime()).toBe(before);
     const entryQuery = mocks.db.billingLedgerEntry.findMany.mock.calls[0]?.[0];
     expect(entryQuery.where.orgId).toBeNull();
@@ -620,6 +631,11 @@ describe('pruneDetachedFinancialRecords', () => {
 describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
   const CUTOFF = new Date('2019-12-07T10:00:00.000Z');
 
+  beforeEach(() => {
+    mocks.billingPlansFailed.mockReturnValue(false);
+    mocks.retentionYears.mockReturnValue(7);
+  });
+
   it('finds only detached payments older than the cutoff, a batch at a time', async () => {
     mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
 
@@ -670,5 +686,111 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
     for (const [args] of mocks.db.billingPayment.deleteMany.mock.calls) {
       expect(args).toEqual({ where: { id: { in: [] } } });
     }
+  });
+});
+
+describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () => {
+  beforeEach(() => {
+    mocks.billingPlansFailed.mockReturnValue(false);
+    mocks.aiCharging.mockReturnValue(chargingFor('postpaid'));
+  });
+
+  const cutoffs = () => [
+    mocks.db.billingLedgerEntry.findMany.mock.calls[0]?.[0].where.createdAt,
+    mocks.db.billingLot.findMany.mock.calls[0]?.[0].where.createdAt,
+    mocks.db.billingPayment.findMany.mock.calls[0]?.[0].where.createdAt,
+  ];
+
+  it.each([
+    ['ten years, longer', 10, '2016-12-07T10:00:00.000Z'],
+    ['three years, shorter', 3, '2023-12-07T10:00:00.000Z'],
+    ['one year', 1, '2025-12-07T10:00:00.000Z'],
+  ])('moves every cutoff to the period declared: %s', async (_label, years, at) => {
+    mocks.retentionYears.mockReturnValue(years);
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(cutoffs()).toEqual([{ lt: new Date(at) }, { lt: new Date(at) }, { lt: new Date(at) }]);
+  });
+
+  it('runs whichever way the app charges: under postpaid as under a prepaid way', async () => {
+    mocks.retentionYears.mockReturnValue(7);
+    await pruneDetachedFinancialRecords(NOW);
+    expect(mocks.db.billingLedgerEntry.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 7, 10])(
+    'never touches a live org’s rows: every read and delete is of detached rows, under %i years',
+    async (years) => {
+      mocks.retentionYears.mockReturnValue(years);
+      mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
+      mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 1 });
+
+      await pruneDetachedFinancialRecords(NOW);
+
+      expect(mocks.db.billingLedgerEntry.findMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+      expect(mocks.db.billingLedgerEntry.deleteMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+      expect(mocks.db.billingLot.findMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+      expect(mocks.db.billingPayment.findMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+    }
+  );
+
+  it('logs what each run deleted of each kind, the period and the cutoff', async () => {
+    mocks.retentionYears.mockReturnValue(3);
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
+    mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 4 });
+    mocks.db.billingLot.findMany.mockResolvedValue([{ id: 'lot-a' }]);
+    mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 5 });
+    mocks.db.billingPayment.findMany.mockResolvedValue([{ id: 'pay-a' }]);
+    mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 6 });
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      'billing: detached financial records past retention deleted',
+      {
+        retentionYears: 3,
+        cutoff: '2023-12-07T10:00:00.000Z',
+        entriesDeleted: 4,
+        lotsDeleted: 5,
+        paymentsDeleted: 6,
+      }
+    );
+  });
+
+  it('logs a run that deleted nothing too, with its cutoff', async () => {
+    mocks.retentionYears.mockReturnValue(7);
+    mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
+    mocks.db.billingLot.findMany.mockResolvedValue([]);
+    mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 0 });
+    mocks.db.billingPayment.findMany.mockResolvedValue([]);
+    mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 0 });
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      'billing: detached financial records past retention deleted',
+      expect.objectContaining({ cutoff: '2019-12-07T10:00:00.000Z', entriesDeleted: 0 })
+    );
+  });
+
+  it('deletes nothing, and says why, when the app’s billing init failed', async () => {
+    mocks.billingPlansFailed.mockReturnValue(true);
+    mocks.retentionYears.mockReturnValue(7);
+
+    await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
+      entriesDeleted: 0,
+      lotsDeleted: 0,
+      paymentsDeleted: 0,
+    });
+
+    expect(mocks.db.billingLedgerEntry.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingLot.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.db.billingPayment.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.retentionYears).not.toHaveBeenCalled();
+    expect(mocks.logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('no financial record was deleted this run')
+    );
   });
 });

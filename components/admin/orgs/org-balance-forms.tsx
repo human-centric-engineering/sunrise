@@ -561,6 +561,75 @@ export function SettleRefundFailureDialog({
   );
 }
 
+// ─── Writing off waiting AI charges (t-1233) ───────────────────────────────
+
+export interface WriteOffChargesProps {
+  orgId: string;
+  /** The waiting charges' cost rows, as the page listed them. */
+  costLogIds: readonly string[];
+  /** Whether this writes off every charge listed, rather than one. */
+  all: boolean;
+}
+
+/**
+ * Write off one waiting AI charge, or every one listed, with a reason. The
+ * route refuses, writing off none, when any of them stopped waiting since
+ * the page was loaded.
+ */
+export function WriteOffChargesDialog({ orgId, costLogIds, all }: WriteOffChargesProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const router = useRouter();
+  const [reason, setReason] = useState('');
+  const reset = () => setReason('');
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('writeOff.failed'),
+    reset
+  );
+  const fieldId = all ? 'write-off-all-reason' : `write-off-reason-${costLogIds[0] ?? ''}`;
+
+  const submit = async () => {
+    save.clear();
+    const check = problemList();
+    if (!reasonSchema.safeParse(reason).success) check.add(fieldId, t('invalidReason'));
+    if (save.block(check.problems)) return;
+    setPending(true);
+    try {
+      await apiClient.post(API.ADMIN.orgBalanceWaitingCharges(orgId), {
+        body: { costLogIds: [...costLogIds], reason: reason.trim() },
+      });
+      setOpen(false);
+      reset();
+      router.refresh();
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <StaffDialog
+      trigger={all ? t('writeOff.all', { count: costLogIds.length }) : t('writeOff.one')}
+      title={all ? t('writeOff.allTitle', { count: costLogIds.length }) : t('writeOff.oneTitle')}
+      description={t('writeOff.description')}
+      submitLabel={t('writeOff.submit')}
+      pending={pending}
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
+      onSubmit={() => void submit()}
+      failure={save.failure}
+      dialog={dialog}
+    >
+      <ReasonField
+        id={fieldId}
+        value={reason}
+        onChange={setReason}
+        help={t('help.writeOffReason')}
+      />
+    </StaffDialog>
+  );
+}
+
 // ─── Offline purchase ───────────────────────────────────────────────────────
 
 export interface OfflinePurchaseFormProps {

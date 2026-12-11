@@ -159,7 +159,7 @@ function job<T, R = undefined>(spec: {
  * | `usageNotices`            | 15 min   | system  | tells an org near or at a warn item's allowance, once per window    |
  * | `aiChargeSweep`           | every    | per-org | charges a cost row the inline charge missed within a tick or two   |
  * | `balanceExpiry`           | 1 hour   | per-org | lapses lots past their date; makes a period's plan allowance once  |
- * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after 7 years            |
+ * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after the app's period   |
  * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
  *
  * `platformAgents` does real work only after a deploy changes the platform
@@ -391,7 +391,9 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
   job({
     name: 'financialRecordRetention',
     // Once, not once per org: a detached record (an erased org's) has no
-    // org, so no org's scope can see it (§144 t-1216).
+    // org, so no org's scope can see it (§144 t-1216). The period is the
+    // app's (`setFinancialRecordRetention()`, seven years by default, t-1230);
+    // a run after a failed billing init deletes nothing.
     scope: {
       system:
         'financialRecordRetention: delete erased orgs’ billing lots, ledger entries and payments past retention (t-1216, t-1217)',

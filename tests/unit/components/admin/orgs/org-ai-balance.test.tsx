@@ -54,6 +54,8 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
     orgSeesGrantReason: true,
     worth: { currency: 'gbp', unitValueMicros: '10000', amountMinor: '1240' },
     lots: [],
+    waitingCharges: [],
+    waitingChargesTotal: 0,
     entries: [],
     nextCursor: null,
     ...overrides,
@@ -834,5 +836,34 @@ describe('OrgAiBalance: postpaid', () => {
     const [row] = rowsUnder('Every movement');
     expect(row).toHaveLength(6);
     expect(row.slice(3, 5)).toEqual(['$0.01', '10%']);
+  });
+});
+
+describe('OrgAiBalance: AI charges waiting (t-1233)', () => {
+  const charge = {
+    costLogId: 'cost-1',
+    operation: 'chat',
+    activityKey: null,
+    occurredAt: '2026-12-09T09:30:00.000Z',
+    firstFailedAt: '2026-12-09T09:31:00.000Z',
+    lastFailedAt: '2026-12-10T09:31:00.000Z',
+    lastError: 'P2034',
+  };
+
+  it('lists them from the balance it was given, under a prepaid way', () => {
+    renderBalance({ balance: balance({ waitingCharges: [charge], waitingChargesTotal: 1 }) });
+    expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
+  });
+
+  it('lists them under postpaid too', () => {
+    renderBalance({
+      balance: balance({ way: 'postpaid', waitingCharges: [charge], waitingChargesTotal: 1 }),
+    });
+    expect(screen.getByTestId('org-waiting-charges')).toBeInTheDocument();
+  });
+
+  it('shows nothing for them while none waits', () => {
+    renderBalance();
+    expect(screen.queryByTestId('org-waiting-charges')).not.toBeInTheDocument();
   });
 });

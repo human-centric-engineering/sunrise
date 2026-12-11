@@ -68,6 +68,17 @@ export const settleRefundFailureSchema = z
   })
   .strict();
 
+/**
+ * `POST /api/v1/admin/orgs/[id]/balance/waiting-charges`: write off AI charges
+ * that failed and wait (t-1233), named by their cost rows as staff saw them.
+ */
+export const writeOffWaitingChargesSchema = z
+  .object({
+    costLogIds: z.array(z.string().trim().min(1).max(64)).min(1).max(100),
+    reason,
+  })
+  .strict();
+
 /** `POST /api/v1/admin/orgs/[id]/balance/offline-purchases`. */
 export const offlinePurchaseSchema = z
   .object({

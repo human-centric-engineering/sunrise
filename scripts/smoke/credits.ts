@@ -16,6 +16,14 @@
  *   • **The three invariants hold under concurrency**: rounds of two general
  *     debits racing a grant, then the balance equals the ledger's sum and the
  *     lots' remainder.
+ *   • **A failed charge is kept and retried past the day** (t-1233): a
+ *     temporary trigger refuses the row's ledger insert, so the inline
+ *     charge really fails and records it; the row and its record are aged two
+ *     days, past the sweep's look-back, and the sweep still tries it; the
+ *     trigger is dropped (the cause fixed) and two racing sweeps charge it
+ *     once, at the hand-computed 3.9 credits, and remove the record. A
+ *     second failed row is written off by staff first: a zero entry marked
+ *     `written_off`, never retried.
  *   • **A shortfall, and its settlement** by the next lot.
  *   • **New work is refused below the reserve** with the `balance` code, and
  *     admitted work is not.
@@ -35,11 +43,16 @@
 import '@/prisma/load-env';
 
 import { setAiCharging } from '@/lib/billing/ai-charging';
-import { aiChargeSweep, chargeCostRow } from '@/lib/billing/balance/charge';
+import {
+  aiChargeSweep,
+  chargeCostRow,
+  chargeCostRowQuietly,
+  failingChargeSweeps,
+} from '@/lib/billing/balance/charge';
 import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
 import { balanceExpiry } from '@/lib/billing/balance/expiry';
 import { forgetBalances, withAdmittedWork } from '@/lib/billing/balance/gate';
-import { grantBalance } from '@/lib/billing/balance/staff';
+import { grantBalance, writeOffWaitingCharges } from '@/lib/billing/balance/staff';
 import { mayStartWork } from '@/lib/billing/balance/start';
 import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
@@ -54,6 +67,9 @@ import {
 } from '@/lib/validations/price-book';
 
 const stamp = Date.now().toString(36);
+/** The temporary trigger that makes a chosen row's charge fail (t-1233). */
+const FAIL_FN = `smoke_credits_fail_${stamp}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const startedAt = new Date();
 const FIXTURE_NOTE = 'smoke:credits fixture';
 const CREDIT = 1_000_000n;
@@ -291,6 +307,101 @@ async function main(): Promise<void> {
     check(again.charged === 0, 'a second sweep charges nothing');
     check((await entriesFor(id, stray.id)).length === 1, 'the row still has one entry');
 
+    console.log('\nA failed charge is kept, retried past the day, and charged once (t-1233)');
+    const failing = await strayCostRow(id, 0.03, 2 * 60 * 1000);
+    const doomed = await strayCostRow(id, 0.05, 2 * 60 * 1000);
+    costRowIds.push(failing.id, doomed.id);
+    // The cause: the database refuses these two rows' ledger entries.
+    await runAsSystem('smoke:credits failing trigger', async () => {
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION "${FAIL_FN}"() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'smoke: charge refused'; END $$`
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER "${FAIL_FN}" BEFORE INSERT ON "billing_ledger_entry" FOR EACH ROW
+         WHEN (NEW."costLogId" IN ('${failing.id}', '${doomed.id}')) EXECUTE FUNCTION "${FAIL_FN}"()`
+      );
+    });
+    check((await chargeCostRowQuietly(failing)) === 'failed', 'the inline charge fails');
+    check((await chargeCostRowQuietly(doomed)) === 'failed', 'and so does the other row’s');
+    const failures = await runAsOrg(id, () =>
+      prisma.failedAiCharge.findMany({ where: { orgId: id }, orderBy: { costLogId: 'asc' } })
+    );
+    check(failures.length === 2, `both failures are recorded (${failures.length})`);
+    check(
+      failures.every((r) => !r.lastError.includes('smoke: charge refused')),
+      `the record keeps the error's code, not its message (${failures[0]?.lastError})`
+    );
+    // Aged past the day's look-back: the call and its first failure two days ago.
+    const twoDaysAgo = new Date(Date.now() - 2 * DAY_MS);
+    await runAsOrg(id, async () => {
+      await prisma.aiCostLog.updateMany({
+        where: { id: { in: [failing.id, doomed.id] } },
+        data: { createdAt: twoDaysAgo },
+      });
+      await prisma.failedAiCharge.updateMany({
+        where: { orgId: id },
+        data: { occurredAt: twoDaysAgo, firstFailedAt: twoDaysAgo, lastFailedAt: twoDaysAgo },
+      });
+    });
+    const stillFailing = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      stillFailing.failed === 2,
+      `the sweep still tries both, two days old (${stillFailing.failed} failed)`
+    );
+    check(
+      (await failingChargeSweeps()).some((org) => org.orgId === id),
+      'config health lists the org: a charge has waited more than an hour'
+    );
+    await runAsSystem('smoke:credits fix the cause', async () => {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER "${FAIL_FN}" ON "billing_ledger_entry"`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION "${FAIL_FN}"()`);
+    });
+    // Before the next sweep, staff decide the other one is not to be charged.
+    const writeOff = await writeOffWaitingCharges(id, {
+      costLogIds: [doomed.id],
+      reason: 'smoke: not to be charged',
+    });
+    check(writeOff.entryIds.length === 1, 'staff write the other one off');
+    // 0.03 USD = 30,000 micro-USD; × 13,000 bps × 100,000,000 ÷ 10¹⁰ = 3,900,000 micros.
+    check(expectedCharge(0.03) === 3_900_000n, 'by hand: $0.03 at 30% is 3.9 credits');
+    const raced = await Promise.all([
+      runAsOrg(id, () => aiChargeSweep()),
+      runAsOrg(id, () => aiChargeSweep()),
+    ]);
+    check(
+      raced[0].charged + raced[1].charged === 1,
+      `two racing sweeps charge it once (${raced[0].charged} + ${raced[1].charged})`
+    );
+    const late = await entriesFor(id, failing.id);
+    check(
+      late.length === 1 && late[0].amountMicros === -3_900_000n,
+      `the cause fixed, it is charged once, at 3.9 credits (${late[0]?.amountMicros})`
+    );
+    check(
+      late[0]?.occurredAt.getTime() === twoDaysAgo.getTime(),
+      'dated when the call was made, two days before'
+    );
+    const written = await entriesFor(id, doomed.id);
+    check(
+      written.length === 1 &&
+        written[0].amountMicros === 0n &&
+        written[0].notCharged === 'written_off' &&
+        written[0].reason === 'smoke: not to be charged',
+      'the written-off row has one zero entry, written_off, with the reason'
+    );
+    const leftOver = await runAsOrg(id, () =>
+      prisma.failedAiCharge.count({ where: { orgId: id } })
+    );
+    check(leftOver === 0, 'no charge waits any more');
+    check(
+      !(await failingChargeSweeps()).some((org) => org.orgId === id),
+      'and config health no longer lists the org'
+    );
+    const after = await runAsOrg(id, () => aiChargeSweep());
+    check(after.charged === 0 && after.failed === 0, 'a later sweep charges and tries nothing');
+    checkInvariants(await ledgerState(id), 'after the late charge');
+
     console.log('\nThe general debit');
     const first = await debitBalance(id, {
       activity: 'smoke_export',
@@ -457,7 +568,7 @@ async function main(): Promise<void> {
         where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
       })
     );
-    check(kept === 4, `the org's usage entries outlive it, detached (${kept})`);
+    check(kept === 6, `the org's usage entries outlive it, detached (${kept})`);
     const audit = await runAsSystem('smoke:credits audit row', () =>
       prisma.aiAdminAuditLog.findFirst({
         where: { action: 'org.erase', entityId: id },
@@ -491,6 +602,9 @@ async function main(): Promise<void> {
 async function cleanUp(orgId: string | null, erased: boolean, costRowIds: string[]) {
   if (orgId === null) return;
   await runAsSystem('smoke:credits clean-up', async () => {
+    // A run that stopped before the cause was fixed leaves its trigger.
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${FAIL_FN}" ON "billing_ledger_entry"`);
+    await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${FAIL_FN}"()`);
     if (!erased) await prisma.org.deleteMany({ where: { id: orgId } });
     // The org is gone, so its entries and lots have no org: the trigger lets
     // a detached entry go. Reversals first, then the rest, then the lots.

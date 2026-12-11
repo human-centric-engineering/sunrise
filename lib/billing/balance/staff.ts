@@ -14,6 +14,10 @@
  * the credits back, or {@link settleRefundFailure} records that it was
  * settled another way. Either clears the payment's mark.
  *
+ * An AI charge that failed and waits to be charged (t-1233) is written off
+ * here ({@link writeOffWaitingCharges}): a zero USAGE entry whose
+ * `notCharged` is `written_off`, so the sweep never retries it.
+ *
  * The routes audit each act (`logAdminAction`) and refuse it from outside the
  * install org; this module moves the balance and answers what it did.
  *
@@ -69,6 +73,8 @@ export interface StaffActResult {
   balanceAfterMicros: bigint;
   /** A refund failure this act resolved (t-1232): the payment and the share its mark held. */
   refundFailure?: { paymentId: string; micros: bigint };
+  /** The cost rows whose waiting charges this act wrote off (t-1233). */
+  writtenOff?: string[];
 }
 
 /**
@@ -248,6 +254,78 @@ export async function settleRefundFailure(
   });
 }
 
+/** The `notCharged` reason of a waiting charge staff wrote off (t-1233). */
+export const WRITTEN_OFF = 'written_off';
+
+/** The most waiting charges one write-off takes: as many as the staff read lists. */
+export const MAX_WRITE_OFF = 100;
+
+/**
+ * Write off AI charges that failed and are waiting (t-1233): for each cost
+ * row, a USAGE entry of zero whose `notCharged` is `written_off` and whose
+ * reason is staff's, and its `FailedAiCharge` deleted, so the sweep never
+ * retries it and the ledger's CSV shows it. Under any way to charge, since a
+ * postpaid org's charges wait too.
+ *
+ * Staff decide on the charges they saw: under the account row (which the
+ * sweep's charge also takes), every one must still be waiting, or nothing is
+ * written off and the act is refused, so a charge that went through meanwhile
+ * is never written off unseen, and one that arrived meanwhile is not taken.
+ */
+export async function writeOffWaitingCharges(
+  orgId: string,
+  input: { costLogIds: readonly string[]; reason: string }
+): Promise<StaffActResult> {
+  if (!aiCharging()) {
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
+  }
+  await requireOrg(orgId);
+  const ids = [...new Set(input.costLogIds)];
+  if (ids.length === 0 || ids.length > MAX_WRITE_OFF) {
+    throw new BalanceError('INVALID', `costLogIds: from 1 to ${MAX_WRITE_OFF} waiting charges`);
+  }
+  return locked(orgId, async (ledger) => {
+    const records = await ledger.tx.failedAiCharge.findMany({
+      where: { orgId, costLogId: { in: ids } },
+      select: {
+        costLogId: true,
+        operation: true,
+        activityKey: true,
+        ownKey: true,
+        occurredAt: true,
+      },
+    });
+    const charged = await ledger.tx.billingLedgerEntry.findMany({
+      where: { costLogId: { in: ids }, part: 0 },
+      select: { costLogId: true },
+    });
+    if (records.length !== ids.length || charged.length > 0) {
+      throw new BalanceError(
+        'INVALID',
+        'costLogIds: a charge is no longer waiting (it was charged or written off since the page was loaded); reload it'
+      );
+    }
+    const byId = new Map(records.map((record) => [record.costLogId, record]));
+    const entryIds: string[] = [];
+    for (const costLogId of ids) {
+      const record = byId.get(costLogId);
+      if (!record) continue;
+      const entry = await ledger.record('USAGE', 0n, {
+        costLogId,
+        operation: record.operation,
+        activityKey: record.activityKey,
+        ownKey: record.ownKey,
+        notCharged: WRITTEN_OFF,
+        reason: input.reason,
+        occurredAt: record.occurredAt,
+      });
+      entryIds.push(entry.id);
+    }
+    await ledger.tx.failedAiCharge.deleteMany({ where: { orgId, costLogId: { in: ids } } });
+    return { lotId: null, entryIds, balanceAfterMicros: ledger.balanceMicros, writtenOff: ids };
+  });
+}
+
 /**
  * Record a payment made outside the provider: a lot of `amountMicros` worth
  * `moneyValueMinor` in `currency`, which must be the org's billing currency.
@@ -396,6 +474,16 @@ const STAFF_ENTRY_SELECT = {
   createdAt: true,
 } as const;
 
+const WAITING_SELECT = {
+  costLogId: true,
+  operation: true,
+  activityKey: true,
+  occurredAt: true,
+  firstFailedAt: true,
+  lastFailedAt: true,
+  lastError: true,
+} as const;
+
 /** Everything about an org's balance, for platform staff. */
 export interface StaffBalanceView {
   /** How the app charges: under `postpaid` there are no lots and no balance to change. */
@@ -422,6 +510,13 @@ export interface StaffBalanceView {
   /** What the balance is worth at the price list's display value; as the org's view, never left out here. */
   worth: { currency: string; unitValueMicros: bigint; amountMinor: bigint } | null;
   lots: Prisma.BillingLotGetPayload<{ select: typeof LOT_SELECT }>[];
+  /**
+   * AI charges that failed and wait to be charged or written off (t-1233),
+   * the longest waiting first, at most {@link MAX_WRITE_OFF}; and how many
+   * there are in all. Under every way to charge.
+   */
+  waitingCharges: Prisma.FailedAiChargeGetPayload<{ select: typeof WAITING_SELECT }>[];
+  waitingChargesTotal: number;
   entries: (Prisma.BillingLedgerEntryGetPayload<{ select: typeof STAFF_ENTRY_SELECT }> & {
     /** What the cost row says the call cost the platform, in US dollars; null when it has none or was pruned. */
     costUsd: string | null;
@@ -478,6 +573,16 @@ export async function staffBalanceView(
           select: LOT_SELECT,
         })
       : [];
+    const waitingCharges = await prisma.failedAiCharge.findMany({
+      where: { orgId },
+      orderBy: [{ firstFailedAt: 'asc' }, { costLogId: 'asc' }],
+      take: MAX_WRITE_OFF,
+      select: WAITING_SELECT,
+    });
+    const waitingChargesTotal =
+      waitingCharges.length < MAX_WRITE_OFF
+        ? waitingCharges.length
+        : await prisma.failedAiCharge.count({ where: { orgId } });
     const { rows, more } = await entryPage(orgId, page, STAFF_ENTRY_SELECT);
     const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
     // What the org can spend, as its own view reads it: lots past their date
@@ -514,6 +619,8 @@ export async function staffBalanceView(
             }
           : null,
       lots,
+      waitingCharges,
+      waitingChargesTotal,
       entries: rows.map((row) => ({
         ...row,
         costUsd: row.costLogId ? (costs.get(row.costLogId) ?? null) : null,

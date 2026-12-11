@@ -165,7 +165,7 @@ describe('AI charging config-health checks', () => {
     expect((await check('ai_charging_currency_mismatch')).present).toBe(false);
   });
 
-  it('ai_charging_sweep_failing (t-1224): critical while an org’s charge sweep has failed for a day', async () => {
+  it('ai_charging_sweep_failing (t-1224, t-1233): critical while an org has a charge waiting the level', async () => {
     state.charging = { way: 'prepaid_unit' };
     expect(await check('ai_charging_sweep_failing')).toEqual({
       applicable: true,
@@ -183,7 +183,11 @@ describe('AI charging config-health checks', () => {
 
   it('ai_charging_sweep_failing says nothing of amounts: presence only', () => {
     const found = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'ai_charging_sweep_failing');
-    expect(found?.description).toContain('24 hours');
+    // The level is the app's (t-1233): an hour by default, never "24 hours".
+    expect(found?.description).toContain("app's warning level");
+    expect(found?.description).toContain('an hour');
+    expect(found?.description).not.toContain('24 hours');
+    expect(found?.remediation).toContain('write it off');
     expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
   });
 

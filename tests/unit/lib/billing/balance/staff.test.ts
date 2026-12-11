@@ -16,6 +16,7 @@ const mockPrisma = vi.hoisted(() => ({
   billingLot: { findMany: vi.fn(), aggregate: vi.fn() },
   billingLedgerEntry: { findMany: vi.fn() },
   aiCostLog: { findMany: vi.fn() },
+  failedAiCharge: { findMany: vi.fn(), count: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
@@ -132,6 +133,8 @@ beforeEach(() => {
   mockPrisma.org.findUnique.mockResolvedValue({ id: ORG });
   mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: null } });
   mockPrisma.aiCostLog.findMany.mockResolvedValue([]);
+  mockPrisma.failedAiCharge.findMany.mockResolvedValue([]);
+  mockPrisma.failedAiCharge.count.mockResolvedValue(0);
   mockOrgCurrency.mockResolvedValue('gbp');
   mockResolveOrgPricing.mockResolvedValue(null);
   mockLedger.balanceMicros = 1_000n;
@@ -677,6 +680,64 @@ describe('staffBalanceView', () => {
     const view = await staffBalanceView(ORG, { limit: 3 });
 
     expect(view.account).toBeNull();
+  });
+});
+
+describe('staffBalanceView: AI charges waiting (t-1233)', () => {
+  const waiting = (i: number) => ({
+    costLogId: `cost${i}`,
+    operation: 'chat',
+    activityKey: null,
+    occurredAt: new Date('2026-12-01T10:00:00Z'),
+    firstFailedAt: new Date('2026-12-01T10:01:00Z'),
+    lastFailedAt: new Date('2026-12-02T10:00:00Z'),
+    lastError: 'P2034',
+  });
+
+  beforeEach(() => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+    mockPrisma.billingLot.findMany.mockResolvedValue([]);
+    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
+  });
+
+  it('lists the org’s waiting charges longest first, at most 100, without counting a short list', async () => {
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1), waiting(2)]);
+
+    const view = await staffBalanceView(ORG, { limit: 5 });
+
+    expect(view.waitingCharges).toEqual([waiting(1), waiting(2)]);
+    expect(view.waitingChargesTotal).toBe(2);
+    expect(mockPrisma.failedAiCharge.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { orgId: ORG },
+        orderBy: [{ firstFailedAt: 'asc' }, { costLogId: 'asc' }],
+        take: 100,
+      })
+    );
+    expect(mockPrisma.failedAiCharge.count).not.toHaveBeenCalled(); // test-review:accept no_arg_called — a short list is its own count
+  });
+
+  it('counts them all when the list is full', async () => {
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue(
+      Array.from({ length: 100 }, (_, i) => waiting(i))
+    );
+    mockPrisma.failedAiCharge.count.mockResolvedValue(140);
+
+    const view = await staffBalanceView(ORG, { limit: 5 });
+
+    expect(view.waitingCharges).toHaveLength(100);
+    expect(view.waitingChargesTotal).toBe(140);
+  });
+
+  it('lists them under postpaid too: a postpaid org’s charges wait as well', async () => {
+    mockPrepaidCharging.mockReturnValue(null);
+    mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1)]);
+
+    const view = await staffBalanceView(ORG, { limit: 5 });
+
+    expect(view.way).toBe('postpaid');
+    expect(view.waitingCharges).toEqual([waiting(1)]);
   });
 });
 
