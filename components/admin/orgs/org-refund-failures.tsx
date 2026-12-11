@@ -82,13 +82,16 @@ export function OrgRefundFailures({
                 <>
                   <p className="text-muted-foreground">{t('decide')}</p>
                   <div className="flex flex-wrap gap-2">
+                    {/* Keyed on the mark, so a mark that changes after a refresh refills the form (review round 3). */}
                     <AdjustBalanceDialog
+                      key={`give:${payment.id}:${micros}`}
                       orgId={orgId}
                       measure={measure}
                       balanceMicros={balanceMicros}
                       refundFailure={{ paymentId: payment.id, amountMicros: micros }}
                     />
                     <SettleRefundFailureDialog
+                      key={`settle:${payment.id}:${micros}`}
                       orgId={orgId}
                       paymentId={payment.id}
                       markMicros={micros}

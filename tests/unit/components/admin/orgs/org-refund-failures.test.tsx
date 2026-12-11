@@ -180,6 +180,25 @@ describe('OrgRefundFailures', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it('refills the give-back form when the mark changes after a refresh (review round 3)', async () => {
+    const user = userEvent.setup();
+    const view = (micros: string) => (
+      <OrgRefundFailures
+        orgId={ORG}
+        lots={[lot('lot-1', payment({ refundFailedMicros: micros }))]}
+        measure={CREDITS}
+        balanceMicros="12000000"
+        mayChange
+      />
+    );
+    const { rerender } = render(view('40000000'));
+    rerender(view('60000000'));
+
+    await user.click(screen.getByRole('button', { name: 'Give the credits back' }));
+
+    expect(within(dialog()).getByRole('textbox', { name: /Amount in credits/ })).toHaveValue('60');
+  });
+
   it('lets staff change the amount given back before saving', async () => {
     const user = userEvent.setup();
     renderFailures([lot('lot-1', payment())]);
