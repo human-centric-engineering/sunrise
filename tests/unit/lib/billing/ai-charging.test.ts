@@ -26,8 +26,11 @@ vi.mock('@/lib/app/entitlements', () => ({ initAppEntitlements: vi.fn() }));
 
 import { initAppBilling } from '@/lib/app/billing';
 import {
+  TOP_UP_PRICE_RISE_RULES,
   registerPricingRule,
   setAiCharging,
+  topUpPriceRiseOf,
+  type AiCharging,
   type AiChargingDefinition,
 } from '@/lib/billing/ai-charging';
 import {
@@ -172,8 +175,59 @@ describe('setAiCharging', () => {
     ['an ownKeyFee that is a string', { ...CREDITS, ownKeyFee: 'yes' }, /ownKeyFee/],
     ['an unknown refund rule', { ...CREDITS, refundRule: 'never' }, /refundRule/],
     ['exempt that is not a function', { ...CREDITS, exempt: true }, /exempt/],
+    ['an unknown price-rise rule', { ...CREDITS, topUpPriceRise: 'notify' }, /topUpPriceRise/],
+    [
+      'a price-rise rule that is not a string',
+      { ...CREDITS, topUpPriceRise: true },
+      /pause, charge/,
+    ],
   ])('refuses %s, leaving nothing chosen', (_label, definition, message) => {
     expect(refusal(definition)).toMatch(message);
+  });
+});
+
+describe('topUpPriceRise (t-1229)', () => {
+  it('is pause or charge', () => {
+    expect([...TOP_UP_PRICE_RISE_RULES]).toEqual(['pause', 'charge']);
+  });
+
+  it('defaults to pause, frozen in the choice', () => {
+    appRegisters(() => setAiCharging(CREDITS));
+    const charging = aiCharging();
+    expect(charging?.topUpPriceRise).toBe('pause');
+    expect(Object.isFrozen(charging)).toBe(true);
+    expect(charging && topUpPriceRiseOf(charging)).toBe('pause');
+  });
+
+  it('keeps charge when the app declares it', () => {
+    appRegisters(() => setAiCharging({ ...CREDITS, topUpPriceRise: 'charge' }));
+    const charging = aiCharging();
+    expect(charging?.topUpPriceRise).toBe('charge');
+    expect(charging && topUpPriceRiseOf(charging)).toBe('charge');
+  });
+
+  it('reads as pause for a choice built without it', () => {
+    const built: AiCharging = {
+      way: 'prepaid_money',
+      unit: null,
+      currencies: ['gbp'],
+      rule: 'cost_plus_markup',
+      reserveMicros: 0n,
+      ownKeyFee: false,
+      refundRule: 'claw_back',
+      topUpMaximumIncludesTax: true,
+      exempt: () => false,
+    };
+    expect(topUpPriceRiseOf(built)).toBe('pause');
+  });
+
+  it('is rolled back with the rest when the init throws after declaring charge', () => {
+    appRegisters(() => {
+      setAiCharging({ ...CREDITS, topUpPriceRise: 'charge' });
+      throw new Error('the app’s init broke after choosing');
+    });
+    expect(aiCharging()).toBeNull();
+    expect(billingPlansFailed()).toBe(true);
   });
 });
 

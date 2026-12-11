@@ -45,6 +45,7 @@ import { API_KEY_SESSION_ID_PREFIX } from '@/lib/auth/api-keys';
 import type { AuthenticatedSession } from '@/lib/auth/guards';
 import {
   billingBuyerSlot,
+  buyersToTell,
   mayBuyForOrg,
   ownerMayBuy,
   setWhoMayBuy,
@@ -314,5 +315,97 @@ describe('setWhoMayBuy', () => {
     expect(refusal(sessionAs(ORG_OWNER_ROLE))).toBeNull();
     expect(billingPlansFailed()).toBe(true);
     expect(billingBuyerSlot().answer).toBeNull();
+  });
+});
+
+// ─── t-1234: who is told of top-ups ──────────────────────────────────────────
+
+describe('buyersToTell (t-1234)', () => {
+  const OWNER = { userId: 'owner_1', orgRole: ORG_OWNER_ROLE };
+  const ADMIN = { userId: 'admin_1', orgRole: ORG_ADMIN_ROLE };
+  const MEMBER = { userId: 'member_1', orgRole: DEFAULT_ORG_ROLE };
+  const ALL = [MEMBER, OWNER, ADMIN];
+
+  beforeEach(() => {
+    // Nothing registered unless the test says so: an earlier test's init is not carried over.
+    vi.mocked(initAppBilling).mockImplementation(() => {});
+  });
+
+  it('with nothing registered, is the OWNERs alone, and asks nothing', () => {
+    expect(buyersToTell(ORG, ALL)).toEqual(['owner_1']);
+    expect(mockLog.error).not.toHaveBeenCalled();
+  });
+
+  it('under an answer that admits ADMINs, adds them, in the order given', () => {
+    appRegisters(() => setWhoMayBuy(admitsAdmins));
+    expect(buyersToTell(ORG, ALL)).toEqual(['owner_1', 'admin_1']);
+  });
+
+  it('asks the answer with who they are, the org and their role, and no session', () => {
+    const asked: BillingBuyer[] = [];
+    appRegisters(() =>
+      setWhoMayBuy((buyer) => {
+        asked.push(buyer);
+        return false;
+      })
+    );
+    buyersToTell(ORG, ALL);
+    expect(asked).toEqual([
+      { userId: 'member_1', orgId: ORG, orgRole: DEFAULT_ORG_ROLE },
+      { userId: 'admin_1', orgId: ORG, orgRole: ORG_ADMIN_ROLE },
+    ]);
+    expect(Object.isFrozen(asked[0])).toBe(true);
+  });
+
+  it('keeps the OWNERs under an answer narrower than OWNER', () => {
+    appRegisters(() => setWhoMayBuy(() => false));
+    expect(buyersToTell(ORG, ALL)).toEqual(['owner_1']);
+  });
+
+  it('leaves out a member whose answer throws, keeps the OWNERs, and logs once', () => {
+    appRegisters(() =>
+      setWhoMayBuy(() => {
+        throw new Error('the app’s rule broke');
+      })
+    );
+    const second = { userId: 'admin_2', orgRole: ORG_ADMIN_ROLE };
+    expect(buyersToTell(ORG, [...ALL, second])).toEqual(['owner_1']);
+    expect(mockLog.error).toHaveBeenCalledTimes(1);
+    expect(mockLog.error).toHaveBeenCalledWith(
+      'billing: the app’s answer to who may buy failed for members; they are not told, the owners are',
+      {
+        orgId: ORG,
+        members: 3,
+        userIds: ['member_1', 'admin_1', 'admin_2'],
+        problem: 'threw: the app’s rule broke',
+      }
+    );
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a promise', Promise.resolve(true), 'returned a promise (the answer must be synchronous)'],
+    ['a string', 'yes', 'returned string'],
+    ['undefined', undefined, 'returned undefined'],
+  ])(
+    'leaves out a member whose answer returns %s, keeping the OWNERs',
+    (_label, given, problem) => {
+      // Deliberately unchecked: an answer written in JavaScript can return anything.
+      appRegisters(() => setWhoMayBuy((() => given) as unknown as WhoMayBuy));
+      expect(buyersToTell(ORG, ALL)).toEqual(['owner_1']);
+      expect(mockLog.error).toHaveBeenCalledTimes(1);
+      expect(mockLog.error).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ members: 2, problem })
+      );
+    }
+  );
+
+  it('after a billing init that failed, is the OWNERs alone', () => {
+    appRegisters(() => {
+      setWhoMayBuy(() => true);
+      throw new Error('the app’s init broke after setting an answer');
+    });
+    expect(buyersToTell(ORG, ALL)).toEqual(['owner_1']);
+    expect(billingPlansFailed()).toBe(true);
   });
 });
