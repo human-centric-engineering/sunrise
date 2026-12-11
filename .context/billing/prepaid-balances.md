@@ -1310,7 +1310,9 @@ platform cannot see, so staff decide.
   `refundFailurePaymentId` to `…/balance/adjustments`; the share leaves
   `refundedMicros`, so a retry that later succeeds takes it again. Or mark
   it settled another way, with a reason (`POST …/balance/refund-failures`):
-  the share is counted in `otherRefundMicros` and stays taken. Either
+  the share is counted in `otherRefundMicros` and stays taken, and a later
+  refund that stands at the provider is taken on top of it, never past the
+  lot. Either
   clears the mark in the same transaction, audited with who and why;
   platform staff from the install org only, as every balance act. The
   filled amount is the refund's share: when part of the pack had lapsed

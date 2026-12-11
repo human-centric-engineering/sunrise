@@ -324,31 +324,31 @@ export async function reconcilePayment(
     });
     return nothing('not_applied');
   }
-  const row = await findPayment(tx, providerKey, payment);
-  if (!row) {
+  const found = await findPayment(tx, providerKey, payment);
+  if (!found) {
     // A subscription's invoice, or a payment made in the provider's dashboard.
     logger.info('billing: payment event for a payment the platform did not start', fields);
     return nothing('no_payment');
   }
-  if (row.orgId !== orgId) {
+  if (found.orgId !== orgId) {
     logger.warn('billing: payment not applied: it belongs to another organisation', {
       ...fields,
-      paymentId: row.id,
+      paymentId: found.id,
     });
     return nothing('not_applied');
   }
 
   if (
-    row.topUp &&
-    row.lot === null &&
-    row.status === 'PENDING' &&
-    row.paymentRef === null &&
+    found.topUp &&
+    found.lot === null &&
+    found.status === 'PENDING' &&
+    found.paymentRef === null &&
     payment.status !== 'paid'
   ) {
     // A top-up whose charge the job has not yet recorded an answer for: the
     // job records it (the pause, the emails), so an event that beats it
     // changes nothing here (t-1218 review round 1). A paid one is credited.
-    return { ...nothing('unchanged'), paymentId: row.id, status: row.status };
+    return { ...nothing('unchanged'), paymentId: found.id, status: found.status };
   }
 
   const rule: RefundRule = aiCharging()?.refundRule ?? 'claw_back';
@@ -360,6 +360,11 @@ export async function reconcilePayment(
     tx,
     orgId,
     async (ledger) => {
+      // Read again under the account row: staff resolve a failed refund under
+      // the same lock, so what was read before it may be stale (review round 1).
+      const row =
+        (await tx.billingPayment.findUnique({ where: { id: found.id }, select: PAYMENT_SELECT })) ??
+        found;
       let lot = row.lot;
       let madeLotId: string | null = null;
       if (lot === null && payment.status === 'paid') {
@@ -417,10 +422,24 @@ export async function reconcilePayment(
       let disputeMicros = row.disputeMicros;
       let reversed = 0n;
       if (lot !== null) {
-        const plan = planReversal(
-          { lotMicros: lot.amountMicros, refundedMicros, disputeMicros },
+        // A share staff settled another way (t-1232) stands as refunded: a
+        // later refund at the provider is taken on top of it (review round 1).
+        const other = row.otherRefundMicros;
+        const planned = planReversal(
+          { lotMicros: lot.amountMicros, refundedMicros: refundedMicros - other, disputeMicros },
           { refundedMinor, amountMinor, dispute: payment.dispute }
         );
+        // Never past the lot: a refund that stands again on top of a settled
+        // one takes only what the lot has not accounted for.
+        const room = lot.amountMicros - refundedMicros;
+        const refundShare =
+          planned.refundMicros < room ? planned.refundMicros : room > 0n ? room : 0n;
+        const disputeLeft = room - refundShare;
+        const plan = {
+          refundMicros: refundShare,
+          disputeMicros: planned.appliesDispute && disputeLeft > 0n ? disputeLeft : 0n,
+          appliesDispute: planned.appliesDispute,
+        };
         // What expired unused counts as already taken back (t-1231): each
         // share takes nothing for the lapsed part it falls on.
         const lapsed =
@@ -460,7 +479,11 @@ export async function reconcilePayment(
               disputeApplied: disputeMicros !== null,
               standingMinor: refundedMinor,
               amountMinor,
-              failedMinor: payment.refundFailedMinor ?? null,
+              // Zero reported failed is no amount named (review round 1).
+              failedMinor:
+                payment.refundFailedMinor !== undefined && payment.refundFailedMinor > 0n
+                  ? payment.refundFailedMinor
+                  : null,
               held,
               now,
             });
@@ -616,6 +639,8 @@ export async function orgsWithFailedRefunds(): Promise<OrgWithFailedRefund[]> {
     prisma.billingPayment.findMany({
       where: { refundFailedAt: { not: null }, orgId: { not: null } },
       orderBy: [{ refundFailedAt: 'asc' }, { id: 'asc' }],
+      distinct: ['orgId'],
+      take: 100,
       select: { orgId: true, org: { select: { name: true } } },
     });
   const rows = isMultiTenant()

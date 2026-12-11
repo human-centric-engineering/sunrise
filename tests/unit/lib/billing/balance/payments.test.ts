@@ -1223,7 +1223,7 @@ describe('reconcilePayment: a refund that fails at the provider (§144 t-1232)',
     expect(row).toMatchObject({ refundedMicros: LOT, refundFailedMicros: null });
   });
 
-  it('after staff settle it another way, a replay does not mark it again and a retry takes nothing', async () => {
+  it('after staff settle it another way, a replay does not mark it again and a retry takes nothing past the lot', async () => {
     const row = await refunded(1000n);
     await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
     Object.assign(row, {
@@ -1252,6 +1252,87 @@ describe('reconcilePayment: a refund that fails at the provider (§144 t-1232)',
 
     expect(entriesOf('DISPUTE')).toHaveLength(0);
     expect(row).toMatchObject({ refundFailedMicros: null, disputeMicros: 0n });
+  });
+
+  it('names no amount when the provider reports zero failed (review round 1)', async () => {
+    const row = await refunded(1000n);
+
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 0n }), LATER);
+
+    expect(row).toMatchObject({ refundFailedMicros: LOT, refundFailedMinor: null });
+  });
+
+  it('after a failed refund is settled another way, a later refund of the rest is taken on top (review round 1)', async () => {
+    const row = await refunded(500n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 500n }), LATER);
+    // What settling does to the payment (staff.ts).
+    Object.assign(row, {
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+      otherRefundMicros: 5n * M,
+    });
+
+    await reconcile(provider(row, { refundedMinor: 500n, refundFailedMinor: 500n }), LATEST);
+
+    expect(entriesOf('REFUND').map((e) => e.amountMicros)).toEqual([-5n * M, -5n * M]);
+    expect(row).toMatchObject({ refundedMicros: LOT, refundFailedMicros: null });
+    expectInvariants();
+  });
+
+  it('a lost dispute after a settled failure takes only what the lot has not accounted for (review round 1)', async () => {
+    const row = await refunded(500n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 500n }), LATER);
+    Object.assign(row, {
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+      otherRefundMicros: 5n * M,
+    });
+
+    await reconcile(
+      provider(row, { refundedMinor: 0n, refundFailedMinor: 500n, dispute: 'lost' }),
+      LATEST
+    );
+
+    expect(entriesOf('DISPUTE').map((e) => e.amountMicros)).toEqual([-5n * M]);
+    expect(row.refundedMicros + (row.disputeMicros ?? 0n)).toBe(LOT);
+    expectInvariants();
+  });
+
+  it('reads the payment again under the account row, so a mark staff cleared meanwhile is not written back (review round 1)', async () => {
+    const row = await refunded(1000n);
+    await reconcile(provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n }), LATER);
+    // The webhook reads the row, then staff give the credits back before it takes the lock.
+    const stale = { ...row, lot: lotOf(row.id) };
+    const base = tx;
+    let first = true;
+    tx = {
+      ...base,
+      billingPayment: {
+        ...base.billingPayment,
+        findUnique: async (args: { where: { id?: string } }) => {
+          if (first) {
+            first = false;
+            Object.assign(row, {
+              refundFailedMicros: null,
+              refundFailedMinor: null,
+              refundFailedAt: null,
+              refundedMicros: 0n,
+            });
+            return stale;
+          }
+          return base.billingPayment.findUnique(args as never);
+        },
+      },
+    } as unknown as Prisma.TransactionClient;
+
+    await reconcile(
+      provider(row, { refundedMinor: 0n, refundFailedMinor: 1000n, dispute: 'open' }),
+      LATEST
+    );
+
+    expect(row).toMatchObject({ refundFailedMicros: null, refundedMicros: 0n, dispute: 'OPEN' });
   });
 
   it('names no amount when the adapter does not report the failed figure, and still marks', async () => {

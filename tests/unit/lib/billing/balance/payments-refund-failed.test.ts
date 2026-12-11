@@ -48,6 +48,8 @@ describe('orgsWithFailedRefunds', () => {
     expect(mockFindMany).toHaveBeenCalledWith({
       where: { refundFailedAt: { not: null }, orgId: { not: null } },
       orderBy: [{ refundFailedAt: 'asc' }, { id: 'asc' }],
+      distinct: ['orgId'],
+      take: 100,
       select: { orgId: true, org: { select: { name: true } } },
     });
     expect(tenancy.systemReasons).toHaveLength(1);
