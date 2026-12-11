@@ -1068,3 +1068,30 @@ describe('review round 2 (t-1233)', () => {
     expect(db().accounts.get(ORG)?.chargeSweepFailingSince).toBeNull();
   });
 });
+
+describe('review round 3 (t-1233)', () => {
+  it('goes on to the next record when a record’s delete fails after its charge, and the run is not failing', async () => {
+    await grant(100n * M);
+    const rows = [
+      costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) }),
+      costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY + 1) }),
+    ];
+    state.costRows.push(...rows);
+    for (const row of rows) await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+    vi.spyOn(db().tx.failedAiCharge, 'deleteMany').mockRejectedValueOnce(new Error('reset'));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 2 });
+
+    expect(rows.every((row) => entriesFor(row.id).length === 1)).toBe(true);
+    expect(db().accounts.get(ORG)?.chargeSweepFailingSince).toBeNull();
+    expect(logger.error).toHaveBeenCalledWith(
+      'billing: a waiting AI charge’s record could not be updated',
+      expect.objectContaining({ error: 'reset' })
+    );
+    // The record left behind is found charged next run and removed.
+    expect(db().failed).toHaveLength(1);
+    expect(await aiChargeSweep(new Date(NOW.getTime() + 60_000))).toMatchObject({ settled: 1 });
+    expect(db().failed).toHaveLength(0);
+  });
+});

@@ -1685,6 +1685,12 @@ Platform admin only.
 | `activity`, `reason`                     | What the org is shown it was for (the app's activity, else the AI operation); why, as staff or the app wrote it        |
 | `cost_log_id`, `reverses_entry_id`       | The AI cost row a `USAGE` entry charges; the entry an `ACTIVITY_REVERSED` gives back                                   |
 
+**A past period can gain entries.** A charge that failed and was charged
+later, or written off by staff, is dated by the call (`occurred_at_utc`)
+however late it was written (t-1233), so an export of a period already taken
+can come back with more rows. `recorded_at_utc` says when each was written:
+compare it with the date of the earlier export to find them.
+
 Text someone typed (an org's name, a reason, a reference, an activity) is
 made safe for a spreadsheet: a cell starting with `=`, `+`, `-` or `@` gets
 a leading `'`. Number columns are never changed, so a negative amount stays

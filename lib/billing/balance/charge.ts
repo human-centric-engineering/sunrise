@@ -602,6 +602,22 @@ const SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
 ]);
 
 /**
+ * A write to a record in the retry pass, which never throws: one that fails
+ * is logged and the pass goes on to the next record (review round 3). Nothing
+ * is lost: a record not deleted is found charged next time and deleted then.
+ */
+async function bookkeeping(costLogId: string, write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    logger.error('billing: a waiting AI charge’s record could not be updated', {
+      costLogId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
  * Retry the org's recorded failed charges, whatever their age (t-1233): at
  * most `room` (what the new rows left of the batch, at least
  * {@link SWEEP_RETRY_BATCH}), the longest since tried first, so every
@@ -632,10 +648,12 @@ async function retryFailedCharges(
   for (const { costLogId } of records) {
     const row = byId.get(costLogId);
     if (!row) {
-      await prisma.failedAiCharge.updateMany({
-        where: { costLogId },
-        data: { lastFailedAt: now, lastError: 'cost_row_missing' },
-      });
+      await bookkeeping(costLogId, () =>
+        prisma.failedAiCharge.updateMany({
+          where: { costLogId },
+          data: { lastFailedAt: now, lastError: 'cost_row_missing' },
+        })
+      );
       result.failed += 1;
       continue;
     }
@@ -658,10 +676,12 @@ async function retryFailedCharges(
       // Not charged and not failed (no price book for it): moved to the back
       // of the queue, so it cannot hold the batch's places every run. Its last
       // error stays the one that made it wait (review round 2).
-      await prisma.failedAiCharge.updateMany({ where: { costLogId }, data: { lastFailedAt: now } });
+      await bookkeeping(costLogId, () =>
+        prisma.failedAiCharge.updateMany({ where: { costLogId }, data: { lastFailedAt: now } })
+      );
       continue;
     }
-    await prisma.failedAiCharge.deleteMany({ where: { costLogId } });
+    await bookkeeping(costLogId, () => prisma.failedAiCharge.deleteMany({ where: { costLogId } }));
     if (outcome === 'charged') result.charged += 1;
     else result.settled += 1;
   }
