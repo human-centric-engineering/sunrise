@@ -34,6 +34,7 @@ Each section describes the design whether or not its task has merged.
 | A refund takes nothing for credits that expired unused                | t-1231 | **Built** |
 | Telling staff when a pack's refund fails at the provider              | t-1232 | **Built** |
 | Keeping a failed AI charge until it is charged or written off         | t-1233 | **Built** |
+| How long an erased org's financial records are kept, the app's        | t-1230 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -332,6 +333,56 @@ grants, plan allowances and purchases recorded by hand works with
 true for. The default exempts the install org, whose AI use is the
 operator's own. Under a prepaid way an org with no balance is refused paid AI
 calls; staff grant one, a plan includes an allowance, or the org buys a pack.
+
+### Before you turn charging on
+
+For the developer adding `setAiCharging()` to `initAppBilling()`. From the
+deploy that makes the call:
+
+- **Every org is charged** for its AI use except those `exempt` answers
+  `true` for, which by default is the install org alone.
+- **Under a prepaid way an org with no balance is refused** new paid AI calls
+  on the platform's key at once (or one below `reserveMicros`): work already
+  admitted finishes, a call on the org's own key is refused only when the app
+  charges an own-key fee, and a local call never is
+  ([The reserve check](#the-reserve-check)).
+- **Calls made in the hour before the deploy are charged too.** The sweep's
+  first visit opens an org's account with its watermark an hour back; an org
+  whose account was opened while charging was on before is looked at up to a
+  day back ([Where a debit happens](#where-a-debit-happens)).
+- **Prices, grants and plan allowances can only be written once a way is
+  chosen.** Before it, every route here answers `409 ai_charging_off`, so
+  none of them can be put in place ahead of the deploy.
+
+Three ways to prepare the orgs that already exist:
+
+1. **Exempt them**, with `exempt` in `setAiCharging()`, in `initAppBilling()`.
+   It is asked with the org's id only and must answer `true` synchronously:
+   anything else, a promise or a throw included, charges the org. So it can
+   exempt orgs the app knows by id (a list it holds); exempting those
+   created before a date, or on a trial, needs the app to hold that answer
+   by id already, since the function is given nothing else and cannot wait
+   on a database read. Declaring it replaces Sunrise's default, so include
+   the install org (`INSTALL_ORG_ID`, `lib/tenancy/constants.ts`) or it is
+   charged too. When an exemption ends, use from its last day is still
+   charged ([Where a debit happens](#where-a-debit-happens)).
+2. **Grant them credits.** Platform staff, from the install org, on the
+   org's page (`/admin/orgs/[id]`, AI balance, the grant button) or with
+   `POST /api/v1/admin/orgs/[id]/balance/grants`
+   ([Grants](#grants-adjustments-and-offline-purchases)). A prepaid way
+   must be chosen first, so to have balances in place before anyone is
+   refused, deploy with the existing orgs exempt, grant, then narrow
+   `exempt` in a later deploy.
+3. **Include credits in a plan.** Staff give a plan key an allowance
+   (`planAllowances`) in a price book version on `/admin/billing/price-book`
+   and publish it. Each org whose plan is that key gets a lot of it for the
+   period it is in: made by the hourly `balanceExpiry` job, or by the
+   reserve check when its balance is short. Plans apply at
+   `TENANCY_MODE=multi` only (`registerPlan()` in `initAppBilling()`, and a
+   plan assigned on the org's page or bought). The amount is read from the
+   version in force when the period started (the earliest published, if none
+   was then), so an allowance published mid-period reaches an org whose
+   period began under an earlier version at its next period.
 
 ### At rest
 
@@ -1737,12 +1788,24 @@ published prices.
   terms text is the platform's own wording and stays, while a grant's or an
   adjustment's `reason` and an offline purchase's `reference` are kept as
   the accounting record they are.
-- **Kept for the retention period, then deleted.** A detached record is
-  deleted once it is older than `FINANCIAL_RECORD_RETENTION_YEARS` (default
-  7: six years from the end of the financial year it falls in, which UK
-  company and tax law ask for, rounded up). The `retention` job does it, and
-  the ledger's trigger allows it because the row's org is null. A
-  live org's records are not pruned: its balance is the sum of its ledger.
+- **Kept for the retention period, then deleted.** A detached ledger entry,
+  lot or payment is deleted once it is older than the app's period
+  (t-1230): `setFinancialRecordRetention({ years })` in `initAppBilling()`
+  (`lib/billing/retention.ts`), whole years from 1 to 100, its own
+  registration rather than part of `setAiCharging()`. With none declared it
+  is **seven years**, Sunrise's default: six years from the end of the
+  financial year a record falls in, which UK company and tax law ask for,
+  rounded up. **The default is a starting point, not advice**: each
+  operator confirms the period its own country and business ask for.
+  **A shorter period deletes, for good**, every detached record older than
+  it at the job's next run. The daily `financialRecordRetention` job does it,
+  and the ledger's trigger allows it because the row's org is null. Each run
+  logs how many entries, lots and payments it deleted and the cutoff it
+  used. A run while the app's billing init has failed deletes nothing and
+  logs why: the period it declared was rolled back with everything else, and
+  the default could be shorter than the app meant. A live org's records are
+  not pruned: its balance is the sum of its ledger. A top-up consent is
+  detached the same way and is not deleted by this job.
 - **The provider's own records** (the customer, invoices, payments, the
   card) stay with the provider. The export includes each payment's and
   invoice's reference so the org can ask for them.
@@ -1853,7 +1916,7 @@ Each is recorded on t-1214 for the owner to change.
 | Once a way is chosen every org is charged, bar the install org and any the app exempts      | An org is charged only once staff open an account for it         |
 | A declined top-up is not retried; top-up pauses until the owner buys a pack                 | Retry on a schedule (a day, three days) before pausing           |
 | A top-up waiting on the cardholder fails after 24 hours                                     | Wait indefinitely, or a week                                     |
-| Detached financial records are deleted after 7 years                                        | 6 years exactly, or never                                        |
+| Detached financial records are deleted after the app's period, 7 years by default (t-1230)  | A period fixed in Sunrise, 6 years exactly, or never             |
 | The consent shows five things and stores the exact text                                     | Store only a terms version number                                |
 | A registered rule that throws falls back to cost plus markup                                | Refuse the call, or charge nothing                               |
 | Own-key calls are held to the balance only when the app charges an own-key fee              | Always, or never                                                 |

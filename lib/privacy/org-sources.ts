@@ -859,7 +859,8 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       'Each amount that came into the organisation’s balance (a purchase, a plan’s allowance, a grant), what was paid for it, what is left of it, and when it lapses. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
     // §144 t-1216. SetNull on the org, as `AiCostLog` is: erasing the org
     // detaches its lots rather than deleting them, and the retention job
-    // deletes them after FINANCIAL_RECORD_RETENTION_YEARS. So the read is
+    // deletes them after the app's period (`setFinancialRecordRetention()`,
+    // seven years unless it declares another, t-1230). So the read is
     // strict (`where: { orgId }`, never `ownedBy`): a NULL-org lot is an
     // erased org's, and must never land in the install org's export. Names
     // no person; the admin audit log says who granted it.

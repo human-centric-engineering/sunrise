@@ -45,6 +45,10 @@ import {
   type MeteredItemDefinition,
 } from '@/lib/billing/overage';
 import { billingProviderRegistry } from '@/lib/billing/provider';
+import {
+  DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS,
+  financialRecordRetentionSlot,
+} from '@/lib/billing/retention';
 import { billingTaxSlot, type BillingTaxMode } from '@/lib/billing/tax';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
 import {
@@ -333,7 +337,8 @@ const appInit = createAppInitGate({
   label: 'billing: initAppBilling',
   // Half an app's plans registered would let staff assign some and not
   // others, and a lapsed org could fall back to a plan that is not there.
-  subject: 'app billing plans, payment providers, AI charging, the tax mode and who may buy',
+  subject:
+    'app billing plans, payment providers, AI charging, the tax mode, who may buy and how long financial records are kept',
   init: initAppBilling,
   // The providers an app registers (t-1094) are in the snapshot too: one left
   // behind by an init that threw would be selectable by BILLING_PROVIDER while
@@ -349,6 +354,10 @@ const appInit = createAppInitGate({
   // So is who may buy (t-1225): an answer set by an init that threw would
   // decide who commits every org to paying while the log said nothing
   // registered. Rolled back, the OWNER may buy, Sunrise's default.
+  // So is how long financial records are kept (t-1230): a period declared by
+  // an init that threw would decide what the retention job deletes while the
+  // log said nothing registered. Rolled back, it is Sunrise's seven years,
+  // and the job deletes nothing while the init has failed.
   snapshot: () => ({
     plans: new Map(plans),
     fallbackKey,
@@ -358,6 +367,7 @@ const appInit = createAppInitGate({
     pricingRules: new Map(aiChargingSlot().rules),
     taxMode: billingTaxSlot().mode,
     whoMayBuy: billingBuyerSlot().answer,
+    retentionYears: financialRecordRetentionSlot().years,
   }),
   restore: (before) => {
     restoreMap(plans, before.plans);
@@ -368,6 +378,7 @@ const appInit = createAppInitGate({
     restoreMap(aiChargingSlot().rules, before.pricingRules);
     billingTaxSlot().mode = before.taxMode;
     billingBuyerSlot().answer = before.whoMayBuy;
+    financialRecordRetentionSlot().years = before.retentionYears;
   },
 });
 
@@ -430,6 +441,18 @@ export function billingTaxMode(): BillingTaxMode {
   return billingTaxSlot().mode;
 }
 
+/**
+ * How long an erased org's financial records are kept, in whole years
+ * (`setFinancialRecordRetention()`, t-1230): the app's period, else Sunrise's
+ * seven. Runs the app's init first. Also seven when the init threw, since the
+ * gate rolled the choice back: the retention job asks {@link billingPlansFailed}
+ * first and deletes nothing then.
+ */
+export function financialRecordRetentionYears(): number {
+  appInit.ensure();
+  return financialRecordRetentionSlot().years ?? DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS;
+}
+
 /** A pricing rule the app registered (`registerPricingRule()`), by key; `undefined` for none. */
 export function pricingRuleOf(key: string): RegisteredPricingRule | undefined {
   appInit.ensure();
@@ -476,5 +499,6 @@ export function __resetBillingPlansForTests(): void {
   aiChargingSlot().rules.clear();
   billingTaxSlot().mode = 'none';
   billingBuyerSlot().answer = null;
+  financialRecordRetentionSlot().years = null;
   appInit.reset();
 }

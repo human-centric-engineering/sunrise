@@ -151,8 +151,10 @@ import {
   registeredPricingRules,
   fallbackPlan,
   registeredPlans,
+  financialRecordRetentionYears,
   __resetBillingPlansForTests,
 } from '@/lib/billing/plans';
+import { DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS } from '@/lib/billing/retention';
 import { billingBuyerSlot, mayBuyForOrg } from '@/lib/billing/buyers';
 import { ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { appLocaleTags, catalogueFor, __resetAppMessagesForTests } from '@/lib/i18n/registry';
@@ -731,7 +733,7 @@ const SEAM_DEFAULTS: SeamDefault[] = [
   },
   {
     seam: 'lib/app/billing.ts',
-    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219); a stray topUpPriceRise of charge beside setAiCharging() would charge every org’s automatic top-up a price above the one its owner agreed to, under terms saying so (t-1229); a stray waitingChargeAlertMinutes beside setAiCharging() would move when staff are warned that an org’s AI charge is waiting, past the hour Sunrise promises (t-1233); a stray setWhoMayBuy() would let someone other than each org’s OWNER commit it to paying, or stop its OWNER from doing so (t-1225)',
+    risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219); a stray topUpPriceRise of charge beside setAiCharging() would charge every org’s automatic top-up a price above the one its owner agreed to, under terms saying so (t-1229); a stray waitingChargeAlertMinutes beside setAiCharging() would move when staff are warned that an org’s AI charge is waiting, past the hour Sunrise promises (t-1233); a stray setFinancialRecordRetention() would delete every erased org’s financial records sooner than the seven years Sunrise keeps them, or keep them longer (t-1230); a stray setWhoMayBuy() would let someone other than each org’s OWNER commit it to paying, or stop its OWNER from doing so (t-1225)',
     assert: () => {
       __resetBillingPlansForTests();
       // The read triggers the lazy init, so this exercises the REAL seam.
@@ -748,6 +750,9 @@ const SEAM_DEFAULTS: SeamDefault[] = [
       expect(aiCharging()?.topUpPriceRise).toBeUndefined();
       // …nor a warning level for waiting charges (t-1233): a way chosen with none warns at an hour.
       expect(aiCharging()?.waitingChargeAlertMinutes).toBeUndefined();
+      // How long an erased org's financial records are kept ships as Sunrise's seven years (t-1230).
+      expect(financialRecordRetentionYears()).toBe(DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS);
+      expect(DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS).toBe(7);
       // Tax at checkout ships as none: today's call, no instruction (t-1210).
       expect(billingTaxMode()).toBe('none');
       // Who may buy ships as Sunrise's: the org's OWNER, and nobody else (t-1225).
