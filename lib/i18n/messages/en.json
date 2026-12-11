@@ -1684,6 +1684,8 @@
             "priceRoseViewer": "The {pack} pack now costs {current}, more than the {agreed} agreed to, so since {date} no top-up has been charged. It starts again once the new price is agreed to.",
             "priceRoseGone": "The {pack} pack is no longer on sale at the {agreed} agreed to, so since {date} no top-up has been charged. Choose a pack and agree to its terms to start again.",
             "priceRoseGoneViewer": "The {pack} pack is no longer on sale at the {agreed} agreed to, so since {date} no top-up has been charged. It starts again once new terms are agreed to.",
+            "priceRoseBack": "The {pack} pack’s price rose above the {agreed} agreed to, so since {date} no top-up has been charged. It now costs {current}. Read the terms at this price and agree to them to start again.",
+            "priceRoseBackViewer": "The {pack} pack’s price rose above the {agreed} agreed to, so since {date} no top-up has been charged. It now costs {current}. Top-up starts again once the terms are agreed to again.",
             "agreeAgain": "Read the new terms",
             "atMaximum": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st. Raise the maximum to allow more.",
             "atMaximumViewer": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st.",

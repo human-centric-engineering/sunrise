@@ -1274,6 +1274,20 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     );
   });
 
+  it('under charge, charges an org a former pause rule left paused, and lifts that pause (review round 2)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    st.account.topUpPriceRoseAt = new Date('2026-12-10T00:00:00.000Z');
+    st.txAccount.topUpPriceRoseAt = new Date('2026-12-10T00:00:00.000Z');
+    listPrice(1250n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      data: { topUpDueAt: null, topUpPriceRoseAt: null },
+    });
+  });
+
   it('ignores tax: a price that is equal before tax charges, whatever tax the maximum counts', async () => {
     // The maximum counts tax and the last payment carried 20%: the comparison does not.
     st.lastPaid = { amountMinor: 1000n, taxMinor: 200n };

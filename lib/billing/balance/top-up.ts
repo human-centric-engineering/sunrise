@@ -797,7 +797,9 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
     let state: TopUpState = 'off';
     if (enabled) {
       if (inFlight) state = inFlight.status === 'NEEDS_CUSTOMER' ? 'needs_customer' : 'in_flight';
-      else if (account.topUpPriceRoseAt) state = 'price_rose';
+      // Only while the app's rule pauses: under `charge` the job charges it (review round 2).
+      else if (account.topUpPriceRoseAt && (!charging || topUpPriceRiseOf(charging) === 'pause'))
+        state = 'price_rose';
       else if (account.topUpPausedAt) {
         const provider = await billingProvider();
         const saved = await hasSavedCard(prisma, orgId, provider?.key ?? '');
@@ -844,10 +846,15 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
               pausedAt: account.topUpPriceRoseAt,
               currency: consent.currency,
               agreedMinor: consent.priceMinor,
+              // The price the job would charge, and only when it is in the
+              // consent's currency; else none, read as "no longer on sale at"
+              // the price agreed (review round 2).
               currentMinor:
-                version?.version.content.packs.find((p) => p.key === consent.packKey)?.prices[
-                  consent.currency
-                ]?.priceMinor ?? null,
+                currency === consent.currency
+                  ? (version?.version.content.packs.find((p) => p.key === consent.packKey)?.prices[
+                      consent.currency
+                    ]?.priceMinor ?? null)
+                  : null,
             }
           : null,
     };

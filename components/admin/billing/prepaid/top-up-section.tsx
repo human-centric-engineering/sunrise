@@ -616,13 +616,20 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
         date: rise ? date(rise.pausedAt) : '—',
       };
       const gone = !rise?.currentMinor;
+      // Back at or below the price agreed since the pause: no "more than" (review round 2).
+      const back =
+        !gone && rise !== null && toBigInt(rise.currentMinor ?? '0') <= toBigInt(rise.agreedMinor);
       const key = gone
         ? buyer
           ? 'priceRoseGone'
           : 'priceRoseGoneViewer'
-        : buyer
-          ? 'priceRose'
-          : 'priceRoseViewer';
+        : back
+          ? buyer
+            ? 'priceRoseBack'
+            : 'priceRoseBackViewer'
+          : buyer
+            ? 'priceRose'
+            : 'priceRoseViewer';
       return (
         <div role="status" data-testid="top-up-state" className="space-y-2">
           <p>{t(key, values)}</p>

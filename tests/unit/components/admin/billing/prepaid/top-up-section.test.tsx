@@ -691,6 +691,22 @@ describe('PrepaidTopUpSection: paused because the price rose (t-1229)', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('does not claim a rise once the price is back at or below the price agreed (review round 2)', () => {
+    const back = { ...RISE, currentMinor: '1000' };
+    const { unmount } = renderSection(makeTopUpOn({ state: 'price_rose', priceRise: back }));
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      `The Starter pack’s price rose above the £10.00 agreed to, so since ${short(RISE.pausedAt)} no top-up has been charged. It now costs £10.00. Read the terms at this price and agree to them to start again.`
+    );
+    expect(state.textContent).not.toMatch(/more than/);
+    unmount();
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: back, mayChange: false }));
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent(
+      'It now costs £10.00. Top-up starts again once the terms are agreed to again.'
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('says the pack is no longer on sale when it has no price now', () => {
     const gone = { ...RISE, currentMinor: null };
     const { unmount } = renderSection(makeTopUpOn({ state: 'price_rose', priceRise: gone }));

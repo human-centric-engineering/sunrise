@@ -167,10 +167,13 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
   }
 
   const threshold = account.topUpThresholdMicros;
+  // A price-rise pause holds only while the app's rule pauses: an app that
+  // moved to `charge` charges the org at the price in force (review round 2).
+  const pausesOnRise = topUpPriceRiseOf(charging) === 'pause';
   if (
     !account.topUpEnabled ||
     account.topUpPausedAt !== null ||
-    account.topUpPriceRoseAt !== null ||
+    (pausesOnRise && account.topUpPriceRoseAt !== null) ||
     threshold === null
   ) {
     return result;
@@ -359,7 +362,7 @@ async function reserve(
     if (
       !account?.topUpEnabled ||
       account.topUpPausedAt !== null ||
-      account.topUpPriceRoseAt !== null ||
+      (topUpPriceRiseOf(charging) === 'pause' && account.topUpPriceRoseAt !== null) ||
       !account.topUpPackKey ||
       account.topUpMonthlyMaximumMinor === null ||
       !consent ||
@@ -483,7 +486,11 @@ async function reserve(
     }
 
     // Step 5: the payment, committed before the provider is called.
-    await tx.orgBillingAccount.update({ where: { orgId }, data: { topUpDueAt: null } });
+    // A price-rise pause left from a rule that paused is lifted by the charge.
+    await tx.orgBillingAccount.update({
+      where: { orgId },
+      data: { topUpDueAt: null, ...(account.topUpPriceRoseAt ? { topUpPriceRoseAt: null } : {}) },
+    });
     const payment = await tx.billingPayment.create({
       data: {
         orgId,
