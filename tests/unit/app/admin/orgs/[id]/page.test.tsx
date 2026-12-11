@@ -844,6 +844,8 @@ describe('OrgPage', () => {
       orgSeesGrantReason: true,
       worth: null,
       lots: [],
+      waitingCharges: [],
+      waitingChargesTotal: 0,
       entries: [],
       nextCursor: null,
     };
@@ -991,6 +993,34 @@ describe('OrgPage', () => {
       expect(screen.getByTestId('staff-top-up-line')).toHaveTextContent('Automatic top-up is off.');
       // The tier's label comes from the version the org is on.
       expect(screen.getByText('Standard house tier, 20% markup')).toBeInTheDocument();
+    });
+
+    it('lists the org’s waiting AI charges from the balance read, asking for nothing more (t-1233)', async () => {
+      charging.way = 'prepaid_unit';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: {
+          ...BALANCE,
+          waitingCharges: [
+            {
+              costLogId: 'cost-1',
+              operation: 'chat',
+              activityKey: null,
+              occurredAt: '2026-12-09T09:30:00.000Z',
+              firstFailedAt: '2026-12-09T09:31:00.000Z',
+              lastFailedAt: '2026-12-10T09:31:00.000Z',
+              lastError: 'P2034',
+            },
+          ],
+          waitingChargesTotal: 1,
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
+      expect(fetched().filter((path) => path.includes('waiting'))).toEqual([]);
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
     });
 
     it('asks for a postpaid org’s period charges, not its top-up', async () => {

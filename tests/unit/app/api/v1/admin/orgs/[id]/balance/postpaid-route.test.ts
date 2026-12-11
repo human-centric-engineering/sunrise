@@ -32,6 +32,7 @@ const mockPrisma = vi.hoisted(() => ({
   billingLot: { findMany: vi.fn() },
   billingLedgerEntry: { findMany: vi.fn() },
   aiCostLog: { findMany: vi.fn() },
+  failedAiCharge: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
