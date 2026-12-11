@@ -296,6 +296,7 @@ describe('resolving a pack’s failed refund (t-1232)', () => {
       amountMicros: 4_000_000n,
       reason: 'Refund failed: credits given back',
       refundFailurePaymentId: PAY,
+      refundFailureMicros: 4_000_000n,
     });
 
     expect(mockLedger.tx.billingPayment.findFirst).toHaveBeenCalledWith({
@@ -322,7 +323,11 @@ describe('resolving a pack’s failed refund (t-1232)', () => {
   });
 
   it('settles another way with no ledger entry, counting the share as refunded', async () => {
-    const result = await settleRefundFailure(ORG, { paymentId: PAY, reason: 'Paid by transfer' });
+    const result = await settleRefundFailure(ORG, {
+      paymentId: PAY,
+      reason: 'Paid by transfer',
+      refundFailureMicros: 4_000_000n,
+    });
 
     expect(mockLedger.tx.billingPayment.update).toHaveBeenCalledWith({
       where: { id: PAY },
@@ -346,9 +351,19 @@ describe('resolving a pack’s failed refund (t-1232)', () => {
   it.each([
     [
       'giving back',
-      () => adjustBalance(ORG, { amountMicros: 5n, reason: 'r', refundFailurePaymentId: PAY }),
+      () =>
+        adjustBalance(ORG, {
+          amountMicros: 5n,
+          reason: 'r',
+          refundFailurePaymentId: PAY,
+          refundFailureMicros: 4_000_000n,
+        }),
     ],
-    ['settling', () => settleRefundFailure(ORG, { paymentId: PAY, reason: 'r' })],
+    [
+      'settling',
+      () =>
+        settleRefundFailure(ORG, { paymentId: PAY, reason: 'r', refundFailureMicros: 4_000_000n }),
+    ],
   ])('refuses NOT_FOUND %s for a payment with no mark, and moves nothing', async (_name, act) => {
     mockLedger.tx.billingPayment.findFirst.mockResolvedValue(null);
 
@@ -361,7 +376,49 @@ describe('resolving a pack’s failed refund (t-1232)', () => {
 
   it('refuses INVALID giving back by an adjustment down, before taking the lock', async () => {
     const error = await refusal(
-      adjustBalance(ORG, { amountMicros: -5n, reason: 'r', refundFailurePaymentId: PAY })
+      adjustBalance(ORG, {
+        amountMicros: -5n,
+        reason: 'r',
+        refundFailurePaymentId: PAY,
+        refundFailureMicros: 5n,
+      })
+    );
+
+    expect(error.code).toBe('INVALID');
+    expect(mockWithAccountLock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'giving back',
+      () =>
+        adjustBalance(ORG, {
+          amountMicros: 2_000_000n,
+          reason: 'r',
+          refundFailurePaymentId: PAY,
+          refundFailureMicros: 2_000_000n,
+        }),
+    ],
+    [
+      'settling',
+      () =>
+        settleRefundFailure(ORG, { paymentId: PAY, reason: 'r', refundFailureMicros: 2_000_000n }),
+    ],
+  ])(
+    'refuses INVALID %s when the mark changed since the page loaded, and moves nothing (review round 2)',
+    async (_name, act) => {
+      const error = await refusal(act());
+
+      expect(error.code).toBe('INVALID');
+      expect(error.message).toContain('changed since the page was loaded');
+      expect(mockLedger.tx.billingPayment.update).not.toHaveBeenCalled();
+      expect(mockLedger.credit).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses INVALID a payment named without the mark it holds, before taking the lock', async () => {
+    const error = await refusal(
+      adjustBalance(ORG, { amountMicros: 5n, reason: 'r', refundFailurePaymentId: PAY })
     );
 
     expect(error.code).toBe('INVALID');

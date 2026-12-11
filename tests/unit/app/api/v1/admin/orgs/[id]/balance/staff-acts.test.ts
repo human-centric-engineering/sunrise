@@ -168,7 +168,7 @@ const ROUTES = [
     name: 'refund-failures',
     handler: SETTLE,
     path: 'refund-failures',
-    body: { paymentId: 'pay_1', reason: 'Paid by bank transfer' },
+    body: { paymentId: 'pay_1', refundFailureMicros: '4000000', reason: 'Paid by bank transfer' },
     act: mockActs.settleRefundFailure,
     action: 'org.balance.refund_failure_settled',
   },
@@ -447,6 +447,7 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
       amountMicros: '4000000',
       reason: 'Refund pi_1 failed: credits given back',
       refundFailurePaymentId: 'pay_1',
+      refundFailureMicros: '4000000',
     });
 
     expect(res.status).toBe(201);
@@ -454,6 +455,7 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
       amountMicros: 4_000_000n,
       reason: 'Refund pi_1 failed: credits given back',
       refundFailurePaymentId: 'pay_1',
+      refundFailureMicros: 4_000_000n,
     });
     expect(mockLogAdminAction).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -464,6 +466,7 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
           amountMicros: '4000000',
           reason: 'Refund pi_1 failed: credits given back',
           refundFailurePaymentId: 'pay_1',
+          refundFailureMicros: '4000000',
           refundFailure: { paymentId: 'pay_1', micros: '4000000' },
         }),
       })
@@ -480,6 +483,7 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
 
     const res = await call(SETTLE, 'refund-failures', {
       paymentId: ' pay_1 ',
+      refundFailureMicros: '4000000',
       reason: ' Paid by bank transfer ',
     });
     const out = await json(res);
@@ -487,6 +491,7 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
     expect(res.status).toBe(201);
     expect(mockActs.settleRefundFailure).toHaveBeenCalledWith(OTHER, {
       paymentId: 'pay_1',
+      refundFailureMicros: 4_000_000n,
       reason: 'Paid by bank transfer',
     });
     expect(out.data).toEqual({
@@ -512,17 +517,25 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
       new BalanceError('NOT_FOUND', 'That payment has no failed refund to resolve')
     );
 
-    const res = await call(SETTLE, 'refund-failures', { paymentId: 'pay_1', reason: 'r' });
+    const res = await call(SETTLE, 'refund-failures', {
+      paymentId: 'pay_1',
+      refundFailureMicros: '1',
+      reason: 'r',
+    });
 
     expect(res.status).toBe(404);
     expect(mockLogAdminAction).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['no reason', { paymentId: 'pay_1' }],
-    ['a blank reason', { paymentId: 'pay_1', reason: '   ' }],
-    ['no payment', { reason: 'r' }],
-    ['an unknown field', { paymentId: 'pay_1', reason: 'r', amountMicros: '5' }],
+    ['no reason', { paymentId: 'pay_1', refundFailureMicros: '1' }],
+    ['a blank reason', { paymentId: 'pay_1', refundFailureMicros: '1', reason: '   ' }],
+    ['no payment', { refundFailureMicros: '1', reason: 'r' }],
+    ['no mark', { paymentId: 'pay_1', reason: 'r' }],
+    [
+      'an unknown field',
+      { paymentId: 'pay_1', refundFailureMicros: '1', reason: 'r', amountMicros: '5' },
+    ],
   ])('refuses settling with %s, with 400, and calls nothing', async (_name, body) => {
     const res = await call(SETTLE, 'refund-failures', body);
 
@@ -533,7 +546,11 @@ describe('a pack’s failed refund resolved (t-1232)', () => {
   it('refuses a user who is not a platform admin, calling nothing', async () => {
     mockGetSession.mockResolvedValue(session('USER'));
 
-    const res = await call(SETTLE, 'refund-failures', { paymentId: 'pay_1', reason: 'r' });
+    const res = await call(SETTLE, 'refund-failures', {
+      paymentId: 'pay_1',
+      refundFailureMicros: '1',
+      reason: 'r',
+    });
 
     expect(res.status).toBe(403);
     expect(mockActs.settleRefundFailure).not.toHaveBeenCalled();

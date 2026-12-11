@@ -169,7 +169,8 @@ export function refundFailureMark(input: {
   if (excess <= 0n) return null;
   const held = input.held;
   const at = held !== null && held.micros >= excess ? held.at : input.now;
-  return { micros: excess, minor: input.failedMinor, at };
+  // A provider that names no amount this time keeps the one already held (review round 2).
+  return { micros: excess, minor: input.failedMinor ?? held?.minor ?? null, at };
 }
 
 /** What of a lot expired unused: the sum of its `EXPIRY` entries, as a positive amount. */

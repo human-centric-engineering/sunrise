@@ -1379,4 +1379,10 @@ describe('refundFailureMark', () => {
     expect(refundFailureMark({ ...base, held: { ...held, micros: 8n } })?.at).toEqual(HELD_AT);
     expect(refundFailureMark({ ...base, held: { ...held, micros: 5n } })?.at).toEqual(NOW_MARK);
   });
+
+  it('keeps the held amount when the provider names none this time (review round 2)', () => {
+    const held = { micros: 6n, minor: 600n, at: HELD_AT };
+    expect(refundFailureMark({ ...base, failedMinor: null, held })?.minor).toBe(600n);
+    expect(refundFailureMark({ ...base, failedMinor: null })?.minor).toBeNull();
+  });
 });

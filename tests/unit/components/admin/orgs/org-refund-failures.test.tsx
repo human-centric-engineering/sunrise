@@ -127,7 +127,7 @@ describe('OrgRefundFailures', () => {
       `medium: a refund of £40.00 failed or was cancelled at the payment provider, recorded ${short(FAILED_AT)}.`
     );
     expect(line).toHaveTextContent(
-      "The org's balance was reduced by 40 credits for a refund that did not reach it."
+      "The refund's share of the pack, 40 credits, was taken from the org's balance"
     );
   });
 
@@ -174,6 +174,7 @@ describe('OrgRefundFailures', () => {
         amountMicros: '40000000',
         reason: 'Refund of payment pay-1 failed at the payment provider: credits given back',
         refundFailurePaymentId: 'pay-1',
+        refundFailureMicros: '40000000',
       },
     });
     expect(mockRefresh).toHaveBeenCalledTimes(1);
@@ -212,7 +213,7 @@ describe('OrgRefundFailures', () => {
     await user.click(within(dialog()).getByRole('button', { name: 'Mark settled' }));
 
     expect(apiClient.post).toHaveBeenCalledWith(`${BASE}/balance/refund-failures`, {
-      body: { paymentId: 'pay-1', reason: 'Paid by transfer' },
+      body: { paymentId: 'pay-1', refundFailureMicros: '40000000', reason: 'Paid by transfer' },
     });
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });

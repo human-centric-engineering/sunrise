@@ -6,7 +6,8 @@
  *      no money value; down draws from lots in debit order and is refused
  *      (400) past what the org can spend. Answers 201 `{ lotId, entryIds,
  *      balanceAfterMicros }`.
- *      With `refundFailurePaymentId` (t-1232), an adjustment up that gives
+ *      With `refundFailurePaymentId` and `refundFailureMicros` (the mark as
+ *      staff saw it; 400 when it has changed since) (t-1232), an adjustment up that gives
  *      back the credits a pack's failed refund took, clearing that payment's
  *      mark in the same transaction; 404 when it carries none.
  *
@@ -26,6 +27,11 @@ export const POST = staffBalanceRoute({
   audit: (body) => ({
     amountMicros: body.amountMicros,
     reason: body.reason,
-    ...(body.refundFailurePaymentId ? { refundFailurePaymentId: body.refundFailurePaymentId } : {}),
+    ...(body.refundFailurePaymentId
+      ? {
+          refundFailurePaymentId: body.refundFailurePaymentId,
+          refundFailureMicros: body.refundFailureMicros,
+        }
+      : {}),
   }),
 });

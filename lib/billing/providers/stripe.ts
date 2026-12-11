@@ -842,10 +842,12 @@ export function createStripeProvider(options: StripeProviderOptions): BillingPro
         invoiceRef = refOf(payments.data[0]?.invoice);
       }
       const invoice = invoiceRef === null ? null : await stripe.invoices.retrieve(invoiceRef);
-      const disputes = await stripe.disputes.list({ payment_intent: paymentRef, limit: 10 });
       // Every refund with its status, so one that failed after it was made
-      // is told apart from one that stands (t-1232).
-      const refunds = await stripe.refunds.list({ payment_intent: paymentRef, limit: 100 });
+      // is told apart from one that stands (t-1232); read beside the disputes.
+      const [disputes, refunds] = await Promise.all([
+        stripe.disputes.list({ payment_intent: paymentRef, limit: 10 }),
+        stripe.refunds.list({ payment_intent: paymentRef, limit: 100 }),
+      ]);
       return toProviderPayment({
         intent,
         session,

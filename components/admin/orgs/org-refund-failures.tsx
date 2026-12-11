@@ -88,7 +88,11 @@ export function OrgRefundFailures({
                       balanceMicros={balanceMicros}
                       refundFailure={{ paymentId: payment.id, amountMicros: micros }}
                     />
-                    <SettleRefundFailureDialog orgId={orgId} paymentId={payment.id} />
+                    <SettleRefundFailureDialog
+                      orgId={orgId}
+                      paymentId={payment.id}
+                      markMicros={micros}
+                    />
                   </div>
                 </>
               ) : (

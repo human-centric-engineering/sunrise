@@ -557,6 +557,7 @@ async function main(): Promise<void> {
       amountMicros: markF?.refundFailedMicros ?? 0n,
       reason: `Refund of payment ${checkoutF.purchaseId} failed: credits given back`,
       refundFailurePaymentId: checkoutF.purchaseId,
+      refundFailureMicros: markF?.refundFailedMicros ?? 0n,
     });
     await deliver(refF, orgF).result;
     state = await ledger(orgF);
@@ -586,6 +587,7 @@ async function main(): Promise<void> {
     const entriesBeforeSettle = (await ledger(orgG)).entries.length;
     await settleRefundFailure(orgG, {
       paymentId: checkoutG.purchaseId,
+      refundFailureMicros: PACK_MICROS,
       reason: 'smoke:packs paid by bank transfer',
     });
     await deliver(refG, orgG).result;

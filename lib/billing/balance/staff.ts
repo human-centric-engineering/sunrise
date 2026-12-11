@@ -83,7 +83,8 @@ async function clearRefundFailure(
   tx: Prisma.TransactionClient,
   orgId: string,
   paymentId: string,
-  how: 'credited' | 'settled'
+  how: 'credited' | 'settled',
+  expectedMicros: bigint
 ): Promise<{ paymentId: string; micros: bigint }> {
   const row = await tx.billingPayment.findFirst({
     where: { id: paymentId, orgId, refundFailedMicros: { not: null } },
@@ -91,6 +92,14 @@ async function clearRefundFailure(
   });
   if (!row || row.refundFailedMicros === null) {
     throw new BalanceError('NOT_FOUND', 'That payment has no failed refund to resolve');
+  }
+  // Staff decided on the mark they saw: one that changed since is refused,
+  // not cleared unseen (review round 2).
+  if (row.refundFailedMicros !== expectedMicros) {
+    throw new BalanceError(
+      'INVALID',
+      'refundFailureMicros: the failed refund changed since the page was loaded; reload it'
+    );
   }
   const micros = row.refundFailedMicros;
   await tx.billingPayment.update({
@@ -160,11 +169,24 @@ export async function grantBalance(
  */
 export async function adjustBalance(
   orgId: string,
-  input: { amountMicros: bigint; reason: string; refundFailurePaymentId?: string }
+  input: {
+    amountMicros: bigint;
+    reason: string;
+    /** With the mark's micros as staff saw it (t-1232). */
+    refundFailurePaymentId?: string;
+    refundFailureMicros?: bigint;
+  }
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
   const paymentId = input.refundFailurePaymentId;
+  const markMicros = input.refundFailureMicros;
+  if ((paymentId === undefined) !== (markMicros === undefined)) {
+    throw new BalanceError(
+      'INVALID',
+      'refundFailureMicros: give both the payment and the mark it holds, or neither'
+    );
+  }
   if (paymentId !== undefined && input.amountMicros <= 0n) {
     throw new BalanceError(
       'INVALID',
@@ -176,9 +198,9 @@ export async function adjustBalance(
       refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
       // The mark first, so a payment with none refuses before anything moves (t-1232).
       const refundFailure =
-        paymentId === undefined
+        paymentId === undefined || markMicros === undefined
           ? undefined
-          : await clearRefundFailure(ledger.tx, orgId, paymentId, 'credited');
+          : await clearRefundFailure(ledger.tx, orgId, paymentId, 'credited', markMicros);
       const { lotId, entries } = await ledger.credit(
         'ADJUSTMENT',
         'ADJUSTMENT',
@@ -210,12 +232,18 @@ export async function adjustBalance(
  */
 export async function settleRefundFailure(
   orgId: string,
-  input: { paymentId: string; reason: string }
+  input: { paymentId: string; reason: string; refundFailureMicros: bigint }
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
   return locked(orgId, async (ledger) => {
-    const refundFailure = await clearRefundFailure(ledger.tx, orgId, input.paymentId, 'settled');
+    const refundFailure = await clearRefundFailure(
+      ledger.tx,
+      orgId,
+      input.paymentId,
+      'settled',
+      input.refundFailureMicros
+    );
     return { ...resultOf(null, [], ledger.balanceMicros), refundFailure };
   });
 }

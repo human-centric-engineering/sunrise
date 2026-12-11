@@ -2933,7 +2933,7 @@
             "heading": "Refunds that failed at the payment provider",
             "line": "{pack}: a refund of {money} failed or was cancelled at the payment provider, recorded {date}.",
             "lineNoAmount": "{pack}: a refund failed or was cancelled at the payment provider, recorded {date}.",
-            "reduced": "The org's balance was reduced by {amount} for a refund that did not reach it. Nothing is given back by itself.",
+            "reduced": "The refund's share of the pack, {amount}, was taken from the org's balance (less any part that had expired unused, or that the app's refund rule left), and the refund did not reach it. Nothing is given back by itself.",
             "decide": "Give the credits back, or mark it settled another way if the customer was paid some other way.",
             "readOnly": "Resolve it from the install organisation.",
             "topUp": "top-up"
@@ -3030,7 +3030,7 @@
           "refundFailure": {
             "giveBack": "Give the credits back",
             "giveBackTitle": "Give back the credits a failed refund took",
-            "giveBackDescription": "Adds {amount} to the balance, the share this payment's failed refund took, and clears the mark. The balance is {balance}.",
+            "giveBackDescription": "Filled with {amount}, the refund's share of the pack; check the movements if part of it had expired unused. Saving adds the amount to the balance and clears the mark. The balance is {balance}.",
             "giveBackReason": "Refund of payment {payment} failed at the payment provider: credits given back",
             "settle": "Mark settled another way",
             "settleTitle": "Mark the failed refund settled another way",

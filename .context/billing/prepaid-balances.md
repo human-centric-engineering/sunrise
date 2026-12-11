@@ -1307,7 +1307,8 @@ platform cannot see, so staff decide.
   amount and the date. The org sees nothing new.
 - **What staff do.** Give the credits back: the adjustment form, filled
   with the mark's credits and a reason naming the payment, posting
-  `refundFailurePaymentId` to `…/balance/adjustments`; the share leaves
+  `refundFailurePaymentId` with the mark's micros as seen to
+  `…/balance/adjustments`; the share leaves
   `refundedMicros`, so a retry that later succeeds takes it again. Or mark
   it settled another way, with a reason (`POST …/balance/refund-failures`):
   the share is counted in `otherRefundMicros` and stays taken, and a later

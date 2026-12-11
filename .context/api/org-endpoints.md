@@ -848,14 +848,16 @@ page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
 entry id), each with how it was priced. The writes take a `reason`:
 
 - **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
-- **adjustments**: `{ amountMicros, reason, refundFailurePaymentId? }`,
+- **adjustments**: `{ amountMicros, reason, refundFailurePaymentId?, refundFailureMicros? }`,
   signed: up makes a lot, down draws from lots in debit order and cannot pass
-  the balance. With `refundFailurePaymentId` (t-1232) it is an adjustment up
+  the balance. With `refundFailurePaymentId` and `refundFailureMicros`, the
+  mark as staff saw it (t-1232), it is an adjustment up
   giving back the credits a pack's failed refund took, and clears that
   payment's mark; `404` when it carries none;
-- **refund-failures**: `{ paymentId, reason }` (t-1232), a pack's failed
-  refund settled another way: no entry, the mark clears; `404` when the
-  payment carries none. Audited as `org.balance.refund_failure_settled`;
+- **refund-failures**: `{ paymentId, refundFailureMicros, reason }` (t-1232),
+  a pack's failed refund settled another way: no entry, the mark clears;
+  `404` when the payment carries none. Both answer `400` when the mark has
+  changed since staff saw it. Audited as `org.balance.refund_failure_settled`;
 - **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
 reason?, expiresAt? }`; the currency must be the org's billing currency (an
   account with none takes this one).

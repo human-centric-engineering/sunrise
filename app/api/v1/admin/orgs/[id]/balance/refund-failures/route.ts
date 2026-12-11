@@ -3,7 +3,8 @@
  * `.context/billing/prepaid-balances.md#refunds-and-disputes`)
  *
  * POST /api/v1/admin/orgs/[id]/balance/refund-failures —
- *      `{ paymentId, reason }`. The operator paid the customer by other
+ *      `{ paymentId, refundFailureMicros, reason }` (the mark as staff saw it:
+ *      400 when it has changed since). The operator paid the customer by other
  *      means, so the credits the refund took stay taken: the payment's mark
  *      clears, with no ledger entry. Answers 201 `{ lotId: null, entryIds: [],
  *      balanceAfterMicros, refundFailure: { paymentId, micros } }`; 404 when
@@ -23,5 +24,9 @@ export const POST = staffBalanceRoute({
   logLine: 'Org pack refund failure settled another way',
   schema: settleRefundFailureSchema,
   act: (orgId, body) => settleRefundFailure(orgId, body),
-  audit: (body) => ({ paymentId: body.paymentId, reason: body.reason }),
+  audit: (body) => ({
+    paymentId: body.paymentId,
+    refundFailureMicros: body.refundFailureMicros,
+    reason: body.reason,
+  }),
 });

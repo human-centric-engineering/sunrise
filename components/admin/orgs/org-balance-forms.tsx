@@ -410,7 +410,12 @@ export function AdjustBalanceDialog({
         body: {
           amountMicros: (direction === 'down' ? -micros : micros).toString(),
           reason: reason.trim(),
-          ...(refundFailure ? { refundFailurePaymentId: refundFailure.paymentId } : {}),
+          ...(refundFailure
+            ? {
+                refundFailurePaymentId: refundFailure.paymentId,
+                refundFailureMicros: refundFailure.amountMicros,
+              }
+            : {}),
         },
       });
       setOpen(false);
@@ -498,10 +503,16 @@ export function AdjustBalanceDialog({
 export interface SettleRefundFailureProps {
   orgId: string;
   paymentId: string;
+  /** The mark's micros as this page shows it, so a mark changed since is refused. */
+  markMicros: string;
 }
 
 /** Mark a pack's failed refund settled another way: a reason, and the mark clears. */
-export function SettleRefundFailureDialog({ orgId, paymentId }: SettleRefundFailureProps) {
+export function SettleRefundFailureDialog({
+  orgId,
+  paymentId,
+  markMicros,
+}: SettleRefundFailureProps) {
   const t = useTranslations('englishOnly.staff.orgAi.forms');
   const router = useRouter();
   const [reason, setReason] = useState('');
@@ -520,7 +531,7 @@ export function SettleRefundFailureDialog({ orgId, paymentId }: SettleRefundFail
     setPending(true);
     try {
       await apiClient.post(API.ADMIN.orgBalanceRefundFailures(orgId), {
-        body: { paymentId, reason: reason.trim() },
+        body: { paymentId, refundFailureMicros: markMicros, reason: reason.trim() },
       });
       setOpen(false);
       reset();
