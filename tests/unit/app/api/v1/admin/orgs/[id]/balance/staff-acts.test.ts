@@ -1,7 +1,8 @@
 /**
  * Unit Tests: POST /api/v1/admin/orgs/[id]/balance/{grants,adjustments,offline-purchases,
- * refund-failures} and lib/billing/balance/staff-route.ts (§144 t-1216; the
- * failed-refund resolution, t-1232)
+ * refund-failures,waiting-charges} and lib/billing/balance/staff-route.ts (§144
+ * t-1216; the failed-refund resolution, t-1232; writing off waiting AI
+ * charges, t-1233)
  *
  * Real `withAdminAuth`, `staffBalanceRoute`, `balanceErrorResponse`,
  * `toWire` and the request schemas; the three `lib/billing/balance/staff`
@@ -61,6 +62,7 @@ const mockActs = vi.hoisted(() => ({
   adjustBalance: vi.fn(),
   recordOfflinePurchase: vi.fn(),
   settleRefundFailure: vi.fn(),
+  writeOffWaitingCharges: vi.fn(),
 }));
 vi.mock('@/lib/billing/balance/staff', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/staff')>()),
@@ -71,6 +73,7 @@ import { POST as GRANT } from '@/app/api/v1/admin/orgs/[id]/balance/grants/route
 import { POST as ADJUST } from '@/app/api/v1/admin/orgs/[id]/balance/adjustments/route';
 import { POST as OFFLINE } from '@/app/api/v1/admin/orgs/[id]/balance/offline-purchases/route';
 import { POST as SETTLE } from '@/app/api/v1/admin/orgs/[id]/balance/refund-failures/route';
+import { POST as WRITE_OFF } from '@/app/api/v1/admin/orgs/[id]/balance/waiting-charges/route';
 import { BalanceError, type BalanceErrorCode } from '@/lib/billing/balance/debit';
 import { createMockAuthSession } from '@/tests/helpers/auth';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
@@ -171,6 +174,14 @@ const ROUTES = [
     body: { paymentId: 'pay_1', refundFailureMicros: '4000000', reason: 'Paid by bank transfer' },
     act: mockActs.settleRefundFailure,
     action: 'org.balance.refund_failure_settled',
+  },
+  {
+    name: 'waiting-charges',
+    handler: WRITE_OFF,
+    path: 'waiting-charges',
+    body: { costLogIds: ['cost_1'], reason: 'Provider outage' },
+    act: mockActs.writeOffWaitingCharges,
+    action: 'org.balance.charges_written_off',
   },
 ];
 
@@ -634,5 +645,91 @@ describe('POST …/balance/offline-purchases', () => {
     expect(res.status).toBe(400);
     expect(mockActs.recordOfflinePurchase).not.toHaveBeenCalled();
     expect(mockLogAdminAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('writing off waiting AI charges (t-1233)', () => {
+  it('passes the cost rows and reason, and audits who, why and what was written off', async () => {
+    mockActs.writeOffWaitingCharges.mockResolvedValue({
+      lotId: null,
+      entryIds: ['e1', 'e2'],
+      balanceAfterMicros: 6_000_000n,
+      writtenOff: ['cost_1', 'cost_2'],
+    });
+
+    const res = await call(WRITE_OFF, 'waiting-charges', {
+      costLogIds: [' cost_1 ', 'cost_2'],
+      reason: ' Provider outage ',
+    });
+    const out = await json(res);
+
+    expect(res.status).toBe(201);
+    expect(mockActs.writeOffWaitingCharges).toHaveBeenCalledWith(OTHER, {
+      costLogIds: ['cost_1', 'cost_2'],
+      reason: 'Provider outage',
+    });
+    expect(out.data).toEqual({
+      lotId: null,
+      entryIds: ['e1', 'e2'],
+      balanceAfterMicros: '6000000',
+      writtenOff: ['cost_1', 'cost_2'],
+    });
+    expect(mockLogAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        action: 'org.balance.charges_written_off',
+        entityId: OTHER,
+        metadata: expect.objectContaining({
+          costLogIds: ['cost_1', 'cost_2'],
+          reason: 'Provider outage',
+          writtenOff: ['cost_1', 'cost_2'],
+        }),
+      })
+    );
+  });
+
+  it('answers 400 naming the field when a charge is no longer waiting, and audits nothing', async () => {
+    mockActs.writeOffWaitingCharges.mockRejectedValue(
+      new BalanceError('INVALID', 'costLogIds: a charge is no longer waiting; reload it')
+    );
+
+    const res = await call(WRITE_OFF, 'waiting-charges', { costLogIds: ['c'], reason: 'r' });
+    const out = await json(res);
+
+    expect(res.status).toBe(400);
+    expect(out.error?.details?.errors?.[0]?.path).toBe('costLogIds');
+    expect(mockLogAdminAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no reason', { costLogIds: ['c'] }],
+    ['a blank reason', { costLogIds: ['c'], reason: '  ' }],
+    ['no charges', { costLogIds: [], reason: 'r' }],
+    ['more than 100', { costLogIds: Array.from({ length: 101 }, (_, i) => `c${i}`), reason: 'r' }],
+    ['an unknown field', { costLogIds: ['c'], reason: 'r', amountMicros: '5' }],
+  ])('refuses writing off with %s, with 400, and calls nothing', async (_name, body) => {
+    const res = await call(WRITE_OFF, 'waiting-charges', body);
+
+    expect(res.status).toBe(400);
+    expect(mockActs.writeOffWaitingCharges).not.toHaveBeenCalled();
+  });
+
+  it('refuses a user who is not a platform admin, calling nothing', async () => {
+    mockGetSession.mockResolvedValue(session('USER'));
+
+    const res = await call(WRITE_OFF, 'waiting-charges', { costLogIds: ['c'], reason: 'r' });
+
+    expect(res.status).toBe(403);
+    expect(mockActs.writeOffWaitingCharges).not.toHaveBeenCalled();
+    expect(mockLogAdminAction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a platform admin acting from a customer org, calling nothing', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN', OTHER));
+
+    const res = await call(WRITE_OFF, 'waiting-charges', { costLogIds: ['c'], reason: 'r' });
+
+    expect(res.status).toBe(403);
+    expect(mockActs.writeOffWaitingCharges).not.toHaveBeenCalled();
   });
 });

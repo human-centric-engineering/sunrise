@@ -840,6 +840,18 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       toWire(await prisma.orgBillingAccount.findMany({ where: { orgId }, orderBy: byCreatedAt })),
   },
   {
+    model: 'FailedAiCharge',
+    section: 'billingWaitingCharges',
+    disposition: 'export',
+    description:
+      'AI use whose charge failed and is waiting to be charged or written off: when the call was made, what it was, and when charging it first and last failed.',
+    // §144 t-1233. `orgId` is required and Cascade: live state, ended with
+    // the org by its erasure. Names no person; `lastError` is an error's
+    // class or code, never its message.
+    fetch: async ({ orgId }) =>
+      prisma.failedAiCharge.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+  },
+  {
     model: 'BillingLot',
     section: 'billingLots',
     disposition: 'export',

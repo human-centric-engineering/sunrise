@@ -33,6 +33,7 @@ Each section describes the design whether or not its task has merged.
 | The ledger as a CSV                                                   | t-1222 | **Built** |
 | A refund takes nothing for credits that expired unused                | t-1231 | **Built** |
 | Telling staff when a pack's refund fails at the provider              | t-1232 | **Built** |
+| Keeping a failed AI charge until it is charged or written off         | t-1233 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -89,7 +90,23 @@ it is named after the monthly caps and before the balance; it applies under
 the prepaid ways only; a run fails when it throws or leaves a row it could
 not charge; the check is critical; a lone row failing until it ages out of
 the day's look-back clears the record before it reaches 24 hours (asked of
-the owner).
+the owner, and answered by t-1233: a failed charge is now kept until it is
+charged or written off, and the warning comes at an hour).
+
+**What t-1233 built.** `FailedAiCharge` (migration
+`20261211140000_failed_ai_charge`), written by `recordChargeFailure()` when a
+charge fails inline or in the sweep, and retried by `aiChargeSweep` whatever
+its age; `writeOffWaitingCharges()` (`staff.ts`) and
+`POST /api/v1/admin/orgs/[id]/balance/waiting-charges`; the staff balance
+read's `waitingCharges` and `waitingChargesTotal`, shown on the staff org
+page (`OrgWaitingCharges`); the warning level `waitingChargeAlertMinutes`
+beside `setAiCharging()`; and `ai_charging_sweep_failing` read from both.
+`chargeSweepFailingSince` now means only that the sweep's runs fail as a
+whole. Calls recorded on t-1233: its own table, not a mark on the cost row;
+an exempt or suspended org's waiting charges stay, listed, until a person
+ends them; the level is whole minutes from 1 to 1440; and (asked of the
+owner) the day's look-back still lets an exemption's last day be charged
+when it ends, as before.
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -660,6 +677,7 @@ All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 | `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
 | `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up, whether its checkout saved the card                                                 |
 | `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and their locale, the settings agreed to, the price list version, when it ended                                                                                                                        |
+| `FailedAiCharge`     | Cost row whose charge failed   | The cost row, its operation and activity, own key or not, when the call was made, when charging it first and last failed, the last error's class or code (t-1233)                                                                        |
 
 **The account row is made on first need, never by hand.** Every writer and
 the gate's read first run `INSERT … ON CONFLICT ("orgId") DO NOTHING` for the
@@ -852,18 +870,57 @@ never stalls an org's sweep.
 - **No version is published at all**: the sweep does nothing for that org
   and config health says charging is chosen with no price list. The rows
   wait.
-- **Any other failure** (the database, a bug) leaves the row for the next
-  tick and is logged; after it has failed for 24 hours config health lists
-  the org (`ai_charging_sweep_failing`, critical). A run that throws, or
-  leaves a row it could not charge, sets the account's
-  `chargeSweepFailingSince` when it is not set; a run that does neither
-  clears it. Rows waiting for a price book are not a failure. The write is
-  its own statement after the run, never inside a charge's transaction, so
-  a failing charge cannot take the record with it; a write that fails is
-  logged; a failure before the org has an account opens one with the record
-  set. The check leaves out exempt and suspended orgs, which the sweep does
-  not visit, and names nothing but each org's id and name
-  (`failingChargeSweeps()`), and no amount.
+- **Any other failure** (the database, a bug) is remembered (t-1233). The
+  cost row gets a `FailedAiCharge`: when charging it first and last failed,
+  and the last error's class or code, never its message. It is written by
+  `recordChargeFailure()` in a statement of its own after the failed charge,
+  never inside its transaction, so a failing charge cannot take the record
+  with it; a record that cannot be written is logged, and the row is still
+  within the sweep's day. The sweep's new-rows pass leaves recorded rows
+  out; after it, a retry pass takes up to 50 of the org's records, the
+  longest since tried first, **whatever their age**, and charges each. A
+  charge that goes through (or finds the row already charged, or the org
+  gone) deletes the record; one that fails again moves its last failure. A
+  record whose cost row has been pruned cannot be charged and stays, failed
+  with `cost_row_missing`, for staff. Rows waiting for a price book are not
+  a failure, and while they wait the retries wait too.
+- **A late charge is an ordinary one.** It is priced as of the call's time
+  and dated by it (`occurredAt`). Under a prepaid way it may take the
+  balance below zero, as any debit of use already had can: the reserve
+  check refuses new work, never a charge for work done. Under postpaid it
+  is billed in the period it is written in, by the LATE rule
+  ([Postpaid](#postpaid)).
+- **The day's look-back bounds rows never tried, and only those.** A row the
+  sweep has not tried by a day after it was made is never charged, so use
+  from a time the org was exempt, or charging was off, is not charged when
+  that ends, except its last day: the sweep does not visit an exempt org, so
+  its watermark is old when the exemption ends, and the rows of that day are
+  still within the look-back. (Asked of the owner on t-1233.)
+- **Staff write one off.** On the org's page, its waiting charges are listed
+  (when the call was made, what it was, how long it has failed, the error's
+  code), and staff may write off one, or every one listed, with a reason:
+  each gets a `USAGE` entry of zero whose `notCharged` is `written_off` and
+  whose reason is staff's, and its record is deleted, so it is never retried
+  and the ledger's CSV shows it. Platform staff only, from the install org,
+  audited (`org.balance.charges_written_off`); refused, writing off none,
+  when any of them stopped waiting since the page was loaded. Under every
+  way to charge.
+- **Config health warns after an hour** (`ai_charging_sweep_failing`,
+  critical) while any org has a charge that has waited the app's level,
+  whatever the org's status or exemption, until none waits: an exempt or
+  suspended org's sweep does not run, so only a person ends its wait. The
+  level is `setAiCharging({ waitingChargeAlertMinutes })`, whole minutes
+  from 1 to 1440 (a day), 60 by default, checked, frozen and rolled back
+  with the rest of the definition. The check also lists an active, charged
+  org whose sweep **runs** have failed as a whole that long: a run that
+  throws before it can try its rows sets the account's
+  `chargeSweepFailingSince`, and a run that completes clears it, since rows
+  such a run never tried still age out after a day. It names nothing but
+  each org's id and name (`failingChargeSweeps()`), and no amount.
+- **When the org changes.** While it is exempt or suspended, its waiting
+  charges are not retried but stay, listed, until staff write them off or
+  it is charged and active again, when they are charged. Erasing the org
+  ends them with it (Cascade).
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the
 inline debit and the sweep can both try, and the second is a no-op.
@@ -1630,13 +1687,13 @@ the AI charges export (t-1221).
 
 ## Who may do what
 
-| Who                | May                                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                          |
-| An org ADMIN       | See the balance and entries                                                                                   |
-| A MEMBER           | Nothing here                                                                                                  |
-| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; export the ledger |
-| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                          |
+| Who                | May                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                                                         |
+| An org ADMIN       | See the balance and entries                                                                                                                  |
+| A MEMBER           | Nothing here                                                                                                                                 |
+| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; write off a waiting AI charge; export the ledger |
+| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                                                         |
 
 The OWNER row is Sunrise's default. **Who may buy a pack and set automatic
 top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
@@ -1790,19 +1847,21 @@ invoiced with the subscription.
 
 Each is recorded on t-1214 for the owner to change.
 
-| Call                                                                                   | The alternative                                                  |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| An org follows the current version unless staff pin it                                 | Every org stays on the version it started on until staff move it |
-| Once a way is chosen every org is charged, bar the install org and any the app exempts | An org is charged only once staff open an account for it         |
-| A declined top-up is not retried; top-up pauses until the owner buys a pack            | Retry on a schedule (a day, three days) before pausing           |
-| A top-up waiting on the cardholder fails after 24 hours                                | Wait indefinitely, or a week                                     |
-| Detached financial records are deleted after 7 years                                   | 6 years exactly, or never                                        |
-| The consent shows five things and stores the exact text                                | Store only a terms version number                                |
-| A registered rule that throws falls back to cost plus markup                           | Refuse the call, or charge nothing                               |
-| Own-key calls are held to the balance only when the app charges an own-key fee         | Always, or never                                                 |
-| A dispute that is opened changes nothing until it is lost                              | Freeze the lot while it is open                                  |
-| A partial refund's share falls on the spent part before the lapsed part (t-1231)       | The lapsed part first, or pro rata (each needs a stored figure)  |
-| A refund that fails at the provider is not given back by itself: staff decide (t-1232) | Restore the credits automatically                                |
+| Call                                                                                        | The alternative                                                  |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| An org follows the current version unless staff pin it                                      | Every org stays on the version it started on until staff move it |
+| Once a way is chosen every org is charged, bar the install org and any the app exempts      | An org is charged only once staff open an account for it         |
+| A declined top-up is not retried; top-up pauses until the owner buys a pack                 | Retry on a schedule (a day, three days) before pausing           |
+| A top-up waiting on the cardholder fails after 24 hours                                     | Wait indefinitely, or a week                                     |
+| Detached financial records are deleted after 7 years                                        | 6 years exactly, or never                                        |
+| The consent shows five things and stores the exact text                                     | Store only a terms version number                                |
+| A registered rule that throws falls back to cost plus markup                                | Refuse the call, or charge nothing                               |
+| Own-key calls are held to the balance only when the app charges an own-key fee              | Always, or never                                                 |
+| A dispute that is opened changes nothing until it is lost                                   | Freeze the lot while it is open                                  |
+| A partial refund's share falls on the spent part before the lapsed part (t-1231)            | The lapsed part first, or pro rata (each needs a stored figure)  |
+| A refund that fails at the provider is not given back by itself: staff decide (t-1232)      | Restore the credits automatically                                |
+| A charge that failed is kept and retried until it is charged or staff write it off (t-1233) | Leave it once it is past the sweep's day                         |
+| Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
 
 ## Not decided here
 

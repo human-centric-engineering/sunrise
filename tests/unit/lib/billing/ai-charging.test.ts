@@ -26,10 +26,13 @@ vi.mock('@/lib/app/entitlements', () => ({ initAppEntitlements: vi.fn() }));
 
 import { initAppBilling } from '@/lib/app/billing';
 import {
+  DEFAULT_WAITING_CHARGE_ALERT_MINUTES,
+  MAX_WAITING_CHARGE_ALERT_MINUTES,
   TOP_UP_PRICE_RISE_RULES,
   registerPricingRule,
   setAiCharging,
   topUpPriceRiseOf,
+  waitingChargeAlertMsOf,
   type AiCharging,
   type AiChargingDefinition,
 } from '@/lib/billing/ai-charging';
@@ -224,6 +227,65 @@ describe('topUpPriceRise (t-1229)', () => {
   it('is rolled back with the rest when the init throws after declaring charge', () => {
     appRegisters(() => {
       setAiCharging({ ...CREDITS, topUpPriceRise: 'charge' });
+      throw new Error('the app’s init broke after choosing');
+    });
+    expect(aiCharging()).toBeNull();
+    expect(billingPlansFailed()).toBe(true);
+  });
+});
+
+describe('waitingChargeAlertMinutes (t-1233)', () => {
+  it('defaults to an hour, frozen in the choice', () => {
+    appRegisters(() => setAiCharging(CREDITS));
+    const charging = aiCharging();
+    expect(DEFAULT_WAITING_CHARGE_ALERT_MINUTES).toBe(60);
+    expect(charging?.waitingChargeAlertMinutes).toBe(60);
+    expect(Object.isFrozen(charging)).toBe(true);
+    expect(charging && waitingChargeAlertMsOf(charging)).toBe(60 * 60_000);
+  });
+
+  it.each([
+    ['shorter', 15, 15 * 60_000],
+    ['longer', 240, 240 * 60_000],
+    ['as long as it may be', MAX_WAITING_CHARGE_ALERT_MINUTES, 24 * 60 * 60_000],
+    ['as short as it may be', 1, 60_000],
+  ])('keeps a %s level the app declares', (_label, minutes, ms) => {
+    appRegisters(() => setAiCharging({ ...CREDITS, waitingChargeAlertMinutes: minutes }));
+    const charging = aiCharging();
+    expect(charging?.waitingChargeAlertMinutes).toBe(minutes);
+    expect(charging && waitingChargeAlertMsOf(charging)).toBe(ms);
+  });
+
+  it('reads as an hour for a choice built without it', () => {
+    const built: AiCharging = {
+      way: 'postpaid',
+      unit: null,
+      currencies: ['gbp'],
+      rule: 'cost_plus_markup',
+      reserveMicros: 0n,
+      ownKeyFee: false,
+      refundRule: 'claw_back',
+      topUpMaximumIncludesTax: true,
+      exempt: () => false,
+    };
+    expect(waitingChargeAlertMsOf(built)).toBe(60 * 60_000);
+  });
+
+  it.each([
+    ['zero', 0],
+    ['a fraction', 30.5],
+    ['more than a day', MAX_WAITING_CHARGE_ALERT_MINUTES + 1],
+    ['a string', '60'],
+    ['negative', -5],
+  ])('refuses %s, leaving nothing chosen', (_label, minutes) => {
+    expect(refusal({ ...CREDITS, waitingChargeAlertMinutes: minutes })).toMatch(
+      /waitingChargeAlertMinutes must be a whole number of minutes from 1 to 1440/
+    );
+  });
+
+  it('is rolled back with the rest when the init throws after declaring it', () => {
+    appRegisters(() => {
+      setAiCharging({ ...CREDITS, waitingChargeAlertMinutes: 5 });
       throw new Error('the app’s init broke after choosing');
     });
     expect(aiCharging()).toBeNull();

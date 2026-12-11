@@ -371,17 +371,19 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
   },
   {
     key: 'ai_charging_sweep_failing',
-    label: 'AI charges failing for a day',
+    label: 'AI charges waiting',
     severity: 'critical',
     applicable: () => aiCharging() !== null,
     description:
-      "An organisation's AI charge sweep has failed for 24 hours or more, so calls it could not " +
-      'charge in that time are past the one day the sweep looks back, and are never charged.',
+      "An organisation has an AI charge that failed and has waited the app's warning level (an " +
+      'hour unless the app sets another) to be charged or written off, or its AI charge sweep has ' +
+      'failed as a whole for that long. A waiting charge is retried however old it is; nothing ' +
+      'is dropped unless staff write it off (§144 t-1224, t-1233).',
     remediation:
-      'Read the log for "the sweep could not charge a cost row" with the organisation\'s id, fix ' +
-      'the cause, and settle what went uncharged by hand ' +
-      '(POST /api/v1/admin/orgs/[id]/balance/adjustments). The warning clears when the sweep next ' +
-      'succeeds for the organisation (§144 t-1224).',
+      'Read the log for "a waiting AI charge failed again" or "the sweep could not charge a cost ' +
+      'row" with the organisation\'s id and fix the cause: the next run charges what waits. To ' +
+      "not charge one, write it off with a reason on the organisation's page (/admin/orgs/[id]), " +
+      'in its AI balance. The warning stays until no charge waits and the sweep runs.',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: async (): Promise<boolean> => (await failingChargeSweeps()).length === 0,
   },
