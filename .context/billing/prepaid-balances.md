@@ -1433,7 +1433,11 @@ set, the OWNERs alone. "Those told" below means that list.
   The billing page shows both prices and the way to agree again to a
   viewer who may buy, and the same facts read-only to one who may not; the
   staff org page's top-up line says why it is paused. The email is a
-  courtesy: nothing depends on it arriving.
+  courtesy: nothing depends on it arriving. The pause holds only while the app's rule
+  is `pause`: an app that moves to `charge` has a paused org charged at the
+  next tick, which lifts it. A charge in a currency other than the
+  consent's (an account whose currency was fixed after agreeing) is paused
+  the same way, with no email.
 - Either way the org's limits hold: with a balance below the reserve, new
   work is refused until it is topped up.
 
