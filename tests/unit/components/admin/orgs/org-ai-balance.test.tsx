@@ -84,14 +84,19 @@ function payment(
   overrides: Partial<NonNullable<Lot['payment']>> = {}
 ): NonNullable<Lot['payment']> {
   return {
+    id: 'pay-1',
     packKey: 'medium',
     topUp: false,
     status: 'PAID',
+    currency: 'gbp',
     amountMinor: '4000',
     taxMinor: '800',
     refundedMinor: '0',
     dispute: 'NONE',
     disputeAppliedAt: null,
+    refundFailedMicros: null,
+    refundFailedMinor: null,
+    refundFailedAt: null,
     updatedAt: '2026-11-12T12:00:00.000Z',
     ...overrides,
   };
@@ -537,6 +542,28 @@ describe('OrgAiBalance: where the balance came from', () => {
     expect(kinds[0]).toContain(`Disputed ${short('2026-11-22T12:00:00.000Z')}`);
     expect(kinds[1]).toContain(`Dispute won ${short('2026-11-23T12:00:00.000Z')}`);
     expect(kinds[2]).toContain(`Dispute lost, taken back ${short('2026-11-24T12:00:00.000Z')}`);
+  });
+});
+
+describe('OrgAiBalance: a pack refund that failed at the provider (t-1232)', () => {
+  it('shows a line in the balance section for a marked payment, and none otherwise', () => {
+    const marked = payment({
+      refundFailedMicros: '40000000',
+      refundFailedMinor: '4000',
+      refundFailedAt: '2026-12-10T09:30:00.000Z',
+    });
+    const { unmount } = renderBalance({
+      balance: balance({ lots: [lot({ kind: 'PURCHASE', payment: marked })] }),
+    });
+
+    expect(screen.getByTestId('org-refund-failures')).toHaveTextContent(
+      'Refunds that failed at the payment provider'
+    );
+    expect(screen.getByRole('button', { name: 'Give the credits back' })).toBeInTheDocument();
+    unmount();
+
+    renderBalance({ balance: balance({ lots: [lot({ kind: 'PURCHASE', payment: payment() })] }) });
+    expect(screen.queryByTestId('org-refund-failures')).not.toBeInTheDocument();
   });
 });
 

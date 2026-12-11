@@ -32,6 +32,7 @@ Each section describes the design whether or not its task has merged.
 | Billing AI use after the period                                       | t-1221 | **Built** |
 | The ledger as a CSV                                                   | t-1222 | **Built** |
 | A refund takes nothing for credits that expired unused                | t-1231 | **Built** |
+| Telling staff when a pack's refund fails at the provider              | t-1232 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -1138,7 +1139,8 @@ interface ProviderPayment {
   currency: string;
   amountMinor: bigint; // paid, before tax
   taxMinor: bigint;
-  refundedMinor: bigint; // of amountMinor: before tax, see billing.md
+  refundedMinor: bigint; // of amountMinor: before tax, see billing.md; refunds that stand
+  refundFailedMinor?: bigint; // t-1232: refunds failed or cancelled at the provider, before tax
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
 }
@@ -1172,8 +1174,8 @@ that can only do it for a customer with a subscription says
 | `chargeForPack`      | An invoice (`collection_method: 'charge_automatically'`, `auto_advance: false`, `pending_invoice_items_behavior: 'exclude'`, the org and `purchaseId` in its metadata, `automatic_tax` when the instruction calculates) with the pack's price as its one line (`pricing.price`), finalised, then paid `off_session` with the customer's newest saved card; each step's idempotency key is `sunrise-top-up:<purchaseId>:<step>`. No saved card: `no_payment_method` |
 | `needs_customer`     | The error code `authentication_required` or `invoice_payment_intent_requires_action`: the bank wants the cardholder. `actionUrl` is the invoice's own page (`hosted_invoice_url`), where the same payment is confirmed                                                                                                                                                                                                                                             |
 | `declined`           | Any other card error; the invoice is voided                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `fetchPayment`       | The PaymentIntent, its latest charge (refunded amount, dispute) and its invoice                                                                                                                                                                                                                                                                                                                                                                                    |
-| `payment_changed`    | `checkout.session.completed` and `.async_payment_succeeded` / `.async_payment_failed` in payment mode, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`                                                                                                                                                                                                                           |
+| `fetchPayment`       | The PaymentIntent, its latest charge, its refunds by status, disputes and invoice                                                                                                                                                                                                                                                                                                                                                                                  |
+| `payment_changed`    | `checkout.session.completed` and `.async_payment_succeeded` / `.async_payment_failed` in payment mode, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`; `charge.refund.updated` and `refund.failed` (t-1232)                                                                                                                                                                     |
 
 The operator adds those events to the webhook endpoint, and gives each
 pack's price its lookup key and every currency it is sold in
@@ -1278,6 +1280,42 @@ has no refund button in this feature.
     nothing under `lot_only`, the first lot having nothing left), leaving
     300; refunded in two halves, the first half takes the 200 and the
     second nothing.
+
+**A refund that fails at the provider** (owner ruling, t-1232). The
+operator refunds; later the refund fails or is cancelled (a closed card or
+account) and the money returns to the operator. The org then has neither
+its money nor the credits the refund took. **Nothing is given back by
+itself**: the operator usually pays the customer another way, which the
+platform cannot see, so staff decide.
+
+- **Hearing of it.** The adapter maps the provider's refund-failure events
+  to `payment_changed` (Stripe: `charge.refund.updated`, `refund.failed`),
+  and `fetchPayment` counts in `refundedMinor` only the refunds that stand,
+  and in `refundFailedMinor` those that failed or were cancelled.
+- **The mark.** The refunds' share never shrinks, so what it holds past
+  the share of the refunds that stand (less what staff settled another
+  way) was taken for refunds that did not reach the customer. Reconcile
+  records that on the `BillingPayment` (`refundFailedMicros`, the
+  provider's `refundFailedMinor`, `refundFailedAt`), idempotent on the
+  provider's state: **no ledger entry and no balance change.** A refund
+  already failed when the platform first fetched it took nothing, so it is
+  not marked. A retry that succeeds clears the mark by itself and takes
+  nothing more; a lost dispute accounts for the lot and clears it too.
+- **Where staff see it.** Config health's `ai_charging_refund_failed`
+  (warning, presence only) while any mark is unresolved; on the staff org
+  page, in the AI balance, a line per marked payment naming the pack, the
+  amount and the date. The org sees nothing new.
+- **What staff do.** Give the credits back: the adjustment form, filled
+  with the mark's credits and a reason naming the payment, posting
+  `refundFailurePaymentId` to `…/balance/adjustments`; the share leaves
+  `refundedMicros`, so a retry that later succeeds takes it again. Or mark
+  it settled another way, with a reason (`POST …/balance/refund-failures`):
+  the share is counted in `otherRefundMicros` and stays taken. Either
+  clears the mark in the same transaction, audited with who and why;
+  platform staff from the install org only, as every balance act. The
+  filled amount is the refund's share: when part of the pack had lapsed
+  (above) or `lot_only` gave part away, the refund took less, and staff
+  check the movements before saving.
 
 `BillingPayment` holds the lot's share the refunds account for
 (`refundedMicros`) and the share a lost dispute accounts for
@@ -1703,6 +1741,7 @@ Each is recorded on t-1214 for the owner to change.
 | Own-key calls are held to the balance only when the app charges an own-key fee         | Always, or never                                                 |
 | A dispute that is opened changes nothing until it is lost                              | Freeze the lot while it is open                                  |
 | A partial refund's share falls on the spent part before the lapsed part (t-1231)       | The lapsed part first, or pro rata (each needs a stored figure)  |
+| A refund that fails at the provider is not given back by itself: staff decide (t-1232) | Restore the credits automatically                                |
 
 ## Not decided here
 
