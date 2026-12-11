@@ -175,7 +175,7 @@ export async function balanceExpiry(now: Date = new Date()): Promise<BalanceExpi
   return { lapsed, allowances };
 }
 
-/** What one run of the retention job deleted, and the cutoff it used. */
+/** What one run of the retention job deleted, of each kind (its log line also says the cutoff). */
 export interface FinancialRecordPruneResult {
   entriesDeleted: number;
   lotsDeleted: number;
@@ -193,7 +193,10 @@ const NONE_DELETED: FinancialRecordPruneResult = {
  * the app's retention period (t-1230), a batch at a time. A system job: a
  * detached row is no org's, so no org's scope can see it. An entry is deleted
  * with the entry reversing it, and a lot only once no entry names it. At rest
- * (no way to charge chosen) it makes no query, as every job here does.
+ * (no way to charge chosen) it makes no query, as every job here does, so a
+ * declared period applies while the app charges in some way: an app that
+ * stops charging keeps its detached records until it charges again (review
+ * round 2).
  *
  * **A failed billing init deletes nothing.** Its period was rolled back to
  * Sunrise's default, which may be shorter than the app meant, so the run

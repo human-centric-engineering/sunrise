@@ -928,7 +928,8 @@ never stalls an org's sweep.
   never inside its transaction, so a failing charge cannot take the record
   with it; a record that cannot be written is logged, and the row is still
   within the sweep's day. The sweep's new-rows pass leaves recorded rows
-  out; after it, a retry pass takes up to 50 of the org's records, the
+  out; after it, a retry pass takes what the new rows left of the run's 200
+  (at least 50) of the org's records, the
   longest since tried first, **whatever their age**, and charges each. A
   charge that goes through (or finds the row already charged, or the org
   gone) deletes the record; one that fails again moves its last failure. A
@@ -1804,7 +1805,9 @@ published prices.
   used. A run while the app's billing init has failed deletes nothing and
   logs why: the period it declared was rolled back with everything else, and
   the default could be shorter than the app meant. A live org's records are
-  not pruned: its balance is the sum of its ledger. A top-up consent is
+  not pruned: its balance is the sum of its ledger. The job runs while the app
+  charges in any way, prepaid or postpaid; an app that stops charging keeps
+  its detached records until it charges again. A top-up consent is
   detached the same way and is not deleted by this job.
 - **The provider's own records** (the customer, invoices, payments, the
   card) stay with the provider. The export includes each payment's and

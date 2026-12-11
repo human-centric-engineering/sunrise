@@ -22,7 +22,7 @@
  * `FailedAiCharge` record, written after the failed charge in a statement of
  * its own (never inside its transaction), with when it first and last
  * failed and the error's class or code. The sweep retries recorded rows
- * whatever their age, {@link SWEEP_RETRY_BATCH} a run after the new rows, and
+ * whatever their age, after the new rows and within the run's batch, and
  * deletes the record once the charge goes through; staff may write one off
  * instead (`writeOffWaitingCharges`, `staff.ts`). The day's look-back
  * ({@link SWEEP_MAX_LOOKBACK_MS}) still bounds rows never tried, so use from a
@@ -67,8 +67,10 @@ export const SWEEP_MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 export const SWEEP_BATCH = 200;
 
 /**
- * The most recorded failed charges one org's sweep retries in a tick (t-1233),
- * after the new rows, so a pile of them cannot starve the rows behind them.
+ * The fewest recorded failed charges one org's sweep retries in a tick
+ * (t-1233), after the new rows. It retries what the new rows left of
+ * {@link SWEEP_BATCH}, and at least this many, so a pile of them cannot
+ * starve the new rows, nor wait behind a busy org's new rows for ever.
  */
 export const SWEEP_RETRY_BATCH = 50;
 
@@ -555,7 +557,10 @@ async function sweepOrg(
     else result.settled += 1;
   }
 
-  // The watermark passes settled rows only, and trails the newest row looked
+  // The watermark passes settled rows only (a row with a recorded failure is
+  // not in this query: the retry pass keeps it, whatever the watermark; under
+  // postpaid its late charge is billed in the period it is written in, by the
+  // LATE rule, review round 2), and trails the newest row looked
   // at by an hour. A full batch may have more behind it, so it stops at the
   // last row the batch reached; an empty or short one has looked up to `newest`.
   const full = rows.length === SWEEP_BATCH;
@@ -579,7 +584,12 @@ async function sweepOrg(
     });
   }
   // Rows waiting for a price book wait whatever their age: so do the retries.
-  if (!result.waiting) await retryFailedCharges(orgId, now, result, failedThisRun, seen);
+  if (!result.waiting) {
+    // What the new rows left of the batch, and never less than the retry
+    // bound, so a burst of failures drains as fast as new rows (review round 2).
+    const room = Math.max(SWEEP_RETRY_BATCH, SWEEP_BATCH - rows.length);
+    await retryFailedCharges(orgId, now, result, failedThisRun, room);
+  }
   return result;
 }
 
@@ -593,7 +603,8 @@ const SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
 
 /**
  * Retry the org's recorded failed charges, whatever their age (t-1233): at
- * most {@link SWEEP_RETRY_BATCH}, the longest since tried first, so every
+ * most `room` (what the new rows left of the batch, at least
+ * {@link SWEEP_RETRY_BATCH}), the longest since tried first, so every
  * record is reached in turn. A charge that goes through, or finds the row
  * settled, deletes the record; one that fails again moves its last failure.
  * A record whose cost row has been pruned cannot be charged: it stays, failed
@@ -604,13 +615,13 @@ async function retryFailedCharges(
   now: Date,
   result: ChargeSweepResult,
   triedThisRun: ReadonlySet<string>,
-  seen: SweepSeen
+  room: number
 ): Promise<void> {
   const records = await prisma.failedAiCharge.findMany({
     // Not one this run has just recorded: it was tried a moment ago.
     where: { orgId, costLogId: { notIn: [...triedThisRun] } },
     orderBy: [{ lastFailedAt: 'asc' }, { costLogId: 'asc' }],
-    take: SWEEP_RETRY_BATCH,
+    take: room,
     select: { costLogId: true },
   });
   if (records.length === 0) return;
@@ -637,16 +648,17 @@ async function retryFailedCharges(
         orgId,
         error: error instanceof Error ? error.message : String(error),
       });
-      // Update only: a record staff wrote off meanwhile stays written off.
-      const kept = await recordChargeFailure(row, failureCodeOf(error), now, { create: false });
-      if (!kept) seen.unrecorded = true;
+      // Update only: a record staff wrote off meanwhile stays written off. A
+      // failed update loses nothing: the record is still there (review round 2).
+      await recordChargeFailure(row, failureCodeOf(error), now, { create: false });
       result.failed += 1;
       continue;
     }
     if (!SETTLES.has(outcome)) {
       // Not charged and not failed (no price book for it): moved to the back
-      // of the queue, so it cannot hold the batch's places every run.
-      await recordChargeFailure(row, outcome, now, { create: false });
+      // of the queue, so it cannot hold the batch's places every run. Its last
+      // error stays the one that made it wait (review round 2).
+      await prisma.failedAiCharge.updateMany({ where: { costLogId }, data: { lastFailedAt: now } });
       continue;
     }
     await prisma.failedAiCharge.deleteMany({ where: { costLogId } });

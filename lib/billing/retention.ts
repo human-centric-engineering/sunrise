@@ -14,6 +14,9 @@
  * rounded up. Each operator confirms its own period. A shorter period deletes,
  * for good, every detached record older than it at the retention job's next
  * run (`pruneDetachedFinancialRecords`, `lib/billing/balance/expiry.ts`).
+ * That job runs only while the app charges for AI use in some way (any way,
+ * prepaid or postpaid), as every billing job does at rest: an app that stops
+ * charging keeps its detached records until it charges again.
  *
  * **Read through `lib/billing/plans.ts`** (`financialRecordRetentionYears()`),
  * which runs the app's init lazily before the first read

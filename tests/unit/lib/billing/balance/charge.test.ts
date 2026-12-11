@@ -722,8 +722,8 @@ describe('a failed charge is remembered (t-1233)', () => {
     expect(db().failed).toHaveLength(0);
   });
 
-  it(`retries at most ${SWEEP_RETRY_BATCH} a run, longest since tried first, after the new rows`, async () => {
-    await grant(1_000n * M);
+  it(`retries what the new rows left of the batch, at least ${SWEEP_RETRY_BATCH}, longest since tried first`, async () => {
+    await grant(10_000n * M);
     const waiting = Array.from({ length: SWEEP_RETRY_BATCH + 10 }, (_, i) =>
       costRow({ createdAt: new Date(NOW.getTime() - 5 * DAY + i) })
     );
@@ -733,19 +733,37 @@ describe('a failed charge is remembered (t-1233)', () => {
       const at = i >= SWEEP_RETRY_BATCH ? NOW.getTime() - 3 * DAY + i : NOW.getTime() - DAY + i;
       await recordChargeFailure(row, 'P2034', new Date(at));
     }
-    const fresh = costRow({ createdAt: new Date(NOW.getTime() - 10 * 60_000) });
-    state.costRows.push(fresh);
-    watermarkAt(new Date(NOW.getTime() - HOUR));
+    // A full batch of new rows: the retries get their floor, no more.
+    watermarkAt(new Date(NOW.getTime() - 2 * HOUR));
+    const fresh = Array.from({ length: SWEEP_BATCH }, (_, i) =>
+      costRow({ createdAt: new Date(NOW.getTime() - HOUR + i) })
+    );
+    state.costRows.push(...fresh);
 
     const first = await aiChargeSweep(NOW);
 
-    expect(first.charged).toBe(SWEEP_RETRY_BATCH + 1);
-    expect(entriesFor(fresh.id)).toHaveLength(1);
+    expect(first.charged).toBe(SWEEP_BATCH + SWEEP_RETRY_BATCH);
+    expect(fresh.every((row) => entriesFor(row.id).length === 1)).toBe(true);
     expect(waiting.slice(SWEEP_RETRY_BATCH).every((row) => entriesFor(row.id).length === 1)).toBe(
       true
     );
     expect(db().failed).toHaveLength(10);
+    // With no new rows, the rest are retried in one run.
     expect((await aiChargeSweep(new Date(NOW.getTime() + 60_000))).charged).toBe(10);
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('retries more than the floor when the new rows leave room', async () => {
+    await grant(10_000n * M);
+    const waiting = Array.from({ length: SWEEP_RETRY_BATCH + 30 }, (_, i) =>
+      costRow({ createdAt: new Date(NOW.getTime() - 5 * DAY + i) })
+    );
+    state.costRows.push(...waiting);
+    for (const row of waiting)
+      await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+
+    expect((await aiChargeSweep(NOW)).charged).toBe(SWEEP_RETRY_BATCH + 30);
     expect(db().failed).toHaveLength(0);
   });
 
@@ -1012,8 +1030,9 @@ describe('review round 1 (t-1233)', () => {
 
     await aiChargeSweep(NOW);
 
+    // To the back of the queue; the error that made it wait is kept.
     expect(db().failed).toEqual([
-      expect.objectContaining({ lastError: 'no_price_book', lastFailedAt: NOW }),
+      expect.objectContaining({ lastError: 'P2034', lastFailedAt: NOW }),
     ]);
   });
 
@@ -1031,5 +1050,21 @@ describe('review round 1 (t-1233)', () => {
     expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
 
     expect(db().failed).toHaveLength(0);
+  });
+});
+
+describe('review round 2 (t-1233)', () => {
+  it('does not mark the run failing when only a retried record’s update fails: the record is still there', async () => {
+    const row = costRow({ createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    state.costRows.push(row);
+    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - DAY));
+    await openAccount(NOW);
+    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('db down'));
+    vi.spyOn(db().tx.failedAiCharge, 'updateMany').mockRejectedValueOnce(new Error('lock timeout'));
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ failed: 1 });
+
+    expect(db().failed).toHaveLength(1);
+    expect(db().accounts.get(ORG)?.chargeSweepFailingSince).toBeNull();
   });
 });
