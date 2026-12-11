@@ -98,7 +98,10 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
      `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `payment_intent.succeeded`,
      `payment_intent.payment_failed`, `charge.refunded`,
-     `charge.dispute.created` and `charge.dispute.closed`. Automatic
+     `charge.dispute.created` and `charge.dispute.closed`; and
+     `charge.refund.updated` and `refund.failed`, so a refund that later
+     fails or is cancelled is told to staff (prepaid-balances.md, t-1232).
+     Automatic
      top-up ([prepaid-balances.md](./prepaid-balances.md#automatic-top-up))
      needs no others: its invoice's payment raises the same
      `payment_intent.*` events

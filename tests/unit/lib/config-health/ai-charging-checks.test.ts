@@ -37,6 +37,9 @@ vi.mock('@/lib/billing/price-book', () => ({
 const mockFailingSweeps = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/charge', () => ({ failingChargeSweeps: mockFailingSweeps }));
 
+const mockFailedRefunds = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/payments', () => ({ orgsWithFailedRefunds: mockFailedRefunds }));
+
 const mockNotBilled = vi.hoisted(() => vi.fn());
 const mockMismatches = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/postpaid', () => ({
@@ -72,6 +75,8 @@ beforeEach(() => {
   mockNotBilled.mockImplementation(async () => state.notBilled);
   mockFailingSweeps.mockReset();
   mockFailingSweeps.mockResolvedValue([]);
+  mockFailedRefunds.mockReset();
+  mockFailedRefunds.mockResolvedValue([]);
   mockMismatches.mockReset();
   mockMismatches.mockImplementation(async () => state.mismatches);
 });
@@ -179,6 +184,26 @@ describe('AI charging config-health checks', () => {
   it('ai_charging_sweep_failing says nothing of amounts: presence only', () => {
     const found = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'ai_charging_sweep_failing');
     expect(found?.description).toContain('24 hours');
+    expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
+  });
+
+  it('ai_charging_refund_failed (t-1232): a warning while an org holds a pack refund that failed, clearing once resolved', async () => {
+    expect((await check('ai_charging_refund_failed')).applicable).toBe(false);
+    state.charging = { way: 'prepaid_money' };
+    expect(await check('ai_charging_refund_failed')).toEqual({
+      applicable: true,
+      present: true,
+      severity: 'warning',
+    });
+    mockFailedRefunds.mockResolvedValue([{ orgId: 'org_a', orgName: 'Alpha' }]);
+    expect((await check('ai_charging_refund_failed')).present).toBe(false);
+    mockFailedRefunds.mockResolvedValue([]);
+    expect((await check('ai_charging_refund_failed')).present).toBe(true);
+  });
+
+  it('ai_charging_refund_failed says nothing of amounts: presence only', () => {
+    const found = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'ai_charging_refund_failed');
+    expect(found?.remediation).toContain('/admin/orgs/[id]');
     expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
   });
 });

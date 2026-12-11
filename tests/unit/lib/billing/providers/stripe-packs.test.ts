@@ -36,6 +36,7 @@ const sdk = vi.hoisted(() => {
     invoicePaymentsList: vi.fn(),
     invoicesRetrieve: vi.fn(),
     disputesList: vi.fn(),
+    refundsList: vi.fn(),
   };
   return { calls, StripeInvalidRequestError, StripeSignatureVerificationError };
 });
@@ -62,6 +63,7 @@ vi.mock('stripe', () => {
     invoicePayments = { list: sdk.calls.invoicePaymentsList };
     invoices = { retrieve: sdk.calls.invoicesRetrieve };
     disputes = { list: sdk.calls.disputesList };
+    refunds = { list: sdk.calls.refundsList };
     constructor(...args: unknown[]) {
       sdk.calls.constructed.push(args);
     }
@@ -73,7 +75,9 @@ import { BillingPriceMissingError, type PackCheckoutInput } from '@/lib/billing/
 import {
   createStripeProvider,
   refundedBeforeTax,
+  refundTotals,
   STRIPE_PURCHASE_METADATA_KEY,
+  STRIPE_WEBHOOK_EVENTS,
   stripePackSessionParams,
   toBillingEvent,
   toProviderPayment,
@@ -200,6 +204,7 @@ beforeEach(() => {
   calls.invoicePaymentsList.mockResolvedValue({ data: [] });
   calls.invoicesRetrieve.mockResolvedValue(invoice());
   calls.disputesList.mockResolvedValue({ data: [] });
+  calls.refundsList.mockResolvedValue({ data: [] });
 });
 
 describe('capabilities', () => {
@@ -463,6 +468,24 @@ describe('fetchPayment', () => {
     expect(payment?.dispute).toBe('open');
   });
 
+  it('lists the payment’s refunds by its intent and tells a failed one from one that stands (t-1232)', async () => {
+    calls.sessionsList.mockResolvedValue({ data: [session({ invoice: 'in_1' })] });
+    // 1,080 paid with 180 tax: 540 succeeded, 270 failed, 108 cancelled.
+    calls.paymentIntentsRetrieve.mockResolvedValue(intent({ latest_charge: charge(540) }));
+    calls.refundsList.mockResolvedValue({
+      data: [
+        { amount: 540, status: 'succeeded' },
+        { amount: 270, status: 'failed' },
+        { amount: 108, status: 'canceled' },
+      ],
+    });
+
+    const payment = await fetchPayment('pi_1');
+
+    expect(calls.refundsList).toHaveBeenCalledWith({ payment_intent: 'pi_1', limit: 100 });
+    expect(payment).toMatchObject({ refundedMinor: 450n, refundFailedMinor: 315n });
+  });
+
   it('counts a refund before tax from the expanded charge', async () => {
     calls.sessionsList.mockResolvedValue({ data: [session({ invoice: 'in_1' })] });
     calls.paymentIntentsRetrieve.mockResolvedValue(intent({ latest_charge: charge(1080) }));
@@ -470,6 +493,28 @@ describe('fetchPayment', () => {
     const payment = await fetchPayment('pi_1');
 
     expect(payment?.refundedMinor).toBe(900n);
+  });
+});
+
+describe('refundTotals (t-1232)', () => {
+  it('splits refunds into those that stand and those that failed or were cancelled', () => {
+    expect(
+      refundTotals(
+        [
+          { amount: 100, status: 'succeeded' },
+          { amount: 20, status: 'pending' },
+          { amount: 5, status: 'requires_action' },
+          { amount: 30, status: 'failed' },
+          { amount: 7, status: 'canceled' },
+          { amount: 1, status: null },
+        ],
+        999n
+      )
+    ).toEqual({ standing: 126n, failed: 37n });
+  });
+
+  it('falls back to the charge’s refunded amount when no refunds are listed', () => {
+    expect(refundTotals([], 250n)).toEqual({ standing: 250n, failed: 0n });
   });
 });
 
@@ -921,6 +966,32 @@ describe('toBillingEvent: a pack’s payment', () => {
         event('charge.refunded', { id: 'ch_1', customer: 'cus_1', payment_intent: null })
       )
     ).toEqual(ignored('charge.refunded'));
+  });
+
+  it.each(['charge.refund.updated', 'refund.failed'])(
+    'maps %s to the refunded payment, naming no customer (t-1232)',
+    (type) => {
+      expect(
+        toBillingEvent(
+          event(type, { id: 're_1', object: 'refund', status: 'failed', payment_intent: 'pi_1' })
+        )
+      ).toEqual(changed(null, 'pi_1', type));
+    }
+  );
+
+  it.each(['charge.refund.updated', 'refund.failed'])(
+    'ignores %s for a refund with no payment intent',
+    (type) => {
+      expect(toBillingEvent(event(type, { id: 're_1', payment_intent: null }))).toEqual(
+        ignored(type)
+      );
+    }
+  );
+
+  it('subscribes to the refund-failure events (t-1232)', () => {
+    expect(STRIPE_WEBHOOK_EVENTS).toEqual(
+      expect.arrayContaining(['charge.refunded', 'charge.refund.updated', 'refund.failed'])
+    );
   });
 
   it.each(['charge.dispute.created', 'charge.dispute.closed'])(

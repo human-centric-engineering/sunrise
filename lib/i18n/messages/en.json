@@ -2939,6 +2939,15 @@
               "LOST": "Dispute lost, taken back {date}"
             }
           },
+          "refundFailed": {
+            "heading": "Refunds that failed at the payment provider",
+            "line": "{pack}: a refund of {money} failed or was cancelled at the payment provider, recorded {date}.",
+            "lineNoAmount": "{pack}: a refund failed or was cancelled at the payment provider, recorded {date}.",
+            "reduced": "The refund's share of the pack, {amount}, was taken from the org's balance (less any part that had expired unused, or that the app's refund rule left), and the refund did not reach it. Nothing is given back by itself.",
+            "decide": "Give the credits back, or mark it settled another way if the customer was paid some other way.",
+            "readOnly": "Resolve it from the install organisation.",
+            "topUp": "top-up"
+          },
           "movements": {
             "heading": "Every movement",
             "csv": "Download as CSV",
@@ -3003,7 +3012,9 @@
             "offlinePaid": "What the org paid before tax, always in its billing currency.",
             "offlineReference": "Your own reference, such as an invoice or bank transfer number.",
             "takesEffect": "Now, or later. Never in the past.",
-            "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds."
+            "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds.",
+            "giveBackAmount": "Filled with the share the refund took. If part of the pack had expired unused, or the app keeps refunds to the pack's own credits, the refund took less: check its movements before saving.",
+            "settleReason": "How the customer was paid instead. Recorded with your name in the audit log."
           },
           "grant": {
             "trigger": "Grant {unit}",
@@ -3025,6 +3036,17 @@
             "submitDown": "Take from the balance",
             "tooMuch": "This is more than the balance of {balance}.",
             "failed": "The balance could not be adjusted"
+          },
+          "refundFailure": {
+            "giveBack": "Give the credits back",
+            "giveBackTitle": "Give back the credits a failed refund took",
+            "giveBackDescription": "Filled with {amount}, the refund's share of the pack; check the movements if part of it had expired unused. Saving adds the amount to the balance and clears the mark. The balance is {balance}.",
+            "giveBackReason": "Refund of payment {payment} failed at the payment provider: credits given back",
+            "settle": "Mark settled another way",
+            "settleTitle": "Mark the failed refund settled another way",
+            "settleDescription": "The customer was paid some other way, so the credits stay taken. Nothing is added to the balance; the mark clears.",
+            "settleSubmit": "Mark settled",
+            "settleFailed": "The refund could not be marked settled"
           },
           "offline": {
             "trigger": "Record an offline purchase",

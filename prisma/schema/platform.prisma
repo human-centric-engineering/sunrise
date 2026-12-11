@@ -722,7 +722,8 @@ model BillingPayment {
   /// The lot's share the refunds so far account for, in micros.
   refundedMicros     BigInt                @default(0)
   dispute            BillingPaymentDispute @default(NONE)
-  /// What a lost dispute took back, in micros, and when; null until applied.
+  /// The lot's share a lost dispute accounts for, in micros (what lapsed
+  /// unused is in it but was not taken, t-1231), and when; null until applied.
   disputeMicros      BigInt?
   disputeAppliedAt   DateTime?
   /// A top-up charged without the customer (t-1218), not a pack checkout.
@@ -732,6 +733,15 @@ model BillingPayment {
   savesPaymentMethod Boolean               @default(false)
   /// When the webhook first saw it paid.
   paidAt             DateTime?
+  /// A refund that failed or was cancelled at the provider after the platform
+  /// took credits for it (t-1232): the lot's share taken for it, the amount
+  /// the provider reports failed (before tax; null when it says none), and
+  /// when it was recorded. Null when no mark is unresolved. No ledger entry.
+  refundFailedMicros BigInt?
+  refundFailedMinor  BigInt?
+  refundFailedAt     DateTime?
+  /// Of the refunds' share: what staff marked settled another way (t-1232).
+  otherRefundMicros  BigInt                @default(0)
 
   lot BillingLot?
 

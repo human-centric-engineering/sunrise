@@ -15,6 +15,7 @@
  */
 
 import { failingChargeSweeps } from '@/lib/billing/balance/charge';
+import { orgsWithFailedRefunds } from '@/lib/billing/balance/payments';
 import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
 import { topUpChargeable } from '@/lib/billing/balance/top-up';
 import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
@@ -383,6 +384,22 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'succeeds for the organisation (§144 t-1224).',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: async (): Promise<boolean> => (await failingChargeSweeps()).length === 0,
+  },
+  {
+    key: 'ai_charging_refund_failed',
+    label: 'Pack refunds that failed at the payment provider',
+    severity: 'warning',
+    applicable: () => aiCharging() !== null,
+    description:
+      "A pack's refund failed or was cancelled at the payment provider after the organisation's " +
+      'balance was reduced for it, so the organisation has neither the money nor the credits. ' +
+      'Nothing is given back by itself (§144 t-1232).',
+    remediation:
+      "On the organisation's page (/admin/orgs/[id]), in its AI balance, give the credits back " +
+      'or mark the refund settled another way, with a reason. The warning clears once every ' +
+      'such refund is resolved.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await orgsWithFailedRefunds()).length === 0,
   },
   // Billing AI use after the period (§144 t-1221). Only under postpaid.
   {

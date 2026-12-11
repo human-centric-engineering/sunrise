@@ -139,6 +139,8 @@ export const API = {
     /** Grant an org balance, adjust it, or record an offline purchase (§144) */
     orgBalanceGrants: (id: string): string => `/api/v1/admin/orgs/${id}/balance/grants`,
     orgBalanceAdjustments: (id: string): string => `/api/v1/admin/orgs/${id}/balance/adjustments`,
+    orgBalanceRefundFailures: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/refund-failures`,
     orgBalanceOfflinePurchases: (id: string): string =>
       `/api/v1/admin/orgs/${id}/balance/offline-purchases`,
     /** The prepaid ledger as a CSV, for one org or every org (§144) */

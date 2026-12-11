@@ -9,6 +9,11 @@
  * | An adjustment up    | A lot with no money value, and an ADJUSTMENT entry                        |
  * | An adjustment down  | ADJUSTMENT entries drawing from lots in debit order, never past zero      |
  *
+ * A pack's refund that failed at the provider after its credits were taken
+ * (t-1232) is resolved here too: an adjustment up naming the payment gives
+ * the credits back, or {@link settleRefundFailure} records that it was
+ * settled another way. Either clears the payment's mark.
+ *
  * The routes audit each act (`logAdminAction`) and refuse it from outside the
  * install org; this module moves the balance and answers what it did.
  *
@@ -62,6 +67,53 @@ export interface StaffActResult {
   lotId: string | null;
   entryIds: string[];
   balanceAfterMicros: bigint;
+  /** A refund failure this act resolved (t-1232): the payment and the share its mark held. */
+  refundFailure?: { paymentId: string; micros: bigint };
+}
+
+/**
+ * Clear a payment's mark for a refund that failed at the provider (t-1232),
+ * inside the caller's account lock, so the webhook's reconcile (which takes
+ * the same row) sees it cleared or not at all. Giving the credits back takes
+ * the share out of what the refunds account for, so a retry that later
+ * succeeds takes it again; settling another way counts it as refunded.
+ * `NOT_FOUND` when the org's payment carries no mark.
+ */
+async function clearRefundFailure(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  paymentId: string,
+  how: 'credited' | 'settled',
+  expectedMicros: bigint
+): Promise<{ paymentId: string; micros: bigint }> {
+  const row = await tx.billingPayment.findFirst({
+    where: { id: paymentId, orgId, refundFailedMicros: { not: null } },
+    select: { refundFailedMicros: true },
+  });
+  if (!row || row.refundFailedMicros === null) {
+    throw new BalanceError('NOT_FOUND', 'That payment has no failed refund to resolve');
+  }
+  // Staff decided on the mark they saw: one that changed since is refused,
+  // not cleared unseen (review round 2).
+  if (row.refundFailedMicros !== expectedMicros) {
+    throw new BalanceError(
+      'INVALID',
+      'refundFailureMicros: the failed refund changed since the page was loaded; reload it'
+    );
+  }
+  const micros = row.refundFailedMicros;
+  await tx.billingPayment.update({
+    where: { id: paymentId },
+    data: {
+      refundFailedMicros: null,
+      refundFailedMinor: null,
+      refundFailedAt: null,
+      ...(how === 'credited'
+        ? { refundedMicros: { decrement: micros } }
+        : { otherRefundMicros: { increment: micros } }),
+    },
+  });
+  return { paymentId, micros };
 }
 
 /** Refuse an amount coming in that would take the balance past what it may hold. */
@@ -117,13 +169,38 @@ export async function grantBalance(
  */
 export async function adjustBalance(
   orgId: string,
-  input: { amountMicros: bigint; reason: string }
+  input: {
+    amountMicros: bigint;
+    reason: string;
+    /** With the mark's micros as staff saw it (t-1232). */
+    refundFailurePaymentId?: string;
+    refundFailureMicros?: bigint;
+  }
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
+  const paymentId = input.refundFailurePaymentId;
+  const markMicros = input.refundFailureMicros;
+  if ((paymentId === undefined) !== (markMicros === undefined)) {
+    throw new BalanceError(
+      'INVALID',
+      'refundFailureMicros: give both the payment and the mark it holds, or neither'
+    );
+  }
+  if (paymentId !== undefined && input.amountMicros <= 0n) {
+    throw new BalanceError(
+      'INVALID',
+      'amountMicros: giving back the credits a failed refund took is an adjustment up'
+    );
+  }
   return locked(orgId, async (ledger) => {
     if (input.amountMicros > 0n) {
       refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
+      // The mark first, so a payment with none refuses before anything moves (t-1232).
+      const refundFailure =
+        paymentId === undefined || markMicros === undefined
+          ? undefined
+          : await clearRefundFailure(ledger.tx, orgId, paymentId, 'credited', markMicros);
       const { lotId, entries } = await ledger.credit(
         'ADJUSTMENT',
         'ADJUSTMENT',
@@ -131,7 +208,10 @@ export async function adjustBalance(
         { reason: input.reason },
         { reason: input.reason }
       );
-      return resultOf(lotId, entries, ledger.balanceMicros);
+      return {
+        ...resultOf(lotId, entries, ledger.balanceMicros),
+        ...(refundFailure ? { refundFailure } : {}),
+      };
     }
     const down = -input.amountMicros;
     if (down > ledger.balanceMicros) {
@@ -142,6 +222,29 @@ export async function adjustBalance(
     }
     const entries = await ledger.draw('ADJUSTMENT', down, { reason: input.reason });
     return resultOf(null, entries, ledger.balanceMicros);
+  });
+}
+
+/**
+ * Mark a pack's failed refund settled another way (t-1232): the operator
+ * paid the customer by other means, so the credits stay taken. No ledger
+ * entry; the mark clears and the share counts as refunded.
+ */
+export async function settleRefundFailure(
+  orgId: string,
+  input: { paymentId: string; reason: string; refundFailureMicros: bigint }
+): Promise<StaffActResult> {
+  requirePrepaid();
+  await requireOrg(orgId);
+  return locked(orgId, async (ledger) => {
+    const refundFailure = await clearRefundFailure(
+      ledger.tx,
+      orgId,
+      input.paymentId,
+      'settled',
+      input.refundFailureMicros
+    );
+    return { ...resultOf(null, [], ledger.balanceMicros), refundFailure };
   });
 }
 
@@ -230,14 +333,20 @@ const LOT_SELECT = {
   // A pack's payment: the pack, what was paid, and whether it was refunded or disputed (t-1219).
   payment: {
     select: {
+      id: true,
       packKey: true,
       topUp: true,
       status: true,
+      currency: true,
       amountMinor: true,
       taxMinor: true,
       refundedMinor: true,
       dispute: true,
       disputeAppliedAt: true,
+      // A refund that failed after its credits were taken, for staff to resolve (t-1232).
+      refundFailedMicros: true,
+      refundFailedMinor: true,
+      refundFailedAt: true,
       updatedAt: true,
     },
   },

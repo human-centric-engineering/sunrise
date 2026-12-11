@@ -23,6 +23,14 @@
  *   • **A refund's event arriving before the payment's** finds a paid,
  *     refunded payment and applies both.
  *   • **A lost dispute after a half refund** takes the other half.
+ *   • **A refund that fails at the provider** (t-1232) marks its payment
+ *     once, with no ledger entry and no balance change; config health lists
+ *     the org; giving the credits back credits exactly the mark's amount
+ *     and clears it, and settling another way clears it with no entry.
+ *   • **Credits that expired unused are not taken twice** (t-1231): a pack
+ *     whose lot lapsed unused, refunded in full, takes nothing from the
+ *     org's other lot; one part spent and part lapsed, refunded in parts,
+ *     takes back the spent part alone, from the other lot.
  *   • The balance is the sum of the org's entries throughout.
  *
  * The price list version it pins its org to is published, so it cannot be
@@ -37,6 +45,8 @@ import '@/prisma/load-env';
 import { setAiCharging } from '@/lib/billing/ai-charging';
 import { debitBalance } from '@/lib/billing/balance/debit';
 import { PackCheckoutError, startPackCheckout } from '@/lib/billing/balance/packs';
+import { orgsWithFailedRefunds } from '@/lib/billing/balance/payments';
+import { adjustBalance, settleRefundFailure } from '@/lib/billing/balance/staff';
 import { aiCharging } from '@/lib/billing/plans';
 import {
   BillingSignatureError,
@@ -253,6 +263,16 @@ async function ledger(orgId: string) {
   });
 }
 
+/** Move a pack's lot past its date, so the next writer lapses it. */
+async function lapseLotOf(orgId: string, paymentId: string): Promise<void> {
+  await runAsOrg(orgId, () =>
+    prisma.billingLot.update({
+      where: { paymentId },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    })
+  );
+}
+
 async function checkout(orgId: string): Promise<PackCheckoutInput> {
   await startPackCheckout(orgId, PACK);
   const made = checkouts.at(-1);
@@ -435,6 +455,150 @@ async function main(): Promise<void> {
         state.payments[0].dispute === 'LOST' &&
         state.payments[0].disputeMicros === 5_000_000n,
       `DISPUTE ${disputes.map((e) => fmt(e.amountMicros)).join(', ')} once, after REFUND -5,000,000; balance ${fmt(state.balance)}`
+    );
+
+    // ─── Credits that expired unused (t-1231) ────────────────────────────────
+    console.log('\nA refund after the pack’s credits expired');
+    const orgD = await makeOrg('d', versionId);
+    orgIds.push(orgD);
+    const checkoutD = await checkout(orgD);
+    const refD = pay(checkoutD);
+    await deliver(refD, orgD).result;
+    await debitBalance(orgD, {
+      activity: 'smoke_export',
+      amountMicros: 4_000_000n,
+      idempotencyKey: `smoke-lapse-${stamp}`,
+      reason: 'smoke:packs spend before the lapse',
+    });
+    await lapseLotOf(orgD, checkoutD.purchaseId);
+    const refD2 = pay(await checkout(orgD));
+    await deliver(refD2, orgD).result;
+    state = await ledger(orgD);
+    const lapsedD = state.entries.filter((e) => e.kind === 'EXPIRY');
+    check(
+      lapsedD.length === 1 &&
+        lapsedD[0].amountMicros === -6_000_000n &&
+        state.balance === PACK_MICROS,
+      `spent 4,000,000 of the first pack, the rest lapsed: EXPIRY ${lapsedD.map((e) => fmt(e.amountMicros)).join(', ')}; a second pack bought; balance ${fmt(state.balance)}`
+    );
+    change(refD, { refundedMinor: 300n });
+    await deliver(refD, orgD).result;
+    change(refD, { refundedMinor: PRICE_MINOR });
+    await deliver(refD, orgD).result;
+    await deliver(refD, orgD).result;
+    state = await ledger(orgD);
+    const refundsD = state.entries.filter((e) => e.kind === 'REFUND');
+    const takenD = refundsD.reduce((total, e) => total - e.amountMicros, 0n);
+    const payD = state.payments.find((p) => p.id === checkoutD.purchaseId);
+    check(
+      takenD === 4_000_000n &&
+        state.balance === 6_000_000n &&
+        payD?.refundedMicros === PACK_MICROS &&
+        payD.status === 'REFUNDED' &&
+        state.sum === state.balance,
+      `refunded 300 then the rest: REFUND ${refundsD.map((e) => fmt(e.amountMicros)).join(', ')} (the spent 4,000,000 only, from the second pack); balance ${fmt(state.balance)}`
+    );
+
+    const orgE = await makeOrg('e', versionId);
+    orgIds.push(orgE);
+    const checkoutE = await checkout(orgE);
+    const refE = pay(checkoutE);
+    await deliver(refE, orgE).result;
+    await lapseLotOf(orgE, checkoutE.purchaseId);
+    const refE2 = pay(await checkout(orgE));
+    await deliver(refE2, orgE).result;
+    change(refE, { refundedMinor: PRICE_MINOR });
+    await deliver(refE, orgE).result;
+    change(refE, { refundedMinor: PRICE_MINOR, dispute: 'lost' });
+    await deliver(refE, orgE).result;
+    state = await ledger(orgE);
+    const takenE = state.entries.filter((e) => e.kind === 'REFUND' || e.kind === 'DISPUTE');
+    const otherLot = state.lots.find((l) => l.paymentId !== checkoutE.purchaseId);
+    check(
+      takenE.length === 0 &&
+        otherLot?.remainingMicros === PACK_MICROS &&
+        state.balance === PACK_MICROS &&
+        state.sum === state.balance,
+      `a pack lapsed unused, refunded in full and then lost in dispute: ${takenE.length} REFUND or DISPUTE entries; the other pack's lot left ${fmt(otherLot?.remainingMicros ?? 0n)}; balance ${fmt(state.balance)}`
+    );
+
+    // ─── A refund that fails at the provider (t-1232) ────────────────────────
+    console.log('\nA refund that fails at the provider');
+    const orgF = await makeOrg('f', versionId);
+    orgIds.push(orgF);
+    const checkoutF = await checkout(orgF);
+    const refF = pay(checkoutF);
+    await deliver(refF, orgF).result;
+    change(refF, { refundedMinor: 400n });
+    await deliver(refF, orgF).result;
+    const beforeFailure = await ledger(orgF);
+    // The refund fails: the provider no longer counts it, and says how much failed.
+    change(refF, { refundedMinor: 0n, refundFailedMinor: 400n });
+    const failedDelivery = deliver(refF, orgF);
+    await failedDelivery.result;
+    await deliver(refF, orgF, failedDelivery.id).result;
+    await deliver(refF, orgF).result;
+    state = await ledger(orgF);
+    const markF = state.payments.find((p) => p.id === checkoutF.purchaseId);
+    check(
+      state.entries.length === beforeFailure.entries.length &&
+        state.balance === 6_000_000n &&
+        markF?.refundFailedMicros === 4_000_000n &&
+        markF.refundFailedMinor === 400n &&
+        markF.refundFailedAt !== null,
+      `refunded 400, then it failed (delivered, replayed, again): no new entry, balance ${fmt(state.balance)}; marked ${fmt(markF?.refundFailedMicros ?? 0n)} micros for ${fmt(markF?.refundFailedMinor ?? 0n)} minor`
+    );
+    const listed = await orgsWithFailedRefunds();
+    check(
+      listed.some((o) => o.orgId === orgF),
+      `config health lists the org (${listed.length} org(s) with a failed refund)`
+    );
+    const given = await adjustBalance(orgF, {
+      amountMicros: markF?.refundFailedMicros ?? 0n,
+      reason: `Refund of payment ${checkoutF.purchaseId} failed: credits given back`,
+      refundFailurePaymentId: checkoutF.purchaseId,
+      refundFailureMicros: markF?.refundFailedMicros ?? 0n,
+    });
+    await deliver(refF, orgF).result;
+    state = await ledger(orgF);
+    const clearedF = state.payments.find((p) => p.id === checkoutF.purchaseId);
+    const adjustments = state.entries.filter((e) => e.kind === 'ADJUSTMENT');
+    check(
+      given.refundFailure?.micros === 4_000_000n &&
+        adjustments.length === 1 &&
+        adjustments[0].amountMicros === 4_000_000n &&
+        state.balance === PACK_MICROS &&
+        clearedF?.refundFailedAt === null &&
+        clearedF.refundedMicros === 0n &&
+        state.sum === state.balance &&
+        !(await orgsWithFailedRefunds()).some((o) => o.orgId === orgF),
+      `credits given back: ADJUSTMENT ${adjustments.map((e) => fmt(e.amountMicros)).join(', ')}; balance ${fmt(state.balance)}; mark cleared and not set again by a later event; config health clear for the org`
+    );
+
+    const orgG = await makeOrg('g', versionId);
+    orgIds.push(orgG);
+    const checkoutG = await checkout(orgG);
+    const refG = pay(checkoutG);
+    await deliver(refG, orgG).result;
+    change(refG, { refundedMinor: PRICE_MINOR });
+    await deliver(refG, orgG).result;
+    change(refG, { refundedMinor: 0n, refundFailedMinor: PRICE_MINOR });
+    await deliver(refG, orgG).result;
+    const entriesBeforeSettle = (await ledger(orgG)).entries.length;
+    await settleRefundFailure(orgG, {
+      paymentId: checkoutG.purchaseId,
+      refundFailureMicros: PACK_MICROS,
+      reason: 'smoke:packs paid by bank transfer',
+    });
+    await deliver(refG, orgG).result;
+    state = await ledger(orgG);
+    const settledG = state.payments.find((p) => p.id === checkoutG.purchaseId);
+    check(
+      state.entries.length === entriesBeforeSettle &&
+        state.balance === 0n &&
+        settledG?.refundFailedAt === null &&
+        settledG.otherRefundMicros === PACK_MICROS,
+      `a full refund failed, settled another way: no entry, balance ${fmt(state.balance)}, mark cleared and not set again`
     );
   } finally {
     await cleanUp(orgIds);

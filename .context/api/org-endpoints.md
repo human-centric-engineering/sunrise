@@ -836,18 +836,28 @@ GET  /api/v1/admin/orgs/[id]/balance?limit=&cursor=
 POST /api/v1/admin/orgs/[id]/balance/grants
 POST /api/v1/admin/orgs/[id]/balance/adjustments
 POST /api/v1/admin/orgs/[id]/balance/offline-purchases
+POST /api/v1/admin/orgs/[id]/balance/refund-failures
 ```
 
 The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-balances.md#grants-adjustments-and-offline-purchases)).
 Every amount is a decimal string of micros (a millionth of the balance's
 unit). `GET` returns `{ orgId, account, lots, entries, nextCursor, mayChange }`:
-the account (`currency`, `balanceMicros`, `chargedThrough`), every lot, and a
+the account (`currency`, `balanceMicros`, `chargedThrough`), every lot (a
+pack's with its payment, including a failed refund's mark, t-1232), and a
 page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
 entry id), each with how it was priced. The writes take a `reason`:
 
 - **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
-- **adjustments**: `{ amountMicros, reason }`, signed: up makes a lot, down
-  draws from lots in debit order and cannot pass the balance;
+- **adjustments**: `{ amountMicros, reason, refundFailurePaymentId?, refundFailureMicros? }`,
+  signed: up makes a lot, down draws from lots in debit order and cannot pass
+  the balance. With `refundFailurePaymentId` and `refundFailureMicros`, the
+  mark as staff saw it (t-1232), it is an adjustment up
+  giving back the credits a pack's failed refund took, and clears that
+  payment's mark; `404` when it carries none;
+- **refund-failures**: `{ paymentId, refundFailureMicros, reason }` (t-1232),
+  a pack's failed refund settled another way: no entry, the mark clears;
+  `404` when the payment carries none. Both answer `400` when the mark has
+  changed since staff saw it. Audited as `org.balance.refund_failure_settled`;
 - **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
 reason?, expiresAt? }`; the currency must be the org's billing currency (an
   account with none takes this one).
