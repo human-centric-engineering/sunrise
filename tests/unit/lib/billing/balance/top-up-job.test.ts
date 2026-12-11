@@ -1143,7 +1143,7 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
       packLabel: 'Starter',
       agreedPrice: '£10.00',
       newPrice: '£12.50',
-      billingUrl: 'https://app.test/admin/billing?topUp=paused',
+      billingUrl: 'https://app.test/admin/billing',
     });
     expect(first.idempotencyKey).toBe(`top-up-stopped:${ORG}:price_rise:price:consent_1:ver_2:u1`);
   });

@@ -81,7 +81,12 @@ function draftFrom(view: TopUpJson): Draft {
       view.settings.monthlyMaximumMinor && currency
         ? minorDecimal(view.settings.monthlyMaximumMinor, currency)
         : '',
-    packKey: view.settings.packKey ?? view.packs[0]?.key ?? '',
+    // A pack no longer on sale (a price-rise pause's "gone" case) starts the
+    // form on one that is, so its terms can be fetched (review round 3).
+    packKey:
+      view.settings.packKey && view.packs.some((p) => p.key === view.settings.packKey)
+        ? view.settings.packKey
+        : (view.packs[0]?.key ?? ''),
   };
 }
 

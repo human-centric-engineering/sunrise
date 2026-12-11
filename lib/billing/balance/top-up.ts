@@ -767,6 +767,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
           topUpDueAt: true,
           topUpMaximumNotifiedAt: true,
           topUpPriceRoseAt: true,
+          currency: true,
         },
       }),
       prisma.billingPayment.findFirst({
@@ -849,11 +850,13 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
               // The price the job would charge, and only when it is in the
               // consent's currency; else none, read as "no longer on sale at"
               // the price agreed (review round 2).
+              // Derived as the job derives it: the account's pack, in the
+              // account's currency or else the consent's (review round 3).
               currentMinor:
-                currency === consent.currency
-                  ? (version?.version.content.packs.find((p) => p.key === consent.packKey)?.prices[
-                      consent.currency
-                    ]?.priceMinor ?? null)
+                (account.currency ?? consent.currency) === consent.currency
+                  ? (version?.version.content.packs.find(
+                      (p) => p.key === (account.topUpPackKey ?? consent.packKey)
+                    )?.prices[consent.currency]?.priceMinor ?? null)
                   : null,
             }
           : null,

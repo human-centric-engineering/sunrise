@@ -880,7 +880,10 @@ async function emailStopped(
               newPrice: moneyIn(owner.where.locale, detail.prices.currentMinor, detail.currency),
             }
           : {}),
-        billingUrl: billingUrl(reason === 'monthly_maximum' ? '' : '?topUp=paused'),
+        // A pack bought resumes a decline's pause, never a price rise's (t-1229).
+        billingUrl: billingUrl(
+          reason === 'monthly_maximum' || reason === 'price_rise' ? '' : '?topUp=paused'
+        ),
         ...owner.where,
       }),
       idempotencyKey: `top-up-stopped:${orgId}:${reason}:${once}:${owner.id}`,

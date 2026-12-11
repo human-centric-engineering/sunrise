@@ -720,3 +720,27 @@ describe('PrepaidTopUpSection: paused because the price rose (t-1229)', () => {
     );
   });
 });
+
+describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale (review round 3)', () => {
+  it('starts the form on a pack that is on sale, and fetches its terms', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) => termsFor(path));
+    const view = makeTopUpOn({
+      state: 'price_rose',
+      priceRise: {
+        pausedAt: '2026-12-06T08:00:00.000Z',
+        currency: 'gbp',
+        agreedMinor: '1000',
+        currentMinor: null,
+      },
+    });
+    renderSection({ ...view, settings: { ...view.settings, packKey: 'withdrawn' } });
+
+    await user.click(screen.getByRole('button', { name: 'Read the new terms' }));
+    expect(await screen.findByTestId('top-up-terms')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /We buy/ })).toHaveValue('starter');
+    expect(vi.mocked(apiClient.get)).toHaveBeenCalledWith(
+      expect.stringContaining('packKey=starter')
+    );
+  });
+});
