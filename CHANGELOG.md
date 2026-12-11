@@ -33,6 +33,13 @@ release process.
   a boolean refuses; the billing init gate snapshots it. A refusal under an
   app's answer reads "You may not change this organisation's billing". See
   `.context/billing/billing.md#who-may-do-what`.
+  Its answer now also decides who is told of automatic top-up (t-1234):
+  every top-up email goes to the members it admits, asked per member with no
+  session by `buyersToTell()`, and always to the org's OWNERs; a member whose
+  answer throws or is not a boolean is left out and logged. With none set,
+  the OWNERs alone, as before. The two top-up emails no longer say the
+  reader is an owner (`emails.topUpNeedsYou` subject, preview and heading,
+  and both `fineprint` keys reworded).
 - **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
   `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
   default: every checkout sends exactly what it sent before) or `provider`,

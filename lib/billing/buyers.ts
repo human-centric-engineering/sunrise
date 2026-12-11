@@ -26,6 +26,11 @@
  * (a promise from an `async` answer included), refuses, and the refusal is
  * logged.
  *
+ * **The same answer decides who is told** (t-1234): automatic top-up's
+ * emails go to every member it admits, asked per member with no session by
+ * {@link buyersToTell}, and always to the org's OWNERs, whatever it says. It
+ * decides who is told, never who may act: the floors are not asked there.
+ *
  * **Read through `assertMayChangeBilling()`**, which runs the app's billing
  * init lazily before the first read (`platform.seam-realm`). This module only
  * holds the answer: the billing init gate in `lib/billing/plans.ts` snapshots
@@ -166,4 +171,76 @@ export function mayBuyForOrg(buyer: BillingBuyer): boolean {
     returned: thenable ? 'a promise (the answer must be synchronous)' : typeof given,
   });
   return false;
+}
+
+/** A member of an org as the recipient list asks about them: no session, only who and their role. */
+export interface BillingMember {
+  readonly userId: string;
+  /** Their role in the org (`OWNER`, `ADMIN` or `MEMBER`). */
+  readonly orgRole: string | null;
+}
+
+/**
+ * Which of an org's members are told of what is bought for it (t-1234):
+ * automatic top-up's emails. Each member is asked of the app's answer as a
+ * {@link BillingBuyer} made of who they are, the org and their role in it,
+ * with no session, so the four floors of `assertMayChangeBilling()` are not
+ * asked: this decides who is told, never who may act.
+ *
+ * **The OWNERs are always told**, whatever the answer says. With no answer
+ * (Sunrise's, or an app init that failed and was rolled back) the OWNERs
+ * alone. **It fails towards the OWNERs**: a member whose answer throws or is
+ * not a boolean is left out, and one log line says how many, per call.
+ * Runs the app's billing init first; never throws. Answers user ids, in the
+ * order given.
+ */
+export function buyersToTell(orgId: string, members: readonly BillingMember[]): string[] {
+  state.ensureInit?.();
+  const answer = state.answer;
+  const told: string[] = [];
+  const failed: string[] = [];
+  let firstProblem: string | null = null;
+  for (const member of members) {
+    if (member.orgRole === ORG_OWNER_ROLE) {
+      told.push(member.userId);
+      continue;
+    }
+    if (answer === null) continue;
+    const buyer: BillingBuyer = Object.freeze({
+      userId: member.userId,
+      orgId,
+      orgRole: member.orgRole,
+    });
+    let given: unknown;
+    try {
+      given = answer(buyer);
+    } catch (err) {
+      failed.push(member.userId);
+      firstProblem ??= `threw: ${describeThrown(err)}`;
+      continue;
+    }
+    if (typeof given === 'boolean') {
+      if (given) told.push(member.userId);
+      continue;
+    }
+    failed.push(member.userId);
+    try {
+      if (isThenable(given)) {
+        // Settle it quietly: the member is already left out.
+        Promise.resolve(given).catch(() => undefined);
+        firstProblem ??= 'returned a promise (the answer must be synchronous)';
+      } else {
+        firstProblem ??= `returned ${typeof given}`;
+      }
+    } catch {
+      firstProblem ??= 'returned something unreadable';
+    }
+  }
+  if (failed.length > 0) {
+    logger.error(
+      'billing: the app’s answer to who may buy failed for members; they are not told, the owners are',
+      { orgId, members: failed.length, userIds: failed, problem: firstProblem }
+    );
+  }
+  return told;
 }

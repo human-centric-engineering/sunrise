@@ -1344,7 +1344,7 @@ next section says. A card removed at the provider is found by the charge
      pack costs more, in the price list in force for the org (its pinned
      version, if staff pinned it) and in the consent's currency, before
      tax, than the open consent's `priceMinor`: no payment is written,
-     `topUpPriceRoseAt` is set, and the OWNERs get
+     `topUpPriceRoseAt` is set, and those told get
      `emails/top-up-stopped.tsx` (`price_rise`) once per consent and price
      list version. A pack with no price in the consent's currency is not
      charged either. An equal or lower price is charged at the price in
@@ -1354,7 +1354,7 @@ next section says. A card removed at the provider is found by the charge
      top-up counts what was charged; one not yet paid counts its price,
      and, when the maximum includes tax and the price does not, tax
      estimated from the org's last paid payment. A refund gives no room
-     back. The OWNERs get `emails/top-up-stopped.tsx` once a UTC month;
+     back. Those told get `emails/top-up-stopped.tsx` once a UTC month;
      raising the maximum lets them be told again. A maximum below one
      pack's price (with its estimated tax, when the maximum counts tax and
      the price excludes it) is refused;
@@ -1383,7 +1383,13 @@ it is logged, not raised), and never one with no open consent.
 
 ### When a charge does not go through
 
-- **`needs_customer`**: the org's OWNERs are emailed
+**Who is told** (t-1234): every top-up email goes to one list, the org's
+OWNERs always and every member the app's who-may-buy answer admits
+(`setWhoMayBuy()`, asked per member with no session; see
+[billing.md, Who may do what](./billing.md#who-may-do-what)). With no answer
+set, the OWNERs alone. "Those told" below means that list.
+
+- **`needs_customer`**: those told are emailed
   (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
   `NEEDS_CUSTOMER` for 24 hours, then fails, and top-up **pauses** as after
   a decline (t-1218 review round 1), so the card is not charged again the
@@ -1394,7 +1400,7 @@ it is logged, not raised), and never one with no open consent.
   as the `purchaseId`, and a top-up in `NEEDS_CUSTOMER` moves only on a
   payment that succeeded or on the 24 hours passing.
 - **`declined`** or **`no_payment_method`**: the top-up fails, top-up is
-  **paused** on the account, and the OWNERs are emailed
+  **paused** on the account, and those told are emailed
   (`emails/top-up-stopped.tsx`) with a link to buy a pack. **No automatic retry**: repeating a charge a bank has declined risks
   the operator's standing with the card networks, and the next debit would
   otherwise retry it every tick. A pack bought through checkout, which saves
@@ -1567,6 +1573,9 @@ top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
 `initAppBilling()`, asked after the four floors no answer lifts (a browser
 session, not a support session, acting in the org, not the install org). See
 [billing.md, Who may do what](./billing.md#who-may-do-what).
+The same answer decides who is emailed about automatic top-up, with the
+OWNERs always among them (t-1234, [When a charge does not go
+through](#when-a-charge-does-not-go-through)).
 
 Staff acts take `mayChangeOrgCommercialSettings()`, as assigning a plan
 does. **The org never sees vendor cost or markup** (owner ruling): no

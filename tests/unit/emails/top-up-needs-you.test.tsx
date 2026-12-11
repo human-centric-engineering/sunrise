@@ -21,11 +21,11 @@ describe('TopUpNeedsYouEmail', () => {
   it('names the org, the pack and its price, and says nothing has been taken', async () => {
     const html = await render(<TopUpNeedsYouEmail {...base} />);
 
-    expect(html).toContain('Confirm this top-up with your bank');
+    expect(html).toContain('The cardholder needs to confirm this top-up');
     expect(html).toContain('Acme Ltd');
     expect(html).toContain('the Standard pack was charged to the saved card for £12.00');
     expect(html).toContain('nothing has been taken yet');
-    expect(html).toContain('You are receiving this because you are an owner of Acme Ltd');
+    expect(html).toContain('You are receiving this because you may make purchases for Acme Ltd');
   });
 
   it('sends the button to the confirmation link it was given', async () => {

@@ -28,9 +28,9 @@
  *    t-1229), stop if the pack costs more in the price list in force, in the
  *    consent's currency and before tax, than the open consent's `priceMinor`:
  *    pause top-up for the price rise (`topUpPriceRoseAt`, which only agreeing
- *    to the terms again lifts), write no payment, and tell the OWNERs once;
+ *    to the terms again lifts), write no payment, and email the recipients once;
  *    an equal or lower price, or `charge`, charges the price in force;
- * 4. stop, clear the mark, and tell the OWNERs once a month, if the pack
+ * 4. stop, clear the mark, and email the recipients once a month, if the pack
  *    would take the month's top-ups past the maximum (with tax as the app's
  *    `topUpMaximumIncludesTax` says);
  * 5. insert the `BillingPayment` (`PENDING`, `topUp`) and commit; then,
@@ -38,10 +38,14 @@
  *
  * **The answer.** `paid` and `pending` record the reference and credit
  * nothing: the lot arrives by the webhook's reconcile, or this job's own
- * fetch. `needs_customer` waits in `NEEDS_CUSTOMER` and emails the OWNERs
+ * fetch. `needs_customer` waits in `NEEDS_CUSTOMER` and emails the recipients
  * the action link. `declined` and `no_payment_method` fail the top-up, pause
- * top-up on the account and email the OWNERs a link to buy a pack; it is
+ * top-up on the account and email the recipients a link to buy a pack; it is
  * never retried. A throw records nothing, so the next tick asks again.
+ *
+ * **Who is told** (t-1234): every email goes to one list, built once per
+ * email by `recipients()`: the org's OWNERs always, and the members the
+ * app's who-may-buy answer admits (`buyersToTell()`, `lib/billing/buyers.ts`).
  */
 
 import { Prisma } from '@prisma/client';
@@ -83,6 +87,7 @@ import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { logger } from '@/lib/logging';
 import { orgIdForCall, runAsOrg } from '@/lib/tenancy/context';
 import { ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
+import { buyersToTell, whoMayBuyRule } from '@/lib/billing/buyers';
 
 /** A top-up `PENDING` this long with a reference is fetched and reconciled by the job. */
 export const TOP_UP_FETCH_AFTER_MS = 5 * 60 * 1000;
@@ -300,7 +305,7 @@ type Reserved =
   | { payment: TopUpPayment }
   | {
       payment: null;
-      /** The maximum stopped it and the OWNERs are to be told (once a month). */
+      /** The maximum stopped it and the recipients are to be told (once a month). */
       tellMaximum?: { packLabel: string; maximumMinor: bigint; currency: string; month: Date };
       /** The price rose above the consent's and paused top-up: tell them, once (t-1229). */
       tellPriceRise?: {
@@ -384,7 +389,7 @@ async function reserve(
     // price against the price the consent recorded, as shown when agreed.
     // A pack with no price in that currency cannot be shown not to have
     // risen, so it is not charged either. Under the lock, so racing ticks
-    // pause once, and the conditional write tells the OWNERs once.
+    // pause once, and the conditional write tells them once.
     if (topUpPriceRiseOf(charging) === 'pause') {
       const agreed = pack.prices[consent.currency];
       if (!agreed || agreed.priceMinor > consent.priceMinor) {
@@ -730,7 +735,7 @@ async function packOf(payment: TopUpPayment) {
   return version?.content.packs.find((p) => p.key === payment.packKey) ?? null;
 }
 
-// ─── Telling the OWNERs ─────────────────────────────────────────────────────
+// ─── Telling the OWNERs, and whoever else may buy ───────────────────────────
 
 /** A minor-unit amount as money in `locale`. */
 export function moneyIn(locale: string, minor: bigint, currency: string): string {
@@ -741,45 +746,69 @@ export function moneyIn(locale: string, minor: bigint, currency: string): string
   });
 }
 
-/** The org's name and its OWNERs, each with the language their email is written in. */
-async function owners(orgId: string): Promise<{
-  org: string;
-  owners: { id: string; email: string; where: Awaited<ReturnType<typeof emailLocaleForUser>> }[];
-} | null> {
+/** Who is told of a top-up: a member's id, address and the language their email is written in. */
+interface Recipient {
+  id: string;
+  email: string;
+  where: Awaited<ReturnType<typeof emailLocaleForUser>>;
+}
+
+/**
+ * The org's name and everyone told of its top-ups (t-1234): the one list
+ * every top-up email is sent to. The members the app's who-may-buy answer
+ * admits, asked per member with no session (`buyersToTell()`), and always
+ * the org's OWNERs. With no answer set, or a billing init that failed, the
+ * OWNERs alone, read exactly as before t-1234. One member query; an address
+ * is used once, however many members share it.
+ */
+async function recipients(orgId: string): Promise<{ org: string; recipients: Recipient[] } | null> {
+  const ownersOnly = whoMayBuyRule() === 'owner';
+  const user = { select: { id: true, email: true } } as const;
   const [org, members] = await Promise.all([
     // `Org` and `OrgMembership` are system models: no tenant scope is needed.
     prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }),
-    prisma.orgMembership.findMany({
-      where: { orgId, role: ORG_OWNER_ROLE },
-      select: { user: { select: { id: true, email: true } } },
-    }),
+    ownersOnly
+      ? prisma.orgMembership
+          .findMany({ where: { orgId, role: ORG_OWNER_ROLE }, select: { user } })
+          .then((rows) => rows.map((row) => ({ role: ORG_OWNER_ROLE, user: row.user })))
+      : prisma.orgMembership.findMany({ where: { orgId }, select: { role: true, user } }),
   ]);
   if (!org) return null;
-  if (members.length === 0) {
+  if (!members.some((member) => member.role === ORG_OWNER_ROLE)) {
     logger.warn('billing: an org’s top-up has no owner to tell', { orgId });
   }
-  const list = [];
-  for (const { user } of members) {
-    list.push({ ...user, where: await emailLocaleForUser(user.id, { orgId }) });
+  const told = new Set(
+    buyersToTell(
+      orgId,
+      members.map((member) => ({ userId: member.user.id, orgRole: member.role }))
+    )
+  );
+  const list: Recipient[] = [];
+  const addresses = new Set<string>();
+  for (const { user: member } of members) {
+    const address = member.email.trim().toLowerCase();
+    if (!told.has(member.id) || addresses.has(address)) continue;
+    addresses.add(address);
+    list.push({ ...member, where: await emailLocaleForUser(member.id, { orgId }) });
   }
-  return { org: org.name, owners: list };
+  return { org: org.name, recipients: list };
 }
 
 function billingUrl(query = ''): string {
   return `${env.BETTER_AUTH_URL.replace(/\/+$/, '')}${ORG_BILLING_PAGE_PATH}${query}`;
 }
 
-/** Email each OWNER the link where the cardholder confirms the payment. */
+/** Email everyone told of top-ups the link where the cardholder confirms the payment. */
 async function emailNeedsYou(
   orgId: string,
   payment: TopUpPayment,
   actionUrl: string
 ): Promise<void> {
   await sendQuietly(async () => {
-    const found = await owners(orgId);
+    const found = await recipients(orgId);
     if (!found) return;
     const pack = (await packOf(payment))?.label ?? payment.packKey;
-    for (const owner of found.owners) {
+    for (const owner of found.recipients) {
       const price = moneyIn(owner.where.locale, payment.expectedMinor, payment.currency);
       await sendEmail({
         to: owner.email,
@@ -799,7 +828,7 @@ async function emailNeedsYou(
   });
 }
 
-/** Email each OWNER that a top-up stopped, and why, with a link to the billing page. */
+/** Email everyone told of top-ups that a top-up stopped, and why, with a link to the billing page. */
 async function emailStopped(
   orgId: string,
   reason: TopUpStoppedReason,
@@ -813,9 +842,9 @@ async function emailStopped(
   /** What makes the email once-only: the payment, the month, or the consent and price list. */
   once: string
 ): Promise<void> {
-  const found = await owners(orgId);
+  const found = await recipients(orgId);
   if (!found) return;
-  for (const owner of found.owners) {
+  for (const owner of found.recipients) {
     await sendEmail({
       to: owner.email,
       subject: emailTranslator(owner.where, 'emails.topUpStopped')('subject', {

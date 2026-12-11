@@ -15,7 +15,8 @@ import { DEFAULT_EMAIL_LOCALE, emailTranslator } from '@/lib/email/translate';
 /**
  * Automatic top-up's charge needs the cardholder (§144 t-1218,
  * `.context/billing/prepaid-balances.md#when-a-charge-does-not-go-through`):
- * sent to each of the org's owners with the link where the bank's check is
+ * sent to everyone told of top-ups (the org’s OWNERs, and whoever else
+ * the app’s who-may-buy answer admits, t-1234) with the link where the bank's check is
  * passed. The top-up waits 24 hours for it, then lapses; no reminder is sent.
  * Nothing has been taken and the balance has not changed.
  */

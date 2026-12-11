@@ -2278,13 +2278,13 @@
       "footer": "You're receiving this because you subscribed to <code>{event}</code> via <link>{brand} event subscriptions</link>."
     },
     "topUpNeedsYou": {
-      "subject": "{org}: confirm a top-up with your bank",
-      "preview": "Your bank wants the cardholder to confirm a top-up of {price}",
-      "heading": "Confirm this top-up with your bank",
+      "subject": "{org}: a top-up needs the cardholder to confirm it",
+      "preview": "The bank wants the cardholder to confirm a top-up of {price}",
+      "heading": "The cardholder needs to confirm this top-up",
       "charged": "{org}’s balance fell below its threshold, so the {pack} pack was charged to the saved card for {price}. The bank wants the cardholder to confirm the payment, so nothing has been taken yet and the balance has not changed.",
       "waits": "If it is not confirmed within 24 hours, automatic top-up pauses until a pack is bought on the billing page. No reminder is sent.",
       "button": "Confirm the payment",
-      "fineprint": "You are receiving this because you are an owner of {org}."
+      "fineprint": "You are receiving this because you may make purchases for {org}."
     },
     "topUpStopped": {
       "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} price_rise {automatic top-up is paused because the price rose} other {automatic top-up is paused}}",
@@ -2294,7 +2294,7 @@
       "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} price_rise {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
       "limits": "Until the balance is topped up, new work may be refused when it runs low.",
       "button": "{reason, select, monthly_maximum {Open billing} price_rise {Open billing} other {Buy a pack}}",
-      "fineprint": "You are receiving this because you are an owner of {org}."
+      "fineprint": "You are receiving this because you may make purchases for {org}."
     }
   },
   "englishOnly": {

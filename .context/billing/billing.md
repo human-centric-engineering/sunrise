@@ -1472,8 +1472,19 @@ export function initAppBilling(): void {
   the owner too. The balance card and the top-up section read only
   `mayChange`: a viewer who may not buy is never told to turn top-up on, buy
   a pack, raise the maximum or agree, under either rule (the `…Viewer` keys).
-- **Automatic top-up's emails still go to the org's OWNERs**, whoever may buy
-  (a call recorded on t-1225 for the owner).
+- **The answer also decides who is told of automatic top-up** (t-1234).
+  Its emails (the cardholder's link, a top-up stopped, the monthly maximum,
+  a price rise) go to every member the answer admits, **and always to the
+  org's OWNERs**, whatever it says. The job has no session, so it asks the
+  answer per member with who they are, the org and their role
+  (`buyersToTell()` in `lib/billing/buyers.ts`); the four floors are not
+  asked, because this decides who is told, never who may act. One query
+  reads the org's members and roles per email. An answer that throws or
+  returns anything but a boolean for a member leaves that member out, with
+  one log line, and the OWNERs are still sent; with none set, or a billing
+  init that failed, the OWNERs alone, exactly as before. A removed member has
+  no membership and is not sent; an address is sent once however many
+  members share it.
 
 ## Privacy
 

@@ -22,7 +22,8 @@ export type TopUpStoppedReason =
 /**
  * Automatic top-up stopped (§144 t-1218,
  * `.context/billing/prepaid-balances.md#when-a-charge-does-not-go-through`):
- * sent to each of the org's owners when a charge is declined or finds no
+ * sent to everyone told of top-ups (the OWNERs, and whoever else may buy,
+ * t-1234) when a charge is declined or finds no
  * saved card (top-up is paused, and is never retried; buying a pack, which
  * saves the card again, resumes it), and once a month when the monthly
  * maximum stops a top-up. The balance has not changed either way.

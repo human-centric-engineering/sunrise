@@ -12,7 +12,7 @@
  * @see lib/billing/balance/top-up-job.ts
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
 const mockLogger = vi.hoisted(() => ({
@@ -120,6 +120,7 @@ const mockPrisma = vi.hoisted(() => {
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
 import { balanceTopUps, moneyIn } from '@/lib/billing/balance/top-up-job';
+import { billingBuyerSlot, ownerMayBuy, type WhoMayBuy } from '@/lib/billing/buyers';
 import { BillingPriceMissingError } from '@/lib/billing/provider';
 import { BillingTaxUnsupportedError } from '@/lib/billing/tax';
 
@@ -1268,5 +1269,144 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     expect(mockResolvePricing).toHaveBeenCalledWith(ORG, NOW);
     expect(result.charged).toBe(1);
     expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+});
+
+// ─── t-1234: every top-up email goes to everyone who may buy ───────────────
+
+describe('balanceTopUps: who is told (t-1234)', () => {
+  const MEMBERS = [
+    { role: 'OWNER', user: { id: 'u1', email: 'one@acme.test' } },
+    { role: 'ADMIN', user: { id: 'u3', email: 'admin@acme.test' } },
+    { role: 'MEMBER', user: { id: 'u4', email: 'member@acme.test' } },
+    { role: 'OWNER', user: { id: 'u2', email: 'two@acme.test' } },
+  ];
+  const admitsAdmins: WhoMayBuy = (buyer) => ownerMayBuy(buyer) || buyer.orgRole === 'ADMIN';
+
+  /** The members query an app's answer makes: every member, with their role. */
+  function everyMember(rows: unknown[] = MEMBERS): void {
+    mockPrisma.orgMembership.findMany.mockImplementation(
+      async (args: { where: { role?: string } }) => (args.where.role ? [] : rows)
+    );
+  }
+
+  beforeEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  function declined(): void {
+    chargeForPack.mockResolvedValue({ status: 'declined', paymentRef: 'pi_9', reason: 'x' });
+  }
+
+  it('with nothing registered, asks for the OWNERs alone, as before', async () => {
+    declined();
+    await balanceTopUps(NOW);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, role: 'OWNER' },
+      select: { user: { select: { id: true, email: true } } },
+    });
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+  });
+
+  it('under an answer that admits ADMINs, tells them too, with one query for every member and role', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      select: { role: true, user: { select: { id: true, email: true } } },
+    });
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    const keys = mockSendEmail.mock.calls.map(
+      (c) => (c[0] as { idempotencyKey: string }).idempotencyKey
+    );
+    expect(keys).toEqual([
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u1`,
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u3`,
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u2`,
+    ]);
+    expect(mockEmailLocale).toHaveBeenCalledWith('u3', { orgId: ORG });
+  });
+
+  it('tells the OWNERs under an answer narrower than OWNER', async () => {
+    billingBuyerSlot().answer = () => false;
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+  });
+
+  it('tells the OWNERs alone when the answer throws, and logs it once for the run', async () => {
+    billingBuyerSlot().answer = () => {
+      throw new Error('rule broke');
+    };
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+    const logged = mockLogger.error.mock.calls.filter((c) =>
+      String(c[0]).includes('answer to who may buy failed')
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0][1]).toMatchObject({ orgId: ORG, members: 2, userIds: ['u3', 'u4'] });
+  });
+
+  it('sends each address once, however many members share it', async () => {
+    billingBuyerSlot().answer = () => true;
+    everyMember([...MEMBERS, { role: 'ADMIN', user: { id: 'u5', email: 'ONE@acme.test ' } }]);
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual([
+      'one@acme.test',
+      'admin@acme.test',
+      'member@acme.test',
+      'two@acme.test',
+    ]);
+  });
+
+  it('sends the cardholder’s link to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    chargeForPack.mockResolvedValue({
+      status: 'needs_customer',
+      paymentRef: 'pi_88',
+      actionUrl: 'https://bank.test/confirm',
+    });
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the monthly maximum notice to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    st.txAccount.topUpMonthlyMaximumMinor = 1500n;
+    st.monthRows = [
+      { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 0n },
+    ];
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+  });
+
+  it('sends the price-rise notice to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    const version = {
+      id: 'ver_2',
+      content: { packs: [{ ...PACK, prices: { gbp: { ...GBP_PRICE, priceMinor: 1200n } } }] },
+    };
+    mockResolvePricing.mockResolvedValue({ version });
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
   });
 });
