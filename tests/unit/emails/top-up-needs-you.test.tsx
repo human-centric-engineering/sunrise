@@ -25,7 +25,9 @@ describe('TopUpNeedsYouEmail', () => {
     expect(html).toContain('Acme Ltd');
     expect(html).toContain('the Standard pack was charged to the saved card for £12.00');
     expect(html).toContain('nothing has been taken yet');
-    expect(html).toContain('You are receiving this because you may make purchases for Acme Ltd');
+    expect(html).toContain(
+      'You are receiving this because you are an owner of Acme Ltd, or may make purchases for it'
+    );
   });
 
   it('sends the button to the confirmation link it was given', async () => {

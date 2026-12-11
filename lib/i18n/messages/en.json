@@ -1608,7 +1608,7 @@
           "pack": "When this organisation’s balance falls below {threshold}, the {pack} pack is bought automatically for {price}{taxInclusive, select, true {, tax included} other { plus any tax due}}.",
           "priceRisePause": "The pack’s price can change. If it rises above this price, no top-up is charged: automatic top-up pauses until the new price is agreed to on the billing page. A price that stays the same or falls is charged as it is when each top-up is made.",
           "priceRiseCharge": "The pack’s price can change. Each top-up is charged at the price in force when it is made, and never past the monthly maximum.",
-          "maximum": "At most {maximum} is charged in a calendar month (UTC){includesTax, select, true {, including tax} other {, before tax}}. A top-up that would go past it is not made, and the organisation’s owners are told.",
+          "maximum": "At most {maximum} is charged in a calendar month (UTC){includesTax, select, true {, including tax} other {, before tax}}. A top-up that would go past it is not made, and the organisation’s owners, and anyone else who may make purchases for it, are told.",
           "card": "Each top-up is charged without you present, to the card saved at your last purchase.",
           "off": "You can turn automatic top-up off at any time on the billing page. Turning it off takes effect at once; a charge already sent is not recalled."
         }
@@ -2284,7 +2284,7 @@
       "charged": "{org}’s balance fell below its threshold, so the {pack} pack was charged to the saved card for {price}. The bank wants the cardholder to confirm the payment, so nothing has been taken yet and the balance has not changed.",
       "waits": "If it is not confirmed within 24 hours, automatic top-up pauses until a pack is bought on the billing page. No reminder is sent.",
       "button": "Confirm the payment",
-      "fineprint": "You are receiving this because you may make purchases for {org}."
+      "fineprint": "You are receiving this because you are an owner of {org}, or may make purchases for it."
     },
     "topUpStopped": {
       "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} price_rise {automatic top-up is paused because the price rose} other {automatic top-up is paused}}",
@@ -2294,7 +2294,7 @@
       "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} price_rise {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
       "limits": "Until the balance is topped up, new work may be refused when it runs low.",
       "button": "{reason, select, monthly_maximum {Open billing} price_rise {Open billing} other {Buy a pack}}",
-      "fineprint": "You are receiving this because you may make purchases for {org}."
+      "fineprint": "You are receiving this because you are an owner of {org}, or may make purchases for it."
     }
   },
   "englishOnly": {

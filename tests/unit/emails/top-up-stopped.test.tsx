@@ -81,6 +81,8 @@ describe('TopUpStoppedEmail', () => {
     expect(out).toContain('Acme Ltd');
     expect(out).toContain('The Standard pack could not be charged');
     expect(out).toContain('new work may be refused');
-    expect(out).toContain('You are receiving this because you may make purchases for Acme Ltd');
+    expect(out).toContain(
+      'You are receiving this because you are an owner of Acme Ltd, or may make purchases for it'
+    );
   });
 });

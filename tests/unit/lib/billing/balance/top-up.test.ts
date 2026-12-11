@@ -1072,6 +1072,15 @@ describe('topUpChargeable', () => {
 
 // ─── t-1229: a price rise, and the wording that says what it does ───────────
 
+describe('topUpTerms: who is told of the maximum (t-1234)', () => {
+  it('names the owners and anyone else who may make purchases', async () => {
+    const terms = await topUpTerms(ORG, SETTINGS, 'en', NOW);
+    expect(terms.text.split('\n\n')[2]).toMatch(
+      /is not made, and the organisation’s owners, and anyone else who may make purchases for it, are told\.$/
+    );
+  });
+});
+
 describe('topUpTerms: the price paragraph follows the app’s topUpPriceRise (t-1229)', () => {
   const PAUSE =
     'The pack’s price can change. If it rises above this price, no top-up is charged: automatic top-up pauses until the new price is agreed to on the billing page. A price that stays the same or falls is charged as it is when each top-up is made.';

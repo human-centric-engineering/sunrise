@@ -39,7 +39,7 @@ release process.
   answer throws or is not a boolean is left out and logged. With none set,
   the OWNERs alone, as before. The two top-up emails no longer say the
   reader is an owner (`emails.topUpNeedsYou` subject, preview and heading,
-  and both `fineprint` keys reworded).
+  and both `fineprint` keys reworded), and the terms' `maximum` paragraph says who is told.
 - **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
   `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
   default: every checkout sends exactly what it sent before) or `provider`,
@@ -266,7 +266,7 @@ release process.
 
 ### Changed
 
-- **Automatic top-up no longer charges a pack whose price rose above the price agreed** (§144 t-1229). Under the default `topUpPriceRise: 'pause'`, the job compares the pack's price in the price list in force for the org, in the consent's currency and before tax, with the open `TopUpConsent.priceMinor`: higher charges nothing, writes no payment, pauses top-up (`topUpPriceRoseAt`) and emails the OWNERs once; only agreeing to the terms again resumes it, and a pack bought does not. Until now it charged whatever the pack cost. The default terms no longer promise notice before a new price applies, which nothing sent; an app whose own wording promises notice sends it itself. Declare `topUpPriceRise: 'charge'` to keep charging the price in force.
+- **Automatic top-up no longer charges a pack whose price rose above the price agreed** (§144 t-1229). Under the default `topUpPriceRise: 'pause'`, the job compares the pack's price in the price list in force for the org, in the consent's currency and before tax, with the open `TopUpConsent.priceMinor`: higher charges nothing, writes no payment, pauses top-up (`topUpPriceRoseAt`) and emails, once, everyone told of top-ups (the OWNERs and whoever the app's who-may-buy answer admits, t-1234); only agreeing to the terms again resumes it, and a pack bought does not. Until now it charged whatever the pack cost. The default terms no longer promise notice before a new price applies, which nothing sent; an app whose own wording promises notice sends it itself. Declare `topUpPriceRise: 'charge'` to keep charging the price in force.
 
 ## [0.24.0] — 2026-12-05
 
