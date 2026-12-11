@@ -577,6 +577,8 @@ export async function markTopUpDue(orgId: string, now: Date = new Date()): Promi
           orgId,
           topUpEnabled: true,
           topUpPausedAt: null,
+          // Paused for a price rise (t-1229) is not marked either.
+          topUpPriceRoseAt: null,
           topUpDueAt: null,
           balanceMicros: { lt: prisma.orgBillingAccount.fields.topUpThresholdMicros },
         },

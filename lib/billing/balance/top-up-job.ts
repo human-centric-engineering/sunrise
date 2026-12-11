@@ -387,16 +387,27 @@ async function reserve(
     // Step 3 (t-1229): a price above the one agreed is not charged under
     // `pause`. Compared in the consent's currency and before tax: the list's
     // price against the price the consent recorded, as shown when agreed.
-    // A pack with no price in that currency cannot be shown not to have
-    // risen, so it is not charged either. Under the lock, so racing ticks
-    // pause once, and the conditional write tells them once.
+    // A charge in a currency other than the consent's (an account whose
+    // currency was fixed after it was agreed), or a pack with no price in the
+    // consent's currency, cannot be shown not to have risen, so it is not
+    // charged either (review round 1). Under the lock, so racing ticks pause
+    // once, and the conditional write tells them once.
     if (topUpPriceRiseOf(charging) === 'pause') {
-      const agreed = pack.prices[consent.currency];
+      const agreed = currency === consent.currency ? price : undefined;
       if (!agreed || agreed.priceMinor > consent.priceMinor) {
         const paused = await tx.orgBillingAccount.updateMany({
           where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
           data: { topUpPriceRoseAt: now, topUpDueAt: null },
         });
+        if (paused.count > 0 && !agreed) {
+          logger.warn('billing: the top-up pack has no price in the consent’s currency; paused', {
+            orgId,
+            packKey: pack.key,
+            consentId: consent.id,
+            consentCurrency: consent.currency,
+            currency,
+          });
+        }
         if (paused.count === 0 || !agreed) return none;
         logger.info('billing: the top-up pack’s price rose above the price agreed; paused', {
           orgId,

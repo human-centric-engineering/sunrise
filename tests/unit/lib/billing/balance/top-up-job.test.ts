@@ -1253,6 +1253,27 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
+  it('pauses, and logs, when the account’s currency is not the consent’s, even if the consent’s price held (review round 1)', async () => {
+    // Agreed in GBP while the account had no currency; it was fixed in EUR since.
+    st.txAccount.currency = 'eur';
+    listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 5000n } });
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(0);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'billing: the top-up pack has no price in the consent’s currency; paused',
+      {
+        orgId: ORG,
+        packKey: 'starter',
+        consentId: 'consent_1',
+        consentCurrency: 'gbp',
+        currency: 'eur',
+      }
+    );
+  });
+
   it('ignores tax: a price that is equal before tax charges, whatever tax the maximum counts', async () => {
     // The maximum counts tax and the last payment carried 20%: the comparison does not.
     st.lastPaid = { amountMinor: 1000n, taxMinor: 200n };
