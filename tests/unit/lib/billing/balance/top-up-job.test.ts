@@ -12,7 +12,7 @@
  * @see lib/billing/balance/top-up-job.ts
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
 const mockLogger = vi.hoisted(() => ({
@@ -120,6 +120,7 @@ const mockPrisma = vi.hoisted(() => {
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
 import { balanceTopUps, moneyIn } from '@/lib/billing/balance/top-up-job';
+import { billingBuyerSlot, ownerMayBuy, type WhoMayBuy } from '@/lib/billing/buyers';
 import { BillingPriceMissingError } from '@/lib/billing/provider';
 import { BillingTaxUnsupportedError } from '@/lib/billing/tax';
 
@@ -178,7 +179,7 @@ const st = {
   txAccount: {} as Record<string, unknown>,
   inFlight: null as PaymentRow | null,
   openInLock: null as { id: string } | null,
-  consent: null as { currency: string } | null,
+  consent: null as { id: string; currency: string; priceMinor: bigint } | null,
   monthRows: [] as unknown[],
   lastPaid: null as { amountMinor: bigint; taxMinor: bigint | null } | null,
   subscription: null as Record<string, unknown> | null,
@@ -188,6 +189,7 @@ function reset(): void {
   st.account = {
     topUpEnabled: true,
     topUpPausedAt: null,
+    topUpPriceRoseAt: null,
     topUpDueAt: new Date('2026-12-15T11:00:00.000Z'),
     topUpThresholdMicros: 5_000_000n,
     topUpMaximumNotifiedAt: null,
@@ -197,6 +199,7 @@ function reset(): void {
     currency: 'gbp',
     topUpEnabled: true,
     topUpPausedAt: null,
+    topUpPriceRoseAt: null,
     topUpPackKey: 'starter',
     topUpMonthlyMaximumMinor: 5000n,
     topUpThresholdMicros: 5_000_000n,
@@ -204,7 +207,7 @@ function reset(): void {
   };
   st.inFlight = null;
   st.openInLock = null;
-  st.consent = { currency: 'gbp' };
+  st.consent = { id: 'consent_1', currency: 'gbp', priceMinor: 1000n };
   st.monthRows = [];
   st.lastPaid = null;
   st.subscription = { provider: 'stripe', customerRef: 'cus_1', subscriptionRef: 'sub_1' };
@@ -328,7 +331,7 @@ describe('balanceTopUps: at rest and not opted in', () => {
     const result = await balanceTopUps(NOW);
     expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
       where: { orgId: ORG, endedAt: null },
-      select: { currency: true },
+      select: { id: true, currency: true, priceMinor: true },
     });
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
@@ -1074,5 +1077,371 @@ describe('moneyIn', () => {
 
   it('formats a zero-decimal currency without dividing', () => {
     expect(moneyIn('en', 1234n, 'jpy')).toBe('¥1,234');
+  });
+});
+
+// ─── t-1229: the pack's price rose above the price agreed ──────────────────
+
+describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
+  /** The list's price now; the consent agreed 1000 (£10.00). */
+  function listPrice(priceMinor: bigint, extra: Record<string, unknown> = {}): void {
+    const version = {
+      id: 'ver_2',
+      content: {
+        packs: [{ ...PACK, prices: { gbp: { ...GBP_PRICE, priceMinor }, ...extra } }],
+      },
+    };
+    mockResolvePricing.mockResolvedValue({ version });
+    mockPublishedVersion.mockResolvedValue(version);
+  }
+
+  /** The account as the database holds it: the pause written once, as the conditional update does. */
+  function pauseOnce(): void {
+    mockPrisma.orgBillingAccount.updateMany.mockImplementation(
+      async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (!('topUpPriceRoseAt' in args.data)) return { count: 1 };
+        if (st.txAccount.topUpPriceRoseAt !== null) return { count: 0 };
+        st.txAccount.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        st.account.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        return { count: 1 };
+      }
+    );
+  }
+
+  beforeEach(() => {
+    pauseOnce();
+  });
+
+  it('with nothing declared, charges nothing, writes no payment and pauses with its own reason', async () => {
+    listPrice(1001n);
+    const result = await balanceTopUps(NOW);
+
+    expect(result.charged).toBe(0);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockPrisma.orgBillingAccount.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, topUpEnabled: true, topUpPriceRoseAt: null },
+      data: { topUpPriceRoseAt: NOW, topUpDueAt: null },
+    });
+    // Its own column: the declined-card pause is not touched.
+    expect(st.txAccount.topUpPausedAt).toBeNull();
+  });
+
+  it('tells the owners once, with the reason, both prices and the billing page', async () => {
+    listPrice(1250n);
+    await balanceTopUps(NOW);
+
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+    const first = mockSendEmail.mock.calls[0][0] as {
+      subject: string;
+      react: { template: string; props: Record<string, unknown> };
+      idempotencyKey: string;
+    };
+    expect(first.react.template).toBe('stopped');
+    expect(first.react.props).toMatchObject({
+      reason: 'price_rise',
+      packLabel: 'Starter',
+      agreedPrice: '£10.00',
+      newPrice: '£12.50',
+      billingUrl: 'https://app.test/admin/billing',
+    });
+    expect(first.idempotencyKey).toBe(`top-up-stopped:${ORG}:price_rise:price:consent_1:ver_2:u1`);
+  });
+
+  it('pauses once and tells once when two ticks race', async () => {
+    listPrice(1001n);
+    const [a, b] = await Promise.all([balanceTopUps(NOW), balanceTopUps(NOW)]);
+    await balanceTopUps(NOW);
+
+    expect(a.charged + b.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+  });
+
+  it('logs and carries on when the price-rise email cannot be sent', async () => {
+    listPrice(1001n);
+    mockSendEmail.mockRejectedValue(new Error('smtp down'));
+    await expect(balanceTopUps(NOW)).resolves.toMatchObject({ charged: 0 });
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(mockLogger.error).toHaveBeenCalledWith('billing: a top-up email could not be sent', {
+      error: 'smtp down',
+    });
+  });
+
+  it('charges an equal price as before, at the price in force', async () => {
+    listPrice(1000n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ expectedMinor: 1000n, priceBookVersionId: 'ver_2' }),
+      })
+    );
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('charges a lower price at the lower price', async () => {
+    listPrice(800n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ expectedMinor: 800n }) })
+    );
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('under charge, charges the higher price and does not pause', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    listPrice(1250n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ expectedMinor: 1250n }) })
+    );
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('never charges an account paused for a price rise, and reads nothing more', async () => {
+    st.account.topUpPriceRoseAt = new Date('2026-12-14T00:00:00.000Z');
+    listPrice(1000n);
+    await balanceTopUps(NOW);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('never charges one paused for a price rise since the first read, under the lock', async () => {
+    st.txAccount.topUpPriceRoseAt = new Date('2026-12-15T11:59:00.000Z');
+    listPrice(1000n);
+    await balanceTopUps(NOW);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('charges on the next tick once the new price is agreed to', async () => {
+    listPrice(1250n);
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+
+    // Agreeing again (setTopUp): a new consent at the new price, the pause cleared.
+    st.consent = { id: 'consent_2', currency: 'gbp', priceMinor: 1250n };
+    st.txAccount.topUpPriceRoseAt = null;
+    st.account.topUpPriceRoseAt = null;
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ expectedMinor: 1250n }) })
+    );
+  });
+
+  it('compares in the consent’s currency: a higher price in another currency does not pause', async () => {
+    listPrice(1000n, { usd: { ...GBP_PRICE, priceMinor: 99_999n } });
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('pauses with no email when the pack has no price in the consent’s currency', async () => {
+    st.txAccount.currency = 'eur';
+    listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 900n } });
+    st.consent = { id: 'consent_1', currency: 'usd', priceMinor: 1000n };
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(0);
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('pauses, and logs, when the account’s currency is not the consent’s, even if the consent’s price held (review round 1)', async () => {
+    // Agreed in GBP while the account had no currency; it was fixed in EUR since.
+    st.txAccount.currency = 'eur';
+    listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 5000n } });
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(0);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'billing: the top-up pack has no price in the consent’s currency; paused',
+      {
+        orgId: ORG,
+        packKey: 'starter',
+        consentId: 'consent_1',
+        consentCurrency: 'gbp',
+        currency: 'eur',
+      }
+    );
+  });
+
+  it('under charge, charges an org a former pause rule left paused, and lifts that pause (review round 2)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    st.account.topUpPriceRoseAt = new Date('2026-12-10T00:00:00.000Z');
+    st.txAccount.topUpPriceRoseAt = new Date('2026-12-10T00:00:00.000Z');
+    listPrice(1250n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgBillingAccount.update).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      data: { topUpDueAt: null, topUpPriceRoseAt: null },
+    });
+  });
+
+  it('ignores tax: a price that is equal before tax charges, whatever tax the maximum counts', async () => {
+    // The maximum counts tax and the last payment carried 20%: the comparison does not.
+    st.lastPaid = { amountMinor: 1000n, taxMinor: 200n };
+    listPrice(1000n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('compares against the org’s own version: a pinned org whose version has not changed is not paused', async () => {
+    // A newer list would charge more; the org is pinned to ver_1 at the price agreed.
+    mockResolvePricing.mockResolvedValue({ version: VERSION });
+    const result = await balanceTopUps(NOW);
+    expect(mockResolvePricing).toHaveBeenCalledWith(ORG, NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+});
+
+// ─── t-1234: every top-up email goes to everyone who may buy ───────────────
+
+describe('balanceTopUps: who is told (t-1234)', () => {
+  const MEMBERS = [
+    { role: 'OWNER', user: { id: 'u1', email: 'one@acme.test' } },
+    { role: 'ADMIN', user: { id: 'u3', email: 'admin@acme.test' } },
+    { role: 'MEMBER', user: { id: 'u4', email: 'member@acme.test' } },
+    { role: 'OWNER', user: { id: 'u2', email: 'two@acme.test' } },
+  ];
+  const admitsAdmins: WhoMayBuy = (buyer) => ownerMayBuy(buyer) || buyer.orgRole === 'ADMIN';
+
+  /** The members query an app's answer makes: every member, with their role. */
+  function everyMember(rows: unknown[] = MEMBERS): void {
+    mockPrisma.orgMembership.findMany.mockImplementation(
+      async (args: { where: { role?: string } }) => (args.where.role ? [] : rows)
+    );
+  }
+
+  beforeEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  function declined(): void {
+    chargeForPack.mockResolvedValue({ status: 'declined', paymentRef: 'pi_9', reason: 'x' });
+  }
+
+  it('with nothing registered, asks for the OWNERs alone, as before', async () => {
+    declined();
+    await balanceTopUps(NOW);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG, role: 'OWNER' },
+      select: { user: { select: { id: true, email: true } } },
+    });
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+  });
+
+  it('under an answer that admits ADMINs, tells them too, with one query for every member and role', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      select: { role: true, user: { select: { id: true, email: true } } },
+    });
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    const keys = mockSendEmail.mock.calls.map(
+      (c) => (c[0] as { idempotencyKey: string }).idempotencyKey
+    );
+    expect(keys).toEqual([
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u1`,
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u3`,
+      `top-up-stopped:${ORG}:declined:payment:pay_new:u2`,
+    ]);
+    expect(mockEmailLocale).toHaveBeenCalledWith('u3', { orgId: ORG });
+  });
+
+  it('tells the OWNERs under an answer narrower than OWNER', async () => {
+    billingBuyerSlot().answer = () => false;
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+  });
+
+  it('tells the OWNERs alone when the answer throws, and logs it once for the run', async () => {
+    billingBuyerSlot().answer = () => {
+      throw new Error('rule broke');
+    };
+    everyMember();
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+    const logged = mockLogger.error.mock.calls.filter((c) =>
+      String(c[0]).includes('answer to who may buy failed')
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0][1]).toMatchObject({ orgId: ORG, members: 2, userIds: ['u3', 'u4'] });
+  });
+
+  it('sends each address once, however many members share it', async () => {
+    billingBuyerSlot().answer = () => true;
+    everyMember([...MEMBERS, { role: 'ADMIN', user: { id: 'u5', email: 'ONE@acme.test ' } }]);
+    declined();
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual([
+      'one@acme.test',
+      'admin@acme.test',
+      'member@acme.test',
+      'two@acme.test',
+    ]);
+  });
+
+  it('sends the cardholder’s link to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    chargeForPack.mockResolvedValue({
+      status: 'needs_customer',
+      paymentRef: 'pi_88',
+      actionUrl: 'https://bank.test/confirm',
+    });
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the monthly maximum notice to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    st.txAccount.topUpMonthlyMaximumMinor = 1500n;
+    st.monthRows = [
+      { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 0n },
+    ];
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+  });
+
+  it('sends the price-rise notice to the same list', async () => {
+    billingBuyerSlot().answer = admitsAdmins;
+    everyMember();
+    const version = {
+      id: 'ver_2',
+      content: { packs: [{ ...PACK, prices: { gbp: { ...GBP_PRICE, priceMinor: 1200n } } }] },
+    };
+    mockResolvePricing.mockResolvedValue({ version });
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
+    expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
   });
 });

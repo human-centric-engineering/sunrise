@@ -4,8 +4,9 @@
  * PrepaidTopUpSection — automatic top-up (§144 t-1219, design A1 §3, A2, A3).
  *
  * One box for the state the server reports (off, on, a payment on its way,
- * the bank needing the cardholder, waiting for a card, paused, the monthly
- * maximum reached, not available), and the settings form.
+ * the bank needing the cardholder, waiting for a card, paused, paused for a
+ * price rise with both prices (t-1229), the monthly maximum reached, not
+ * available), and the settings form.
  *
  * **The terms are the server's, word for word.** The form fetches them again
  * (`GET …/top-up?thresholdMicros=&packKey=&monthlyMaximumMinor=`) whenever a
@@ -80,7 +81,12 @@ function draftFrom(view: TopUpJson): Draft {
       view.settings.monthlyMaximumMinor && currency
         ? minorDecimal(view.settings.monthlyMaximumMinor, currency)
         : '',
-    packKey: view.settings.packKey ?? view.packs[0]?.key ?? '',
+    // A pack no longer on sale (a price-rise pause's "gone" case) starts the
+    // form on one that is, so its terms can be fetched (review round 3).
+    packKey:
+      view.settings.packKey && view.packs.some((p) => p.key === view.settings.packKey)
+        ? view.settings.packKey
+        : (view.packs[0]?.key ?? ''),
   };
 }
 
@@ -321,6 +327,7 @@ export function PrepaidTopUpSection({
             money={money}
             date={date}
             buyHref={view.mayChange ? buyHref : undefined}
+            onAgreeAgain={mayChange && !editing ? open : undefined}
           />
         )}
 
@@ -541,6 +548,8 @@ interface StateBoxProps {
   money: (minor: string) => string;
   date: (iso: string) => string;
   buyHref?: string;
+  /** Opens the settings form at the terms in force now; given to a viewer who may change top-up. */
+  onAgreeAgain?: () => void;
 }
 
 /**
@@ -549,8 +558,9 @@ interface StateBoxProps {
  * state without being told to buy, raise or agree to anything, and without
  * the owner named (t-1228).
  */
-function StateBox({ view, pack, amount, money, date, buyHref }: StateBoxProps) {
+function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: StateBoxProps) {
   const t = useTranslations('admin.billing.prepaid.topUp.state');
+  const locale = useLocale();
   const buyer = view.mayChange;
   const buy = buyHref ? (
     <a href={buyHref} className="underline">
@@ -599,6 +609,43 @@ function StateBox({ view, pack, amount, money, date, buyHref }: StateBoxProps) {
           {buy}
         </p>
       );
+    case 'price_rose': {
+      // Both prices, in the consent's currency (t-1229). A viewer who may not
+      // buy reads it without being asked to agree (t-1228).
+      const rise = view.priceRise;
+      const inConsent = (minor: string) => moneyAmount(locale, minor, rise?.currency ?? null);
+      const values = {
+        pack: pack?.label ?? view.settings.packKey ?? '',
+        agreed: rise ? inConsent(rise.agreedMinor) : '—',
+        current: rise?.currentMinor ? inConsent(rise.currentMinor) : '—',
+        date: rise ? date(rise.pausedAt) : '—',
+      };
+      const gone = !rise?.currentMinor;
+      // Back at or below the price agreed since the pause: no "more than" (review round 2).
+      const back =
+        !gone && rise !== null && toBigInt(rise.currentMinor ?? '0') <= toBigInt(rise.agreedMinor);
+      const key = gone
+        ? buyer
+          ? 'priceRoseGone'
+          : 'priceRoseGoneViewer'
+        : back
+          ? buyer
+            ? 'priceRoseBack'
+            : 'priceRoseBackViewer'
+          : buyer
+            ? 'priceRose'
+            : 'priceRoseViewer';
+      return (
+        <div role="status" data-testid="top-up-state" className="space-y-2">
+          <p>{t(key, values)}</p>
+          {buyer && onAgreeAgain && (
+            <Button size="sm" onClick={onAgreeAgain}>
+              {t('agreeAgain')}
+            </Button>
+          )}
+        </div>
+      );
+    }
     case 'at_maximum':
       return (
         <p role="status" data-testid="top-up-state">

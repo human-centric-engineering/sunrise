@@ -54,6 +54,8 @@ const MARK = {
     orgId: ORG,
     topUpEnabled: true,
     topUpPausedAt: null,
+    // Paused for a price rise is not marked (t-1229, review round 1).
+    topUpPriceRoseAt: null,
     topUpDueAt: null,
     balanceMicros: { lt: THRESHOLD_FIELD },
   },

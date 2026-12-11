@@ -156,6 +156,7 @@ function topUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
       text: 'terms',
       locale: 'en',
     },
+    priceRise: null,
     packs: [
       {
         key: 'medium',
@@ -341,6 +342,14 @@ describe('OrgAiBalance: the balance card', () => {
 
 describe('OrgAiBalance: the automatic top-up line', () => {
   const line = () => screen.getByTestId('staff-top-up-line');
+
+  it('says why it is paused when the pack’s price rose above the price agreed (t-1229)', () => {
+    renderBalance({ topUp: topUp({ state: 'price_rose' }) });
+
+    expect(line()).toHaveTextContent(
+      'Automatic top-up is on (paused because the pack’s price rose above the price agreed): below 20 credits it buys Medium pack, at most £50.00 a month.'
+    );
+  });
 
   it('says it is on, with its terms and who agreed to them', () => {
     renderBalance({ topUp: topUp() });

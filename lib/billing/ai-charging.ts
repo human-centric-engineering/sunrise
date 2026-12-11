@@ -40,6 +40,15 @@ export type BuiltInPricingRule = (typeof BUILT_IN_PRICING_RULES)[number];
 export const REFUND_RULES = ['claw_back', 'lot_only'] as const;
 export type RefundRule = (typeof REFUND_RULES)[number];
 
+/**
+ * What automatic top-up does when the pack costs more than the open consent
+ * agreed (t-1229, `.context/billing/prepaid-balances.md#consent`): `pause`
+ * charges nothing and pauses top-up until the terms are agreed to again;
+ * `charge` charges the price in force, never past the monthly maximum.
+ */
+export const TOP_UP_PRICE_RISE_RULES = ['pause', 'charge'] as const;
+export type TopUpPriceRiseRule = (typeof TOP_UP_PRICE_RISE_RULES)[number];
+
 /** The most currencies an app may bill in. A sanity limit, not a design one. */
 export const MAX_AI_CHARGING_CURRENCIES = 20;
 
@@ -107,6 +116,12 @@ export interface AiChargingDefinition {
   refundRule?: RefundRule;
   /** Whether automatic top-up's monthly maximum counts tax (t-1218). Default `true`. */
   topUpMaximumIncludesTax?: boolean;
+  /**
+   * What automatic top-up does when the pack's price rises above the price
+   * the open consent agreed (t-1229). Default `pause`: no charge until the
+   * terms are agreed to again. `charge`: charge the price in force.
+   */
+  topUpPriceRise?: TopUpPriceRiseRule;
   /** Orgs never charged. Default: the install org, whose AI use is the operator's own. */
   exempt?: (org: { orgId: string }) => boolean;
   /** What an org is shown of its balance (t-1219). Default: everything, as Sunrise draws it. */
@@ -123,6 +138,12 @@ export interface AiCharging {
   readonly ownKeyFee: boolean;
   readonly refundRule: RefundRule;
   readonly topUpMaximumIncludesTax: boolean;
+  /**
+   * What a price rise does to automatic top-up (t-1229). Always set by
+   * {@link setAiCharging}; read it through {@link topUpPriceRiseOf}, which
+   * also answers for a value built without it.
+   */
+  readonly topUpPriceRise?: TopUpPriceRiseRule;
   readonly exempt: (org: { orgId: string }) => boolean;
   /**
    * What an org is shown of its balance (t-1219). Always set by
@@ -145,6 +166,11 @@ export function defaultDisplay(reserveMicros: bigint): AiChargingDisplay {
 /** The display settings of a choice, with Sunrise's defaults where it has none. */
 export function displayOf(charging: AiCharging): AiChargingDisplay {
   return charging.display ?? defaultDisplay(charging.reserveMicros);
+}
+
+/** What a price rise does to automatic top-up under a choice: Sunrise's `pause` where it has none. */
+export function topUpPriceRiseOf(charging: AiCharging): TopUpPriceRiseRule {
+  return charging.topUpPriceRise ?? 'pause';
 }
 
 /**
@@ -342,6 +368,16 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     throw new Error('AI charging topUpMaximumIncludesTax must be true or false');
   }
 
+  const priceRise: unknown = definition.topUpPriceRise ?? 'pause';
+  if (
+    typeof priceRise !== 'string' ||
+    !(TOP_UP_PRICE_RISE_RULES as readonly string[]).includes(priceRise)
+  ) {
+    throw new Error(
+      `AI charging topUpPriceRise must be one of ${TOP_UP_PRICE_RISE_RULES.join(', ')}`
+    );
+  }
+
   const exempt: unknown = definition.exempt ?? defaultExempt;
   if (typeof exempt !== 'function') {
     throw new Error('AI charging exempt must be a function of { orgId }');
@@ -359,6 +395,7 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     ownKeyFee,
     refundRule: refundRule as RefundRule,
     topUpMaximumIncludesTax: includesTax,
+    topUpPriceRise: priceRise as TopUpPriceRiseRule,
     exempt: exempt as (org: { orgId: string }) => boolean,
     display,
   });
