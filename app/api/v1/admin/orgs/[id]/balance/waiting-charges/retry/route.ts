@@ -9,7 +9,8 @@
  *      status now (the use was made while it was charged). Answers 201
  *      `{ lotId: null, entryIds, balanceAfterMicros, retried }`, where each of
  *      `retried` is `{ costLogId, outcome }`: `charged` (with `amountMicros`),
- *      `already_charged`, `not_charged`, or `failed` (with `code`, the
+ *      `already_charged`, `written_off` (staff wrote it off meanwhile),
+ *      `not_charged`, or `failed` (with `code`, the
  *      error's class or code, never its message). 400 when any of them is no
  *      longer waiting, or its cost row is gone (`cost_row_missing`): none is
  *      tried.

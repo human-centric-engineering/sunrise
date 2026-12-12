@@ -3028,7 +3028,7 @@
             "giveBackAmount": "Filled with the share the refund took. If part of the pack had expired unused, or the app keeps refunds to the pack's own credits, the refund took less: check its movements before saving.",
             "settleReason": "How the customer was paid instead. Recorded with your name in the audit log.",
             "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry.",
-            "retryOutcomes": "Charged: the call is now in the ledger. Already charged: the sweep charged it first. Nothing to charge: the call needs no charge. Failed again: it stays waiting with the new error, and the sweep keeps trying it unless the organisation is exempt or suspended."
+            "retryOutcomes": "Charged: the call is now in the ledger. Already charged: the sweep charged it first. Written off meanwhile: someone wrote it off before it was tried, so nothing was taken. Nothing to charge: the call needs no charge. Failed again: it stays waiting, and the sweep keeps trying it unless the organisation is exempt or suspended."
           },
           "grant": {
             "trigger": "Grant {unit}",

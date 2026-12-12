@@ -469,11 +469,12 @@ export async function retryWaitingCharges(
     }
     if (!RETRY_SETTLES.has(outcome)) {
       // Not charged and not settled (no price book, or charging turned off
-      // meanwhile): it keeps waiting, with that as its last error.
+      // meanwhile): it keeps waiting, and keeps the error that made it wait,
+      // as the sweep's retry pass does (review round 3); staff are told why.
       await bookkeep(costLogId, () =>
         prisma.failedAiCharge.updateMany({
           where: { orgId, costLogId },
-          data: { lastFailedAt: now, lastError: outcome },
+          data: { lastFailedAt: now },
         })
       );
       retried.push({ costLogId, outcome: 'failed', code: outcome });

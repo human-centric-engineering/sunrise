@@ -320,7 +320,7 @@ describe('retryWaitingCharges', () => {
     );
   });
 
-  it('keeps one waiting for a price book, with that as its code', async () => {
+  it('keeps one waiting for a price book, reports that code, and keeps the error that made it wait', async () => {
     const row = await waiting();
     vi.mocked(resolveOrgPricing).mockResolvedValue(null);
 
@@ -330,7 +330,7 @@ describe('retryWaitingCharges', () => {
       { costLogId: row.id, outcome: 'failed', code: 'no_price_book' },
     ]);
     expect(db().failed).toEqual([
-      expect.objectContaining({ lastError: 'no_price_book', lastFailedAt: NOW }),
+      expect.objectContaining({ lastError: 'P2034', lastFailedAt: NOW }),
     ]);
   });
 
