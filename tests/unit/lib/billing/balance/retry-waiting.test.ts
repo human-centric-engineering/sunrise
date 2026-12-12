@@ -284,6 +284,23 @@ describe('retryWaitingCharges', () => {
     expect(usageFor(first.id)).toHaveLength(1);
   });
 
+  it('clears a record left behind on a charge that has its part-0 entry, so it cannot stay stuck', async () => {
+    const row = await waiting();
+    // Charged, but the record's removal failed: the record is still there.
+    expect(await chargeCostRow(row)).toBe('charged');
+    expect(db().failed).toHaveLength(1);
+    const other = await waiting();
+
+    const result = await retryWaitingCharges(ORG, { costLogIds: [row.id, other.id] }, NOW);
+
+    expect(result.retried).toEqual([
+      { costLogId: row.id, outcome: 'already_charged' },
+      { costLogId: other.id, outcome: 'charged', amountMicros: CHARGE },
+    ]);
+    expect(usageFor(row.id)).toHaveLength(1);
+    expect(db().failed).toHaveLength(0);
+  });
+
   it('keeps one that fails again waiting, with its last failure moved and the code, never the message', async () => {
     const row = await waiting();
     vi.mocked(resolveOrgPricing).mockRejectedValue(new TypeError('secret prompt text'));

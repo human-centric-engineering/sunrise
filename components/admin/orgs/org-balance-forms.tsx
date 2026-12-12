@@ -705,6 +705,8 @@ export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryC
       setResults(parsed.success ? parsed.data.retried : []);
       setUnreadable(!parsed.success);
     } catch (error) {
+      // A refusal says the list is stale: closing reads the page again (review round 2).
+      ran.current = true;
       save.report(error);
     } finally {
       setPending(false);

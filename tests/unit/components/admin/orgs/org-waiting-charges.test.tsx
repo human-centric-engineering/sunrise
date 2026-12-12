@@ -322,7 +322,7 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
     expect(screen.queryByRole('button', { name: /Try all/ })).not.toBeInTheDocument();
   });
 
-  it('shows a refused retry beside the button, keeps the dialog open and refreshes nothing', async () => {
+  it('shows a refused retry beside the button, keeps the dialog open, and reads the page again when closed', async () => {
     vi.mocked(apiClient.post).mockRejectedValue(
       new APIClientError('A charge is no longer waiting; reload it', 'VALIDATION_ERROR', 400)
     );
@@ -336,8 +336,10 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
       'A charge is no longer waiting; reload it'
     );
     expect(screen.queryByTestId('retry-results')).not.toBeInTheDocument();
-    await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
     expect(mockRefresh).not.toHaveBeenCalled();
+    // The refusal says the list is stale: closing reads it again.
+    await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('closes without a request or a refresh when cancelled', async () => {

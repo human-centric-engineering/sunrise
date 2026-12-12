@@ -377,7 +377,8 @@ const RETRY_SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
  * and the inline charge are unchanged.
  *
  * Staff decide on the charges they saw: under the account row, every one
- * must still be waiting, or none is tried and the act is refused. A charge
+ * must still be waiting (its record still there), or none is tried and the
+ * act is refused. A charge
  * whose cost row is gone (`cost_row_missing`) cannot be priced, so naming
  * one refuses the act too: it can only be written off. Each charge then
  * takes the account row itself, with the part-0 check under it, so a sweep
@@ -412,11 +413,11 @@ export async function retryWaitingCharges(
       where: { orgId, costLogId: { in: ids } },
       select: { costLogId: true },
     });
-    const charged = await ledger.tx.billingLedgerEntry.findMany({
-      where: { costLogId: { in: ids }, part: 0 },
-      select: { costLogId: true },
-    });
-    if (records.length !== ids.length || charged.length > 0) {
+    // A record that is still there is still waiting, even when its charge
+    // has a part-0 entry (a record whose removal failed after its charge,
+    // review round 2): it goes through, is answered already charged or
+    // written off, and its record goes, so it cannot stay stuck.
+    if (records.length !== ids.length) {
       throw new BalanceError(
         'INVALID',
         'costLogIds: a charge is no longer waiting (it was charged or written off since the page was loaded); reload it'
