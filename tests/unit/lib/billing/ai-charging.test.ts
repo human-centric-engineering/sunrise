@@ -214,7 +214,11 @@ describe('setAiCharging', () => {
     ['a reserve that is a number', { ...CREDITS, reserveMicros: 5 }, /bigint/],
     ['a negative reserve', { ...CREDITS, reserveMicros: -1n }, /zero or more/],
     ['an ownKeyFee that is a string', { ...CREDITS, ownKeyFee: 'yes' }, /ownKeyFee/],
-    ['a refund rule that is not a function', { ...CREDITS, refundDecision: 'ask' }, /refundDecision/],
+    [
+      'a refund rule that is not a function',
+      { ...CREDITS, refundDecision: 'ask' },
+      /refundDecision/,
+    ],
     ['exempt that is not a function', { ...CREDITS, exempt: true }, /exempt/],
     ['an unknown price-rise rule', { ...CREDITS, topUpPriceRise: 'notify' }, /topUpPriceRise/],
     [

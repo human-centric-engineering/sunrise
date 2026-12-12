@@ -43,7 +43,7 @@ vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
 import { BalanceError } from '@/lib/billing/balance/debit';
 import { nextStatus, reconcilePayment } from '@/lib/billing/balance/payments';
 import { decideRefund, settleFailedRefund } from '@/lib/billing/balance/refund-decisions';
-import type { RefundDecision, RefundFacts } from '@/lib/billing/balance/refund-rule';
+import type { RefundFacts } from '@/lib/billing/balance/refund-rule';
 import type { ProviderPayment } from '@/lib/billing/provider';
 
 const ORG = 'org_pay';
@@ -548,7 +548,7 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
     return db.reversals.filter((r) => r.paymentId === row.id);
   }
 
-  function rule(answer: RefundDecision | (() => never) | unknown) {
+  function rule(answer: unknown) {
     const fn = vi.fn((_facts: RefundFacts) =>
       typeof answer === 'function' ? (answer as () => never)() : answer
     );
