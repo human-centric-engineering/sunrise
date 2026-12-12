@@ -41,6 +41,8 @@ Each section describes the design whether or not its task has merged.
 | Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
 | Deleting an erased org's top-up consents with its other records       | t-1236 | **Built** |
 | Credits only: the two other ways removed ([Not built](#not-built))    | t-1238 | **Built** |
+| Charging use made while billing setup was broken, once it is fixed    | t-1240 | **Built** |
+| Top-up pauses on a withdrawn pack or a price that starts adding tax   | t-1241 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -124,6 +126,19 @@ is later never changes that, in either direction. Calls recorded on t-1235:
 a mark on the cost row, not a per-org floor or a billing-owned record,
 because only the row's own insert holds for a call whose inline charge never
 ran; and the day's look-back stays, as a backstop on the scan only.
+
+**What t-1240 built.** A third state for `AiCostLog.chargeable`: null, not
+known (migration `20261213120000_chargeable_unknown`, which drops `NOT NULL`
+and adds the partial index `ai_cost_log_chargeable_unknown`, probe A22).
+`chargeableAtCall()` answers it only in a process whose billing init failed,
+or when reading the app's charging throws; the system job `aiChargeSettle`
+(`settleUnknownCharges()`, `lib/billing/balance/settle-unknown.ts`) and
+`settleUnknownCostRow()` (`charge.ts`) decide and charge such rows in a
+healthy process ([Where a debit happens](#where-a-debit-happens)). Calls
+recorded on t-1240: nullable rather than a state column; a job of its own,
+once per tick for the install, rather than a step in each org's sweep; an
+exempt org's rows decided without opening its account; not-known rows are
+counted nowhere staff look.
 
 **What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
 `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
@@ -938,6 +953,43 @@ in the cost row's own insert, so it holds for a call whose inline charge
 never ran, needs no account, and adds no write. The sweep does not visit an
 exempt org, so Sunrise charges nothing for an org while it is exempt: owed
 use waits until it is not, or until staff retry it.
+
+**When it cannot be known** (t-1240, owner ruling of 12 Dec 2026). A process
+whose billing init failed has the app's charging and its `exempt` rule
+rolled back with the rest of the setup, so it cannot ask them. Its calls are
+marked **not known** (`chargeable` null), as are calls whose read of the
+app's charging threw. An app that simply does not charge for AI use still
+marks its calls not chargeable, and a call with no org is never charged. A
+not-known row is never charged inline nor by the sweep. A healthy process
+decides it, by the app's rule then:
+
+- **The `aiChargeSettle` job** (every tick, once for the install) reads the
+  oldest 200 not-known rows that have an org, whatever their age, through a
+  partial index that holds only those rows. With none, that is one probe of
+  an empty index a tick for the whole install, not a read per org; with
+  many, a tick decides at most 200 and the rest follow, oldest first. While
+  the app does not charge for AI use, at rest or in a process whose own
+  init failed, it makes no query and the rows are left, never charged.
+- **An exempt org's rows become not chargeable**, by one statement per org
+  that matches only rows still not known; no account is opened for it.
+- **Every other org's rows become chargeable and are charged**, each in one
+  transaction under the account row the charge takes: the row is set
+  chargeable by a statement that matches only while it is still null, then
+  charged as any row, priced and dated as of the call. Two processes, or a
+  process deciding the org exempt meanwhile, leave the second nothing to set,
+  so a row is decided once and charged at most once. An `exempt()` that
+  throws charges the org, as everywhere else. A local call, or one on the
+  org's own key with no own-key fee, is set chargeable and charged nothing.
+- **With no price book published** the rows stay not known and wait, as the
+  sweep's do. **A charge that fails** is recorded as a waiting charge
+  (t-1233), which the sweep retries whatever its age, and the row is set
+  chargeable so it is not decided again.
+
+**The known limit:** an org whose exemption began or ended during the fault
+is judged by its status when the healthy process decides, not at the call.
+Nothing staff look at counts not-known rows: the fault itself is what config
+health reports (the init's failure), and once it is fixed they are decided
+within a tick or two.
 
 **The watermark only passes a row that is settled**, and stays an hour
 behind the newest row it has settled, so a cost row committed late is still
@@ -1945,6 +1997,7 @@ Each is recorded on t-1214 for the owner to change.
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
 | Use is charged only if chargeable when made, marked on the cost row (t-1235)                | A per-org floor moved forward whenever the org is seen exempt    |
 | Exempt or suspended orgs' waiting charges wait for staff to retry or write off (t-1237)     | The sweep retries them by itself, whatever the org's status      |
+| Use made while billing setup was broken is decided by the app's rule after the fix (t-1240) | Never charged, or charged whatever the app's rule says           |
 | `setAiCharging()` keeps an optional `way` with one value, the default (t-1238)              | Drop the field, or keep it required                              |
 
 ## Not built

@@ -52,7 +52,7 @@ import {
   SWEEP_SLACK_MS,
   withAccountLock,
 } from '@/lib/billing/balance/ledger';
-import { aiCharging } from '@/lib/billing/plans';
+import { aiCharging, billingPlansFailed } from '@/lib/billing/plans';
 import { AiPricingError, priceAiCall, type AiCharge } from '@/lib/billing/pricing-rules';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
@@ -132,18 +132,27 @@ export function activityOf(metadata: Prisma.JsonValue | null): string | null {
  * answer on the cost row it writes (`chargeable`), so it is decided at the
  * time of the call and never asked again. An `exempt()` that throws charges
  * the org, as everywhere else. Never throws.
+ *
+ * **`null` is not known** (t-1240): this process's billing init failed, so
+ * the app's charging and exempt rule were rolled back with it and cannot be
+ * asked, or reading them threw. A healthy process decides the row later
+ * ({@link settleUnknownCostRow}, through the `aiChargeSettle` job). An app
+ * that simply does not charge for AI use answers `false`, as before; so does
+ * a call with no org, which is never charged.
  */
-export function chargeableAtCall(orgId: string | null): boolean {
+export function chargeableAtCall(orgId: string | null): boolean | null {
   if (orgId === null) return false;
   let charging: AiCharging | null;
   try {
+    // The init's failure is logged once, by its gate; not again per call.
+    if (billingPlansFailed()) return null;
     charging = aiCharging();
   } catch (error) {
-    logger.error('billing: whether a call can be charged could not be read; it is not charged', {
+    logger.error('billing: whether a call can be charged could not be read; it is decided later', {
       orgId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return false;
+    return null;
   }
   return charging !== null && !isExemptOrg(charging, orgId);
 }
@@ -160,6 +169,46 @@ function settledWithoutEntry(charge: AiCharge): boolean {
 /** Whether a row is never charged, known without pricing it. */
 function neverCharged(charging: AiCharging, row: AiCostLog): boolean {
   return row.isLocal || (row.ownKey && !charging.ownKeyFee);
+}
+
+/** The `USAGE` entry's fields for a cost row and its price. */
+function entryFields(row: AiCostLog, charge: AiCharge) {
+  return {
+    costLogId: row.id,
+    activityKey: activityOf(row.metadata),
+    operation: row.operation,
+    priceBookVersionId: charge.priceBookVersionId,
+    ruleKey: charge.ruleKey,
+    tierKey: charge.tierKey,
+    markupBps: charge.markupBps,
+    usedFallback: charge.usedFallback,
+    lateVersion: charge.lateVersion,
+    ownKey: row.ownKey,
+    notCharged: charge.notCharged,
+    occurredAt: row.createdAt,
+  };
+}
+
+/** Price a row the caller has decided may be charged; `null` when it needs no entry. */
+async function priceOwedRow(
+  orgId: string,
+  row: AiCostLog
+): Promise<AiCharge | null | 'no_price_book' | 'off'> {
+  try {
+    const charge = await priceAiCall({
+      orgId,
+      at: row.createdAt,
+      cost: costRowOf(row),
+      // Decided by the caller: the row is chargeable.
+      askExempt: false,
+    });
+    return settledWithoutEntry(charge) ? null : charge;
+  } catch (error) {
+    if (error instanceof AiPricingError) {
+      return error.code === 'no_price_book' ? 'no_price_book' : 'off';
+    }
+    throw error;
+  }
 }
 
 /**
@@ -180,38 +229,13 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
   if (!row.chargeable || neverCharged(charging, row)) return 'not_charged';
 
   // Priced before the account row is taken, so the lock is held for a few
-  // statements, not for the price book reads.
-  let charge: AiCharge;
-  try {
-    charge = await priceAiCall({
-      orgId,
-      at: row.createdAt,
-      cost: costRowOf(row),
-      // Decided when the call was made: the row is chargeable.
-      askExempt: false,
-    });
-  } catch (error) {
-    if (error instanceof AiPricingError) {
-      return error.code === 'no_price_book' ? 'no_price_book' : 'off';
-    }
-    throw error;
-  }
-  if (settledWithoutEntry(charge)) return 'not_charged';
+  // statements, not for the price book reads. Decided when the call was made:
+  // the row is chargeable, so `exempt()` is not asked again.
+  const charge = await priceOwedRow(orgId, row);
+  if (charge === 'no_price_book' || charge === 'off') return charge;
+  if (charge === null) return 'not_charged';
 
-  const fields = {
-    costLogId: row.id,
-    activityKey: activityOf(row.metadata),
-    operation: row.operation,
-    priceBookVersionId: charge.priceBookVersionId,
-    ruleKey: charge.ruleKey,
-    tierKey: charge.tierKey,
-    markupBps: charge.markupBps,
-    usedFallback: charge.usedFallback,
-    lateVersion: charge.lateVersion,
-    ownKey: row.ownKey,
-    notCharged: charge.notCharged,
-    occurredAt: row.createdAt,
-  };
+  const fields = entryFields(row, charge);
 
   try {
     return await withAccountLock(orgId, async (ledger) => {
@@ -251,6 +275,60 @@ export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcom
     });
     await recordChargeFailure(row, failureCodeOf(error), new Date());
     return 'failed';
+  }
+}
+
+/**
+ * Decide a not-known row (`chargeable` null, t-1240) for an org the app
+ * charges now, and charge it, in one transaction under the account row the
+ * charge takes. The caller has asked the app's `exempt()` in this healthy
+ * process and it said the org is charged.
+ *
+ * **Decided once.** The row is set chargeable by a statement that matches
+ * only while it is still null, under the account row: a second process that
+ * got here too, or the settle job deciding the org exempt in between
+ * (which writes without the account row, by the same null match), leaves this
+ * one nothing to set, and it charges nothing (`not_charged`). So a row is
+ * decided once and charged at most once, whatever its age.
+ *
+ * Priced before the lock, as {@link chargeCostRow} is. A local call, or one on
+ * the org's own key with no own-key fee, is set chargeable and charged nothing,
+ * as such a row always is. With no price book published it answers
+ * `no_price_book` and leaves the row not known: the rows wait, as the sweep's
+ * do. Throws on a database or pricing failure, leaving the row as it was.
+ */
+export async function settleUnknownCostRow(row: AiCostLog): Promise<ChargeOutcome> {
+  const charging = aiCharging();
+  if (!charging) return 'off';
+  const orgId = row.orgId;
+  if (orgId === null) return 'no_org';
+
+  const charge = neverCharged(charging, row) ? null : await priceOwedRow(orgId, row);
+  if (charge === 'no_price_book' || charge === 'off') return charge;
+
+  try {
+    return await withAccountLock(orgId, async (ledger) => {
+      const decided = await ledger.tx.aiCostLog.updateMany({
+        where: { id: row.id, chargeable: null },
+        data: { chargeable: true },
+      });
+      // Decided by another process, or by the job as exempt: nothing here.
+      if (decided.count === 0) return 'not_charged';
+      if (charge === null) return 'not_charged';
+      const done = await ledger.tx.billingLedgerEntry.findUnique({
+        where: { costLogId_part: { costLogId: row.id, part: 0 } },
+        select: { id: true },
+      });
+      if (done) return 'already_charged';
+      await ledger.draw('USAGE', charge.chargeMicros, entryFields(row, charge));
+      return 'charged';
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return 'already_charged';
+    }
+    if (error instanceof AccountOrgMissingError) return 'no_org';
+    throw error;
   }
 }
 

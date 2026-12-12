@@ -260,6 +260,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'balanceExpiry',
       'financialRecordRetention',
       'balanceTopUps',
+      'aiChargeSettle',
     ]);
     expect(body.data.durationMs).toEqual(expect.any(Number));
   });

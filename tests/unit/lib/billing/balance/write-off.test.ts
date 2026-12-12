@@ -34,6 +34,7 @@ vi.mock('@/lib/tenancy/context', () => ({
 }));
 vi.mock('@/lib/billing/plans', () => ({
   aiCharging: () => state.charging,
+  billingPlansFailed: () => false,
   pricingRuleOf: () => undefined,
 }));
 vi.mock('@/lib/billing/price-book', async (importOriginal) => ({
