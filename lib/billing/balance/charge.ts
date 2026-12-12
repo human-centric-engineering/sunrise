@@ -31,7 +31,9 @@
  * a way to charge was chosen and the org was not exempt. Only a chargeable row
  * is ever charged, and a chargeable row is charged whatever the org's state
  * later: an exemption that ends never charges the use made during it, and one
- * that begins never forgives use made before it. The sweep does not visit an
+ * that begins never forgives use made before it (bar a row whose inline
+ * charge never ran, no failure record holds, and the sweep did not reach
+ * within its day: {@link SWEEP_MAX_LOOKBACK_MS}). The sweep does not visit an
  * exempt org, so Sunrise itself charges nothing while one is exempt; owed use
  * waits until it is not, or until staff retry it (t-1237).
  *
