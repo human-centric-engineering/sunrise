@@ -835,7 +835,7 @@ GET  /api/v1/admin/orgs/[id]/balance?limit=&cursor=
 POST /api/v1/admin/orgs/[id]/balance/grants
 POST /api/v1/admin/orgs/[id]/balance/adjustments
 POST /api/v1/admin/orgs/[id]/balance/offline-purchases
-POST /api/v1/admin/orgs/[id]/balance/refund-failures
+POST /api/v1/admin/orgs/[id]/balance/refund-decisions
 POST /api/v1/admin/orgs/[id]/balance/waiting-charges
 POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry
 ```
@@ -844,8 +844,7 @@ The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-b
 Every amount is a decimal string of micros (a millionth of the balance's
 unit). `GET` returns `{ orgId, account, lots, entries, nextCursor, mayChange }`:
 the account (`currency`, `balanceMicros`, `chargedThrough`), every lot (a
-pack's with its payment, including a failed refund's mark, t-1232), and a
-page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
+pack's with its payment), and a page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
 entry id), each with how it was priced. It also carries `waitingCharges`,
 the AI charges that failed and wait to be charged or written off (t-1233),
 longest waiting first and at most 100 (`{ costLogId, operation, activityKey,
@@ -853,20 +852,36 @@ occurredAt, firstFailedAt, lastFailedAt, lastError, costRowMissing }`,
 `lastError` a class or code, never a message; `costRowMissing` true when its
 cost row has been pruned, so it can only be written off, t-1237),
 `waitingChargesTotal`, and `waitingNotRetried` (`exempt`, `suspended` or
-null: why the sweep does not retry them by itself, t-1237). The writes take
-a `reason`, bar the retry:
+null: why the sweep does not retry them by itself, t-1237). And it carries
+`refundRecords` (t-1239): the refunds and lost disputes waiting on staff,
+oldest first and at most 100, each undecided record and each refund that
+failed after credits were removed for it and is not yet settled (`{ id,
+kind, amountMinor, currency, reason, note, learnedAt, failedAt,
+removedMicros, payment: { id, packKey, topUp, currency, amountMinor },
+credits: { packMicros, unusedMicros, usedMicros, expiredMicros,
+removedMicros, removableMicros } | null }`). The writes take a `reason`,
+bar the retry:
 
 - **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
-- **adjustments**: `{ amountMicros, reason, refundFailurePaymentId?, refundFailureMicros? }`,
-  signed: up makes a lot, down draws from lots in debit order and cannot pass
-  the balance. With `refundFailurePaymentId` and `refundFailureMicros`, the
-  mark as staff saw it (t-1232), it is an adjustment up
-  giving back the credits a pack's failed refund took, and clears that
-  payment's mark; `404` when it carries none;
-- **refund-failures**: `{ paymentId, refundFailureMicros, reason }` (t-1232),
-  a pack's failed refund settled another way: no entry, the mark clears;
-  `404` when the payment carries none. Both answer `400` when the mark has
-  changed since staff saw it. Audited as `org.balance.refund_failure_settled`;
+- **adjustments**: `{ amountMicros, reason }`, signed: up makes a lot, down
+  draws from lots in debit order and cannot pass the balance;
+- **refund-decisions** (t-1239,
+  [Refunds and disputes](../billing/prepaid-balances.md#refunds-and-disputes)):
+  one of `{ recordId, decision: "remove", amountMicros, reach, reason }`
+  (remove that many credits, cut to what is removable: never credits that
+  expired or were already removed for the payment; `reach` `pack`,
+  `balance` (never below zero) or `below_zero`), `{ recordId, decision:
+"keep", reason }` (remove nothing), or `{ recordId, decision:
+"settle_failure", giveBackMicros, reason }` (a refund that failed after
+  credits were removed for it: give back up to what was removed, `"0"` to
+  leave the balance alone). Applied once by `decideRefund()` or
+  `settleFailedRefund()`, which audit in the same transaction
+  (`org.balance.refund_decided`, `org.balance.refund_failure_settled`).
+  Answers `{ recordId, removedMicros | givenBackMicros, entryIds,
+balanceAfterMicros }`. `404` for a record not this org's (or, settling,
+  one with no failure waiting); `409 CONFLICT` with `details.reason:
+already_decided` once decided, by anyone, the app's rule included; `400`
+  for a refund that failed before it was decided;
 - **waiting-charges**: `{ costLogIds, reason }` (t-1233), 1 to 100 waiting
   charges written off: each gets a USAGE entry of zero with `notCharged:
 written_off` and the reason, and is never retried. `400` when any is no
