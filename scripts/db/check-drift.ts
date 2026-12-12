@@ -240,15 +240,15 @@ const DRIFT_OBJECTS: DriftObject[] = [
     ),
   },
   {
-    // A payment's amounts are never negative (§144 t-1217): a refund share
-    // or a dispute is worked out from them, and a negative one would credit.
+    // A payment's amounts are never negative (§144 t-1217; redefined by
+    // t-1239's migration without the share columns it dropped).
     name: 'A18 billing_payment_amounts_nonnegative',
     kind: 'CHECK constraint',
     table: 'billing_payment',
     probe: tableConstraintExists(
       'billing_payment',
       'billing_payment_amounts_nonnegative',
-      'CHECK ((("expectedMinor" > 0) AND (("amountMinor" IS NULL) OR ("amountMinor" >= 0)) AND (("taxMinor" IS NULL) OR ("taxMinor" >= 0)) AND ("refundedMinor" >= 0) AND ("refundedMicros" >= 0) AND (("disputeMicros" IS NULL) OR ("disputeMicros" >= 0))))'
+      'CHECK ((("expectedMinor" > 0) AND (("amountMinor" IS NULL) OR ("amountMinor" >= 0)) AND (("taxMinor" IS NULL) OR ("taxMinor" >= 0)) AND ("refundedMinor" >= 0)))'
     ),
   },
   {

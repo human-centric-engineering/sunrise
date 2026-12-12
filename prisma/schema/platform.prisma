@@ -738,7 +738,7 @@ enum BillingEntryKind {
 /// top-up once t-1218 charges them. Made `PENDING` before the provider is
 /// called; the webhook brings it up to the provider's state
 /// (`reconcilePayment`), makes its one lot (`BillingLot.paymentId`, unique)
-/// and applies refunds and a lost dispute once each.
+/// and keeps a record of each refund and a lost dispute (t-1239).
 ///
 /// A financial record: SetNull on the org, as `BillingLot` is. Holds no
 /// `userId`: the admin audit log says who started the checkout.
@@ -763,14 +763,12 @@ model BillingPayment {
   /// What the provider says was paid before tax, and the tax on it; null until paid.
   amountMinor        BigInt?
   taxMinor           BigInt?
-  /// Of `amountMinor`: refunded so far, before tax.
+  /// Of `amountMinor`: refunded so far, before tax, as the provider last
+  /// reported it. What each refund did to credits is on its record
+  /// (`BillingPaymentReversal`, t-1239), not here.
   refundedMinor      BigInt                @default(0)
-  /// The lot's share the refunds so far account for, in micros.
-  refundedMicros     BigInt                @default(0)
   dispute            BillingPaymentDispute @default(NONE)
-  /// The lot's share a lost dispute accounts for, in micros (what lapsed
-  /// unused is in it but was not taken, t-1231), and when; null until applied.
-  disputeMicros      BigInt?
+  /// When Sunrise first recorded the dispute as lost (its record, t-1239).
   disputeAppliedAt   DateTime?
   /// A top-up charged without the customer (t-1218), not a pack checkout.
   topUp              Boolean               @default(false)
@@ -779,17 +777,9 @@ model BillingPayment {
   savesPaymentMethod Boolean               @default(false)
   /// When the webhook first saw it paid.
   paidAt             DateTime?
-  /// A refund that failed or was cancelled at the provider after the platform
-  /// took credits for it (t-1232): the lot's share taken for it, the amount
-  /// the provider reports failed (before tax; null when it says none), and
-  /// when it was recorded. Null when no mark is unresolved. No ledger entry.
-  refundFailedMicros BigInt?
-  refundFailedMinor  BigInt?
-  refundFailedAt     DateTime?
-  /// Of the refunds' share: what staff marked settled another way (t-1232).
-  otherRefundMicros  BigInt                @default(0)
 
-  lot BillingLot?
+  lot       BillingLot?
+  reversals BillingPaymentReversal[]
 
   orgId String?
   org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
@@ -801,6 +791,95 @@ model BillingPayment {
   @@index([orgId, status, createdAt])
   @@index([createdAt])
   @@map("billing_payment")
+}
+
+/// One refund of a pack's payment, or its lost dispute, as Sunrise learned of
+/// it (§144 t-1239, `.context/billing/prepaid-balances.md#refunds-and-disputes`),
+/// and what was decided for the org's credits. Sunrise hears a refund's
+/// amount and never why, so a refund has no fixed effect on credits: the
+/// app's rule (`refundDecision` on `setAiCharging()`) decides, or leaves it
+/// for a person, and `decideRefund()` applies a decision once.
+///
+/// A financial record: SetNull on the org, as `BillingPayment` is, so an
+/// erased org's records stay, detached, until the retention job deletes them
+/// (t-1230). Cascade on the payment, which that job deletes only once no
+/// record names it. Holds no `userId`: the admin audit log, written in the
+/// decision's own transaction, says who decided.
+model BillingPaymentReversal {
+  id               String                  @id @default(cuid())
+  kind             BillingReversalKind
+  /// What tells it from the payment's other records: `refund:<provider ref>`
+  /// for a refund the provider listed, `total:<n>` for the nth rise in a
+  /// running total, `dispute` for the lost dispute. Unique per payment, so a
+  /// replayed or reordered event makes no second record.
+  key              String
+  /// The provider's own reference for the refund, when it gave one.
+  providerRef      String?
+  /// The money, before tax, in minor units of `currency`.
+  amountMinor      BigInt
+  currency         String
+  /// The provider's reason code, and any free-text note it carried (a fork's
+  /// refund button can put its reason there); null when it gave none.
+  reason           String?
+  note             String?
+  /// When Sunrise learned of it.
+  learnedAt        DateTime                @default(now())
+  /// The decision: null until decided. `removedMicros` is what the ledger
+  /// took (zero for "remove nothing"); `requestedMicros` what was asked;
+  /// `reach` how far a removal could go; `movementId` the ledger movement
+  /// of its entries.
+  decidedAt        DateTime?
+  decidedBy        BillingReversalDecider?
+  decisionReason   String?
+  requestedMicros  BigInt?
+  removedMicros    BigInt?
+  reach            BillingRemovalReach?
+  movementId       String?
+  /// A refund the provider later reports failed or cancelled. When credits
+  /// were removed for it, staff give them back or leave the balance alone:
+  /// when, and what was given back.
+  failedAt         DateTime?
+  failureSettledAt DateTime?
+  givenBackMicros  BigInt?
+
+  paymentId String
+  payment   BillingPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([paymentId, key])
+  /// The staff org page: an org's undecided records.
+  @@index([orgId, decidedAt])
+  /// Config health: undecided records older than a day, across orgs.
+  @@index([decidedAt, learnedAt])
+  @@index([createdAt])
+  @@map("billing_payment_reversal")
+}
+
+/// A refund or a lost dispute (t-1239).
+enum BillingReversalKind {
+  REFUND
+  DISPUTE
+}
+
+/// Who decided what a refund or lost dispute did to credits (t-1239): the
+/// app's rule, staff on the org page, or the app's own code.
+enum BillingReversalDecider {
+  RULE
+  STAFF
+  APP
+}
+
+/// How far a removal may reach (t-1239): the pack's own unused credits; then
+/// the org's other credits, never below zero; or below zero.
+enum BillingRemovalReach {
+  PACK
+  BALANCE
+  BELOW_ZERO
 }
 
 /// An org OWNER's agreement to automatic top-up (§144 t-1218,

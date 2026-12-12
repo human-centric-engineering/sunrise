@@ -98,6 +98,7 @@ model Org {
   billingLots                       BillingLot[]
   billingLedgerEntries              BillingLedgerEntry[]
   billingPayments                   BillingPayment[]
+  billingPaymentReversals           BillingPaymentReversal[]
   topUpConsents                     TopUpConsent[]
   failedAiCharges                   FailedAiCharge[]
   subdomains                        OrgSubdomain[]
