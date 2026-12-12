@@ -799,9 +799,14 @@ async function orgsWhere(
       select: { orgId: true, org: { select: { name: true } } },
     });
   const rows = isMultiTenant() ? await runAsSystem(label, read) : await read();
-  return rows.flatMap((row) =>
-    row.orgId !== null && row.org !== null ? [{ orgId: row.orgId, orgName: row.org.name }] : []
-  );
+  // Distinct again here: Prisma may apply `distinct` after the page is read.
+  const seen = new Map<string, string>();
+  for (const row of rows) {
+    if (row.orgId !== null && row.org !== null && !seen.has(row.orgId)) {
+      seen.set(row.orgId, row.org.name);
+    }
+  }
+  return [...seen].map(([orgId, orgName]) => ({ orgId, orgName }));
 }
 
 /**

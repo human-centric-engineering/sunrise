@@ -31,11 +31,13 @@ import {
   TOP_UP_PRICE_RISE_RULES,
   registerPricingRule,
   setAiCharging,
+  refundDecisionOf,
   topUpPriceRiseOf,
   waitingChargeAlertMsOf,
   type AiCharging,
   type AiChargingDefinition,
 } from '@/lib/billing/ai-charging';
+import { defaultRefundDecision } from '@/lib/billing/balance/refund-rule';
 import {
   __resetBillingPlansForTests,
   aiCharging,
@@ -108,7 +110,7 @@ describe('setAiCharging', () => {
       rule: 'cost_plus_markup',
       reserveMicros: 0n,
       ownKeyFee: false,
-      refundRule: 'claw_back',
+      refundDecision: defaultRefundDecision,
       topUpMaximumIncludesTax: true,
     });
     expect(Object.isFrozen(charging)).toBe(true);
@@ -123,6 +125,7 @@ describe('setAiCharging', () => {
 
   it('keeps what the app set over every default', () => {
     const exempt = vi.fn(() => false);
+    const refundDecision = vi.fn(() => ({ action: 'keep' as const }));
     appRegisters(() =>
       setAiCharging({
         unit: { key: 'tokens', singular: 'token', plural: 'tokens' },
@@ -130,7 +133,7 @@ describe('setAiCharging', () => {
         rule: 'per_native_token',
         reserveMicros: 5_000_000n,
         ownKeyFee: true,
-        refundRule: 'lot_only',
+        refundDecision,
         topUpMaximumIncludesTax: false,
         exempt,
       })
@@ -142,7 +145,7 @@ describe('setAiCharging', () => {
       rule: 'per_native_token',
       reserveMicros: 5_000_000n,
       ownKeyFee: true,
-      refundRule: 'lot_only',
+      refundDecision,
       topUpMaximumIncludesTax: false,
       exempt,
     });
@@ -211,7 +214,7 @@ describe('setAiCharging', () => {
     ['a reserve that is a number', { ...CREDITS, reserveMicros: 5 }, /bigint/],
     ['a negative reserve', { ...CREDITS, reserveMicros: -1n }, /zero or more/],
     ['an ownKeyFee that is a string', { ...CREDITS, ownKeyFee: 'yes' }, /ownKeyFee/],
-    ['an unknown refund rule', { ...CREDITS, refundRule: 'never' }, /refundRule/],
+    ['a refund rule that is not a function', { ...CREDITS, refundDecision: 'ask' }, /refundDecision/],
     ['exempt that is not a function', { ...CREDITS, exempt: true }, /exempt/],
     ['an unknown price-rise rule', { ...CREDITS, topUpPriceRise: 'notify' }, /topUpPriceRise/],
     [
@@ -252,7 +255,6 @@ describe('topUpPriceRise (t-1229)', () => {
       rule: 'cost_plus_markup',
       reserveMicros: 0n,
       ownKeyFee: false,
-      refundRule: 'claw_back',
       topUpMaximumIncludesTax: true,
       exempt: () => false,
     };
@@ -299,7 +301,6 @@ describe('waitingChargeAlertMinutes (t-1233)', () => {
       rule: 'cost_plus_markup',
       reserveMicros: 0n,
       ownKeyFee: false,
-      refundRule: 'claw_back',
       topUpMaximumIncludesTax: true,
       exempt: () => false,
     };
@@ -393,5 +394,37 @@ describe('an init that throws', () => {
     // Latched: the init is not run again on the next read.
     aiCharging();
     expect(initAppBilling).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('refundDecisionOf (t-1239)', () => {
+  it('reads Sunrise’s default for a choice built without a rule, and for no choice', () => {
+    const built: AiCharging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      rule: 'cost_plus_markup',
+      reserveMicros: 0n,
+      ownKeyFee: false,
+      topUpMaximumIncludesTax: true,
+      exempt: () => false,
+    };
+    expect(refundDecisionOf(built)).toBe(defaultRefundDecision);
+    expect(refundDecisionOf(null)).toBe(defaultRefundDecision);
+  });
+
+  it('reads the rule the app set', () => {
+    const rule = () => ({ action: 'ask' as const });
+    appRegisters(() => setAiCharging({ ...CREDITS, refundDecision: rule }));
+    expect(refundDecisionOf(aiCharging())).toBe(rule);
+  });
+
+  it('is rolled back with the rest when the init throws after setting it', () => {
+    appRegisters(() => {
+      setAiCharging({ ...CREDITS, refundDecision: () => ({ action: 'keep' }) });
+      throw new Error('the app’s init broke after choosing');
+    });
+    expect(aiCharging()).toBeNull();
+    expect(refundDecisionOf(aiCharging())).toBe(defaultRefundDecision);
   });
 });

@@ -201,7 +201,6 @@ describe('displayOf', () => {
       rule: 'cost_plus_markup',
       reserveMicros: 300n,
       ownKeyFee: false,
-      refundRule: 'claw_back',
       topUpMaximumIncludesTax: true,
       exempt: () => false,
     };

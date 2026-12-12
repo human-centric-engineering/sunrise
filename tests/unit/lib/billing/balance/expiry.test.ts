@@ -84,7 +84,6 @@ function chargingFor(): AiCharging {
     rule: 'cost_plus_markup',
     reserveMicros: 0n,
     ownKeyFee: false,
-    refundRule: 'claw_back',
     topUpMaximumIncludesTax: true,
     exempt: () => false,
   };
