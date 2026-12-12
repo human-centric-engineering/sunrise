@@ -278,6 +278,8 @@ describe('aiChargesSettledThrough: a period waits for its charges', () => {
     expect(query.values).toEqual([ORG, watermark, END]);
     // An own-key row cannot hold the period: with no fee rate the sweep settles it with no entry.
     expect(query.sql).toContain('c."ownKey" = false');
+    // A row not chargeable when made is never charged, so it never holds the period (t-1235).
+    expect(query.sql).toContain('c."chargeable" = true');
   });
 
   it('waits while a chargeable row in the period has no charge', async () => {

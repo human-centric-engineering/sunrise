@@ -134,6 +134,10 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // The credits smoke (§144 t-1216) writes a synthetic row to see it charged:
   // no vendor call is made, so no key was used.
   'scripts/smoke/credits.ts | ownKey=—',
+  // And (t-1235) a call while the org is exempt and the first after the
+  // exemption ends, to see one never charged and the other charged once.
+  'scripts/smoke/credits.ts | ownKey=—',
+  'scripts/smoke/credits.ts | ownKey=—',
   // The postpaid smoke (§144 t-1221) makes no vendor call: a row on the
   // platform's key, one marked as on the org's own key (to see it left
   // uncharged), and a local one.

@@ -929,7 +929,8 @@ describe('use made while exempt, or before charging was on, is never charged (t-
     // The exemption ends, a minute before NOW.
     state.charging = charging();
     const first = logged(at(90_000));
-    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1, failed: 0 });
+    // The exempt rows are not even selected: none is settled, none priced.
+    expect(await aiChargeSweep(NOW)).toEqual({ charged: 1, failed: 0, settled: 0, waiting: false });
     expect(usage().map((e) => e.costLogId)).toEqual([first.id]);
     expect(entriesFor(lastMinute.id)).toHaveLength(0);
     expect(entriesFor(crashed.id)).toHaveLength(0);

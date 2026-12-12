@@ -281,6 +281,10 @@ release process.
 
 - **Automatic top-up no longer charges a pack whose price rose above the price agreed** (§144 t-1229). Under the default `topUpPriceRise: 'pause'`, the job compares the pack's price in the price list in force for the org, in the consent's currency and before tax, with the open `TopUpConsent.priceMinor`: higher charges nothing, writes no payment, pauses top-up (`topUpPriceRoseAt`) and emails, once, everyone told of top-ups (the OWNERs and whoever the app's who-may-buy answer admits, t-1234); only agreeing to the terms again resumes it, and a pack bought does not. Until now it charged whatever the pack cost. The default terms no longer promise notice before a new price applies, which nothing sent; an app whose own wording promises notice sends it itself. Declare `topUpPriceRise: 'charge'` to keep charging the price in force.
 
+### Fixed
+
+- **AI use made while an org was exempt, or before the app chose a way to charge, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption. `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
+
 ## [0.24.0] — 2026-12-05
 
 > **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new

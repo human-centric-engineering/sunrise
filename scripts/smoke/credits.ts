@@ -24,6 +24,11 @@
  *     once, at the hand-computed 3.9 credits, and remove the record. A
  *     second failed row is written off by staff first: a zero entry marked
  *     `written_off`, never retried.
+ *   • **Use made while exempt is never charged** (t-1235): calls made while
+ *     the org is exempt, through `logCost` and written straight to the table
+ *     as if the inline charge had died, up to the minute before the exemption
+ *     ends and with the watermark two days behind, are charged by nothing
+ *     when it ends; the first call after it is charged once.
  *   • **A shortfall, and its settlement** by the next lot.
  *   • **New work is refused below the reserve** with the `balance` code, and
  *     admitted work is not.
@@ -47,6 +52,7 @@ import {
   aiChargeSweep,
   chargeCostRow,
   chargeCostRowQuietly,
+  chargeableAtCall,
   failingChargeSweeps,
 } from '@/lib/billing/balance/charge';
 import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
@@ -190,11 +196,19 @@ async function entriesFor(orgId: string, costLogId: string) {
   );
 }
 
-/** A cost row written straight to the table, as if the inline charge had died. */
-async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number) {
+/** The orgs the app exempts from charging, for the exemption case (t-1235). */
+const exempted = new Set<string>();
+
+/**
+ * A cost row written straight to the table, as if the inline charge had died.
+ * `chargeable` is what logCost would have marked it (t-1235): by default a
+ * call made while the org was charged.
+ */
+async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number, chargeable = true) {
   return runAsOrg(orgId, () =>
     prisma.aiCostLog.create({
       data: {
+        chargeable,
         model: 'claude-haiku-4-5',
         provider: 'anthropic',
         inputTokens: 1000,
@@ -228,6 +242,7 @@ async function main(): Promise<void> {
     currencies: ['gbp'],
     rule: 'cost_plus_markup',
     reserveMicros: RESERVE,
+    exempt: ({ orgId: exemptId }) => exempted.has(exemptId),
   });
 
   const versionId = await fixtureVersion();
@@ -306,6 +321,87 @@ async function main(): Promise<void> {
     const again = await runAsOrg(id, () => aiChargeSweep());
     check(again.charged === 0, 'a second sweep charges nothing');
     check((await entriesFor(id, stray.id)).length === 1, 'the row still has one entry');
+
+    console.log('\nUse made while exempt is never charged when the exemption ends (t-1235)');
+    exempted.add(id);
+    const exemptCall = await runAsOrg(id, () =>
+      logCost({
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 10_000,
+        outputTokens: 1_000,
+        operation: 'chat',
+      })
+    );
+    if (!exemptCall) throw new Error('no cost row');
+    costRowIds.push(exemptCall.id);
+    check(!exemptCall.chargeable, 'a call made while exempt is stored as not chargeable');
+    check(
+      (await entriesFor(id, exemptCall.id)).length === 0,
+      'and the inline charge wrote nothing'
+    );
+    // Rows whose inline charge never ran, marked as logCost marks them while
+    // exempt: one from 23 hours ago (inside the day's look-back) and one from
+    // the minute before the exemption ends.
+    const markedExempt = chargeableAtCall(id);
+    check(!markedExempt, 'chargeableAtCall says no while the org is exempt');
+    const earlier = await strayCostRow(id, 0.04, 23 * 60 * 60 * 1000, markedExempt);
+    const lastMinute = await strayCostRow(id, 0.04, 2 * 60 * 1000, markedExempt);
+    costRowIds.push(earlier.id, lastMinute.id);
+    await runAsOrg(id, () =>
+      prisma.aiCostLog.updateMany({
+        where: { id: exemptCall.id },
+        data: { createdAt: new Date(Date.now() - 3 * 60 * 1000) },
+      })
+    );
+    // The watermark stood still while exempt: two days behind.
+    await runAsOrg(id, () =>
+      prisma.orgBillingAccount.update({
+        where: { orgId: id },
+        data: { chargedThrough: new Date(Date.now() - 2 * DAY_MS) },
+      })
+    );
+    const whileExempt = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      whileExempt.charged === 0 && whileExempt.settled === 0,
+      'the sweep visits nothing while exempt'
+    );
+    exempted.delete(id);
+    check(chargeableAtCall(id), 'the exemption ends: a call now can be charged');
+    const afterExempt = await runAsOrg(id, () =>
+      logCost({
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 10_000,
+        outputTokens: 1_000,
+        operation: 'chat',
+      })
+    );
+    if (!afterExempt) throw new Error('no cost row');
+    costRowIds.push(afterExempt.id);
+    const firstAfter = await entriesFor(id, afterExempt.id);
+    check(
+      firstAfter.length === 1 &&
+        firstAfter[0].amountMicros === -expectedCharge(afterExempt.totalCostUsd),
+      'the first call after the exemption is charged once, at its price'
+    );
+    const ended = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      ended.charged === 0 && ended.settled === 0,
+      `the sweep after the exemption charges none of its use (${ended.charged} charged, ${ended.settled} settled)`
+    );
+    for (const [label, exemptRow] of [
+      ['the call through logCost', exemptCall],
+      ['the row from 23 hours before', earlier],
+      ['the row from the minute before it ended', lastMinute],
+    ] as const) {
+      check((await entriesFor(id, exemptRow.id)).length === 0, `${label} has no entry`);
+      check(
+        (await chargeCostRow(exemptRow)) === 'not_charged',
+        `and charging it again does nothing`
+      );
+    }
+    checkInvariants(await ledgerState(id), 'after the exemption');
 
     console.log('\nA failed charge is kept, retried past the day, and charged once (t-1233)');
     const failing = await strayCostRow(id, 0.03, 2 * 60 * 1000);
@@ -568,7 +664,7 @@ async function main(): Promise<void> {
         where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
       })
     );
-    check(kept === 6, `the org's usage entries outlive it, detached (${kept})`);
+    check(kept === 7, `the org's usage entries outlive it, detached (${kept})`);
     const audit = await runAsSystem('smoke:credits audit row', () =>
       prisma.aiAdminAuditLog.findFirst({
         where: { action: 'org.erase', entityId: id },
