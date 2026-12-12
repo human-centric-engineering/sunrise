@@ -2917,13 +2917,20 @@
               "LOST": "Dispute lost, taken back {date}"
             }
           },
-          "refundFailed": {
-            "heading": "Refunds that failed at the payment provider",
-            "line": "{pack}: a refund of {money} failed or was cancelled at the payment provider, recorded {date}.",
-            "lineNoAmount": "{pack}: a refund failed or was cancelled at the payment provider, recorded {date}.",
-            "reduced": "The refund's share of the pack, {amount}, was taken from the org's balance (less any part that had expired unused, or that the app's refund rule left), and the refund did not reach it. Nothing is given back by itself.",
-            "decide": "Give the credits back, or mark it settled another way if the customer was paid some other way.",
-            "readOnly": "Resolve it from the install organisation.",
+          "refunds": {
+            "heading": "{count, plural, one {# refund waiting for a decision} other {# refunds waiting for a decision}}",
+            "explain": "Sunrise hears what a payment provider refunded, never why, so a refund changes no credits by itself. Decide what each one does to the balance. Until then the organisation can spend the pack’s credits.",
+            "more": "Showing the {shown} waiting longest.",
+            "refundLine": "{money} of the {paid} {pack} pack was refunded on {date}.",
+            "disputeLine": "A dispute of {money} on the {paid} {pack} pack was lost on {date}.",
+            "unused": "{unused} of its {total} are unused.",
+            "removable": "At most {amount} can be removed: credits that expired, or that were already removed for this payment, are never removed again.",
+            "nothingRemovable": "None of its credits can be removed: they expired, or were already removed for this payment.",
+            "providerSaid": "The payment provider’s reason: {reason}.",
+            "providerNote": "Its note: {note}.",
+            "failedLine": "A refund of {money} on the {pack} pack failed or was cancelled at the payment provider on {date}, after {amount} were removed for it. Nothing is given back by itself.",
+            "failedHeading": "Refunds that failed after credits were removed",
+            "readOnly": "Decide them from the install organisation.",
             "topUp": "top-up"
           },
           "waiting": {
@@ -3003,8 +3010,9 @@
             "offlineReference": "Your own reference, such as an invoice or bank transfer number.",
             "takesEffect": "Now, or later. Never in the past.",
             "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds.",
-            "giveBackAmount": "Filled with the share the refund took. If part of the pack had expired unused, or the app keeps refunds to the pack's own credits, the refund took less: check its movements before saving.",
-            "settleReason": "How the customer was paid instead. Recorded with your name in the audit log.",
+            "giveBackAmount": "Filled with what was removed for the refund. You can give back less; never more.",
+            "refundReason": "Why, as the audit log and the refund’s record will show it with your name.",
+            "refundAmount": "How many credits to remove. Credits that expired, or were already removed for this payment, are never removed again, so a larger amount is refused.",
             "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry.",
             "retryOutcomes": "Charged: the call is now in the ledger. Already charged: the sweep charged it first. Written off meanwhile: someone wrote it off before it was tried, so nothing was taken. Nothing to charge: the call needs no charge. Failed again: it stays waiting, and the sweep keeps trying it unless the organisation is exempt or suspended."
           },
@@ -3029,16 +3037,29 @@
             "tooMuch": "This is more than the balance of {balance}.",
             "failed": "The balance could not be adjusted"
           },
-          "refundFailure": {
+          "refund": {
+            "removeUnused": "Remove the unused credits",
+            "removeUnusedTitle": "Remove the pack’s unused credits",
+            "removeUnusedDescription": "Removes {amount} from what is left of the pack. Nothing is taken from the organisation’s other credits.",
+            "removeOther": "Remove another amount",
+            "removeOtherTitle": "Remove another amount of credits",
+            "removeOtherDescription": "Taken from the pack’s unused credits first, then from the organisation’s other credits, never below zero. At most {amount}.",
+            "keep": "Leave the balance alone",
+            "keepTitle": "Leave the balance alone",
+            "keepDescription": "No credits are removed for this refund. It is recorded as decided, with your reason.",
             "giveBack": "Give the credits back",
-            "giveBackTitle": "Give back the credits a failed refund took",
-            "giveBackDescription": "Filled with {amount}, the refund's share of the pack; check the movements if part of it had expired unused. Saving adds the amount to the balance and clears the mark. The balance is {balance}.",
-            "giveBackReason": "Refund of payment {payment} failed at the payment provider: credits given back",
-            "settle": "Mark settled another way",
-            "settleTitle": "Mark the failed refund settled another way",
-            "settleDescription": "The customer was paid some other way, so the credits stay taken. Nothing is added to the balance; the mark clears.",
-            "settleSubmit": "Mark settled",
-            "settleFailed": "The refund could not be marked settled"
+            "giveBackTitle": "Give back the credits removed for a failed refund",
+            "giveBackDescription": "Filled with the {amount} removed for it. Saving adds them to the balance. The balance is {balance}.",
+            "giveBackReason": "Refund {record} failed at the payment provider: credits given back",
+            "keepFailed": "Leave the balance alone",
+            "keepFailedTitle": "Leave the balance alone after a failed refund",
+            "keepFailedDescription": "The credits removed for it stay removed, for instance because the customer was paid some other way. Nothing is added to the balance.",
+            "submitRemove": "Remove credits",
+            "submitKeep": "Leave it",
+            "submitGiveBack": "Give back",
+            "tooMuch": "At most {amount} can be removed",
+            "tooMuchBack": "At most {amount} can be given back",
+            "failed": "The decision could not be saved"
           },
           "writeOff": {
             "one": "Write off",

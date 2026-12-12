@@ -70,16 +70,10 @@ export interface ProviderPayment {
    * Of `amountMinor`: refunded so far, before tax. An adapter whose refunds
    * include tax scales them (`billing.md`, "What a payment record keeps").
    * A refund the provider reports failed or cancelled is not counted
-   * (§144 t-1232): it is in {@link refundFailedMinor}.
+   * (§144 t-1232): a fall in it marks Sunrise's latest records failed, and
+   * {@link refunds}, when given, says which one.
    */
   refundedMinor: bigint;
-  /**
-   * Of `amountMinor`: refunds the provider reports failed or cancelled,
-   * before tax, in total (§144 t-1232). Optional, so an adapter written
-   * before it still compiles; left out, the platform still notices a refund
-   * that no longer stands, from `refundedMinor` falling, and names no amount.
-   */
-  refundFailedMinor?: bigint;
   /**
    * The payment's refunds one by one (§144 t-1239), when the adapter can
    * list them: Sunrise keeps a record per refund, matched by `ref`, with its

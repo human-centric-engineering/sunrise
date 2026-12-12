@@ -437,7 +437,6 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
     amountMinor: amount,
     taxMinor: tax,
     refundedMinor: refundedBeforeTax(refunded.standing, amount, tax),
-    refundFailedMinor: refundedBeforeTax(refunded.failed, amount, tax),
     ...(refunds ? { refunds } : {}),
     dispute: disputeOf(parts.disputes),
     invoiceRef: invoice?.id ?? null,

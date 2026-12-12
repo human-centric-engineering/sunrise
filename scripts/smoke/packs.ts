@@ -1,6 +1,7 @@
 /**
- * Smoke: buying a pack, the webhook adding its lot, and refunds and a
- * dispute taking it back, against the real dev database (§144 t-1217).
+ * Smoke: buying a pack, the webhook adding its lot, and refunds and a lost
+ * dispute kept as records and decided, against the real dev database (§144
+ * t-1217, t-1239).
  *
  *   npm run smoke:packs
  *
@@ -17,20 +18,24 @@
  *     and its PURCHASE entry with the money value, the tax and the invoice
  *     reference; a replay is refused by the event ledger; a second event for
  *     the same payment changes nothing.
- *   • **Refunds take the lot's share**, a part and then the rest, and past
- *     what is left of the lot the balance goes negative (`claw_back`); the
- *     shares sum to the lot exactly.
+ *   • **A refund changes no credits by default** (t-1239): it is kept as an
+ *     undecided record (one per rise in a running total; a replay makes no
+ *     second), config health lists the org a day on, and a decision applies
+ *     once: removing the unused credits writes one REFUND entry, deciding
+ *     again is refused, leaving the balance alone removes nothing.
  *   • **A refund's event arriving before the payment's** finds a paid,
- *     refunded payment and applies both.
- *   • **A lost dispute after a half refund** takes the other half.
- *   • **A refund that fails at the provider** (t-1232) marks its payment
- *     once, with no ledger entry and no balance change; config health lists
- *     the org; giving the credits back credits exactly the mark's amount
- *     and clears it, and settling another way clears it with no entry.
- *   • **Credits that expired unused are not taken twice** (t-1231): a pack
- *     whose lot lapsed unused, refunded in full, takes nothing from the
- *     org's other lot; one part spent and part lapsed, refunded in parts,
- *     takes back the spent part alone, from the other lot.
+ *     refunded payment: the lot and one undecided record.
+ *   • **A lost dispute after a decided refund** removes, by Sunrise's
+ *     default, the rest of the pack once.
+ *   • **Credits that expired unused are never removed again** (t-1231): a
+ *     lost dispute on a pack spent in part and then lapsed removes the spent
+ *     part alone, from the org's other pack.
+ *   • **A refund that fails at the provider after credits were removed**
+ *     marks its record once, with no ledger entry; config health lists the
+ *     org; giving the credits back credits exactly that and settles it.
+ *   • **An app's rule** reads the note a refund carried: a goodwill refund
+ *     keeps the credits, an unused pack's refund removes them, and a rule
+ *     that throws leaves the refund for a person.
  *   • The balance is the sum of the org's entries throughout.
  *
  * The price list version it pins its org to is published, so it cannot be
@@ -43,10 +48,14 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import '@/prisma/load-env';
 
 import { setAiCharging } from '@/lib/billing/ai-charging';
-import { debitBalance } from '@/lib/billing/balance/debit';
+import { BalanceError, debitBalance } from '@/lib/billing/balance/debit';
 import { PackCheckoutError, startPackCheckout } from '@/lib/billing/balance/packs';
-import { orgsWithFailedRefunds } from '@/lib/billing/balance/payments';
-import { adjustBalance, settleRefundFailure } from '@/lib/billing/balance/staff';
+import {
+  decideRefund,
+  orgsWithFailedRefunds,
+  orgsWithUndecidedRefunds,
+  settleFailedRefund,
+} from '@/lib/billing/balance/refund-decisions';
 import { aiCharging } from '@/lib/billing/plans';
 import {
   BillingSignatureError,
@@ -273,6 +282,15 @@ async function lapseLotOf(orgId: string, paymentId: string): Promise<void> {
   );
 }
 
+async function records(orgId: string) {
+  return runAsOrg(orgId, () =>
+    prisma.billingPaymentReversal.findMany({
+      where: { orgId },
+      orderBy: [{ learnedAt: 'asc' }, { id: 'asc' }],
+    })
+  );
+}
+
 async function checkout(orgId: string): Promise<PackCheckoutInput> {
   await startPackCheckout(orgId, PACK);
   const made = checkouts.at(-1);
@@ -300,7 +318,6 @@ async function main(): Promise<void> {
     unit: { key: 'credits', singular: 'credit', plural: 'credits' },
     currencies: ['gbp'],
     rule: 'cost_plus_markup',
-    refundRule: 'claw_back',
   });
   setBillingTax({ mode: 'provider' });
   registerBillingProvider({
@@ -386,8 +403,8 @@ async function main(): Promise<void> {
       `replayed: ${replay.status}; a second event: ${again.status} (${again.status === 'recorded' ? again.outcome : '-'}); still one lot`
     );
 
-    // ─── Spend, then refund part and the rest ────────────────────────────────
-    console.log('\nRefunds');
+    // ─── A refund is left for a person, then decided once ────────────────────
+    console.log('\nA refund, left for a person by default');
     await debitBalance(orgId, {
       activity: 'smoke_export',
       amountMicros: 3_000_000n,
@@ -397,27 +414,66 @@ async function main(): Promise<void> {
     change(ref, { refundedMinor: 250n });
     await deliver(ref, orgId).result;
     state = await ledger(orgId);
-    const lotAfterPart = state.lots.find((l) => l.id === lot?.id);
+    let recs = await records(orgId);
     check(
-      state.balance === 4_500_000n && lotAfterPart?.remainingMicros === 4_500_000n,
-      `spent 3,000,000, refunded 250 of 1,000: REFUND -2,500,000 from the lot; balance ${fmt(state.balance)}`
+      recs.length === 1 &&
+        recs[0].kind === 'REFUND' &&
+        recs[0].amountMinor === 250n &&
+        recs[0].decidedAt === null &&
+        state.balance === 7_000_000n &&
+        !state.entries.some((e) => e.kind === 'REFUND'),
+      `spent 3,000,000, refunded 250 of 1,000: one undecided record, no REFUND entry; balance ${fmt(state.balance)}`
     );
+    const waiting = await orgsWithUndecidedRefunds(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+    check(
+      waiting.some((o) => o.orgId === orgId),
+      `a day on, config health lists the org (${waiting.length} org(s) with a refund undecided)`
+    );
+    await deliver(ref, orgId).result;
+    check((await records(orgId)).length === 1, 'a refund event delivered again makes no second record');
+    const staff = { kind: 'app' as const, name: 'smoke:packs staff', userId: null };
+    const removed = await decideRefund(orgId, recs[0].id, {
+      decision: { action: 'remove', micros: 7_000_000n, reach: 'pack' },
+      reason: 'smoke: remove the unused credits',
+      actor: staff,
+    });
+    state = await ledger(orgId);
+    check(
+      removed.removedMicros === 7_000_000n &&
+        state.balance === 0n &&
+        state.entries.filter((e) => e.kind === 'REFUND').length === 1 &&
+        state.sum === state.balance,
+      `decided: remove the 7,000,000 unused: REFUND ${fmt(-removed.removedMicros)}; balance ${fmt(state.balance)}`
+    );
+    const twice = await decideRefund(orgId, recs[0].id, {
+      decision: { action: 'keep' },
+      reason: 'smoke: again',
+      actor: staff,
+    }).then(
+      () => 'decided again',
+      (error: unknown) => (error instanceof BalanceError ? error.code : String(error))
+    );
+    check(twice === 'ALREADY_DECIDED', `deciding it twice: ${twice}`);
     change(ref, { refundedMinor: PRICE_MINOR });
     await deliver(ref, orgId).result;
-    state = await ledger(orgId);
-    const refunds = state.entries.filter((e) => e.kind === 'REFUND');
-    const refundSum = refunds.reduce((total, e) => total - e.amountMicros, 0n);
+    recs = await records(orgId);
+    const rest = recs.find((r) => r.key === 'total:2');
     check(
-      refundSum === PACK_MICROS &&
-        state.balance === -3_000_000n &&
-        state.payments[0].status === 'REFUNDED',
-      `refunded in full: REFUND ${refunds.map((e) => fmt(e.amountMicros)).join(', ')} (sum ${fmt(refundSum)}); balance ${fmt(state.balance)}; payment ${state.payments[0].status}`
+      recs.length === 2 && rest?.amountMinor === 750n && rest.decidedAt === null,
+      `refunded the rest: a second record of ${fmt(rest?.amountMinor ?? 0n)} minor, undecided`
     );
-    check(state.sum === state.balance, `balance equals the sum of entries (${fmt(state.sum)})`);
-    const once = await deliver(ref, orgId).result;
+    const kept = await decideRefund(orgId, rest?.id ?? '', {
+      decision: { action: 'keep' },
+      reason: 'smoke: goodwill, leave the balance alone',
+      actor: staff,
+    });
+    state = await ledger(orgId);
     check(
-      once.status === 'recorded' && once.outcome === 'unchanged',
-      `a refund event replayed under a new id takes nothing more: ${once.status === 'recorded' ? once.outcome : once.status}`
+      kept.removedMicros === 0n &&
+        state.balance === 0n &&
+        state.payments[0].status === 'REFUNDED' &&
+        state.sum === state.balance,
+      `decided: leave the balance alone: nothing removed; payment ${state.payments[0].status}`
     );
 
     // ─── A refund's event arriving first ─────────────────────────────────────
@@ -427,38 +483,50 @@ async function main(): Promise<void> {
     const refB = pay(await checkout(orgB), { refundedMinor: 800n });
     await deliver(refB, orgB).result;
     state = await ledger(orgB);
+    recs = await records(orgB);
     check(
       state.lots.length === 1 &&
-        state.lots[0].remainingMicros === 2_000_000n &&
-        state.balance === 2_000_000n &&
-        state.sum === state.balance,
-      `one delivery made the lot and took 8,000,000: lot left ${fmt(state.lots[0]?.remainingMicros ?? 0n)}; balance ${fmt(state.balance)}`
+        state.balance === PACK_MICROS &&
+        recs.length === 1 &&
+        recs[0].amountMinor === 800n &&
+        recs[0].decidedAt === null,
+      `paid and refunded 800 in one fetch: the lot, and one undecided record; balance ${fmt(state.balance)}`
     );
 
-    // ─── A lost dispute after a half refund ──────────────────────────────────
-    console.log('\nA dispute lost after half was refunded');
+    // ─── A lost dispute after a decided refund ───────────────────────────────
+    console.log('\nA dispute lost after half was refunded and decided');
     const orgC = await makeOrg('c', versionId);
     orgIds.push(orgC);
     const refC = pay(await checkout(orgC));
     await deliver(refC, orgC).result;
     change(refC, { refundedMinor: 500n });
     await deliver(refC, orgC).result;
+    const halfC = (await records(orgC))[0];
+    await decideRefund(orgC, halfC?.id ?? '', {
+      decision: { action: 'remove', micros: 5_000_000n, reach: 'pack' },
+      reason: 'smoke: half the pack',
+      actor: staff,
+    });
     change(refC, { dispute: 'lost' });
     await deliver(refC, orgC).result;
     await deliver(refC, orgC).result;
     state = await ledger(orgC);
+    recs = await records(orgC);
     const disputes = state.entries.filter((e) => e.kind === 'DISPUTE');
+    const disputeRec = recs.find((r) => r.kind === 'DISPUTE');
     check(
       disputes.length === 1 &&
         disputes[0].amountMicros === -5_000_000n &&
+        disputeRec?.decidedBy === 'RULE' &&
+        disputeRec.removedMicros === 5_000_000n &&
+        recs.filter((r) => r.kind === 'DISPUTE').length === 1 &&
         state.balance === 0n &&
-        state.payments[0].dispute === 'LOST' &&
-        state.payments[0].disputeMicros === 5_000_000n,
-      `DISPUTE ${disputes.map((e) => fmt(e.amountMicros)).join(', ')} once, after REFUND -5,000,000; balance ${fmt(state.balance)}`
+        state.payments[0].dispute === 'LOST',
+      `by default the dispute removed the other half once: DISPUTE ${disputes.map((e) => fmt(e.amountMicros)).join(', ')}; balance ${fmt(state.balance)}`
     );
 
-    // ─── Credits that expired unused (t-1231) ────────────────────────────────
-    console.log('\nA refund after the pack’s credits expired');
+    // ─── A lost dispute on a pack spent in part and then lapsed ──────────────
+    console.log('\nA lost dispute after the pack’s credits expired');
     const orgD = await makeOrg('d', versionId);
     orgIds.push(orgD);
     const checkoutD = await checkout(orgD);
@@ -467,138 +535,124 @@ async function main(): Promise<void> {
     await debitBalance(orgD, {
       activity: 'smoke_export',
       amountMicros: 4_000_000n,
-      idempotencyKey: `smoke-lapse-${stamp}`,
-      reason: 'smoke:packs spend before the lapse',
+      idempotencyKey: `smoke-d-${stamp}`,
+      reason: 'smoke:packs spend',
     });
     await lapseLotOf(orgD, checkoutD.purchaseId);
+    // A second pack, bought after the first lapsed, is what a removal past the first draws from.
     const refD2 = pay(await checkout(orgD));
     await deliver(refD2, orgD).result;
-    state = await ledger(orgD);
-    const lapsedD = state.entries.filter((e) => e.kind === 'EXPIRY');
-    check(
-      lapsedD.length === 1 &&
-        lapsedD[0].amountMicros === -6_000_000n &&
-        state.balance === PACK_MICROS,
-      `spent 4,000,000 of the first pack, the rest lapsed: EXPIRY ${lapsedD.map((e) => fmt(e.amountMicros)).join(', ')}; a second pack bought; balance ${fmt(state.balance)}`
-    );
-    change(refD, { refundedMinor: 300n });
-    await deliver(refD, orgD).result;
-    change(refD, { refundedMinor: PRICE_MINOR });
-    await deliver(refD, orgD).result;
+    change(refD, { dispute: 'lost' });
     await deliver(refD, orgD).result;
     state = await ledger(orgD);
-    const refundsD = state.entries.filter((e) => e.kind === 'REFUND');
-    const takenD = refundsD.reduce((total, e) => total - e.amountMicros, 0n);
-    const payD = state.payments.find((p) => p.id === checkoutD.purchaseId);
+    const takenD = state.entries.filter((e) => e.kind === 'DISPUTE');
     check(
-      takenD === 4_000_000n &&
+      takenD.reduce((total, e) => total - e.amountMicros, 0n) === 4_000_000n &&
         state.balance === 6_000_000n &&
-        payD?.refundedMicros === PACK_MICROS &&
-        payD.status === 'REFUNDED' &&
         state.sum === state.balance,
-      `refunded 300 then the rest: REFUND ${refundsD.map((e) => fmt(e.amountMicros)).join(', ')} (the spent 4,000,000 only, from the second pack); balance ${fmt(state.balance)}`
+      `spent 4,000,000, 6,000,000 lapsed, then lost in dispute: only the spent part removed (DISPUTE ${takenD.map((e) => fmt(e.amountMicros)).join(', ')}), from the second pack; balance ${fmt(state.balance)}`
     );
 
-    const orgE = await makeOrg('e', versionId);
-    orgIds.push(orgE);
-    const checkoutE = await checkout(orgE);
-    const refE = pay(checkoutE);
-    await deliver(refE, orgE).result;
-    await lapseLotOf(orgE, checkoutE.purchaseId);
-    const refE2 = pay(await checkout(orgE));
-    await deliver(refE2, orgE).result;
-    change(refE, { refundedMinor: PRICE_MINOR });
-    await deliver(refE, orgE).result;
-    change(refE, { refundedMinor: PRICE_MINOR, dispute: 'lost' });
-    await deliver(refE, orgE).result;
-    state = await ledger(orgE);
-    const takenE = state.entries.filter((e) => e.kind === 'REFUND' || e.kind === 'DISPUTE');
-    const otherLot = state.lots.find((l) => l.paymentId !== checkoutE.purchaseId);
-    check(
-      takenE.length === 0 &&
-        otherLot?.remainingMicros === PACK_MICROS &&
-        state.balance === PACK_MICROS &&
-        state.sum === state.balance,
-      `a pack lapsed unused, refunded in full and then lost in dispute: ${takenE.length} REFUND or DISPUTE entries; the other pack's lot left ${fmt(otherLot?.remainingMicros ?? 0n)}; balance ${fmt(state.balance)}`
-    );
-
-    // ─── A refund that fails at the provider (t-1232) ────────────────────────
+    // ─── A refund that fails at the provider after credits were removed ──────
     console.log('\nA refund that fails at the provider');
     const orgF = await makeOrg('f', versionId);
     orgIds.push(orgF);
-    const checkoutF = await checkout(orgF);
-    const refF = pay(checkoutF);
+    const refF = pay(await checkout(orgF));
     await deliver(refF, orgF).result;
-    change(refF, { refundedMinor: 400n });
+    const standing = { ref: `re_${stamp}_f`, amountMinor: 400n, reason: null, note: null };
+    change(refF, { refundedMinor: 400n, refunds: [{ ...standing, status: 'standing' }] });
     await deliver(refF, orgF).result;
-    const beforeFailure = await ledger(orgF);
-    // The refund fails: the provider no longer counts it, and says how much failed.
-    change(refF, { refundedMinor: 0n, refundFailedMinor: 400n });
-    const failedDelivery = deliver(refF, orgF);
-    await failedDelivery.result;
-    await deliver(refF, orgF, failedDelivery.id).result;
+    const recF = (await records(orgF))[0];
+    await decideRefund(orgF, recF?.id ?? '', {
+      decision: { action: 'remove', micros: 4_000_000n, reach: 'pack' },
+      reason: 'smoke: the refund’s share',
+      actor: staff,
+    });
+    change(refF, { refundedMinor: 0n, refunds: [{ ...standing, status: 'failed' }] });
+    await deliver(refF, orgF).result;
     await deliver(refF, orgF).result;
     state = await ledger(orgF);
-    const markF = state.payments.find((p) => p.id === checkoutF.purchaseId);
-    check(
-      state.entries.length === beforeFailure.entries.length &&
-        state.balance === 6_000_000n &&
-        markF?.refundFailedMicros === 4_000_000n &&
-        markF.refundFailedMinor === 400n &&
-        markF.refundFailedAt !== null,
-      `refunded 400, then it failed (delivered, replayed, again): no new entry, balance ${fmt(state.balance)}; marked ${fmt(markF?.refundFailedMicros ?? 0n)} micros for ${fmt(markF?.refundFailedMinor ?? 0n)} minor`
-    );
+    const failedF = (await records(orgF))[0];
     const listed = await orgsWithFailedRefunds();
     check(
-      listed.some((o) => o.orgId === orgF),
-      `config health lists the org (${listed.length} org(s) with a failed refund)`
+      failedF?.failedAt !== null &&
+        failedF?.removedMicros === 4_000_000n &&
+        state.balance === 6_000_000n &&
+        (await records(orgF)).length === 1 &&
+        listed.some((o) => o.orgId === orgF),
+      `removed 4,000,000, then the refund failed (delivered twice): marked once, no new entry, balance ${fmt(state.balance)}; config health lists the org`
     );
-    const given = await adjustBalance(orgF, {
-      amountMicros: markF?.refundFailedMicros ?? 0n,
-      reason: `Refund of payment ${checkoutF.purchaseId} failed: credits given back`,
-      refundFailurePaymentId: checkoutF.purchaseId,
-      refundFailureMicros: markF?.refundFailedMicros ?? 0n,
+    const given = await settleFailedRefund(orgF, failedF?.id ?? '', {
+      giveBackMicros: 4_000_000n,
+      reason: 'smoke: give the credits back',
+      actor: staff,
     });
     await deliver(refF, orgF).result;
     state = await ledger(orgF);
-    const clearedF = state.payments.find((p) => p.id === checkoutF.purchaseId);
-    const adjustments = state.entries.filter((e) => e.kind === 'ADJUSTMENT');
     check(
-      given.refundFailure?.micros === 4_000_000n &&
-        adjustments.length === 1 &&
-        adjustments[0].amountMicros === 4_000_000n &&
+      given.givenBackMicros === 4_000_000n &&
         state.balance === PACK_MICROS &&
-        clearedF?.refundFailedAt === null &&
-        clearedF.refundedMicros === 0n &&
-        state.sum === state.balance &&
-        !(await orgsWithFailedRefunds()).some((o) => o.orgId === orgF),
-      `credits given back: ADJUSTMENT ${adjustments.map((e) => fmt(e.amountMicros)).join(', ')}; balance ${fmt(state.balance)}; mark cleared and not set again by a later event; config health clear for the org`
+        !(await orgsWithFailedRefunds()).some((o) => o.orgId === orgF) &&
+        state.sum === state.balance,
+      `given back: balance ${fmt(state.balance)}, settled and not listed again`
     );
 
-    const orgG = await makeOrg('g', versionId);
-    orgIds.push(orgG);
-    const checkoutG = await checkout(orgG);
-    const refG = pay(checkoutG);
-    await deliver(refG, orgG).result;
-    change(refG, { refundedMinor: PRICE_MINOR });
-    await deliver(refG, orgG).result;
-    change(refG, { refundedMinor: 0n, refundFailedMinor: PRICE_MINOR });
-    await deliver(refG, orgG).result;
-    const entriesBeforeSettle = (await ledger(orgG)).entries.length;
-    await settleRefundFailure(orgG, {
-      paymentId: checkoutG.purchaseId,
-      refundFailureMicros: PACK_MICROS,
-      reason: 'smoke:packs paid by bank transfer',
+    // ─── The app's own rule, reading the note a refund button left ───────────
+    console.log('\nAn app’s rule');
+    setAiCharging({
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      rule: 'cost_plus_markup',
+      refundDecision: (facts) => {
+        if (facts.note === 'boom') throw new Error('smoke: a rule that throws');
+        if (facts.note === 'goodwill') return { action: 'keep', reason: 'goodwill' };
+        if (facts.credits.usedMicros === 0n) {
+          return { action: 'remove', micros: facts.credits.unusedMicros, reach: 'pack' };
+        }
+        return { action: 'ask' };
+      },
     });
-    await deliver(refG, orgG).result;
-    state = await ledger(orgG);
-    const settledG = state.payments.find((p) => p.id === checkoutG.purchaseId);
+    const orgE = await makeOrg('e', versionId);
+    orgIds.push(orgE);
+    const refE1 = pay(await checkout(orgE));
+    await deliver(refE1, orgE).result;
+    const refund = (refName: string, note: string | null) => ({
+      ref: `re_${stamp}_${refName}`,
+      amountMinor: PRICE_MINOR,
+      status: 'standing' as const,
+      reason: 'requested_by_customer',
+      note,
+    });
+    change(refE1, { refundedMinor: PRICE_MINOR, refunds: [refund('e1', 'goodwill')] });
+    await deliver(refE1, orgE).result;
+    let recsE = await records(orgE);
+    state = await ledger(orgE);
     check(
-      state.entries.length === entriesBeforeSettle &&
-        state.balance === 0n &&
-        settledG?.refundFailedAt === null &&
-        settledG.otherRefundMicros === PACK_MICROS,
-      `a full refund failed, settled another way: no entry, balance ${fmt(state.balance)}, mark cleared and not set again`
+      recsE.length === 1 &&
+        recsE[0].decidedBy === 'RULE' &&
+        recsE[0].removedMicros === 0n &&
+        recsE[0].note === 'goodwill' &&
+        state.balance === PACK_MICROS,
+      `a goodwill refund (its note): the rule kept the credits; balance ${fmt(state.balance)}`
+    );
+    const refE2 = pay(await checkout(orgE));
+    await deliver(refE2, orgE).result;
+    change(refE2, { refundedMinor: PRICE_MINOR, refunds: [refund('e2', null)] });
+    await deliver(refE2, orgE).result;
+    state = await ledger(orgE);
+    recsE = await records(orgE);
+    check(
+      recsE.length === 2 && state.balance === PACK_MICROS && state.sum === state.balance,
+      `a refund of an unused pack: the rule removed its ${fmt(PACK_MICROS)}; balance ${fmt(state.balance)}`
+    );
+    const refE3 = pay(await checkout(orgE));
+    await deliver(refE3, orgE).result;
+    change(refE3, { refundedMinor: PRICE_MINOR, refunds: [refund('e3', 'boom')] });
+    await deliver(refE3, orgE).result;
+    recsE = await records(orgE);
+    check(
+      recsE.length === 3 && recsE.some((r) => r.note === 'boom' && r.decidedAt === null),
+      'a rule that throws leaves the refund for a person'
     );
   } finally {
     await cleanUp(orgIds);
@@ -621,6 +675,7 @@ async function cleanUp(orgIds: string[]): Promise<void> {
     });
     await prisma.billingLedgerEntry.deleteMany({ where: mine });
     await prisma.billingLot.deleteMany({ where: mine });
+    await prisma.billingPaymentReversal.deleteMany({ where: mine });
     await prisma.billingPayment.deleteMany({ where: mine });
   });
 }
