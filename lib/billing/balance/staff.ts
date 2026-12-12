@@ -97,6 +97,8 @@ export interface StaffActResult {
 export type WaitingChargeRetry =
   | { costLogId: string; outcome: 'charged'; amountMicros: bigint }
   | { costLogId: string; outcome: 'already_charged' }
+  /** Staff wrote it off between the waiting check and the charge (review round 1). */
+  | { costLogId: string; outcome: 'written_off' }
   | { costLogId: string; outcome: 'not_charged' }
   | { costLogId: string; outcome: 'failed'; code: string };
 
@@ -385,7 +387,12 @@ const RETRY_SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
  *
  * One that goes through (or needs nothing) loses its record; one that fails
  * keeps it, its last failure and code moved, and never brought back if staff
- * wrote it off meanwhile.
+ * wrote it off meanwhile. A write to a record that fails after its charge
+ * committed is logged and passed (review round 1): the loop always finishes,
+ * so the act is answered and audited with what it charged, and a record left
+ * behind is found settled by the sweep or the next retry. One found charged
+ * by then is told apart: `written_off` when its part-0 entry is staff's zero
+ * write-off, `already_charged` otherwise.
  */
 export async function retryWaitingCharges(
   orgId: string,
@@ -428,6 +435,19 @@ export async function retryWaitingCharges(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const retried: WaitingChargeRetry[] = [];
   const chargedIds: string[] = [];
+  const foundIds: string[] = [];
+  // A write to a record after its charge: never throws (review round 1).
+  const bookkeep = async (costLogId: string, write: () => Promise<unknown>): Promise<void> => {
+    try {
+      await runAsOrg(orgId, write);
+    } catch (error) {
+      logger.error('billing: a retried AI charge’s record could not be updated', {
+        costLogId,
+        orgId,
+        code: failureCodeOf(error),
+      });
+    }
+  };
   for (const costLogId of ids) {
     const row = byId.get(costLogId);
     if (!row) continue;
@@ -449,7 +469,7 @@ export async function retryWaitingCharges(
     if (!RETRY_SETTLES.has(outcome)) {
       // Not charged and not settled (no price book, or charging turned off
       // meanwhile): it keeps waiting, with that as its last error.
-      await runAsOrg(orgId, () =>
+      await bookkeep(costLogId, () =>
         prisma.failedAiCharge.updateMany({
           where: { orgId, costLogId },
           data: { lastFailedAt: now, lastError: outcome },
@@ -458,17 +478,20 @@ export async function retryWaitingCharges(
       retried.push({ costLogId, outcome: 'failed', code: outcome });
       continue;
     }
-    await runAsOrg(orgId, () => prisma.failedAiCharge.deleteMany({ where: { orgId, costLogId } }));
+    await bookkeep(costLogId, () =>
+      prisma.failedAiCharge.deleteMany({ where: { orgId, costLogId } })
+    );
     if (outcome === 'charged') {
       chargedIds.push(costLogId);
       retried.push({ costLogId, outcome: 'charged', amountMicros: 0n });
     } else if (outcome === 'already_charged') {
+      foundIds.push(costLogId);
       retried.push({ costLogId, outcome: 'already_charged' });
     } else {
       retried.push({ costLogId, outcome: 'not_charged' });
     }
   }
-  const { entries, account } = await runAsOrg(orgId, async () => ({
+  const { entries, found, account } = await runAsOrg(orgId, async () => ({
     entries:
       chargedIds.length === 0
         ? []
@@ -476,11 +499,23 @@ export async function retryWaitingCharges(
             where: { orgId, costLogId: { in: chargedIds } },
             select: { id: true, costLogId: true, amountMicros: true },
           }),
+    found:
+      foundIds.length === 0
+        ? []
+        : await prisma.billingLedgerEntry.findMany({
+            where: { orgId, costLogId: { in: foundIds }, part: 0 },
+            select: { costLogId: true, notCharged: true },
+          }),
     account: await prisma.orgBillingAccount.findUnique({
       where: { orgId },
       select: { balanceMicros: true },
     }),
   }));
+  const writtenOff = new Set(
+    found.flatMap((entry) =>
+      entry.costLogId !== null && entry.notCharged === WRITTEN_OFF ? [entry.costLogId] : []
+    )
+  );
   // What each charge took: its entries' sum, negated (a debit or a record is negative).
   const taken = new Map<string, bigint>();
   for (const entry of entries) {
@@ -491,9 +526,15 @@ export async function retryWaitingCharges(
     lotId: null,
     entryIds: entries.map((entry) => entry.id),
     balanceAfterMicros: account?.balanceMicros ?? 0n,
-    retried: retried.map((item) =>
-      item.outcome === 'charged' ? { ...item, amountMicros: taken.get(item.costLogId) ?? 0n } : item
-    ),
+    retried: retried.map((item): WaitingChargeRetry => {
+      if (item.outcome === 'charged') {
+        return { ...item, amountMicros: taken.get(item.costLogId) ?? 0n };
+      }
+      if (item.outcome === 'already_charged' && writtenOff.has(item.costLogId)) {
+        return { costLogId: item.costLogId, outcome: 'written_off' };
+      }
+      return item;
+    }),
   };
 }
 

@@ -642,6 +642,7 @@ const retriedSchema = z.object({
         amountMicros: z.string().regex(/^-?\d+$/),
       }),
       z.object({ costLogId: z.string(), outcome: z.literal('already_charged') }),
+      z.object({ costLogId: z.string(), outcome: z.literal('written_off') }),
       z.object({ costLogId: z.string(), outcome: z.literal('not_charged') }),
       z.object({ costLogId: z.string(), outcome: z.literal('failed'), code: z.string() }),
     ])
@@ -673,10 +674,13 @@ export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryC
   const locale = useLocale();
   const router = useRouter();
   const [results, setResults] = useState<Retried | null>(null);
+  // The answer was not one this page can read: say so rather than list nothing.
+  const [unreadable, setUnreadable] = useState(false);
   // Read when the dialog closes: a retry that ran changed the page.
   const ran = useRef(false);
   const reset = () => {
     setResults(null);
+    setUnreadable(false);
     if (ran.current) {
       ran.current = false;
       router.refresh();
@@ -699,6 +703,7 @@ export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryC
       ran.current = true;
       const parsed = retriedSchema.safeParse(answer);
       setResults(parsed.success ? parsed.data.retried : []);
+      setUnreadable(!parsed.success);
     } catch (error) {
       save.report(error);
     } finally {
@@ -770,6 +775,7 @@ export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryC
                     <p>{t('help.retryOutcomes')}</p>
                   </FieldHelp>
                 </p>
+                {unreadable && <p className="text-sm">{t('retry.unreadable')}</p>}
                 <ul className="space-y-1 text-sm">
                   {results.map((item) => (
                     <li key={item.costLogId} className="min-w-0 break-words">

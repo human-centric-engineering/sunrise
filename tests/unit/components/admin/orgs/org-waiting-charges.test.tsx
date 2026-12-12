@@ -272,6 +272,7 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
         { costLogId: 'cost-1', outcome: 'already_charged' },
         { costLogId: 'cost-2', outcome: 'failed', code: 'P2034' },
         { costLogId: 'cost-4', outcome: 'not_charged' },
+        { costLogId: 'cost-5', outcome: 'written_off' },
       ],
     });
     const user = userEvent.setup();
@@ -280,22 +281,24 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
       waiting('cost-2', { operation: 'embedding' }),
       waiting('cost-3', { costRowMissing: true }),
       waiting('cost-4'),
+      waiting('cost-5', { operation: 'embedding' }),
     ]);
 
-    await user.click(screen.getByRole('button', { name: 'Try all 3 now' }));
+    await user.click(screen.getByRole('button', { name: 'Try all 4 now' }));
     expect(
-      within(dialog()).getByRole('heading', { name: 'Try 3 waiting charges now' })
+      within(dialog()).getByRole('heading', { name: 'Try 4 waiting charges now' })
     ).toBeVisible();
     await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
 
     // The one whose cost row is gone is not sent.
     expect(apiClient.post).toHaveBeenCalledWith(`${BASE}/balance/waiting-charges/retry`, {
-      body: { costLogIds: ['cost-1', 'cost-2', 'cost-4'] },
+      body: { costLogIds: ['cost-1', 'cost-2', 'cost-4', 'cost-5'] },
     });
     const results = await within(dialog()).findByTestId('retry-results');
     expect(results).toHaveTextContent('chat: already charged.');
     expect(results).toHaveTextContent('embedding: failed again, error P2034. It is still waiting.');
     expect(results).toHaveTextContent('chat: nothing to charge.');
+    expect(results).toHaveTextContent('embedding: written off meanwhile, so not charged.');
   });
 
   it('says under postpaid that a retried charge is billed late, not that it reaches the balance', async () => {
@@ -354,6 +357,7 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
     await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
     const results = await within(dialog()).findByTestId('retry-results');
     expect(within(results).queryAllByRole('listitem')).toHaveLength(0);
+    expect(results).toHaveTextContent('Tried, but the answer could not be read.');
     await user.click(within(dialog()).getByRole('button', { name: 'Done' }));
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });

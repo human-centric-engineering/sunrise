@@ -879,7 +879,8 @@ written_off` and the reason, and is never retried. `400` when any is no
   suspended org's included: the use was made while it was charged). Answers
   `retried` beside the usual fields, one per charge in the order named:
   `{ costLogId, outcome }` with `outcome` `charged` (and `amountMicros`, what
-  it took), `already_charged` (the sweep charged it first), `not_charged`
+  it took), `already_charged` (the sweep charged it first), `written_off`
+  (staff wrote it off between the check and the charge), `not_charged`
   (it needed no charge), or `failed` (and `code`, the error's class or code,
   never its message; it keeps waiting with that as its last error). A charge
   that goes through leaves the list. `400` when any is no longer waiting, or

@@ -241,6 +241,49 @@ describe('retryWaitingCharges', () => {
     expect(db().failed).toHaveLength(0);
   });
 
+  it('says written off, not already charged, for one staff wrote off between the check and the charge', async () => {
+    const row = await waiting();
+    const client = db().client as unknown as {
+      aiCostLog: { findMany: (args: never) => Promise<AiCostLog[]> };
+    };
+    const read = client.aiCostLog.findMany;
+    client.aiCostLog.findMany = async (args: never) => {
+      await writeOffWaitingCharges(ORG, { costLogIds: [row.id], reason: 'other admin' });
+      return read(args);
+    };
+
+    const result = await retryWaitingCharges(ORG, { costLogIds: [row.id] }, NOW);
+
+    expect(result.retried).toEqual([{ costLogId: row.id, outcome: 'written_off' }]);
+    expect(usageFor(row.id)).toEqual([expect.objectContaining({ amountMicros: 0n })]);
+  });
+
+  it('finishes and answers what it charged when a record cannot be removed after its charge', async () => {
+    const first = await waiting();
+    const second = await waiting();
+    const failed = db().client.failedAiCharge as unknown as {
+      deleteMany: (args: { where: { costLogId: string } }) => Promise<{ count: number }>;
+    };
+    const remove = failed.deleteMany.bind(failed);
+    failed.deleteMany = async (args) => {
+      if (args.where.costLogId === first.id) throw new Error('connection reset');
+      return remove(args);
+    };
+
+    const result = await retryWaitingCharges(ORG, { costLogIds: [first.id, second.id] }, NOW);
+
+    expect(result.retried?.map((r) => r.outcome)).toEqual(['charged', 'charged']);
+    expect(usageFor(first.id)).toHaveLength(1);
+    expect(usageFor(second.id)).toHaveLength(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('could not be updated'),
+      expect.objectContaining({ costLogId: first.id, code: 'Error' })
+    );
+    // The record left behind is settled by the sweep, never charged twice.
+    await aiChargeSweep(NOW);
+    expect(usageFor(first.id)).toHaveLength(1);
+  });
+
   it('keeps one that fails again waiting, with its last failure moved and the code, never the message', async () => {
     const row = await waiting();
     vi.mocked(resolveOrgPricing).mockRejectedValue(new TypeError('secret prompt text'));

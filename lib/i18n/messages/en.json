@@ -3086,9 +3086,11 @@
             "outcome": {
               "charged": "{what}: charged {amount}.",
               "already_charged": "{what}: already charged.",
+              "written_off": "{what}: written off meanwhile, so not charged.",
               "not_charged": "{what}: nothing to charge.",
               "failed": "{what}: failed again, error {code}. It is still waiting."
-            }
+            },
+            "unreadable": "Tried, but the answer could not be read. Close this to reload the page and see what is still waiting."
           },
           "offline": {
             "trigger": "Record an offline purchase",

@@ -1020,7 +1020,10 @@ never stalls an org's sweep.
   outcome), at most 100 a request, and refused, trying none, when any named
   charge stopped waiting since the page was loaded (checked under the
   account row; each charge then takes it itself, so a racing sweep charges
-  it once and the retry answers already charged). A charge whose cost row
+  it once and the retry answers already charged, or written off when staff
+  wrote it off in between). A failed write to a record after its charge is
+  logged and passed, so the act is always answered and audited with what it
+  charged. A charge whose cost row
   has been pruned (`cost_row_missing`) cannot be priced: its line says so
   and offers only the write-off, and naming one refuses the retry.
 - **Staff write one off.** On the org's page, its waiting charges are listed
