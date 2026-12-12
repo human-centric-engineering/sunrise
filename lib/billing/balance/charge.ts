@@ -24,13 +24,20 @@
  * failed and the error's class or code. The sweep retries recorded rows
  * whatever their age, after the new rows and within the run's batch, and
  * deletes the record once the charge goes through; staff may write one off
- * instead (`writeOffWaitingCharges`, `staff.ts`). The day's look-back
- * ({@link SWEEP_MAX_LOOKBACK_MS}) still bounds rows never tried, so use from a
- * time the org was exempt, or charging was off, is never charged.
+ * instead (`writeOffWaitingCharges`, `staff.ts`).
  *
- * **Not charged, no entry**: a local call, a call on the org's own key with
- * no own-key fee, an exempt org. Pricing them again gives the same answer, so
- * they are settled without one. **Charged and zero** (rounds to nothing, or
+ * **Chargeability is decided when the call is made** (t-1235). `logCost`
+ * marks each cost row `chargeable` in the same insert ({@link chargeableAtCall}):
+ * a way to charge was chosen and the org was not exempt. Only a chargeable row
+ * is ever charged, and a chargeable row is charged whatever the org's state
+ * later: an exemption that ends never charges the use made during it, and one
+ * that begins never forgives use made before it. The sweep does not visit an
+ * exempt org, so Sunrise itself charges nothing while one is exempt; owed use
+ * waits until it is not, or until staff retry it (t-1237).
+ *
+ * **Not charged, no entry**: a row not chargeable when made, a local call, a
+ * call on the org's own key with no own-key fee. Pricing them again gives the
+ * same answer, so they are settled without one. **Charged and zero** (rounds to nothing, or
  * `refused_unpriced` / `unpriced_cost`): an entry of zero with the reason, so
  * the sweep does not return to it.
  */
@@ -57,9 +64,12 @@ export const SWEEP_MIN_AGE_MS = 60 * 1000;
 export const SWEEP_TRAIL_MS = 60 * 60 * 1000;
 
 /**
- * How far back the sweep ever looks: a day. Rows older than that are left
- * uncharged, so time an org was exempt, or charging was off, is not charged
- * when it ends (the watermark does not move while nothing is charged).
+ * How far back the sweep ever looks: a day. A backstop that bounds the scan
+ * after the watermark has stood still (the org was exempt, or its sweep kept
+ * failing): a chargeable row older than that whose inline charge never ran,
+ * and that no failure record holds, is left uncharged. It no longer protects
+ * exempt use or use from before charging was on: the row's own `chargeable`
+ * mark does that, at any age (t-1235).
  */
 export const SWEEP_MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
@@ -80,7 +90,7 @@ export type ChargeOutcome =
   | 'off'
   /** The row has no org (detached, or written outside one). */
   | 'no_org'
-  /** Priced as never charged (local, own key with no fee, exempt): settled with no entry. */
+  /** Never charged (not chargeable when made, local, own key with no fee): settled with no entry. */
   | 'not_charged'
   /** An entry was written: debited, recorded, or a zero entry with its reason. */
   | 'charged'
@@ -115,6 +125,28 @@ export function activityOf(metadata: Prisma.JsonValue | null): string | null {
   return typeof activity === 'string' && activity.length > 0 ? activity : null;
 }
 
+/**
+ * Whether a call made now by `orgId` could be charged (t-1235): the app has
+ * chosen a way to charge and the org is not exempt. `logCost` stores the
+ * answer on the cost row it writes (`chargeable`), so it is decided at the
+ * time of the call and never asked again. An `exempt()` that throws charges
+ * the org, as everywhere else. Never throws.
+ */
+export function chargeableAtCall(orgId: string | null): boolean {
+  if (orgId === null) return false;
+  let charging: AiCharging | null;
+  try {
+    charging = aiCharging();
+  } catch (error) {
+    logger.error('billing: whether a call can be charged could not be read; it is not charged', {
+      orgId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+  return charging !== null && !isExemptOrg(charging, orgId);
+}
+
 /** Whether a charge is one of those that need no entry. */
 function settledWithoutEntry(charge: AiCharge): boolean {
   return (
@@ -134,13 +166,17 @@ function neverCharged(charging: AiCharging, row: AiCostLog): boolean {
  * version and terms, then debit it (prepaid) or record it (postpaid), once.
  * Throws on a database or pricing failure; {@link chargeCostRowQuietly} is
  * the form that never does.
+ *
+ * Whether the row may be charged is its `chargeable` mark, set when the call
+ * was made (t-1235): the org's exemption now is not asked, in either
+ * direction. A way to charge must still be chosen now, or nothing is priced.
  */
 export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
   const charging = aiCharging();
   if (!charging) return 'off';
   const orgId = row.orgId;
   if (orgId === null) return 'no_org';
-  if (neverCharged(charging, row) || isExemptOrg(charging, orgId)) return 'not_charged';
+  if (!row.chargeable || neverCharged(charging, row)) return 'not_charged';
 
   // Priced before the account row is taken, so the lock is held for a few
   // statements, not for the price book reads. The currency read here is
@@ -155,6 +191,8 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
       at: row.createdAt,
       cost: costRowOf(row),
       currency: account?.currency ?? null,
+      // Decided when the call was made: the row is chargeable.
+      askExempt: false,
     });
   } catch (error) {
     if (error instanceof AiPricingError) {
@@ -516,6 +554,7 @@ async function sweepOrg(
     WHERE c."orgId" = ${orgId}
       AND c."createdAt" > ${after}
       AND c."createdAt" <= ${newest}
+      AND c."chargeable" = true
       AND c."isLocal" = false
       AND (${charging.ownKeyFee} OR c."ownKey" = false)
       AND NOT EXISTS (

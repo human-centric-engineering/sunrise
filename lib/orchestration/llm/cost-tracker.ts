@@ -22,7 +22,8 @@ import type { AiCostLog, Prisma } from '@/types/prisma';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
-import { chargeCostRowQuietly } from '@/lib/billing/balance/charge';
+import { chargeCostRowQuietly, chargeableAtCall } from '@/lib/billing/balance/charge';
+import { orgIdForCall } from '@/lib/tenancy/context';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 import { getAvailableModels, getModel } from '@/lib/orchestration/llm/model-registry';
 import { codeExecutionCostUsd as codeExecutionCostUsdOf } from '@/lib/orchestration/llm/code-execution';
@@ -588,6 +589,10 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
     totalCostUsd: cost.totalCostUsd,
     isLocal,
     ownKey,
+    // §144 t-1235: whether this call can be charged, decided now and stored in
+    // the same insert, so an exemption that ends (or charging turned on) later
+    // never charges it, and a crash before the inline charge cannot lose it.
+    chargeable: chargeableAtCall(orgIdForCall()),
     operation: params.operation,
   };
   if (params.agentId !== undefined) data.agentId = params.agentId;

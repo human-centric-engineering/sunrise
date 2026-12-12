@@ -108,6 +108,7 @@ function costRow(over: Partial<AiCostLog> = {}): AiCostLog {
     totalCostUsd: 0.0421,
     isLocal: false,
     ownKey: false,
+    chargeable: true,
     operation: 'chat',
     metadata: { activity: 'report_draft' },
     traceId: null,
