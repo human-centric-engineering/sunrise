@@ -36,7 +36,11 @@ const mockFailingSweeps = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/charge', () => ({ failingChargeSweeps: mockFailingSweeps }));
 
 const mockFailedRefunds = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/balance/payments', () => ({ orgsWithFailedRefunds: mockFailedRefunds }));
+const mockUndecidedRefunds = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/refund-decisions', () => ({
+  orgsWithFailedRefunds: mockFailedRefunds,
+  orgsWithUndecidedRefunds: mockUndecidedRefunds,
+}));
 
 vi.mock('@/lib/billing/config', () => ({
   billingEnabled: () => state.provider.on,
@@ -65,6 +69,8 @@ beforeEach(() => {
   mockFailingSweeps.mockResolvedValue([]);
   mockFailedRefunds.mockReset();
   mockFailedRefunds.mockResolvedValue([]);
+  mockUndecidedRefunds.mockReset();
+  mockUndecidedRefunds.mockResolvedValue([]);
 });
 
 describe('AI charging config-health checks', () => {
@@ -74,6 +80,7 @@ describe('AI charging config-health checks', () => {
     expect((await check('ai_charging_price_book')).applicable).toBe(false);
     expect((await check('ai_charging_missing_tier')).applicable).toBe(false);
     expect((await check('ai_charging_refund_failed')).applicable).toBe(false);
+    expect((await check('ai_charging_refund_undecided')).applicable).toBe(false);
   });
 
   it('ai_charging_price_book: critical while charging is chosen and nothing is published', async () => {
@@ -129,6 +136,27 @@ describe('AI charging config-health checks', () => {
     expect(found?.description).toContain('an hour');
     expect(found?.description).not.toContain('24 hours');
     expect(found?.remediation).toContain('write it off');
+    expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
+  });
+
+  it('ai_charging_refund_undecided (t-1239): a warning while an org has a refund undecided past a day, clearing once decided', async () => {
+    expect((await check('ai_charging_refund_undecided')).applicable).toBe(false);
+    state.charging = { way: 'prepaid_unit' };
+    expect(await check('ai_charging_refund_undecided')).toEqual({
+      applicable: true,
+      present: true,
+      severity: 'warning',
+    });
+    mockUndecidedRefunds.mockResolvedValue([{ orgId: 'org_a', orgName: 'Alpha' }]);
+    expect((await check('ai_charging_refund_undecided')).present).toBe(false);
+    mockUndecidedRefunds.mockResolvedValue([]);
+    expect((await check('ai_charging_refund_undecided')).present).toBe(true);
+  });
+
+  it('ai_charging_refund_undecided points staff at the org page and the app’s rule, with no amounts', () => {
+    const found = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'ai_charging_refund_undecided');
+    expect(found?.remediation).toContain('/admin/orgs/[id]');
+    expect(found?.remediation).toContain('refundDecision');
     expect(`${found?.description} ${found?.remediation}`).not.toMatch(/micros|£|\$\d/);
   });
 

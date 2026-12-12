@@ -844,6 +844,7 @@ describe('OrgPage', () => {
       lots: [],
       waitingCharges: [],
       waitingChargesTotal: 0,
+      refundRecords: [],
       entries: [],
       nextCursor: null,
     };
@@ -1003,6 +1004,45 @@ describe('OrgPage', () => {
 
       expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
       expect(fetched().filter((path) => path.includes('waiting'))).toEqual([]);
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
+    });
+
+    it('lists the refunds waiting for a decision from the balance read, asking for nothing more (t-1239)', async () => {
+      charging.way = 'prepaid_unit';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: {
+          ...BALANCE,
+          refundRecords: [
+            {
+              id: 'rev-1',
+              kind: 'REFUND',
+              amountMinor: '2000',
+              currency: 'gbp',
+              reason: null,
+              note: null,
+              learnedAt: '2026-12-12T09:30:00.000Z',
+              failedAt: null,
+              removedMicros: null,
+              payment: {
+                id: 'pay-1',
+                packKey: 'starter',
+                topUp: false,
+                currency: 'gbp',
+                amountMinor: '4000',
+              },
+              credits: null,
+            },
+          ],
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('org-refund-decisions')).toHaveTextContent(
+        '1 refund waiting for a decision'
+      );
+      expect(fetched().filter((path) => path.includes('refund'))).toEqual([]);
       expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
     });
 

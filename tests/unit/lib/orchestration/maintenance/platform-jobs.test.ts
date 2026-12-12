@@ -146,6 +146,7 @@ function mockIdleTasks(): void {
     entriesDeleted: 0,
     lotsDeleted: 0,
     paymentsDeleted: 0,
+    reversalsDeleted: 0,
     consentsDeleted: 0,
   });
   mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
@@ -489,6 +490,19 @@ describe('runDuePlatformJobs — foundWork', () => {
           entriesDeleted: 0,
           lotsDeleted: 0,
           paymentsDeleted: 2,
+          reversalsDeleted: 0,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached refund records still found work (t-1239).
+      'financialRecordRetention — refund records only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          reversalsDeleted: 1,
           consentsDeleted: 0,
         }),
     ],
@@ -500,6 +514,7 @@ describe('runDuePlatformJobs — foundWork', () => {
           entriesDeleted: 0,
           lotsDeleted: 0,
           paymentsDeleted: 0,
+          reversalsDeleted: 0,
           consentsDeleted: 3,
         }),
     ],
