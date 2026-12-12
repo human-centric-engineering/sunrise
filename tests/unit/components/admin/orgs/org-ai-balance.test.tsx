@@ -52,6 +52,7 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
     waitingCharges: [],
     waitingChargesTotal: 0,
     waitingNotRetried: null,
+    refundRecords: [],
     entries: [],
     nextCursor: null,
     ...overrides,
@@ -92,9 +93,6 @@ function payment(
     refundedMinor: '0',
     dispute: 'NONE',
     disputeAppliedAt: null,
-    refundFailedMicros: null,
-    refundFailedMinor: null,
-    refundFailedAt: null,
     updatedAt: '2026-11-12T12:00:00.000Z',
     ...overrides,
   };
@@ -511,25 +509,41 @@ describe('OrgAiBalance: where the balance came from', () => {
   });
 });
 
-describe('OrgAiBalance: a pack refund that failed at the provider (t-1232)', () => {
-  it('shows a line in the balance section for a marked payment, and none otherwise', () => {
-    const marked = payment({
-      refundFailedMicros: '40000000',
-      refundFailedMinor: '4000',
-      refundFailedAt: '2026-12-10T09:30:00.000Z',
-    });
+describe('OrgAiBalance: refunds waiting for a decision (t-1239)', () => {
+  it('shows the list from the staff read, and nothing while none waits', () => {
     const { unmount } = renderBalance({
-      balance: balance({ lots: [lot({ kind: 'PURCHASE', payment: marked })] }),
+      balance: balance({
+        refundRecords: [
+          {
+            id: 'rev-1',
+            kind: 'REFUND',
+            amountMinor: '2000',
+            currency: 'gbp',
+            reason: null,
+            note: null,
+            learnedAt: '2026-12-12T09:30:00.000Z',
+            failedAt: null,
+            removedMicros: null,
+            payment: {
+              id: 'pay-1',
+              packKey: 'starter',
+              topUp: false,
+              currency: 'gbp',
+              amountMinor: '4000',
+            },
+            credits: null,
+          },
+        ],
+      }),
     });
-
-    expect(screen.getByTestId('org-refund-failures')).toHaveTextContent(
-      'Refunds that failed at the payment provider'
+    expect(screen.getByTestId('org-refund-decisions')).toHaveTextContent(
+      '1 refund waiting for a decision'
     );
-    expect(screen.getByRole('button', { name: 'Give the credits back' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Leave the balance alone' })).toBeInTheDocument();
     unmount();
 
-    renderBalance({ balance: balance({ lots: [lot({ kind: 'PURCHASE', payment: payment() })] }) });
-    expect(screen.queryByTestId('org-refund-failures')).not.toBeInTheDocument();
+    renderBalance();
+    expect(screen.queryByTestId('org-refund-decisions')).not.toBeInTheDocument();
   });
 });
 

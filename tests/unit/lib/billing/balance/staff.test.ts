@@ -67,6 +67,11 @@ vi.mock('@/lib/tenancy/context', () => ({
   runAsOrg: (_id: string, fn: () => unknown) => fn(),
 }));
 
+const mockRefundRecords = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/refund-decisions', () => ({
+  staffRefundRecords: mockRefundRecords,
+}));
+
 import {
   adjustBalance,
   entryLabel,
@@ -74,7 +79,6 @@ import {
   orgBalanceView,
   orgSeesReason,
   recordOfflinePurchase,
-  settleRefundFailure,
   staffBalanceView,
 } from '@/lib/billing/balance/staff';
 import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
@@ -129,6 +133,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrepaidCharging.mockReturnValue(charging());
   mockAiCharging.mockReturnValue(charging());
+  mockRefundRecords.mockResolvedValue([]);
   mockPrisma.org.findUnique.mockResolvedValue({ id: ORG });
   mockPrisma.billingLot.aggregate.mockResolvedValue({ _sum: { remainingMicros: null } });
   mockPrisma.aiCostLog.findMany.mockResolvedValue([]);
@@ -267,155 +272,6 @@ describe('adjustBalance', () => {
 
     expect(error.code).toBe('INVALID');
     expect(mockLedger.draw).not.toHaveBeenCalled();
-  });
-});
-
-describe('resolving a pack’s failed refund (t-1232)', () => {
-  const PAY = 'pay_1';
-
-  beforeEach(() => {
-    mockLedger.tx.billingPayment.findFirst.mockResolvedValue({ refundFailedMicros: 4_000_000n });
-  });
-
-  it('gives the credits back through an adjustment up, taking the share out of what the refunds account for', async () => {
-    const result = await adjustBalance(ORG, {
-      amountMicros: 4_000_000n,
-      reason: 'Refund failed: credits given back',
-      refundFailurePaymentId: PAY,
-      refundFailureMicros: 4_000_000n,
-    });
-
-    expect(mockLedger.tx.billingPayment.findFirst).toHaveBeenCalledWith({
-      where: { id: PAY, orgId: ORG, refundFailedMicros: { not: null } },
-      select: { refundFailedMicros: true },
-    });
-    expect(mockLedger.tx.billingPayment.update).toHaveBeenCalledWith({
-      where: { id: PAY },
-      data: {
-        refundFailedMicros: null,
-        refundFailedMinor: null,
-        refundFailedAt: null,
-        refundedMicros: { decrement: 4_000_000n },
-      },
-    });
-    expect(mockLedger.credit).toHaveBeenCalledWith(
-      'ADJUSTMENT',
-      'ADJUSTMENT',
-      4_000_000n,
-      { reason: 'Refund failed: credits given back' },
-      { reason: 'Refund failed: credits given back' }
-    );
-    expect(result.refundFailure).toEqual({ paymentId: PAY, micros: 4_000_000n });
-  });
-
-  it('settles another way with no ledger entry, counting the share as refunded', async () => {
-    const result = await settleRefundFailure(ORG, {
-      paymentId: PAY,
-      reason: 'Paid by transfer',
-      refundFailureMicros: 4_000_000n,
-    });
-
-    expect(mockLedger.tx.billingPayment.update).toHaveBeenCalledWith({
-      where: { id: PAY },
-      data: {
-        refundFailedMicros: null,
-        refundFailedMinor: null,
-        refundFailedAt: null,
-        otherRefundMicros: { increment: 4_000_000n },
-      },
-    });
-    expect(mockLedger.credit).not.toHaveBeenCalled();
-    expect(mockLedger.draw).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      lotId: null,
-      entryIds: [],
-      balanceAfterMicros: 1_000n,
-      refundFailure: { paymentId: PAY, micros: 4_000_000n },
-    });
-  });
-
-  it.each([
-    [
-      'giving back',
-      () =>
-        adjustBalance(ORG, {
-          amountMicros: 5n,
-          reason: 'r',
-          refundFailurePaymentId: PAY,
-          refundFailureMicros: 4_000_000n,
-        }),
-    ],
-    [
-      'settling',
-      () =>
-        settleRefundFailure(ORG, { paymentId: PAY, reason: 'r', refundFailureMicros: 4_000_000n }),
-    ],
-  ])('refuses NOT_FOUND %s for a payment with no mark, and moves nothing', async (_name, act) => {
-    mockLedger.tx.billingPayment.findFirst.mockResolvedValue(null);
-
-    const error = await refusal(act());
-
-    expect(error.code).toBe('NOT_FOUND');
-    expect(mockLedger.tx.billingPayment.update).not.toHaveBeenCalled();
-    expect(mockLedger.credit).not.toHaveBeenCalled();
-  });
-
-  it('refuses INVALID giving back by an adjustment down, before taking the lock', async () => {
-    const error = await refusal(
-      adjustBalance(ORG, {
-        amountMicros: -5n,
-        reason: 'r',
-        refundFailurePaymentId: PAY,
-        refundFailureMicros: 5n,
-      })
-    );
-
-    expect(error.code).toBe('INVALID');
-    expect(mockWithAccountLock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [
-      'giving back',
-      () =>
-        adjustBalance(ORG, {
-          amountMicros: 2_000_000n,
-          reason: 'r',
-          refundFailurePaymentId: PAY,
-          refundFailureMicros: 2_000_000n,
-        }),
-    ],
-    [
-      'settling',
-      () =>
-        settleRefundFailure(ORG, { paymentId: PAY, reason: 'r', refundFailureMicros: 2_000_000n }),
-    ],
-  ])(
-    'refuses INVALID %s when the mark changed since the page loaded, and moves nothing (review round 2)',
-    async (_name, act) => {
-      const error = await refusal(act());
-
-      expect(error.code).toBe('INVALID');
-      expect(error.message).toContain('changed since the page was loaded');
-      expect(mockLedger.tx.billingPayment.update).not.toHaveBeenCalled();
-      expect(mockLedger.credit).not.toHaveBeenCalled();
-    }
-  );
-
-  it('refuses INVALID a payment named without the mark it holds, before taking the lock', async () => {
-    const error = await refusal(
-      adjustBalance(ORG, { amountMicros: 5n, reason: 'r', refundFailurePaymentId: PAY })
-    );
-
-    expect(error.code).toBe('INVALID');
-    expect(mockWithAccountLock).not.toHaveBeenCalled();
-  });
-
-  it('an adjustment naming no payment touches no payment', async () => {
-    const result = await adjustBalance(ORG, { amountMicros: 5n, reason: 'r' });
-
-    expect(mockLedger.tx.billingPayment.findFirst).not.toHaveBeenCalled();
-    expect(result).not.toHaveProperty('refundFailure');
   });
 });
 
@@ -626,6 +482,18 @@ describe('staffBalanceView', () => {
     expect(view.lots).toEqual([{ id: 'lot1' }]);
     expect(view.entries).toHaveLength(2);
     expect(view.nextCursor).toBeNull();
+  });
+
+  it('carries the refunds waiting on staff, read for the org (t-1239)', async () => {
+    mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
+    const waiting = [{ id: 'rev_1', kind: 'REFUND' }];
+    mockRefundRecords.mockResolvedValue(waiting);
+    const now = new Date('2026-12-12T00:00:00Z');
+
+    const view = await staffBalanceView(ORG, { limit: 5 }, now);
+
+    expect(mockRefundRecords).toHaveBeenCalledWith(ORG, now);
+    expect(view.refundRecords).toBe(waiting);
   });
 
   it('trims the extra row and points nextCursor at the last row kept when there is a next page', async () => {
@@ -857,13 +725,14 @@ describe('orgBalanceView', () => {
     expect(lotSelect).not.toHaveProperty('reference');
   });
 
-  it('never reads a failed refund’s mark: the org sees nothing until staff adjust (t-1232)', async () => {
+  it('never reads a refund’s record: the org sees nothing until staff decide (t-1239)', async () => {
     await orgBalanceView(ORG, { limit: 10 });
 
     const lotSelect = JSON.stringify(
       (mockPrisma.billingLot.findMany.mock.calls[0][0] as { select: unknown }).select
     );
-    expect(lotSelect).not.toMatch(/refundFailed|otherRefund/);
+    expect(lotSelect).not.toMatch(/reversal/i);
+    expect(mockRefundRecords).not.toHaveBeenCalled();
   });
 
   it('reads only lots with something left that have not passed their date', async () => {
@@ -1684,7 +1553,7 @@ describe('staffBalanceView: the additions (t-1219)', () => {
     });
   });
 
-  it('reads each lot with its pack payment: paid, tax, refunded, disputed, and a failed refund’s mark (t-1232)', async () => {
+  it('reads each lot with its pack payment: paid, tax, refunded, disputed (a refund’s decision is on its record, t-1239)', async () => {
     await staffBalanceView(ORG, { limit: 5 }, NOW);
 
     const select = (
@@ -1700,9 +1569,6 @@ describe('staffBalanceView: the additions (t-1219)', () => {
         'disputeAppliedAt',
         'id',
         'packKey',
-        'refundFailedAt',
-        'refundFailedMicros',
-        'refundFailedMinor',
         'refundedMinor',
         'status',
         'taxMinor',
