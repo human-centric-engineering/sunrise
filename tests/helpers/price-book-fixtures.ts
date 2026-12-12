@@ -1,5 +1,5 @@
 /**
- * Fixtures for the staff price list page's tests (§144 t-1223): a way of
+ * Fixtures for the staff price list page's tests (§144 t-1223): the app's
  * charging as the routes describe it, and full price book content in the
  * stored form (every amount a decimal string).
  */
@@ -9,7 +9,6 @@ import type { PriceBookContentWire } from '@/lib/validations/price-book';
 
 export function chargingView(overrides: Partial<StaffChargingView> = {}): StaffChargingView {
   return {
-    way: 'prepaid_unit',
     unit: { singular: 'credit', plural: 'credits' },
     currencies: ['gbp', 'usd'],
     rule: 'per_native_token',
