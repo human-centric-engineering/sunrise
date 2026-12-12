@@ -38,6 +38,7 @@ import {
   type ChargeForPackInput,
   type PackCheckoutInput,
   type ProviderPayment,
+  type ProviderRefund,
   type ProviderSubscription,
 } from '@/lib/billing/provider';
 import type { TaxInstruction } from '@/lib/billing/tax';
@@ -50,6 +51,13 @@ export const STRIPE_ORG_METADATA_KEY = 'sunrise_org_id';
 
 /** The metadata key that names the platform's `BillingPayment` on a pack's session and payment. */
 export const STRIPE_PURCHASE_METADATA_KEY = 'sunrise_purchase_id';
+
+/**
+ * The metadata key on a refund whose value reaches the app's refund rule as
+ * its note (§144 t-1239): a fork's own refund button sets it when it makes
+ * the refund, so its reason reaches the rule.
+ */
+export const STRIPE_REFUND_NOTE_METADATA_KEY = 'sunrise_note';
 
 /** The earliest a pack's page may expire: Stripe's 30 minutes, and a minute's margin. */
 const STRIPE_MIN_PAGE_MS = 31 * 60 * 1000;
@@ -300,8 +308,12 @@ export interface StripePaymentParts {
    * The payment's refunds (t-1232). Left out or empty, the latest charge's
    * `amount_refunded` is the refunded amount, as before.
    */
-  refunds?: readonly Pick<Stripe.Refund, 'amount' | 'status'>[];
+  refunds?: readonly StripeRefundPart[];
 }
+
+/** What {@link toProviderPayment} reads of a refund: its amount and status, and (t-1239) its id, reason and metadata. */
+export type StripeRefundPart = Pick<Stripe.Refund, 'amount' | 'status'> &
+  Partial<Pick<Stripe.Refund, 'id' | 'reason' | 'metadata'>>;
 
 /** A refund's statuses that mean it did not reach the customer (t-1232). */
 const REFUND_DID_NOT_REACH: ReadonlySet<string> = new Set(['failed', 'canceled']);
@@ -313,7 +325,7 @@ const REFUND_DID_NOT_REACH: ReadonlySet<string> = new Set(['failed', 'canceled']
  * charge's `amount_refunded` stands and nothing failed.
  */
 export function refundTotals(
-  refunds: readonly Pick<Stripe.Refund, 'amount' | 'status'>[],
+  refunds: readonly StripeRefundPart[],
   chargeRefunded: bigint
 ): { standing: bigint; failed: bigint } {
   if (refunds.length === 0) return { standing: chargeRefunded, failed: 0n };
@@ -327,6 +339,36 @@ export function refundTotals(
     }
   }
   return { standing, failed };
+}
+
+/**
+ * The payment's refunds one by one (§144 t-1239): each listed refund that has
+ * an id, its amount before tax, whether it stands, Stripe's reason code and
+ * the note a fork's refund button put in its `sunrise_note` metadata. Left
+ * out (undefined) when Stripe listed none, so the platform reads the running
+ * total instead.
+ */
+export function providerRefunds(
+  refunds: readonly StripeRefundPart[],
+  amount: bigint,
+  tax: bigint
+): ProviderRefund[] | undefined {
+  const listed = refunds.filter(
+    (refund): refund is StripeRefundPart & { id: string } =>
+      typeof refund.id === 'string' && refund.id.length > 0
+  );
+  if (listed.length === 0) return undefined;
+  return listed.map((refund) => {
+    const note = refund.metadata?.[STRIPE_REFUND_NOTE_METADATA_KEY];
+    return {
+      ref: refund.id,
+      amountMinor: refundedBeforeTax(BigInt(refund.amount), amount, tax),
+      status:
+        refund.status !== null && REFUND_DID_NOT_REACH.has(refund.status) ? 'failed' : 'standing',
+      reason: typeof refund.reason === 'string' && refund.reason.length > 0 ? refund.reason : null,
+      note: typeof note === 'string' && note.length > 0 ? note : null,
+    };
+  });
 }
 
 /**
@@ -358,6 +400,7 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
       ? intent.latest_charge
       : null;
   const refunded = refundTotals(parts.refunds ?? [], BigInt(charge?.amount_refunded ?? 0));
+  const refunds = providerRefunds(parts.refunds ?? [], amount, tax);
 
   let status: ProviderPayment['status'] = 'pending';
   if (intent.status === 'succeeded') status = 'paid';
@@ -395,6 +438,7 @@ export function toProviderPayment(parts: StripePaymentParts): ProviderPayment {
     taxMinor: tax,
     refundedMinor: refundedBeforeTax(refunded.standing, amount, tax),
     refundFailedMinor: refundedBeforeTax(refunded.failed, amount, tax),
+    ...(refunds ? { refunds } : {}),
     dispute: disputeOf(parts.disputes),
     invoiceRef: invoice?.id ?? null,
   };

@@ -15,7 +15,10 @@
  */
 
 import { failingChargeSweeps } from '@/lib/billing/balance/charge';
-import { orgsWithFailedRefunds } from '@/lib/billing/balance/payments';
+import {
+  orgsWithFailedRefunds,
+  orgsWithUndecidedRefunds,
+} from '@/lib/billing/balance/refund-decisions';
 import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
 import { topUpChargeable } from '@/lib/billing/balance/top-up';
 import {
@@ -387,18 +390,34 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     detect: async (): Promise<boolean> => (await failingChargeSweeps()).length === 0,
   },
   {
+    key: 'ai_charging_refund_undecided',
+    label: 'Refunds waiting for a decision on credits',
+    severity: 'warning',
+    applicable: () => aiCharging() !== null,
+    description:
+      "A pack's refund, or a lost dispute, has waited more than a day for someone to decide what it " +
+      "does to the organisation's credits. Sunrise hears a refund's amount but not why, so by " +
+      'default it changes no credits and leaves the choice to staff (§144 t-1239). Until then the ' +
+      'organisation can spend the pack’s credits.',
+    remediation:
+      "On the organisation's page (/admin/orgs/[id]), in its AI balance, decide each refund: remove " +
+      'the unused credits, remove another amount, or leave the balance alone. The app can decide ' +
+      'some or all itself with refundDecision in setAiCharging().',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await orgsWithUndecidedRefunds()).length === 0,
+  },
+  {
     key: 'ai_charging_refund_failed',
     label: 'Pack refunds that failed at the payment provider',
     severity: 'warning',
     applicable: () => aiCharging() !== null,
     description:
-      "A pack's refund failed or was cancelled at the payment provider after the organisation's " +
-      'balance was reduced for it, so the organisation has neither the money nor the credits. ' +
-      'Nothing is given back by itself (§144 t-1232).',
+      "A pack's refund failed or was cancelled at the payment provider after credits were removed " +
+      'for it, so the organisation has neither the money nor the credits. Nothing is given back by ' +
+      'itself (§144 t-1232, t-1239).',
     remediation:
-      "On the organisation's page (/admin/orgs/[id]), in its AI balance, give the credits back " +
-      'or mark the refund settled another way, with a reason. The warning clears once every ' +
-      'such refund is resolved.',
+      "On the organisation's page (/admin/orgs/[id]), in its AI balance, give the credits back or " +
+      'leave the balance alone, with a reason. The warning clears once every such refund is settled.',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: async (): Promise<boolean> => (await orgsWithFailedRefunds()).length === 0,
   },

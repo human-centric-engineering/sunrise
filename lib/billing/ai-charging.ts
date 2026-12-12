@@ -27,6 +27,10 @@
 import { isCurrencyCode } from '@/lib/billing/currency';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
+import {
+  defaultRefundDecision,
+  type RefundDecisionRule,
+} from '@/lib/billing/balance/refund-rule';
 import type { PriceBookContent } from '@/lib/validations/price-book';
 
 /**
@@ -47,10 +51,6 @@ const WAYS_NOT_OFFERED = ['prepaid_money', 'postpaid'] as const;
 /** The rules the platform ships; an app's own rule takes any other key. */
 export const BUILT_IN_PRICING_RULES = ['cost_plus_markup', 'per_native_token'] as const;
 export type BuiltInPricingRule = (typeof BUILT_IN_PRICING_RULES)[number];
-
-/** What a refund takes when the lot it is of has less left (t-1217). */
-export const REFUND_RULES = ['claw_back', 'lot_only'] as const;
-export type RefundRule = (typeof REFUND_RULES)[number];
 
 /**
  * What automatic top-up does when the pack costs more than the open consent
@@ -138,8 +138,14 @@ export interface AiChargingDefinition {
   reserveMicros?: bigint;
   /** Whether calls on an org's own key (§137) are charged a fee. Default `false`. */
   ownKeyFee?: boolean;
-  /** What a refund takes past its lot (t-1217). Default `claw_back`. */
-  refundRule?: RefundRule;
+  /**
+   * What a refund or a lost dispute does to the org's credits (t-1239): given
+   * the facts, remove this many, remove nothing, or leave it for a person.
+   * Default {@link defaultRefundDecision}: a refund waits for a person, a lost
+   * dispute removes the pack's credits. A rule that throws leaves it for a
+   * person.
+   */
+  refundDecision?: RefundDecisionRule;
   /** Whether automatic top-up's monthly maximum counts tax (t-1218). Default `true`. */
   topUpMaximumIncludesTax?: boolean;
   /**
@@ -168,7 +174,12 @@ export interface AiCharging {
   readonly rule: string;
   readonly reserveMicros: bigint;
   readonly ownKeyFee: boolean;
-  readonly refundRule: RefundRule;
+  /**
+   * What a refund or a lost dispute does to credits (t-1239). Always set by
+   * {@link setAiCharging}; read it through {@link refundDecisionOf}, which
+   * also answers for a value built without it.
+   */
+  readonly refundDecision?: RefundDecisionRule;
   readonly topUpMaximumIncludesTax: boolean;
   /**
    * What a price rise does to automatic top-up (t-1229). Always set by
@@ -205,6 +216,11 @@ export function defaultDisplay(reserveMicros: bigint): AiChargingDisplay {
 /** The display settings of a choice, with Sunrise's defaults where it has none. */
 export function displayOf(charging: AiCharging): AiChargingDisplay {
   return charging.display ?? defaultDisplay(charging.reserveMicros);
+}
+
+/** The refund rule of a choice: Sunrise's {@link defaultRefundDecision} where it has none. */
+export function refundDecisionOf(charging: AiCharging | null): RefundDecisionRule {
+  return charging?.refundDecision ?? defaultRefundDecision;
 }
 
 /** What a price rise does to automatic top-up under a choice: Sunrise's `pause` where it has none. */
@@ -394,9 +410,9 @@ export function setAiCharging(definition: AiChargingDefinition): void {
   if (typeof ownKeyFee !== 'boolean')
     throw new Error('AI charging ownKeyFee must be true or false');
 
-  const refundRule: unknown = definition.refundRule ?? 'claw_back';
-  if (typeof refundRule !== 'string' || !(REFUND_RULES as readonly string[]).includes(refundRule)) {
-    throw new Error(`AI charging refundRule must be one of ${REFUND_RULES.join(', ')}`);
+  const refundDecision: unknown = definition.refundDecision ?? defaultRefundDecision;
+  if (typeof refundDecision !== 'function') {
+    throw new Error('AI charging refundDecision must be a function of the refund’s facts');
   }
 
   const includesTax: unknown = definition.topUpMaximumIncludesTax ?? true;
@@ -441,7 +457,7 @@ export function setAiCharging(definition: AiChargingDefinition): void {
     rule,
     reserveMicros: reserve,
     ownKeyFee,
-    refundRule: refundRule as RefundRule,
+    refundDecision: refundDecision as RefundDecisionRule,
     topUpMaximumIncludesTax: includesTax,
     topUpPriceRise: priceRise as TopUpPriceRiseRule,
     waitingChargeAlertMinutes: alertMinutes,

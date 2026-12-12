@@ -80,8 +80,30 @@ export interface ProviderPayment {
    * that no longer stands, from `refundedMinor` falling, and names no amount.
    */
   refundFailedMinor?: bigint;
+  /**
+   * The payment's refunds one by one (§144 t-1239), when the adapter can
+   * list them: Sunrise keeps a record per refund, matched by `ref`, with its
+   * reason and note. Optional, so an adapter written before it still
+   * compiles; left out, Sunrise keeps one record per rise in
+   * {@link refundedMinor}, with no reason or note.
+   */
+  refunds?: readonly ProviderRefund[];
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
+}
+
+/** One refund of a payment, as {@link ProviderPayment.refunds} lists it (§144 t-1239). */
+export interface ProviderRefund {
+  /** The provider's own reference for the refund. */
+  ref: string;
+  /** Of the payment's `amountMinor`: before tax, as `refundedMinor` is. */
+  amountMinor: bigint;
+  /** `standing`: made, pending or succeeded. `failed`: failed or cancelled, so it never reached the customer. */
+  status: 'standing' | 'failed';
+  /** The provider's reason code, when it gave one. */
+  reason: string | null;
+  /** A free-text note it carried (Stripe: the refund's `sunrise_note` metadata), when it had one. */
+  note: string | null;
 }
 
 /** What {@link BillingProvider.createPackCheckout} is given (§144 t-1217). */

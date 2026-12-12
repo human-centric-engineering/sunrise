@@ -48,25 +48,38 @@ export const grantBalanceSchema = z
   .strict();
 
 /** `POST /api/v1/admin/orgs/[id]/balance/adjustments`: up (a lot) or down (drawn in debit order). */
-export const adjustBalanceSchema = z
-  .object({
-    amountMicros: signedMicros,
-    reason,
-    /** Give back the credits this payment's failed refund took, clearing its mark (t-1232). */
-    refundFailurePaymentId: z.string().trim().min(1).max(64).optional(),
-    /** The mark's micros as staff saw it; refused when it has changed since (t-1232). */
-    refundFailureMicros: positiveMicros.optional(),
-  })
-  .strict();
+export const adjustBalanceSchema = z.object({ amountMicros: signedMicros, reason }).strict();
 
-/** `POST /api/v1/admin/orgs/[id]/balance/refund-failures`: a failed refund settled another way (t-1232). */
-export const settleRefundFailureSchema = z
-  .object({
-    paymentId: z.string().trim().min(1).max(64),
-    refundFailureMicros: positiveMicros,
-    reason,
-  })
-  .strict();
+/** Micros of zero or more, up to the sanity limit. */
+const micros = z
+  .string()
+  .regex(AMOUNT_PATTERN, 'Must be a whole number of zero or more, as a decimal string')
+  .transform((value) => BigInt(value))
+  .refine((value) => value <= MAX_MOVEMENT_MICROS, `Must be ${maxText}`);
+
+const recordId = z.string().trim().min(1).max(64);
+
+/**
+ * `POST /api/v1/admin/orgs/[id]/balance/refund-decisions` (t-1239): decide
+ * what a refund or lost dispute does to credits (`remove`, reaching as far
+ * as `reach` says, or `keep`), or settle a refund that failed after credits
+ * were removed for it (`settle_failure`, giving back zero or more).
+ */
+export const refundDecisionSchema = z.discriminatedUnion('decision', [
+  z
+    .object({
+      recordId,
+      decision: z.literal('remove'),
+      amountMicros: positiveMicros,
+      reach: z.enum(['pack', 'balance', 'below_zero']),
+      reason,
+    })
+    .strict(),
+  z.object({ recordId, decision: z.literal('keep'), reason }).strict(),
+  z
+    .object({ recordId, decision: z.literal('settle_failure'), giveBackMicros: micros, reason })
+    .strict(),
+]);
 
 /**
  * `POST /api/v1/admin/orgs/[id]/balance/waiting-charges`: write off AI charges

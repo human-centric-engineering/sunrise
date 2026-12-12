@@ -9,10 +9,8 @@
  * | An adjustment up    | A lot with no money value, and an ADJUSTMENT entry                        |
  * | An adjustment down  | ADJUSTMENT entries drawing from lots in debit order, never past zero      |
  *
- * A pack's refund that failed at the provider after its credits were taken
- * (t-1232) is resolved here too: an adjustment up naming the payment gives
- * the credits back, or {@link settleRefundFailure} records that it was
- * settled another way. Either clears the payment's mark.
+ * Refunds and lost disputes are decided in `refund-decisions.ts` (t-1239);
+ * the staff read carries the records waiting on staff ({@link staffBalanceView}).
  *
  * An AI charge that failed and waits to be charged (t-1233) is written off
  * here ({@link writeOffWaitingCharges}): a zero USAGE entry whose
@@ -50,6 +48,7 @@ import {
   type WrittenEntry,
 } from '@/lib/billing/balance/ledger';
 import { orgCurrency } from '@/lib/billing/balance/packs';
+import { staffRefundRecords, type StaffRefundRecord } from '@/lib/billing/balance/refund-decisions';
 import { aiCharging } from '@/lib/billing/plans';
 import { resolveOrgPricing } from '@/lib/billing/price-book';
 import { prisma } from '@/lib/db/client';
@@ -75,8 +74,6 @@ export interface StaffActResult {
   lotId: string | null;
   entryIds: string[];
   balanceAfterMicros: bigint;
-  /** A refund failure this act resolved (t-1232): the payment and the share its mark held. */
-  refundFailure?: { paymentId: string; micros: bigint };
   /** The cost rows whose waiting charges this act wrote off (t-1233). */
   writtenOff?: string[];
   /** What trying each waiting charge again did (t-1237), in the order named. */
@@ -95,51 +92,6 @@ export type WaitingChargeRetry =
   | { costLogId: string; outcome: 'written_off' }
   | { costLogId: string; outcome: 'not_charged' }
   | { costLogId: string; outcome: 'failed'; code: string };
-
-/**
- * Clear a payment's mark for a refund that failed at the provider (t-1232),
- * inside the caller's account lock, so the webhook's reconcile (which takes
- * the same row) sees it cleared or not at all. Giving the credits back takes
- * the share out of what the refunds account for, so a retry that later
- * succeeds takes it again; settling another way counts it as refunded.
- * `NOT_FOUND` when the org's payment carries no mark.
- */
-async function clearRefundFailure(
-  tx: Prisma.TransactionClient,
-  orgId: string,
-  paymentId: string,
-  how: 'credited' | 'settled',
-  expectedMicros: bigint
-): Promise<{ paymentId: string; micros: bigint }> {
-  const row = await tx.billingPayment.findFirst({
-    where: { id: paymentId, orgId, refundFailedMicros: { not: null } },
-    select: { refundFailedMicros: true },
-  });
-  if (!row || row.refundFailedMicros === null) {
-    throw new BalanceError('NOT_FOUND', 'That payment has no failed refund to resolve');
-  }
-  // Staff decided on the mark they saw: one that changed since is refused,
-  // not cleared unseen (review round 2).
-  if (row.refundFailedMicros !== expectedMicros) {
-    throw new BalanceError(
-      'INVALID',
-      'refundFailureMicros: the failed refund changed since the page was loaded; reload it'
-    );
-  }
-  const micros = row.refundFailedMicros;
-  await tx.billingPayment.update({
-    where: { id: paymentId },
-    data: {
-      refundFailedMicros: null,
-      refundFailedMinor: null,
-      refundFailedAt: null,
-      ...(how === 'credited'
-        ? { refundedMicros: { decrement: micros } }
-        : { otherRefundMicros: { increment: micros } }),
-    },
-  });
-  return { paymentId, micros };
-}
 
 /** Refuse an amount coming in that would take the balance past what it may hold. */
 function refuseOverMaximum(balanceMicros: bigint, amountMicros: bigint): void {
@@ -194,38 +146,13 @@ export async function grantBalance(
  */
 export async function adjustBalance(
   orgId: string,
-  input: {
-    amountMicros: bigint;
-    reason: string;
-    /** With the mark's micros as staff saw it (t-1232). */
-    refundFailurePaymentId?: string;
-    refundFailureMicros?: bigint;
-  }
+  input: { amountMicros: bigint; reason: string }
 ): Promise<StaffActResult> {
   requirePrepaid();
   await requireOrg(orgId);
-  const paymentId = input.refundFailurePaymentId;
-  const markMicros = input.refundFailureMicros;
-  if ((paymentId === undefined) !== (markMicros === undefined)) {
-    throw new BalanceError(
-      'INVALID',
-      'refundFailureMicros: give both the payment and the mark it holds, or neither'
-    );
-  }
-  if (paymentId !== undefined && input.amountMicros <= 0n) {
-    throw new BalanceError(
-      'INVALID',
-      'amountMicros: giving back the credits a failed refund took is an adjustment up'
-    );
-  }
   return locked(orgId, async (ledger) => {
     if (input.amountMicros > 0n) {
       refuseOverMaximum(ledger.balanceMicros, input.amountMicros);
-      // The mark first, so a payment with none refuses before anything moves (t-1232).
-      const refundFailure =
-        paymentId === undefined || markMicros === undefined
-          ? undefined
-          : await clearRefundFailure(ledger.tx, orgId, paymentId, 'credited', markMicros);
       const { lotId, entries } = await ledger.credit(
         'ADJUSTMENT',
         'ADJUSTMENT',
@@ -233,10 +160,7 @@ export async function adjustBalance(
         { reason: input.reason },
         { reason: input.reason }
       );
-      return {
-        ...resultOf(lotId, entries, ledger.balanceMicros),
-        ...(refundFailure ? { refundFailure } : {}),
-      };
+      return resultOf(lotId, entries, ledger.balanceMicros);
     }
     const down = -input.amountMicros;
     if (down > ledger.balanceMicros) {
@@ -247,29 +171,6 @@ export async function adjustBalance(
     }
     const entries = await ledger.draw('ADJUSTMENT', down, { reason: input.reason });
     return resultOf(null, entries, ledger.balanceMicros);
-  });
-}
-
-/**
- * Mark a pack's failed refund settled another way (t-1232): the operator
- * paid the customer by other means, so the credits stay taken. No ledger
- * entry; the mark clears and the share counts as refunded.
- */
-export async function settleRefundFailure(
-  orgId: string,
-  input: { paymentId: string; reason: string; refundFailureMicros: bigint }
-): Promise<StaffActResult> {
-  requirePrepaid();
-  await requireOrg(orgId);
-  return locked(orgId, async (ledger) => {
-    const refundFailure = await clearRefundFailure(
-      ledger.tx,
-      orgId,
-      input.paymentId,
-      'settled',
-      input.refundFailureMicros
-    );
-    return { ...resultOf(null, [], ledger.balanceMicros), refundFailure };
   });
 }
 
@@ -627,10 +528,6 @@ const LOT_SELECT = {
       refundedMinor: true,
       dispute: true,
       disputeAppliedAt: true,
-      // A refund that failed after its credits were taken, for staff to resolve (t-1232).
-      refundFailedMicros: true,
-      refundFailedMinor: true,
-      refundFailedAt: true,
       updatedAt: true,
     },
   },
@@ -730,6 +627,12 @@ export interface StaffBalanceView {
    * null when it does. Only staff end the wait then: retry or write off.
    */
   waitingNotRetried: 'exempt' | 'suspended' | null;
+  /**
+   * What waits on staff from refunds and lost disputes (t-1239), oldest
+   * first, at most 100: each undecided record, and each refund that failed
+   * after credits were removed for it and is not yet settled.
+   */
+  refundRecords: StaffRefundRecord[];
   entries: (Prisma.BillingLedgerEntryGetPayload<{ select: typeof STAFF_ENTRY_SELECT }> & {
     /** What the cost row says the call cost the platform, in US dollars; null when it has none or was pruned. */
     costUsd: string | null;
@@ -788,6 +691,7 @@ export async function staffBalanceView(
         ? waitingCharges.length
         : await prisma.failedAiCharge.count({ where: { orgId } });
     const waiting = await waitingState(charging, orgId, waitingCharges);
+    const refundRecords = await staffRefundRecords(orgId, now);
     const { rows, more } = await entryPage(orgId, page, STAFF_ENTRY_SELECT);
     const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
     // What the org can spend, as its own view reads it: lots past their date
@@ -821,6 +725,7 @@ export async function staffBalanceView(
       waitingCharges: waiting.charges,
       waitingChargesTotal,
       waitingNotRetried: waiting.notRetried,
+      refundRecords,
       entries: rows.map((row) => ({
         ...row,
         costUsd: row.costLogId ? (costs.get(row.costLogId) ?? null) : null,

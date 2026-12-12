@@ -82,6 +82,7 @@ const BALANCE_ANSWER: Record<BalanceErrorCode, { code: string; status: number }>
   INVALID: { code: 'VALIDATION_ERROR', status: 400 },
   NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
   ORG_NOT_FOUND: { code: 'NOT_FOUND', status: 404 },
+  ALREADY_DECIDED: { code: 'CONFLICT', status: 409 },
 };
 
 /**
@@ -103,11 +104,11 @@ export function balanceErrorResponse(error: BalanceError): Response {
       },
     });
   }
-  if (error.code === 'NOT_PREPAID') {
+  if (error.code === 'NOT_PREPAID' || error.code === 'ALREADY_DECIDED') {
     return errorResponse(error.message, {
       code,
       status,
-      details: { reason: 'ai_charging_off' },
+      details: { reason: error.code === 'NOT_PREPAID' ? 'ai_charging_off' : 'already_decided' },
     });
   }
   return errorResponse(error.message, { code, status });
