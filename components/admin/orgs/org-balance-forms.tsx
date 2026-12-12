@@ -643,7 +643,12 @@ export function RefundDecisionDialog({
           />
         </div>
       )}
-      <ReasonField id={reasonId} value={reason} onChange={setReason} help={t('help.refundReason')} />
+      <ReasonField
+        id={reasonId}
+        value={reason}
+        onChange={setReason}
+        help={t('help.refundReason')}
+      />
     </StaffDialog>
   );
 }

@@ -27,10 +27,7 @@
 import { isCurrencyCode } from '@/lib/billing/currency';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
-import {
-  defaultRefundDecision,
-  type RefundDecisionRule,
-} from '@/lib/billing/balance/refund-rule';
+import { defaultRefundDecision, type RefundDecisionRule } from '@/lib/billing/balance/refund-rule';
 import type { PriceBookContent } from '@/lib/validations/price-book';
 
 /**

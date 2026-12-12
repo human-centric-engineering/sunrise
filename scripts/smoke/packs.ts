@@ -430,7 +430,10 @@ async function main(): Promise<void> {
       `a day on, config health lists the org (${waiting.length} org(s) with a refund undecided)`
     );
     await deliver(ref, orgId).result;
-    check((await records(orgId)).length === 1, 'a refund event delivered again makes no second record');
+    check(
+      (await records(orgId)).length === 1,
+      'a refund event delivered again makes no second record'
+    );
     const staff = { kind: 'app' as const, name: 'smoke:packs staff', userId: null };
     const removed = await decideRefund(orgId, recs[0].id, {
       decision: { action: 'remove', micros: 7_000_000n, reach: 'pack' },

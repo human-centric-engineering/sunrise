@@ -400,7 +400,13 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     },
     intervalMs: 24 * HOUR,
     run: () => pruneDetachedFinancialRecords(),
-    foundWork: (r) => r.entriesDeleted + r.lotsDeleted + r.paymentsDeleted + r.consentsDeleted > 0,
+    foundWork: (r) =>
+      r.entriesDeleted +
+        r.lotsDeleted +
+        r.paymentsDeleted +
+        r.reversalsDeleted +
+        r.consentsDeleted >
+      0,
   }),
   job({
     name: 'balanceTopUps',

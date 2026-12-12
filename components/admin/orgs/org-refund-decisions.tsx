@@ -124,21 +124,23 @@ export function OrgRefundDecisions({
                   </div>
                   {mayChange && (
                     <div className="flex shrink-0 flex-wrap gap-2">
-                      {credits && positive(credits.unusedMicros) && positive(credits.removableMicros) && (
-                        <RefundDecisionDialog
-                          key={`unused:${record.id}:${credits.unusedMicros}`}
-                          orgId={orgId}
-                          recordId={record.id}
-                          mode="unused"
-                          measure={measure}
-                          amountMicros={
-                            BigInt(credits.unusedMicros) < BigInt(credits.removableMicros)
-                              ? credits.unusedMicros
-                              : credits.removableMicros
-                          }
-                          balanceMicros={balanceMicros}
-                        />
-                      )}
+                      {credits &&
+                        positive(credits.unusedMicros) &&
+                        positive(credits.removableMicros) && (
+                          <RefundDecisionDialog
+                            key={`unused:${record.id}:${credits.unusedMicros}`}
+                            orgId={orgId}
+                            recordId={record.id}
+                            mode="unused"
+                            measure={measure}
+                            amountMicros={
+                              BigInt(credits.unusedMicros) < BigInt(credits.removableMicros)
+                                ? credits.unusedMicros
+                                : credits.removableMicros
+                            }
+                            balanceMicros={balanceMicros}
+                          />
+                        )}
                       {credits && positive(credits.removableMicros) && (
                         <RefundDecisionDialog
                           key={`other:${record.id}:${credits.removableMicros}`}

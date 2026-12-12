@@ -899,6 +899,23 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       toWire(await prisma.billingPayment.findMany({ where: { orgId }, orderBy: byCreatedAt })),
   },
   {
+    model: 'BillingPaymentReversal',
+    section: 'billingPaymentReversals',
+    disposition: 'export',
+    description:
+      'Each refund of a pack the organisation bought, and each dispute it lost: the amount, when it was learned of, the payment provider’s reason and note, and what was decided for the organisation’s credits, when and by whom (staff, the app, or its rule). Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1239. Retained and read as `BillingLot` above: SetNull on the
+    // org, strict `where: { orgId }`. Names no person: the admin audit log,
+    // written in the decision's own transaction, says who decided.
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.billingPaymentReversal.findMany({
+          where: { orgId },
+          orderBy: [{ learnedAt: 'asc' }, { id: 'asc' }],
+        })
+      ),
+  },
+  {
     model: 'TopUpConsent',
     section: 'topUpConsents',
     disposition: 'export',

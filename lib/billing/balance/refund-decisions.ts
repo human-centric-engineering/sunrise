@@ -146,13 +146,22 @@ export async function packCreditsOf(
   const lots: LotOfPayment[] = (
     await client.billingLot.findMany({
       where: { paymentId: { in: [...paymentIds] } },
-      select: { id: true, amountMicros: true, remainingMicros: true, expiresAt: true, paymentId: true },
+      select: {
+        id: true,
+        amountMicros: true,
+        remainingMicros: true,
+        expiresAt: true,
+        paymentId: true,
+      },
     })
   ).flatMap((lot) => (lot.paymentId === null ? [] : [{ ...lot, paymentId: lot.paymentId }]));
   if (lots.length === 0) return out;
   const moved = await client.billingLedgerEntry.groupBy({
     by: ['lotId', 'kind'],
-    where: { lotId: { in: lots.map((lot) => lot.id) }, kind: { in: ['EXPIRY', 'REFUND', 'DISPUTE'] } },
+    where: {
+      lotId: { in: lots.map((lot) => lot.id) },
+      kind: { in: ['EXPIRY', 'REFUND', 'DISPUTE'] },
+    },
     _sum: { amountMicros: true },
   });
   const removed = await client.billingPaymentReversal.groupBy({
@@ -179,7 +188,9 @@ export async function packCreditsOf(
     const unused =
       lot.expiresAt !== null && lot.expiresAt <= now ? 0n : atLeastZero(lot.remainingMicros);
     const expired =
-      lot.expiresAt !== null && lot.expiresAt <= now ? lapsed + atLeastZero(lot.remainingMicros) : lapsed;
+      lot.expiresAt !== null && lot.expiresAt <= now
+        ? lapsed + atLeastZero(lot.remainingMicros)
+        : lapsed;
     const removedMicros = removedOf.get(lot.paymentId) ?? 0n;
     out.set(lot.paymentId, {
       packMicros: lot.amountMicros,
@@ -238,7 +249,9 @@ async function decideLocked(
     // Never past what is removable: expired credits, and credits already
     // removed for this payment, are never removed again.
     const want = requested < credits.removableMicros ? requested : credits.removableMicros;
-    const fields = { reason: `${kind === 'REFUND' ? 'refund' : 'dispute'} ${record.id}: ${reason}` };
+    const fields = {
+      reason: `${kind === 'REFUND' ? 'refund' : 'dispute'} ${record.id}: ${reason}`,
+    };
     const fromLot = await ledger.takeFromLot(lot.id, kind, want, movement, fields);
     if (fromLot.entry) entryIds.push(fromLot.entry.id);
     removed = fromLot.takenMicros;
@@ -293,7 +306,12 @@ async function decideLocked(
       clientIp: decider.kind === 'rule' ? null : (decider.clientIp ?? null),
     }),
   });
-  return { recordId: record.id, removedMicros: removed, entryIds, balanceAfterMicros: ledger.balanceMicros };
+  return {
+    recordId: record.id,
+    removedMicros: removed,
+    entryIds,
+    balanceAfterMicros: ledger.balanceMicros,
+  };
 }
 
 /** {@link withAccountLock}, answering ORG_NOT_FOUND for an org erased meanwhile. */
@@ -342,7 +360,10 @@ export async function decideRefund(
     throw new BalanceError('INVALID', 'reason: give a reason of 1 to 500 characters');
   }
   if (input.decision.action === 'remove' && input.decision.micros <= 0n) {
-    throw new BalanceError('INVALID', 'micros: a removal is more than zero; to remove nothing, keep');
+    throw new BalanceError(
+      'INVALID',
+      'micros: a removal is more than zero; to remove nothing, keep'
+    );
   }
   return locked(orgId, async (ledger) => {
     const record = await ledger.tx.billingPaymentReversal.findFirst({
@@ -525,7 +546,13 @@ export function planReversals(
             reason: refund.reason,
             note: refund.note,
           });
-          byKey.set(key, { id: '', kind: 'REFUND', key, amountMinor: refund.amountMinor, failedAt: null });
+          byKey.set(key, {
+            id: '',
+            kind: 'REFUND',
+            key,
+            amountMinor: refund.amountMinor,
+            failedAt: null,
+          });
         }
       } else if (refund.status === 'failed' && record.failedAt === null) {
         fail.push(record.id);
@@ -573,10 +600,13 @@ async function askRule(facts: RefundFacts): Promise<RefundDecision> {
   try {
     const answer = checkDecision(await rule(facts));
     if (answer !== null) return answer;
-    logger.error('billing: the app’s refund rule answered something other than remove, keep or ask; left for a person', {
-      orgId: facts.orgId,
-      recordId: facts.recordId,
-    });
+    logger.error(
+      'billing: the app’s refund rule answered something other than remove, keep or ask; left for a person',
+      {
+        orgId: facts.orgId,
+        recordId: facts.recordId,
+      }
+    );
   } catch (error) {
     logger.error('billing: the app’s refund rule threw; left for a person', {
       orgId: facts.orgId,
@@ -734,11 +764,7 @@ export async function staffRefundRecords(
     },
   });
   if (rows.length === 0) return [];
-  const credits = await packCreditsOf(
-    prisma,
-    [...new Set(rows.map((row) => row.paymentId))],
-    now
-  );
+  const credits = await packCreditsOf(prisma, [...new Set(rows.map((row) => row.paymentId))], now);
   return rows.map((row) => ({
     id: row.id,
     kind: row.kind,
