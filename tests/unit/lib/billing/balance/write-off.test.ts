@@ -211,17 +211,6 @@ describe('writeOffWaitingCharges', () => {
     }
   });
 
-  it('writes one off under postpaid, where a charge waits as well', async () => {
-    state.charging = charging({ way: 'postpaid', unit: null });
-    const row = await waiting();
-
-    await writeOffWaitingCharges(ORG, { costLogIds: [row.id], reason: 'r' });
-
-    expect(db().entries).toEqual([
-      expect.objectContaining({ costLogId: row.id, amountMicros: 0n, notCharged: WRITTEN_OFF }),
-    ]);
-  });
-
   it('writes off none when one of them was charged since the page was loaded', async () => {
     const charged = await waiting();
     const still = await waiting();

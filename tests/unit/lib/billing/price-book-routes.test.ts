@@ -144,7 +144,7 @@ describe('requireChargingForStaff', () => {
     expect(requireChargingForStaff()).toBe(chosen);
   });
 
-  it('throws AI_CHARGING_OFF while the app has not chosen a way to charge', () => {
+  it('throws AI_CHARGING_OFF while the app does not charge for AI use', () => {
     mockPlans.aiCharging.mockReturnValue(null);
 
     let thrown: unknown;
@@ -156,11 +156,14 @@ describe('requireChargingForStaff', () => {
 
     expect(thrown).toBeInstanceOf(PriceBookError);
     expect((thrown as PriceBookError).code).toBe('AI_CHARGING_OFF');
+    expect((thrown as PriceBookError).message).toBe(
+      'AI charging is off: the app does not charge for AI use (setAiCharging() in lib/app/billing.ts)'
+    );
   });
 });
 
 describe('staffChargingView', () => {
-  it('names the way, unit, currencies, rule and own-key fee, and lists every plan by key and label only', () => {
+  it('names the unit, currencies, rule and own-key fee, and lists every plan by key and label only', () => {
     mockPlans.registeredPlans.mockReturnValue([
       { key: 'free', label: 'Free', priceLookupKey: null, secret: 'x' },
       { key: 'pro', label: 'Pro', priceLookupKey: 'lk_pro' },
@@ -171,7 +174,6 @@ describe('staffChargingView', () => {
     );
 
     expect(view).toEqual({
-      way: 'prepaid_unit',
       unit: { singular: 'credit', plural: 'credits' },
       currencies: ['gbp', 'usd'],
       rule: 'per_native_token',
@@ -183,9 +185,8 @@ describe('staffChargingView', () => {
     });
   });
 
-  it('drops the unit’s key and gives null with no unit', () => {
-    const view = staffChargingView(charging({ way: 'postpaid', unit: null }));
-    expect(view.unit).toBeNull();
+  it('drops the unit’s key', () => {
+    expect(staffChargingView(charging()).unit).toEqual({ singular: 'credit', plural: 'credits' });
     expect(staffChargingView(charging()).unit).not.toHaveProperty('key');
   });
 

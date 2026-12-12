@@ -66,7 +66,7 @@ interface Plan {
 const plans = vi.hoisted(() => ({
   list: [] as Plan[],
   fallback: null as string | null,
-  /** The app's way to charge for AI use: none, unless a test chooses postpaid. */
+  /** The app's charging choice: none (AI charging off). */
   aiCharging: null as { way: string; currencies: string[] } | null,
 }));
 vi.mock('@/lib/billing/plans', () => ({
@@ -114,16 +114,6 @@ const mockApplyPlan = vi.hoisted(() =>
   })
 );
 vi.mock('@/lib/billing/apply-plan', () => ({ applyPlan: mockApplyPlan }));
-
-// Writing the subscription's currency to the org's account is postpaid.test.ts's;
-// here, only when the webhook asks for it and with what.
-const mockSyncCurrency = vi.hoisted(() =>
-  vi.fn(async (_tx: unknown, _orgId: string, _currency: string | null | undefined) => 'set')
-);
-vi.mock('@/lib/billing/balance/postpaid', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/billing/balance/postpaid')>()),
-  syncSubscriptionCurrency: mockSyncCurrency,
-}));
 
 // The settings slice's own read-modify-write is org-settings.test.ts; here,
 // that a subscription settles the plan a signup chose (§139 t-1096).
@@ -1086,8 +1076,8 @@ describe('closing a billing period for usage reports (t-1097)', () => {
   });
 });
 
-describe('the subscription currency (§144 t-1221)', () => {
-  it('stores the lower-cased currency of an active subscription and syncs it to the org account', async () => {
+describe('the subscription currency (§144)', () => {
+  it('stores the lower-cased currency of an active subscription on its row', async () => {
     linkCustomer();
     holds(sub('sub_1', { currency: 'GBP' }));
 
@@ -1100,24 +1090,12 @@ describe('the subscription currency (§144 t-1221)', () => {
       })
     );
     expect(stored()).toMatchObject({ currency: 'gbp' });
-    expect(mockSyncCurrency).toHaveBeenCalledTimes(1);
-    expect(mockSyncCurrency).toHaveBeenCalledWith(expect.anything(), ORG, 'GBP');
   });
 
-  it('syncs a past due subscription too', async () => {
+  it('still records the currency of a subscription that ended', async () => {
     linkCustomer();
-    holds(sub('sub_1', { status: 'past_due', providerStatus: 'past_due', currency: 'gbp' }));
-
+    holds(sub('sub_1', { currency: 'usd' }));
     await deliver({ subscriptionRef: 'sub_1' });
-
-    expect(mockSyncCurrency).toHaveBeenCalledWith(expect.anything(), ORG, 'gbp');
-  });
-
-  it('does not sync a subscription that ended, but still records its currency', async () => {
-    linkCustomer();
-    holds(sub('sub_1', { currency: 'gbp' }));
-    await deliver({ subscriptionRef: 'sub_1' });
-    mockSyncCurrency.mockClear();
     holds(
       sub('sub_1', {
         status: 'ended',
@@ -1130,31 +1108,19 @@ describe('the subscription currency (§144 t-1221)', () => {
 
     await deliver({ subscriptionRef: 'sub_1', providerType: 'customer.subscription.deleted' });
 
-    expect(mockSyncCurrency).not.toHaveBeenCalled();
     expect(stored()).toMatchObject({ status: 'ENDED', currency: 'gbp' });
-  });
-
-  it('does not sync an incomplete subscription', async () => {
-    linkCustomer();
-    holds(sub('sub_1', { status: 'incomplete', providerStatus: 'incomplete', currency: 'gbp' }));
-
-    await deliver({ subscriptionRef: 'sub_1' });
-
-    expect(mockSyncCurrency).not.toHaveBeenCalled();
   });
 
   it('keeps the stored currency when the adapter reports none', async () => {
     linkCustomer();
     holds(sub('sub_1', { currency: 'gbp' }));
     await deliver({ subscriptionRef: 'sub_1' });
-    mockSyncCurrency.mockClear();
 
     holds(sub('sub_1', { cancelAtPeriodEnd: true }));
     const result = await deliver({ subscriptionRef: 'sub_1' });
 
     expect(result).toMatchObject({ status: 'recorded', outcome: 'applied' });
     expect(stored()).toMatchObject({ cancelAtPeriodEnd: true, currency: 'gbp' });
-    expect(mockSyncCurrency).toHaveBeenCalledWith(expect.anything(), ORG, undefined);
   });
 
   it('a delivery where only the currency changed is applied, not unchanged', async () => {

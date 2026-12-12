@@ -295,7 +295,7 @@ export async function writeOffWaitingCharges(
   input: { costLogIds: readonly string[]; reason: string }
 ): Promise<StaffActResult> {
   if (!aiCharging()) {
-    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app does not charge for AI use');
   }
   await requireOrg(orgId);
   const ids = [...new Set(input.costLogIds)];
@@ -393,7 +393,7 @@ export async function retryWaitingCharges(
   now: Date = new Date()
 ): Promise<StaffActResult> {
   if (!aiCharging()) {
-    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app does not charge for AI use');
   }
   await requireOrg(orgId);
   const ids = [...new Set(input.costLogIds)];

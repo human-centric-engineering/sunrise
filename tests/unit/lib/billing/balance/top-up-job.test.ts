@@ -219,7 +219,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   reset();
   fake.provider = provider;
-  fake.charging = { way: 'prepaid_money', currencies: ['gbp'], topUpMaximumIncludesTax: true };
+  fake.charging = {
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+    currencies: ['gbp'],
+    topUpMaximumIncludesTax: true,
+  };
   fake.exempt = false;
   fake.orgId = ORG;
   fake.taxMode = 'none';
@@ -482,7 +487,12 @@ describe('balanceTopUps: the monthly maximum', () => {
   });
 
   it('charges the same top-up when the maximum leaves tax out', async () => {
-    fake.charging = { way: 'prepaid_money', currencies: ['gbp'], topUpMaximumIncludesTax: false };
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      topUpMaximumIncludesTax: false,
+    };
     const result = await balanceTopUps(NOW);
     expect(result.atMaximum).toBe(0);
     expect(result.charged).toBe(1);
@@ -492,7 +502,12 @@ describe('balanceTopUps: the monthly maximum', () => {
   });
 
   it('stops at the maximum without tax when the sum alone passes it', async () => {
-    fake.charging = { way: 'prepaid_money', currencies: ['gbp'], topUpMaximumIncludesTax: false };
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      topUpMaximumIncludesTax: false,
+    };
     st.txAccount.topUpMonthlyMaximumMinor = 1999n;
     const result = await balanceTopUps(NOW);
     expect(result.atMaximum).toBe(1);

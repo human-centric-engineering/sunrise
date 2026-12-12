@@ -25,12 +25,10 @@ const fake = vi.hoisted((): { provider: unknown; charging: unknown; chargesWitho
   charging: null,
   chargesWithout: false,
 }));
-const mockAiCharging = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/config', () => ({
   billingProvider: async () => fake.provider,
   billingProviderChargesWithoutCustomer: () => fake.chargesWithout,
 }));
-vi.mock('@/lib/billing/plans', () => ({ aiCharging: mockAiCharging }));
 vi.mock('@/lib/billing/balance/gate', () => ({ prepaidCharging: () => fake.charging }));
 vi.mock('@/lib/billing/balance/debit', () => ({ MAX_BALANCE_MICROS: 4_000_000_000_000_000_000n }));
 
@@ -94,6 +92,7 @@ import { overridePlatformMessages, __resetAppMessagesForTests } from '@/lib/i18n
 const ORG = 'org_a';
 const USER = 'user_1';
 const NOW = new Date('2026-12-07T12:00:00.000Z');
+const CREDITS = { key: 'credits', singular: 'credit', plural: 'credits' };
 const SETTINGS = { thresholdMicros: 5_000_000n, packKey: 'starter', monthlyMaximumMinor: 5000n };
 
 const chargeForPack = vi.fn();
@@ -139,11 +138,11 @@ beforeEach(() => {
   fake.provider = provider;
   fake.chargesWithout = false;
   fake.charging = {
-    way: 'prepaid_money',
+    way: 'prepaid_unit',
+    unit: CREDITS,
     currencies: ['usd', 'eur'],
     topUpMaximumIncludesTax: true,
   };
-  mockAiCharging.mockReturnValue(fake.charging);
   setPricing();
   mockOrgCurrency.mockResolvedValue('usd');
   mockLock.mockResolvedValue(true);
@@ -347,7 +346,7 @@ describe('topUpTerms', () => {
     const paragraphs = terms.text.split('\n\n');
     expect(paragraphs).toHaveLength(5);
     expect(paragraphs[0]).toBe(
-      'When this organisation’s balance falls below $5.00, the Starter pack is bought automatically for $10.00 plus any tax due.'
+      'When this organisation’s balance falls below 5 credits, the Starter pack is bought automatically for $10.00 plus any tax due.'
     );
     expect(paragraphs[1]).toMatch(/^The pack’s price can change\./);
     expect(paragraphs[2]).toMatch(/^At most \$50\.00 is charged in a calendar month \(UTC\)/);
@@ -376,7 +375,12 @@ describe('topUpTerms', () => {
     expect(withTax.text).toContain('(UTC), including tax.');
     expect(withTax.text).not.toContain('before tax');
 
-    fake.charging = { way: 'prepaid_money', currencies: ['usd'], topUpMaximumIncludesTax: false };
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: CREDITS,
+      currencies: ['usd'],
+      topUpMaximumIncludesTax: false,
+    };
     const without = await topUpTerms(ORG, SETTINGS, 'en', NOW);
     expect(without.text).toContain('(UTC), before tax.');
     expect(without.text).not.toContain('including tax');
@@ -393,13 +397,7 @@ describe('topUpTerms', () => {
     expect(terms.text.split('\n\n')[0]).toContain('for €9.00, tax included.');
   });
 
-  it('renders the threshold in the app’s unit under a prepaid-unit balance', async () => {
-    fake.charging = {
-      way: 'prepaid_unit',
-      currencies: ['usd'],
-      unit: { singular: 'credit', plural: 'credits' },
-      topUpMaximumIncludesTax: true,
-    };
+  it('renders the threshold as a count of the app’s unit, singular or plural, never as money', async () => {
     const terms = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 1_000_000n }, 'en', NOW);
     expect(terms.text.split('\n\n')[0]).toContain('falls below 1 credit,');
 
@@ -409,6 +407,7 @@ describe('topUpTerms', () => {
     // Shown rounded to 1, so it reads as one (review round 2).
     const rounded = await topUpTerms(ORG, { ...SETTINGS, thresholdMicros: 1_004_000n }, 'en', NOW);
     expect(rounded.text.split('\n\n')[0]).toContain('falls below 1 credit,');
+    expect(rounded.text.split('\n\n')[0]).not.toContain('$1.00');
   });
 
   it('is signed with the locale it was rendered in', async () => {
@@ -426,16 +425,11 @@ describe('topUpTerms', () => {
       expect(mockPrisma.org.findUnique).not.toHaveBeenCalled();
     });
 
-    it('AI_CHARGING_OFF when the app chose no way to charge', async () => {
+    it('AI_CHARGING_OFF when the app does not charge for AI use', async () => {
       fake.charging = null;
-      mockAiCharging.mockReturnValue(null);
-      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('AI_CHARGING_OFF');
-    });
-
-    it('NOT_PREPAID when the app bills after the period', async () => {
-      fake.charging = null;
-      mockAiCharging.mockReturnValue({ way: 'postpaid', currencies: ['usd'] });
-      expect((await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW))).code).toBe('NOT_PREPAID');
+      const error = await refusal(topUpTerms(ORG, SETTINGS, 'en', NOW));
+      expect(error.code).toBe('AI_CHARGING_OFF');
+      expect(error.message).toBe('AI charging is off: there is no balance to top up.');
     });
 
     it.each([
@@ -992,7 +986,12 @@ describe('topUpView', () => {
   });
 
   it('counts without tax when the maximum is before tax', async () => {
-    fake.charging = { way: 'prepaid_money', currencies: ['usd'], topUpMaximumIncludesTax: false };
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: CREDITS,
+      currencies: ['usd'],
+      topUpMaximumIncludesTax: false,
+    };
     account();
     mockPrisma.billingPayment.findMany.mockResolvedValue([
       { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 200n },
@@ -1029,11 +1028,10 @@ describe('topUpView', () => {
     expect(view.state).toBe('off');
   });
 
-  it('is unavailable with reason not_prepaid for a postpaid app, defaulting to include tax', async () => {
+  it('is unavailable with reason ai_charging_off when the app does not charge, defaulting to include tax', async () => {
     fake.charging = null;
-    mockAiCharging.mockReturnValue({ way: 'postpaid', currencies: ['usd'] });
     const view = await topUpView(ORG, NOW);
-    expect(view.unavailable?.reason).toBe('not_prepaid');
+    expect(view.unavailable?.reason).toBe('ai_charging_off');
     expect(view.settings.maximumIncludesTax).toBe(true);
   });
 

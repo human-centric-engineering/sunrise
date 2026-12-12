@@ -10,7 +10,6 @@ import { describe, it, expect } from 'vitest';
 
 import {
   formatMoney,
-  formatMoneyMicros,
   formatUnitCount,
   isExactlyOne,
   microsDecimal,
@@ -125,13 +124,6 @@ describe('formatMoney', () => {
 
   it('is exact past 2^53', () => {
     expect(formatMoney('en-US', '900719925474099301', 'usd')).toBe('$9,007,199,254,740,993.01');
-  });
-});
-
-describe('formatMoneyMicros', () => {
-  it('formats micros of money to the currency’s own digits', () => {
-    expect(formatMoneyMicros('en-GB', 12_500_000n, 'gbp')).toBe('£12.50');
-    expect(formatMoneyMicros('en-US', '1000000', 'usd')).toBe('$1.00');
   });
 });
 

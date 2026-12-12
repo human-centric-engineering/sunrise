@@ -83,8 +83,8 @@ const ORG = 'cmorg000000000000000other';
 
 function charging(overrides: Partial<AiCharging> = {}): AiCharging {
   return {
-    way: 'prepaid_money',
-    unit: null,
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
     currencies: ['gbp', 'usd'],
     rule: 'cost_plus_markup',
     reserveMicros: 500n,
@@ -163,31 +163,15 @@ describe('refusals shared by every staff act', () => {
     ['staffBalanceView', () => staffBalanceView(ORG, { limit: 10 })],
     ['orgBalanceView', () => orgBalanceView(ORG, { limit: 10 })],
   ];
-  // The staff read answers under postpaid since t-1219 (there is just no balance to change).
-  const refusedUnderPostpaid = acts.filter(([name]) => name !== 'staffBalanceView');
-
-  describe.each(refusedUnderPostpaid)('%s under postpaid', (_name, act) => {
-    it('refuses NOT_PREPAID naming postpaid when the app bills after the period', async () => {
-      mockPrepaidCharging.mockReturnValue(null);
-      mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
-
-      const error = await refusal(act());
-
-      expect(error.code).toBe('NOT_PREPAID');
-      expect(error.message).toMatch(/postpaid/);
-      expect(error.message).not.toMatch(/AI charging is off/);
-    });
-  });
-
   describe.each(acts)('%s', (_name, act) => {
-    it('refuses NOT_PREPAID naming "AI charging is off" when the app chose no way, and takes no lock', async () => {
+    it('refuses NOT_PREPAID naming "AI charging is off" when the app does not charge, and takes no lock', async () => {
       mockPrepaidCharging.mockReturnValue(null);
       mockAiCharging.mockReturnValue(null);
 
       const error = await refusal(act());
 
       expect(error.code).toBe('NOT_PREPAID');
-      expect(error.message).toMatch(/AI charging is off/);
+      expect(error.message).toBe('AI charging is off: the app does not charge for AI use');
       expect(mockWithAccountLock).not.toHaveBeenCalled();
     });
 
@@ -739,17 +723,6 @@ describe('staffBalanceView: AI charges waiting (t-1233)', () => {
     expect(view.waitingChargesTotal).toBe(140);
   });
 
-  it('lists them under postpaid too: a postpaid org’s charges wait as well', async () => {
-    mockPrepaidCharging.mockReturnValue(null);
-    mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
-    mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1)]);
-
-    const view = await staffBalanceView(ORG, { limit: 5 });
-
-    expect(view.way).toBe('postpaid');
-    expect(view.waitingCharges).toEqual([listed(1)]);
-  });
-
   it('says which charge’s cost row is gone, so it can only be written off (t-1237)', async () => {
     mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1), waiting(2)]);
     mockPrisma.aiCostLog.findMany.mockResolvedValue([{ id: 'cost2' }]);
@@ -768,10 +741,10 @@ describe('staffBalanceView: AI charges waiting (t-1233)', () => {
 
   it('says the sweep will not retry them for an exempt org, or a suspended one (t-1237)', async () => {
     mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1)]);
-    mockAiCharging.mockReturnValue(charging({ exempt: ({ orgId }) => orgId === ORG }));
+    mockPrepaidCharging.mockReturnValue(charging({ exempt: ({ orgId }) => orgId === ORG }));
     expect((await staffBalanceView(ORG, { limit: 5 })).waitingNotRetried).toBe('exempt');
 
-    mockAiCharging.mockReturnValue(charging());
+    mockPrepaidCharging.mockReturnValue(charging());
     mockPrisma.org.findUnique.mockResolvedValue({ id: ORG, status: 'SUSPENDED' });
     expect((await staffBalanceView(ORG, { limit: 5 })).waitingNotRetried).toBe('suspended');
   });
@@ -961,19 +934,18 @@ describe('orgBalanceView', () => {
     expect(view.entries.map((e) => e.label)).toEqual(['chat', 'chat_turn', 'grant']);
   });
 
-  it('answers a prepaid_money app with its currency, no unit, the balance and the reserve', async () => {
+  it('answers its currency, the app’s unit, the balance and the reserve', async () => {
     const view = await orgBalanceView(ORG, { limit: 10 });
 
     expect(view).toMatchObject({
-      way: 'prepaid_money',
-      unit: null,
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
       currency: 'gbp',
       balanceMicros: 970n,
       reserveMicros: 500n,
     });
   });
 
-  it('reads a money balance in the currency its packs are priced in, for an org with no account yet', async () => {
+  it('reads the balance in the currency its packs are priced in, for an org with no account yet', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
     mockOrgCurrency.mockResolvedValue('eur');
 
@@ -992,30 +964,21 @@ describe('orgBalanceView', () => {
     expect(view.balanceMicros).toBe(0n);
   });
 
-  it('answers a prepaid_unit app with a copy of its unit and no currency when the account has none', async () => {
+  it('answers a copy of the app’s unit, and the currency it would buy in when the account has none', async () => {
     const unit = { key: 'credits', singular: 'credit', plural: 'credits' };
-    mockPrepaidCharging.mockReturnValue(
-      charging({ way: 'prepaid_unit', unit, currencies: ['gbp'] })
-    );
+    mockPrepaidCharging.mockReturnValue(charging({ unit, currencies: ['gbp'] }));
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
 
     const view = await orgBalanceView(ORG, { limit: 10 });
 
-    expect(view.way).toBe('prepaid_unit');
     expect(view.unit).toEqual(unit);
     expect(view.unit).not.toBe(unit);
     // The currency it would buy in (the app's first), since the price list is read for it.
     expect(view.currency).toBe('gbp');
   });
 
-  it('answers no currency under prepaid_unit with no account when the price list cannot be read', async () => {
-    mockPrepaidCharging.mockReturnValue(
-      charging({
-        way: 'prepaid_unit',
-        unit: { key: 'credits', singular: 'credit', plural: 'credits' },
-        currencies: ['gbp'],
-      })
-    );
+  it('answers no currency with no account when the price list cannot be read, not the app’s first', async () => {
+    mockPrepaidCharging.mockReturnValue(charging({ currencies: ['gbp'] }));
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
     mockOrgCurrency.mockRejectedValue(new Error('price book down'));
 
@@ -1025,9 +988,9 @@ describe('orgBalanceView', () => {
     expect(view.packs).toBeNull();
   });
 
-  it('keeps an account’s own currency under prepaid_unit', async () => {
+  it('keeps an account’s own currency', async () => {
     mockPrepaidCharging.mockReturnValue(
-      charging({ way: 'prepaid_unit', unit: { key: 'c', singular: 'c', plural: 'cs' } })
+      charging({ unit: { key: 'c', singular: 'c', plural: 'cs' } })
     );
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
       currency: 'usd',
@@ -1137,7 +1100,7 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
     mockPrisma.billingLot.findMany.mockResolvedValue([]);
     mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([row()]);
     mockPrepaidCharging.mockReturnValue(
-      charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'], reserveMicros: 500n })
+      charging({ unit: UNIT, currencies: ['gbp'], reserveMicros: 500n })
     );
     mockResolveOrgPricing.mockResolvedValue(pricing({ packs: PACKS, unitValue: { gbp: 80_000n } }));
   });
@@ -1184,15 +1147,6 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
       expect((await orgBalanceView(ORG, { limit: 10 }, NOW)).worth?.amountMinor).toBe(0n);
     });
 
-    it('is null for a balance held in money, however the price list is written', async () => {
-      mockPrepaidCharging.mockReturnValue(charging({ way: 'prepaid_money' }));
-
-      const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
-
-      expect('worth' in view).toBe(true);
-      expect(view.worth).toBeNull();
-    });
-
     it('is null when the price list has no display value in the org’s currency', async () => {
       mockResolveOrgPricing.mockResolvedValue(
         pricing({ packs: PACKS, unitValue: { usd: 90_000n } })
@@ -1212,10 +1166,7 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
 
     it('is not in the answer at all when the app turns it off: the key is absent, not null', async () => {
       mockPrepaidCharging.mockReturnValue(
-        chargingWith(
-          { showWorth: false },
-          { way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'], reserveMicros: 500n }
-        )
+        chargingWith({ showWorth: false }, { unit: UNIT, currencies: ['gbp'], reserveMicros: 500n })
       );
 
       const view = await orgBalanceView(ORG, { limit: 10 }, NOW);
@@ -1224,12 +1175,6 @@ describe('orgBalanceView: what the org is told (t-1219)', () => {
       expect(Object.keys(view)).not.toContain('worth');
       expect(json(view)).not.toContain('80000');
       expect(json(view)).not.toContain('9920');
-    });
-
-    it('is absent under a balance held in money too, when the app turns it off', async () => {
-      mockPrepaidCharging.mockReturnValue(chargingWith({ showWorth: false }));
-
-      expect('worth' in (await orgBalanceView(ORG, { limit: 10 }, NOW))).toBe(false);
     });
   });
 
@@ -1566,13 +1511,12 @@ describe('staffBalanceView: the additions (t-1219)', () => {
     mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
   });
 
-  it('answers how the app charges, a copy of its unit, the reserve and whether the org sees a grant’s reason', async () => {
-    appChooses(chargingWith({ showGrantReason: false }, { way: 'prepaid_unit', unit: UNIT }));
+  it('answers a copy of the app’s unit, the reserve and whether the org sees a grant’s reason', async () => {
+    appChooses(chargingWith({ showGrantReason: false }, { unit: UNIT }));
 
     const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
 
     expect(view).toMatchObject({
-      way: 'prepaid_unit',
       unit: UNIT,
       reserveMicros: 500n,
       orgSeesGrantReason: false,
@@ -1584,57 +1528,26 @@ describe('staffBalanceView: the additions (t-1219)', () => {
     expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).orgSeesGrantReason).toBe(true);
   });
 
-  describe('under postpaid', () => {
-    beforeEach(() => {
-      mockPrepaidCharging.mockReturnValue(null);
-      mockAiCharging.mockReturnValue(charging({ way: 'postpaid' }));
-    });
+  it('reads the lots and what of them has lapsed', async () => {
+    const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
 
-    it('answers the account and the entries instead of refusing, with no lots and no worth', async () => {
-      mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'u1' }]);
+    expect(view.lots).toEqual([{ id: 'lot1' }]);
+    expect(mockPrisma.billingLot.aggregate).toHaveBeenCalledTimes(1);
+  });
 
-      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
+  it('has no currency for an org with no account when the price list cannot be read', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
+    mockOrgCurrency.mockRejectedValue(new Error('price book down'));
 
-      expect(view.way).toBe('postpaid');
-      expect(view.unit).toBeNull();
-      expect(view.lots).toEqual([]);
-      expect(view.worth).toBeNull();
-      expect(view.account).toEqual(account);
-      expect(view.currency).toBe('gbp');
-      expect(view.entries.map((e) => e.id)).toEqual(['u1']);
-    });
+    const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
 
-    it('does not read lots, or the price list for packs, there being none', async () => {
-      await staffBalanceView(ORG, { limit: 5 }, NOW);
-
-      expect(mockPrisma.billingLot.findMany).not.toHaveBeenCalled();
-      expect(mockResolveOrgPricing).not.toHaveBeenCalled();
-    });
-
-    it('prices an org with no account yet in the app’s first currency', async () => {
-      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
-
-      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBe('gbp');
-    });
-
-    it('has no currency when the app declares none and there is no account', async () => {
-      mockAiCharging.mockReturnValue(charging({ way: 'postpaid', currencies: [] }));
-      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
-
-      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).currency).toBeNull();
-    });
-
-    it('does not aggregate lapsed lots, there being none', async () => {
-      const view = await staffBalanceView(ORG, { limit: 5 }, NOW);
-
-      expect(mockPrisma.billingLot.aggregate).not.toHaveBeenCalled();
-      expect(view.spendableMicros).toBe(1_240_000_000n);
-    });
+    expect(view.currency).toBeNull();
+    expect(view.worth).toBeNull();
   });
 
   describe('what can be spent', () => {
     beforeEach(() => {
-      appChooses(charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] }));
+      appChooses(charging({ unit: UNIT, currencies: ['gbp'] }));
       mockResolveOrgPricing.mockResolvedValue(pricing({ unitValue: { gbp: 80_000n } }));
     });
 
@@ -1680,7 +1593,7 @@ describe('staffBalanceView: the additions (t-1219)', () => {
 
   describe('what the balance is worth', () => {
     beforeEach(() => {
-      appChooses(charging({ way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] }));
+      appChooses(charging({ unit: UNIT, currencies: ['gbp'] }));
       mockResolveOrgPricing.mockResolvedValue(pricing({ unitValue: { gbp: 80_000n } }));
     });
 
@@ -1704,17 +1617,9 @@ describe('staffBalanceView: the additions (t-1219)', () => {
     });
 
     it('is still shown to staff when the app turns it off for the org', async () => {
-      appChooses(
-        chargingWith({ showWorth: false }, { way: 'prepaid_unit', unit: UNIT, currencies: ['gbp'] })
-      );
+      appChooses(chargingWith({ showWorth: false }, { unit: UNIT, currencies: ['gbp'] }));
 
       expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).worth?.amountMinor).toBe(9_920n);
-    });
-
-    it('is null for a balance held in money', async () => {
-      appChooses(charging({ way: 'prepaid_money' }));
-
-      expect((await staffBalanceView(ORG, { limit: 5 }, NOW)).worth).toBeNull();
     });
   });
 

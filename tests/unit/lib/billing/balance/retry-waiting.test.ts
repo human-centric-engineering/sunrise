@@ -372,14 +372,6 @@ describe('retryWaitingCharges', () => {
     expect(usageFor(row.id)).toHaveLength(1);
   });
 
-  it('records it under postpaid, for the LATE rule to bill', async () => {
-    state.charging = charging({ way: 'postpaid', unit: null });
-    const row = await waiting();
-    const result = await retryWaitingCharges(ORG, { costLogIds: [row.id] }, NOW);
-    expect(result.retried?.[0]).toMatchObject({ outcome: 'charged' });
-    expect(usageFor(row.id)).toEqual([expect.objectContaining({ part: 0 })]);
-  });
-
   it(`refuses one whose cost row is gone (${COST_ROW_MISSING}), trying none`, async () => {
     const kept = await waiting();
     const gone = await waiting();

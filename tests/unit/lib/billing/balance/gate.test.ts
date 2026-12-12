@@ -45,7 +45,7 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import type { AiCharging, AiChargingWay } from '@/lib/billing/ai-charging';
+import type { AiCharging } from '@/lib/billing/ai-charging';
 import {
   BALANCE_TTL_MS,
   admitCurrentWork,
@@ -68,8 +68,8 @@ const OTHER_ORG = 'cmorg0000000000000000orgb';
 
 function makeCharging(overrides: Partial<AiCharging> = {}): AiCharging {
   return {
-    way: 'prepaid_money',
-    unit: null,
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
     currencies: ['gbp'],
     rule: 'cost_plus_markup',
     reserveMicros: 0n,
@@ -79,14 +79,6 @@ function makeCharging(overrides: Partial<AiCharging> = {}): AiCharging {
     exempt: () => false,
     ...overrides,
   };
-}
-
-function chargingFor(way: AiChargingWay, overrides: Partial<AiCharging> = {}): AiCharging {
-  return makeCharging({
-    way,
-    unit: way === 'prepaid_unit' ? { key: 'credits', singular: 'credit', plural: 'credits' } : null,
-    ...overrides,
-  });
 }
 
 /** What the database holds for the org: its counter, and what lapsed lots still hold. */
@@ -224,21 +216,12 @@ describe('prepaidCharging', () => {
     expect(prepaidCharging()).toBeNull();
   });
 
-  it('is null under postpaid, which holds no balance', () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('postpaid'));
+  it('is the app’s choice when it charges in credits', () => {
+    const charging = makeCharging();
+    mocks.aiCharging.mockReturnValue(charging);
 
-    expect(prepaidCharging()).toBeNull();
+    expect(prepaidCharging()).toBe(charging);
   });
-
-  it.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])(
-    'is the app’s choice under %s',
-    (way) => {
-      const charging = chargingFor(way);
-      mocks.aiCharging.mockReturnValue(charging);
-
-      expect(prepaidCharging()).toBe(charging);
-    }
-  );
 });
 
 describe('isExemptOrg', () => {
@@ -474,9 +457,9 @@ describe('isBelowReserve', () => {
   });
 });
 
-describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfall (%s)', (way) => {
+describe('balanceShortfall', () => {
   beforeEach(() => {
-    mocks.aiCharging.mockReturnValue(chargingFor(way, { reserveMicros: 5_000_000n }));
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n }));
   });
 
   it('is null at rest and reads nothing', async () => {
@@ -485,14 +468,6 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
     await expect(balanceShortfall(ORG)).resolves.toBeNull();
     expect(mocks.findAccount).not.toHaveBeenCalled();
     expect(mocks.runAsOrg).not.toHaveBeenCalled();
-  });
-
-  it('is null under postpaid and reads nothing, however empty the org is', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('postpaid'));
-    seedBalance(0n);
-
-    await expect(balanceShortfall(ORG)).resolves.toBeNull();
-    expect(mocks.findAccount).not.toHaveBeenCalled();
   });
 
   it('is null for no org, and reads nothing', async () => {
@@ -508,9 +483,7 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
   });
 
   it('holds an own-key call to the balance when the app charges an own-key fee', async () => {
-    mocks.aiCharging.mockReturnValue(
-      chargingFor(way, { reserveMicros: 5_000_000n, ownKeyFee: true })
-    );
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n, ownKeyFee: true }));
     seedBalance(1_000_000n);
 
     await expect(balanceShortfall(ORG, { ownKey: true })).resolves.toEqual({
@@ -521,9 +494,7 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
   });
 
   it('passes an own-key call with a fee when the balance covers the reserve', async () => {
-    mocks.aiCharging.mockReturnValue(
-      chargingFor(way, { reserveMicros: 5_000_000n, ownKeyFee: true })
-    );
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n, ownKeyFee: true }));
     seedBalance(6_000_000n);
 
     await expect(balanceShortfall(ORG, { ownKey: true })).resolves.toBeNull();
@@ -542,7 +513,7 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
 
   it('is null for an exempt org, and reads nothing', async () => {
     const exempt = vi.fn((org: { orgId: string }) => org.orgId === ORG);
-    mocks.aiCharging.mockReturnValue(chargingFor(way, { reserveMicros: 5_000_000n, exempt }));
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n, exempt }));
     seedBalance(0n);
 
     await expect(balanceShortfall(ORG)).resolves.toBeNull();
@@ -554,7 +525,7 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
     const exempt = () => {
       throw new Error('boom');
     };
-    mocks.aiCharging.mockReturnValue(chargingFor(way, { reserveMicros: 5_000_000n, exempt }));
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 5_000_000n, exempt }));
     seedBalance(0n);
 
     await expect(balanceShortfall(ORG)).resolves.toEqual({
@@ -606,7 +577,7 @@ describe.each<AiChargingWay>(['prepaid_unit', 'prepaid_money'])('balanceShortfal
   });
 
   it('refuses a zero balance even when the app set no reserve', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor(way, { reserveMicros: 0n }));
+    mocks.aiCharging.mockReturnValue(makeCharging({ reserveMicros: 0n }));
     seedBalance(0n);
 
     await expect(balanceShortfall(ORG)).resolves.toEqual({ balanceMicros: 0n, reserveMicros: 0n });

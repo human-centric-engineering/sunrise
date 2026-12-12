@@ -88,17 +88,17 @@ function conquestContent(): PriceBookContent {
   };
 }
 
-/** The money, per-token version (the spec's second worked example). */
+/** The per-token version (the spec's second worked example), in credits. */
 function perTokenContent(): PriceBookContent {
   return {
     ...emptyPriceBookContent(),
-    microsPerUsd: { gbp: 790_000n },
+    microsPerUsd: { unit: 790_000n },
     tiers: [{ key: 'standard', label: 'Standard', markupBps: 0 }],
     defaultTier: 'standard',
     fallbackMarkupBps: 2000,
     tokenRates: {
       'claude-sonnet-5-5': {
-        gbp: { input: 2_800_000n, output: 14_000_000n, cacheRead: 280_000n },
+        unit: { input: 2_800_000n, output: 14_000_000n, cacheRead: 280_000n },
       },
     },
   };
@@ -125,7 +125,7 @@ function charges(definition: AiChargingDefinition, extra?: () => void) {
     setAiCharging(definition);
   });
   const charging = aiCharging();
-  if (!charging) throw new Error('the test app chose no way to charge');
+  if (!charging) throw new Error('the test app does not charge for AI use');
   return charging;
 }
 
@@ -136,8 +136,8 @@ const CONQUEST: AiChargingDefinition = {
   rule: 'cost_plus_markup',
   reserveMicros: 5_000_000n,
 };
-const MONEY_PER_TOKEN: AiChargingDefinition = {
-  way: 'prepaid_money',
+const CREDITS_PER_TOKEN: AiChargingDefinition = {
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
   currencies: ['gbp'],
   rule: 'per_native_token',
 };
@@ -193,8 +193,8 @@ describe('the spec’s worked examples, to the micro', () => {
     });
   });
 
-  it('a money balance per token: 12,000 uncached, 30,000 cache-read and 1,500 output tokens are 63,000 micros', () => {
-    const charge = priceUnder(charges(MONEY_PER_TOKEN), pricing(perTokenContent()), {
+  it('credits per token: 12,000 uncached, 30,000 cache-read and 1,500 output tokens are 63,000 micros', () => {
+    const charge = priceUnder(charges(CREDITS_PER_TOKEN), pricing(perTokenContent()), {
       orgId: ORG,
       // inputTokens counts the cached ones too.
       cost: cost({
@@ -212,12 +212,12 @@ describe('the spec’s worked examples, to the micro', () => {
       ruleKey: 'per_native_token',
       usedFallback: false,
       markupBps: null,
-      balanceKey: 'gbp',
+      balanceKey: 'unit',
     });
   });
 
   it('…and a $0.0100 call on a model with no rate is 9,480 micros at the fallback markup', () => {
-    const charge = priceUnder(charges(MONEY_PER_TOKEN), pricing(perTokenContent()), {
+    const charge = priceUnder(charges(CREDITS_PER_TOKEN), pricing(perTokenContent()), {
       orgId: ORG,
       cost: cost({ model: 'brand-new-model', totalCostUsd: 0.01, inputTokens: 900 }),
     });
@@ -242,8 +242,8 @@ describe('cost plus markup', () => {
     expect(
       chargeCostPlusMarkup(
         cost({ totalCostUsd: 0.000001 }),
-        { markupBps: 0, balanceKey: 'gbp' },
-        { ...conquestContent(), microsPerUsd: { gbp: 400_000n } }
+        { markupBps: 0, balanceKey: 'unit' },
+        { ...conquestContent(), microsPerUsd: { unit: 400_000n } }
       ).chargeMicros
     ).toBe(0n);
     // 5 micro-dollars × 1.0 × 100,000 ÷ 10⁶ = 0.5 micros: rounds up to 1.
@@ -302,12 +302,12 @@ describe('cost plus markup', () => {
 });
 
 describe('per native token', () => {
-  const gbp = { balanceKey: 'gbp' };
+  const credits = { balanceKey: 'unit' };
 
   it('charges cache reads at their rate, and cache writes at the input rate when the version gives none', () => {
     const charge = chargePerNativeToken(
       cost({ inputTokens: 1_000, cacheReadTokens: 400, cacheWriteTokens: 100 }),
-      gbp,
+      credits,
       perTokenContent()
     );
     // 500 uncached × 2.8 + 400 × 0.28 + 100 × 2.8 = 1,400 + 112 + 280.
@@ -319,7 +319,7 @@ describe('per native token', () => {
     // 800, writes the 200 left, uncached nothing.
     const charge = chargePerNativeToken(
       cost({ inputTokens: 1_000, cacheReadTokens: 800, cacheWriteTokens: 800 }),
-      gbp,
+      credits,
       perTokenContent()
     );
     // 800 × 0.28 + 200 × 2.8 = 224 + 560.
@@ -337,7 +337,7 @@ describe('per native token', () => {
         outputCostUsd: 0.0000014,
         totalCostUsd: 0.0000028,
       }),
-      gbp,
+      credits,
       perTokenContent()
     );
     // 1 input × 2.8 + 1 output × 14 = 16.8 micros, and nothing else.
@@ -349,7 +349,7 @@ describe('per native token', () => {
     // the 100 input tokens, and uncached is zero, not negative.
     const charge = chargePerNativeToken(
       cost({ inputTokens: 100, cacheReadTokens: 1_000 }),
-      gbp,
+      credits,
       perTokenContent()
     );
     expect(charge.chargeMicros).toBe(28n);
@@ -360,7 +360,7 @@ describe('per native token', () => {
     // → 10,000 × 12,000 × 790,000 ÷ 10¹⁰ = 9,480 micros.
     const charge = chargePerNativeToken(
       cost({ outputTokens: 1_000, outputCostUsd: 0.015, totalCostUsd: 0.025 }),
-      gbp,
+      credits,
       perTokenContent()
     );
     expect(charge).toMatchObject({ chargeMicros: 23_480n, usedFallback: true, markupBps: 2000 });
@@ -372,12 +372,12 @@ describe('per native token', () => {
     // each on its own would give 0 + 0.
     const content: PriceBookContent = {
       ...perTokenContent(),
-      microsPerUsd: { gbp: 333_334n },
-      tokenRates: { 'claude-sonnet-5-5': { gbp: { input: 0n, output: 400_000n } } },
+      microsPerUsd: { unit: 333_334n },
+      tokenRates: { 'claude-sonnet-5-5': { unit: { input: 0n, output: 400_000n } } },
     };
     const charge = chargePerNativeToken(
       cost({ outputTokens: 1, totalCostUsd: 0.000001 }),
-      gbp,
+      credits,
       content
     );
     expect(charge.chargeMicros).toBe(1n);
@@ -388,7 +388,7 @@ describe('per native token', () => {
     // 30,000 × 12,000 × 790,000 ÷ 10¹⁰ = 28,440 micros.
     const charge = chargePerNativeToken(
       cost({ operation: 'vision', inputCostUsd: 0.03, totalCostUsd: 0.03 }),
-      gbp,
+      credits,
       perTokenContent()
     );
     expect(charge).toMatchObject({ chargeMicros: 28_440n, usedFallback: true, markupBps: 2000 });
@@ -398,7 +398,7 @@ describe('per native token', () => {
     const content = { ...perTokenContent(), fallbackMarkupBps: null };
     const charge = chargePerNativeToken(
       cost({ outputTokens: 1_000, outputCostUsd: 0.015, totalCostUsd: 0.025 }),
-      gbp,
+      credits,
       content
     );
     expect(charge).toMatchObject({ chargeMicros: 14_000n, notCharged: null, usedFallback: false });
@@ -407,31 +407,36 @@ describe('per native token', () => {
   it('refuses a model with no rate when the version has no fallback', () => {
     const content = { ...perTokenContent(), fallbackMarkupBps: null };
     expect(
-      chargePerNativeToken(cost({ model: 'brand-new-model', totalCostUsd: 0.01 }), gbp, content)
+      chargePerNativeToken(cost({ model: 'brand-new-model', totalCostUsd: 0.01 }), credits, content)
     ).toMatchObject({ chargeMicros: 0n, notCharged: 'refused_unpriced' });
   });
 
-  it('treats a rate in another balance key as no rate', () => {
+  it('treats a rate in another key than the balance’s as no rate', () => {
+    // A rate keyed by a currency, not the unit: $0.01 at the 20% fallback →
+    // 10,000 × 12,000 × 1,000,000 ÷ 10¹⁰ = 12,000 micros.
     expect(
-      chargePerNativeToken(
-        cost({ outputTokens: 10, totalCostUsd: 0.01 }),
-        { balanceKey: 'usd' },
-        {
-          ...perTokenContent(),
-          microsPerUsd: { usd: 1_000_000n },
-        }
-      )
+      chargePerNativeToken(cost({ outputTokens: 10, totalCostUsd: 0.01 }), credits, {
+        ...perTokenContent(),
+        microsPerUsd: { unit: 1_000_000n },
+        tokenRates: {
+          'claude-sonnet-5-5': { gbp: { input: 2_800_000n, output: 14_000_000n } },
+        },
+      })
     ).toMatchObject({ usedFallback: true, chargeMicros: 12_000n });
   });
 
   it('charges an unpriced row its tokens at the rate, and marks one that comes to nothing', () => {
     const unknown = { pricing: 'unknown' };
     expect(
-      chargePerNativeToken(cost({ metadata: unknown, outputTokens: 1_000 }), gbp, perTokenContent())
+      chargePerNativeToken(
+        cost({ metadata: unknown, outputTokens: 1_000 }),
+        credits,
+        perTokenContent()
+      )
     ).toMatchObject({ chargeMicros: 14_000n, notCharged: null });
-    expect(chargePerNativeToken(cost({ metadata: unknown }), gbp, perTokenContent())).toMatchObject(
-      { chargeMicros: 0n, notCharged: 'unpriced_cost' }
-    );
+    expect(
+      chargePerNativeToken(cost({ metadata: unknown }), credits, perTokenContent())
+    ).toMatchObject({ chargeMicros: 0n, notCharged: 'unpriced_cost' });
   });
 });
 
@@ -529,26 +534,6 @@ describe('the org’s terms', () => {
     expect(charge).toMatchObject({ chargeMicros: 110_000_000n, markupBps: 1000 });
   });
 
-  it('prices a money way in the currency it is given, else the app’s first', () => {
-    const content = { ...conquestContent(), microsPerUsd: { gbp: 790_000n, usd: 1_000_000n } };
-    const charging = charges({
-      way: 'prepaid_money',
-      currencies: ['gbp', 'usd'],
-      rule: 'cost_plus_markup',
-    });
-    const usd = priceUnder(charging, pricing(content), {
-      orgId: ORG,
-      cost: cost({ totalCostUsd: 1 }),
-      currency: 'usd',
-    });
-    const first = priceUnder(charging, pricing(content), {
-      orgId: ORG,
-      cost: cost({ totalCostUsd: 1 }),
-    });
-    expect(usd).toMatchObject({ balanceKey: 'usd', chargeMicros: 1_300_000n });
-    expect(first).toMatchObject({ balanceKey: 'gbp', chargeMicros: 1_027_000n });
-  });
-
   it('carries a late version through to the charge', () => {
     const charge = priceUnder(
       charges(CONQUEST),
@@ -636,9 +621,10 @@ describe('a rule of the app’s own', () => {
 });
 
 describe('priceAiCall', () => {
-  it('refuses when the app chose no way to charge, without reading the org', async () => {
+  it('refuses when the app does not charge for AI use, without reading the org', async () => {
     await expect(priceAiCall({ orgId: ORG, at: AT, cost: cost() })).rejects.toMatchObject({
       code: 'ai_charging_off',
+      message: 'AI charging is off: the app does not charge for AI use',
     });
     expect(mockResolve).not.toHaveBeenCalled();
   });

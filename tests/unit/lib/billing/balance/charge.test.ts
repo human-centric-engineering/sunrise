@@ -266,8 +266,7 @@ describe('chargeCostRow', () => {
     expect(db().accounts.get(ORG)?.balanceMicros).toBe(1_000n * M - 5_473_000n);
   });
 
-  it('debits a money balance in the account’s currency: $0.01 at 20% is 0.948 pence', async () => {
-    state.charging = charging({ way: 'prepaid_money', unit: null });
+  it('debits credits whatever currency the account bills in: $0.01 at 20% is 1.2 credits', async () => {
     state.pricing = { ...pricing(), markupBps: 2_000 };
     await grant(50n * M);
     await withAccountLock(ORG, (ledger) =>
@@ -277,7 +276,9 @@ describe('chargeCostRow', () => {
 
     await chargeCostRow(row);
 
-    expect(entriesFor(row.id)[0].amountMicros).toBe(-9_480n);
+    // In the unit's rate, never the gbp rate the version also lists (0.948 pence).
+    expect(entriesFor(row.id)[0].amountMicros).toBe(-1_200_000n);
+    expect(db().accounts.get(ORG)?.balanceMicros).toBe(50n * M - 1_200_000n);
   });
 
   it('charges a row exactly once: the second try finds part 0 and writes nothing', async () => {
@@ -310,35 +311,6 @@ describe('chargeCostRow', () => {
     state.pricing = null;
     expect(await chargeCostRow(costRow())).toBe('no_price_book');
     expect(db().entries).toHaveLength(0);
-  });
-
-  it('under postpaid records the charge in the currency and moves no balance', async () => {
-    state.charging = charging({ way: 'postpaid', unit: null });
-    const row = costRow();
-    expect(await chargeCostRow(row)).toBe('charged');
-    // 42,100 × 13,000 × 790,000 ÷ 10¹⁰ = 43,236.7, rounded half up.
-    expect(entriesFor(row.id)).toEqual([
-      expect.objectContaining({ kind: 'USAGE', amountMicros: -43_237n, lotId: null }),
-    ]);
-    expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
-  });
-
-  it('leaves a call to the sweep when the billing currency was fixed while it was priced (t-1221)', async () => {
-    state.charging = charging({ way: 'postpaid', unit: null });
-    // The account exists with no currency; while the call is being priced (in
-    // the app's first), a subscription's webhook fixes another.
-    await withAccountLock(ORG, () => Promise.resolve(null));
-    vi.mocked(resolveOrgPricing).mockImplementationOnce(() => {
-      const account = db().accounts.get(ORG);
-      if (account) account.currency = 'usd';
-      return Promise.resolve(state.pricing);
-    });
-    const row = costRow();
-
-    await expect(chargeCostRow(row)).rejects.toThrow(/currency changed/);
-    expect(entriesFor(row.id)).toHaveLength(0);
-    // The sweep's attempt prices it in the currency the account holds now.
-    expect(await chargeCostRow(row)).toBe('charged');
   });
 
   it('takes a debit past the balance into a shortfall: running work is never stopped', async () => {
@@ -676,7 +648,7 @@ describe('a failed charge is remembered (t-1233)', () => {
     expect(db().failed).toHaveLength(0);
   });
 
-  it('takes a late charge past zero under a prepaid way: use already had is never refused', async () => {
+  it('takes a late charge past zero: use already had is never refused', async () => {
     const row = costRow({ createdAt: new Date(NOW.getTime() - 2 * DAY) });
     state.costRows.push(row);
     await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - 2 * DAY));
@@ -691,23 +663,6 @@ describe('a failed charge is remembered (t-1233)', () => {
         occurredAt: row.createdAt,
       }),
     ]);
-  });
-
-  it('records a late charge under postpaid dated when the call was made, as the LATE rule reads it', async () => {
-    state.charging = charging({ way: 'postpaid', unit: null });
-    const row = costRow({ createdAt: new Date(NOW.getTime() - 40 * DAY) });
-    state.costRows.push(row);
-    await recordChargeFailure(row, 'P2034', new Date(NOW.getTime() - 40 * DAY));
-
-    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
-
-    // A USAGE entry whose occurredAt is in a period already counted and whose
-    // createdAt is now: the existing LATE rule (postpaid.ts) bills it in the
-    // period it is written in. No balance moves.
-    const [entry] = entriesFor(row.id);
-    expect(entry).toMatchObject({ kind: 'USAGE', amountMicros: -43_237n, lotId: null });
-    expect(entry.occurredAt).toEqual(row.createdAt);
-    expect(db().accounts.get(ORG)?.balanceMicros).toBe(0n);
   });
 
   it('charges a recorded row once under racing sweeps: the part-0 unique entry holds', async () => {

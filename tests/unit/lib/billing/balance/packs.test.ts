@@ -33,13 +33,11 @@ const fake = vi.hoisted(
     charging: null,
   })
 );
-const mockAiCharging = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/config', () => ({
   billingProvider: async () => fake.provider,
   billingProviderOneOffCheckout: () => fake.oneOff,
 }));
 vi.mock('@/lib/billing/plans', () => ({
-  aiCharging: mockAiCharging,
   billingTaxMode: () => fake.taxMode,
 }));
 vi.mock('@/lib/billing/balance/gate', () => ({ prepaidCharging: () => fake.charging }));
@@ -117,8 +115,11 @@ function setPricing(prices: Record<string, unknown> = { usd: USD, eur: EUR }) {
 }
 
 function setCharging(currencies: string[]): void {
-  fake.charging = { way: 'prepaid_money', currencies };
-  mockAiCharging.mockReturnValue(fake.charging);
+  fake.charging = {
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+    currencies,
+  };
 }
 
 async function refusal(promise: Promise<unknown>): Promise<PackCheckoutError> {
@@ -165,17 +166,11 @@ describe('startPackCheckout refusals', () => {
     expectNothingCreated();
   });
 
-  it('refuses with AI_CHARGING_OFF when the app chose no way to charge', async () => {
+  it('refuses with AI_CHARGING_OFF when the app does not charge for AI use', async () => {
     fake.charging = null;
-    mockAiCharging.mockReturnValue(null);
-    expect((await refusal(startPackCheckout(ORG, 'starter'))).code).toBe('AI_CHARGING_OFF');
-    expectNothingCreated();
-  });
-
-  it('refuses with NOT_PREPAID when the app bills after the period', async () => {
-    fake.charging = null;
-    mockAiCharging.mockReturnValue({ way: 'postpaid', currencies: ['usd'] });
-    expect((await refusal(startPackCheckout(ORG, 'starter'))).code).toBe('NOT_PREPAID');
+    const error = await refusal(startPackCheckout(ORG, 'starter'));
+    expect(error.code).toBe('AI_CHARGING_OFF');
+    expect(error.message).toBe('AI charging is off: the app sells no packs.');
     expectNothingCreated();
   });
 
