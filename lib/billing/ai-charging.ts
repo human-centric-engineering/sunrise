@@ -1,8 +1,9 @@
 /**
  * How an app charges for AI use, and the pricing rules it registers (§144
- * t-1215, `.context/billing/prepaid-balances.md#the-three-ways-to-charge`).
+ * t-1215, `.context/billing/prepaid-balances.md#charging-in-credits`).
  *
- * An app chooses one way for the install with {@link setAiCharging}, and may
+ * An app charges in prepaid credits in its own unit, or not at all. It turns
+ * charging on for the install with {@link setAiCharging}, and may
  * add a rule of its own with {@link registerPricingRule}, both from
  * `initAppBilling()` (`lib/app/billing.ts`). Both are held here and are in
  * the billing init gate's snapshot (`lib/billing/plans.ts`), so an init that
@@ -17,7 +18,7 @@
  * **At rest** (`setAiCharging()` never called, the shipped state) the reader
  * answers `null` and nothing in billing prices, debits or refuses anything.
  *
- * What is code and what is a row: the way, the unit's name, which rule
+ * What is code and what is a row: the unit's name, which rule
  * prices a call and the rule functions are code, here. Every number an org is
  * charged by is a row in a published price book version
  * (`lib/billing/price-book.ts`).
@@ -28,9 +29,20 @@ import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 import type { PriceBookContent } from '@/lib/validations/price-book';
 
-/** The three ways an org can pay for AI use. */
-export const AI_CHARGING_WAYS = ['prepaid_unit', 'prepaid_money', 'postpaid'] as const;
+/**
+ * The ways an org can pay for AI use: prepaid credits in the app's own unit
+ * (owner ruling, 12 Dec 2026). A list so a later way is a new value, not a
+ * breaking change.
+ */
+export const AI_CHARGING_WAYS = ['prepaid_unit'] as const;
 export type AiChargingWay = (typeof AI_CHARGING_WAYS)[number];
+
+/**
+ * Ways an earlier design offered and Sunrise does not: a balance in money,
+ * and AI use billed with the subscription after the period. Refused by name,
+ * so an app that names one is told why (`.context/billing/prepaid-balances.md#not-built`).
+ */
+const WAYS_NOT_OFFERED = ['prepaid_money', 'postpaid'] as const;
 
 /** The rules the platform ships; an app's own rule takes any other key. */
 export const BUILT_IN_PRICING_RULES = ['cost_plus_markup', 'per_native_token'] as const;
@@ -69,7 +81,7 @@ export const MAX_AI_CHARGING_CURRENCIES = 20;
 export const MAX_PRICING_RULES = 50;
 
 /**
- * The four sections of an org's billing page under a prepaid way, in the
+ * The four sections of an org's billing page, in the
  * order Sunrise's page shows them (t-1219). Each is its own component, so a
  * fork can also place one on a page of its own.
  */
@@ -82,7 +94,7 @@ export type BillingPageSection = (typeof BILLING_PAGE_SECTIONS)[number];
  * Every field is optional; Sunrise's default is in its comment.
  */
 export interface AiChargingDisplayDefinition {
-  /** Whether the org sees what its balance is worth in money (`prepaid_unit` only). Default `true`. */
+  /** Whether the org sees what its balance is worth in money. Default `true`. */
   showWorth?: boolean;
   /** Whether the org sees the reason staff gave for a grant. Default `true`. */
   showGrantReason?: boolean;
@@ -104,7 +116,7 @@ export interface AiChargingDisplay {
   readonly sections: readonly BillingPageSection[];
 }
 
-/** The app's own unit, under `prepaid_unit`. */
+/** The app's own unit: what an org's balance is counted in. */
 export interface AiChargingUnit {
   /** Lower-case letters, digits and underscores: `credits`. */
   key: string;
@@ -114,9 +126,10 @@ export interface AiChargingUnit {
 
 /** What an app passes to {@link setAiCharging}. */
 export interface AiChargingDefinition {
-  way: AiChargingWay;
-  /** `prepaid_unit` only, and required there. */
-  unit?: AiChargingUnit;
+  /** How orgs pay. Optional: `prepaid_unit`, prepaid credits in the app's unit, is the one way. */
+  way?: AiChargingWay;
+  /** The unit an org's balance is counted in. Required. */
+  unit: AiChargingUnit;
   /** What an org may be billed in, lower-case ISO 4217; the first is the default. */
   currencies: readonly string[];
   /** `cost_plus_markup`, `per_native_token`, or the key of a rule registered first. */
@@ -150,7 +163,7 @@ export interface AiChargingDefinition {
 /** The app's choice, checked and frozen, with its defaults filled in. */
 export interface AiCharging {
   readonly way: AiChargingWay;
-  readonly unit: Readonly<AiChargingUnit> | null;
+  readonly unit: Readonly<AiChargingUnit>;
   readonly currencies: readonly string[];
   readonly rule: string;
   readonly reserveMicros: bigint;
@@ -271,16 +284,9 @@ export interface RegisteredPricingRule {
 interface AiChargingState {
   charging: AiCharging | null;
   rules: Map<string, RegisteredPricingRule>;
-  /**
-   * Asked before a way is chosen, so a choice that a plan already registered
-   * cannot bill under is refused (a plan naming `ai_charge_minor` needs
-   * `postpaid`, t-1221). Wired once by `lib/billing/plans.ts`, which holds the
-   * plans; not registration state, so not in the init gate's snapshot.
-   */
-  wayGuard: ((way: AiChargingWay) => void) | null;
 }
 
-const state: AiChargingState = { charging: null, rules: new Map(), wayGuard: null };
+const state: AiChargingState = { charging: null, rules: new Map() };
 
 /**
  * The registration's live state, for the billing init gate's snapshot and
@@ -311,10 +317,10 @@ function defaultExempt({ orgId }: { orgId: string }): boolean {
 }
 
 /**
- * Choose how orgs pay for AI use, for the install. Call once, from
- * `initAppBilling()`; a later call replaces it. A way that is not one of
- * the three, a unit missing under `prepaid_unit` (or given under another
- * way), no currency or one that is not a lower-case ISO 4217 code, a rule
+ * Turn charging for AI use on, in prepaid credits, for the install. Call
+ * once, from `initAppBilling()`; a later call replaces it. A way other than
+ * `prepaid_unit` (`prepaid_money` and `postpaid` are refused as not offered),
+ * a missing unit, no currency or one that is not a lower-case ISO 4217 code, a rule
  * that is neither built in nor registered first, or a reserve that is not a
  * `bigint` of zero or more throws, which rolls back the whole init.
  */
@@ -322,7 +328,12 @@ export function setAiCharging(definition: AiChargingDefinition): void {
   // Checked rather than trusted: an init written in JavaScript, or built from
   // config, can pass anything.
   if (!isRecord(definition)) throw new Error('setAiCharging() needs an object');
-  const way: unknown = definition.way;
+  const way: unknown = definition.way ?? 'prepaid_unit';
+  if (typeof way === 'string' && (WAYS_NOT_OFFERED as readonly string[]).includes(way)) {
+    throw new Error(
+      `AI charging way "${way}" is not offered: Sunrise charges for AI use in prepaid credits only (way "prepaid_unit"). A fork that needs a money balance or billing after the period builds it; see .context/billing/prepaid-balances.md#not-built`
+    );
+  }
   if (typeof way !== 'string' || !(AI_CHARGING_WAYS as readonly string[]).includes(way)) {
     throw new Error(
       `AI charging way ${JSON.stringify(way)} must be one of ${AI_CHARGING_WAYS.join(', ')}`
@@ -331,30 +342,21 @@ export function setAiCharging(definition: AiChargingDefinition): void {
   const chosenWay = way as AiChargingWay;
 
   const rawUnit: unknown = definition.unit;
-  let unit: Readonly<AiChargingUnit> | null = null;
-  if (chosenWay === 'prepaid_unit') {
-    if (!isRecord(rawUnit)) {
-      throw new Error('AI charging prepaid_unit needs a unit: { key, singular, plural }');
-    }
-    const key = rawUnit.key;
-    const singular = nonEmptyText(rawUnit.singular, 50);
-    const plural = nonEmptyText(rawUnit.plural, 50);
-    if (typeof key !== 'string' || !ENTITLEMENT_KEY_PATTERN.test(key)) {
-      throw new Error(
-        `AI charging unit key ${JSON.stringify(key)} must be lower-case letters, digits and underscores, starting with a letter`
-      );
-    }
-    if (singular === null || plural === null) {
-      throw new Error(
-        'AI charging unit needs a singular and a plural name, each 1 to 50 characters'
-      );
-    }
-    unit = Object.freeze({ key, singular, plural });
-  } else if (rawUnit !== undefined) {
+  if (!isRecord(rawUnit)) {
+    throw new Error('AI charging needs a unit: { key, singular, plural }');
+  }
+  const unitKey = rawUnit.key;
+  const singular = nonEmptyText(rawUnit.singular, 50);
+  const plural = nonEmptyText(rawUnit.plural, 50);
+  if (typeof unitKey !== 'string' || !ENTITLEMENT_KEY_PATTERN.test(unitKey)) {
     throw new Error(
-      `AI charging way ${chosenWay} takes no unit: the balance is money, or there is none`
+      `AI charging unit key ${JSON.stringify(unitKey)} must be lower-case letters, digits and underscores, starting with a letter`
     );
   }
+  if (singular === null || plural === null) {
+    throw new Error('AI charging unit needs a singular and a plural name, each 1 to 50 characters');
+  }
+  const unit: Readonly<AiChargingUnit> = Object.freeze({ key: unitKey, singular, plural });
 
   const rawCurrencies: unknown = definition.currencies;
   if (!Array.isArray(rawCurrencies) || rawCurrencies.length === 0) {
@@ -432,7 +434,6 @@ export function setAiCharging(definition: AiChargingDefinition): void {
 
   const display = checkDisplay(definition.display, reserve);
 
-  state.wayGuard?.(chosenWay);
   state.charging = Object.freeze({
     way: chosenWay,
     unit,

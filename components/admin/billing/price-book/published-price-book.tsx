@@ -98,7 +98,7 @@ export function PublishedPriceBook({
   // key type cannot name; a key the catalogue lacks fails the component tests.
   const t: PriceBookT = (key, values) => tRaw(key as Parameters<typeof tRaw>[0], values);
   const shown = sectionsFor(charging);
-  const balanceKeys = balanceKeysOf(charging);
+  const balanceKeys = balanceKeysOf();
   const changes = previous ? diffPriceBooks(previous.content, content) : [];
   const ctx: ChangeContext = {
     charging,
@@ -106,7 +106,6 @@ export function PublishedPriceBook({
     ...changeLabels(previous?.content ?? null, content),
   };
   const prev = previous?.number ?? null;
-  const unitKey = charging.way === 'prepaid_unit' ? UNIT_BALANCE_KEY : null;
   const exactUnit = (micros: string) => groupThousands(fromScaledInteger(micros, MICROS_DECIMALS));
 
   return (
@@ -160,9 +159,7 @@ export function PublishedPriceBook({
           aria-labelledby="pv-worth"
         >
           <h2 id="pv-worth" className="text-base font-semibold">
-            {charging.way === 'prepaid_unit'
-              ? t('sections.unitWorth', { unit: charging.unit?.singular ?? '' })
-              : t('sections.conversion')}
+            {t('sections.unitWorth', { unit: charging.unit.singular })}
           </h2>
           {balanceKeys.map((key) => (
             <p key={key}>
@@ -177,10 +174,10 @@ export function PublishedPriceBook({
               <Was change={changeAt(changes, 'conversion', key)} previous={prev} ctx={ctx} />
             </p>
           ))}
-          {shown.unitValue && Object.keys(content.unitValue).length > 0 && (
+          {Object.keys(content.unitValue).length > 0 && (
             <p>
               {t('published.shownAs', {
-                unit: charging.unit?.singular ?? '',
+                unit: charging.unit.singular,
                 values: Object.entries(content.unitValue)
                   .map(([currency, micros]) => `${exactUnit(micros)} ${currency.toUpperCase()}`)
                   .join(t('editor.or')),
@@ -245,96 +242,94 @@ export function PublishedPriceBook({
         </section>
       </div>
 
-      {shown.packs && (
-        <section className="space-y-3" aria-labelledby="pv-packs">
-          <h2 id="pv-packs" className="text-lg font-semibold">
-            {t('sections.packs')}
-          </h2>
-          {content.packs.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
-          ) : (
-            <div className="bg-card overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead>
-                  <tr className="text-muted-foreground border-b text-left text-xs">
-                    <th className="px-3 py-2 font-medium">{t('published.pack')}</th>
-                    {charging.currencies.map((currency) => (
-                      <th key={currency} className="px-3 py-2 text-right font-medium">
-                        {currency.toUpperCase()}
-                      </th>
-                    ))}
-                    <th className="px-3 py-2 font-medium">{t('packFields.expiresAfterDays')}</th>
-                    <th className="px-3 py-2 font-medium">{t('packFields.priceLookupKey')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {content.packs.map((pack) => {
-                    const at = (field: string) => changeAt(changes, 'packs', pack.key, field);
-                    return (
-                      <tr key={pack.key} className="border-b align-top last:border-0">
-                        <td className="px-3 py-2">
-                          {pack.label}
-                          {changeAt(changes, 'packs', pack.key)?.kind === 'added' &&
-                            prev !== null && (
-                              <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
-                                {t('published.newHere', { number: prev })}
-                              </span>
-                            )}
-                        </td>
-                        {charging.currencies.map((currency) => {
-                          const price = pack.prices[currency];
-                          return (
-                            <td key={currency} className="px-3 py-2 text-right tabular-nums">
-                              {price ? (
-                                <>
-                                  {formatBalance(price.micros, unitKey ?? currency, charging)}
+      <section className="space-y-3" aria-labelledby="pv-packs">
+        <h2 id="pv-packs" className="text-lg font-semibold">
+          {t('sections.packs')}
+        </h2>
+        {content.packs.length === 0 ? (
+          <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
+        ) : (
+          <div className="bg-card overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead>
+                <tr className="text-muted-foreground border-b text-left text-xs">
+                  <th className="px-3 py-2 font-medium">{t('published.pack')}</th>
+                  {charging.currencies.map((currency) => (
+                    <th key={currency} className="px-3 py-2 text-right font-medium">
+                      {currency.toUpperCase()}
+                    </th>
+                  ))}
+                  <th className="px-3 py-2 font-medium">{t('packFields.expiresAfterDays')}</th>
+                  <th className="px-3 py-2 font-medium">{t('packFields.priceLookupKey')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {content.packs.map((pack) => {
+                  const at = (field: string) => changeAt(changes, 'packs', pack.key, field);
+                  return (
+                    <tr key={pack.key} className="border-b align-top last:border-0">
+                      <td className="px-3 py-2">
+                        {pack.label}
+                        {changeAt(changes, 'packs', pack.key)?.kind === 'added' &&
+                          prev !== null && (
+                            <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+                              {t('published.newHere', { number: prev })}
+                            </span>
+                          )}
+                      </td>
+                      {charging.currencies.map((currency) => {
+                        const price = pack.prices[currency];
+                        return (
+                          <td key={currency} className="px-3 py-2 text-right tabular-nums">
+                            {price ? (
+                              <>
+                                {formatBalance(price.micros, UNIT_BALANCE_KEY, charging)}
+                                <Was
+                                  change={at(`prices.${currency}.micros`)}
+                                  previous={prev}
+                                  ctx={ctx}
+                                />
+                                <span className="block">
+                                  {formatPrice(price.priceMinor, currency)}
                                   <Was
-                                    change={at(`prices.${currency}.micros`)}
+                                    change={at(`prices.${currency}.priceMinor`)}
                                     previous={prev}
                                     ctx={ctx}
                                   />
-                                  <span className="block">
-                                    {formatPrice(price.priceMinor, currency)}
-                                    <Was
-                                      change={at(`prices.${currency}.priceMinor`)}
-                                      previous={prev}
-                                      ctx={ctx}
-                                    />
-                                  </span>
-                                  <span className="text-muted-foreground block text-xs">
-                                    {price.taxInclusive
-                                      ? t('published.taxIncluded')
-                                      : t('published.plusTax')}
-                                    {' · '}
-                                    {price.taxAt === 'spend'
-                                      ? t('values.taxAtSpend')
-                                      : t('values.taxAtPurchase')}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="text-muted-foreground">{t('values.none')}</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td className="px-3 py-2">
-                          {pack.expiresAfterDays === null
-                            ? t('editor.never')
-                            : t('values.days', { days: pack.expiresAfterDays })}
-                          <Was change={at('expiresAfterDays')} previous={prev} ctx={ctx} />
-                        </td>
-                        <td className="text-muted-foreground px-3 py-2 font-mono text-xs">
-                          {pack.priceLookupKey}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
+                                </span>
+                                <span className="text-muted-foreground block text-xs">
+                                  {price.taxInclusive
+                                    ? t('published.taxIncluded')
+                                    : t('published.plusTax')}
+                                  {' · '}
+                                  {price.taxAt === 'spend'
+                                    ? t('values.taxAtSpend')
+                                    : t('values.taxAtPurchase')}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">{t('values.none')}</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="px-3 py-2">
+                        {pack.expiresAfterDays === null
+                          ? t('editor.never')
+                          : t('values.days', { days: pack.expiresAfterDays })}
+                        <Was change={at('expiresAfterDays')} previous={prev} ctx={ctx} />
+                      </td>
+                      <td className="text-muted-foreground px-3 py-2 font-mono text-xs">
+                        {pack.priceLookupKey}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <div className="grid gap-4 md:grid-cols-2">
         {shown.tokenRates && (
@@ -408,43 +403,41 @@ export function PublishedPriceBook({
           </section>
         )}
 
-        {shown.planAllowances && (
-          <section
-            className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm"
-            aria-labelledby="pv-plans"
-          >
-            <h2 id="pv-plans" className="text-base font-semibold">
-              {t('sections.planAllowances')}
-            </h2>
-            {Object.keys(content.planAllowances).length === 0 ? (
-              <p className="text-muted-foreground">{t('published.noAllowances')}</p>
-            ) : (
-              <table className="w-full">
-                <tbody>
-                  {Object.entries(content.planAllowances).flatMap(([plan, byKey]) =>
-                    Object.entries(byKey).map(([key, micros]) => (
-                      <tr key={`${plan}:${key}`} className="border-b last:border-0">
-                        <td className="py-1.5 pr-2">
-                          {charging.plans.find((p) => p.key === plan)?.label ?? plan}
-                        </td>
-                        <td className="py-1.5 text-right">
-                          {t('published.eachPeriod', {
-                            amount: formatBalance(micros, key, charging),
-                          })}
-                          <Was
-                            change={changeAt(changes, 'planAllowances', plan, key)}
-                            previous={prev}
-                            ctx={ctx}
-                          />
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
+        <section
+          className="bg-card min-w-0 space-y-2 rounded-lg border p-4 text-sm"
+          aria-labelledby="pv-plans"
+        >
+          <h2 id="pv-plans" className="text-base font-semibold">
+            {t('sections.planAllowances')}
+          </h2>
+          {Object.keys(content.planAllowances).length === 0 ? (
+            <p className="text-muted-foreground">{t('published.noAllowances')}</p>
+          ) : (
+            <table className="w-full">
+              <tbody>
+                {Object.entries(content.planAllowances).flatMap(([plan, byKey]) =>
+                  Object.entries(byKey).map(([key, micros]) => (
+                    <tr key={`${plan}:${key}`} className="border-b last:border-0">
+                      <td className="py-1.5 pr-2">
+                        {charging.plans.find((p) => p.key === plan)?.label ?? plan}
+                      </td>
+                      <td className="py-1.5 text-right">
+                        {t('published.eachPeriod', {
+                          amount: formatBalance(micros, key, charging),
+                        })}
+                        <Was
+                          change={changeAt(changes, 'planAllowances', plan, key)}
+                          previous={prev}
+                          ctx={ctx}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </section>
       </div>
 
       <p className="text-muted-foreground text-sm">{t('published.footer')}</p>

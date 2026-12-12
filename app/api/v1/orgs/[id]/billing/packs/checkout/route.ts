@@ -13,8 +13,8 @@
  * with `setWhoMayBuy()`), acting in it, in a browser session, and never in a
  * support session or the install org (`lib/billing/org-access.ts`), as a
  * subscription checkout. Refused with 409 and a sentence: billing off
- * (`billing_off`), no way to charge for AI chosen (`ai_charging_off`), AI
- * billed after the period (`not_prepaid`), a provider that cannot take a
+ * (`billing_off`), no charging for AI use (`ai_charging_off`), a provider
+ * that cannot take a
  * one-off payment (`provider_cannot`), no price list or no price in the
  * org's currency (`not_purchasable`), a price not set up at the provider
  * (`price_missing`), a tax the provider cannot honour (`tax_unsupported`),

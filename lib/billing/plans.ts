@@ -37,7 +37,6 @@ import {
 } from '@/lib/billing/ai-charging';
 import { billingBuyerSlot } from '@/lib/billing/buyers';
 import {
-  AI_CHARGE_METER_KEY,
   checkMeteredItems,
   meteredItemLimits,
   usageNoticeHandlerSlot,
@@ -278,7 +277,6 @@ export function registerPlan(definition: PlanDefinition): void {
   const meteredItems = checkMeteredItems(key, definition.meteredItems, {
     priced: priceLookupKey !== null,
     meterLimitKeys: Object.keys(meterLimits),
-    aiChargingWay: aiChargingSlot().charging?.way ?? null,
   });
   const description =
     typeof definition.description === 'string' ? definition.description.trim() : '';
@@ -319,19 +317,6 @@ export function setFallbackPlan(key: string): void {
   }
   fallbackKey = key;
 }
-
-// A plan billing `ai_charge_minor` registers only under `postpaid` (checked
-// in `checkMeteredItems`); a later `setAiCharging()` that moves away from it
-// would leave that plan billing a meter nothing counts, so it is refused too.
-aiChargingSlot().wayGuard = (way) => {
-  if (way === 'postpaid') return;
-  const billing = [...plans.values()].filter((plan) => AI_CHARGE_METER_KEY in plan.meteredItems);
-  if (billing.length > 0) {
-    throw new Error(
-      `AI charging way ${way} leaves plan(s) ${billing.map((plan) => `"${plan.key}"`).join(', ')} billing "${AI_CHARGE_METER_KEY}", which only postpaid offers`
-    );
-  }
-};
 
 const appInit = createAppInitGate({
   label: 'billing: initAppBilling',

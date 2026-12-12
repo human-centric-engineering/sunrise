@@ -12,8 +12,7 @@
  *      waiting (charged or written off since), writing off none.
  *
  * Platform admin only, from the install org; audited
- * (`org.balance.charges_written_off`). 409 `ai_charging_off`. Under every
- * way to charge, postpaid included.
+ * (`org.balance.charges_written_off`). 409 `ai_charging_off`.
  */
 
 import { writeOffWaitingCharges } from '@/lib/billing/balance/staff';

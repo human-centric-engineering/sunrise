@@ -42,7 +42,6 @@ import { Prisma, type BillingSubscriptionStatus } from '@prisma/client';
 import { applyPlan, type PlanApplied } from '@/lib/billing/apply-plan';
 import { notifyBalanceMoved } from '@/lib/billing/balance/ledger';
 import { reconcilePayment, type PaymentReconciled } from '@/lib/billing/balance/payments';
-import { syncSubscriptionCurrency } from '@/lib/billing/balance/postpaid';
 import { billingProvider } from '@/lib/billing/config';
 import { fallbackPlan, planOf, registeredPlans, type RegisteredPlan } from '@/lib/billing/plans';
 import {
@@ -634,7 +633,9 @@ async function writeSubscription(
     periodEnd: subscription.periodEnd,
     endedAt: subscription.endedAt,
     planKey: toPlan,
-    // Kept as the record had it when the adapter does not report one.
+    // The currency packs are sold in while the org's account has none
+    // (`orgCurrency()`, lib/billing/balance/packs.ts). Kept as the record had
+    // it when the adapter does not report one.
     currency: subscription.currency?.toLowerCase() ?? record?.currency ?? null,
   };
   const recordMatches =
@@ -654,10 +655,6 @@ async function writeSubscription(
   const settingsChanged = writes?.changed ?? false;
 
   await closePeriodIfOver(tx, provider, orgId, record, subscription);
-  if (subscription.status === 'active' || subscription.status === 'past_due') {
-    // Postpaid AI charges are billed in the subscription's currency (§144 t-1221).
-    await syncSubscriptionCurrency(tx, orgId, subscription.currency);
-  }
 
   if (!recordMatches || settingsChanged) {
     const row = { ...data, ...(planWritten ? { planAppliedAt: new Date() } : {}) };

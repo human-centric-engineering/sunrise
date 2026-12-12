@@ -1,9 +1,8 @@
 /**
  * An org's prepaid balance, as its own admins see it (§144 t-1216)
  *
- * GET /api/v1/orgs/[id]/billing/balance?limit=&cursor= — how the app charges
- *     (`prepaid_unit` with its unit's names, or `prepaid_money` with the
- *     currency), the balance, the reserve new work needs, the lots with
+ * GET /api/v1/orgs/[id]/billing/balance?limit=&cursor= — the app's unit and
+ *     its names, the org's currency, the balance, the reserve new work needs, the lots with
  *     something left, and a page of entries newest first, each with its
  *     kind, amount, the balance after it, a label and when. Amounts are
  *     decimal strings of micros. Also (t-1219): `lowBalanceMicros` (below
@@ -21,8 +20,8 @@
  *
  * Admission is the policy's, as for the org's billing (`org.billing`): its
  * OWNER and ADMIN while acting in it, and a platform admin. 409
- * `ai_charging_off` until the app chooses a way to charge, `not_prepaid`
- * under postpaid; 404 for an org that does not exist.
+ * `ai_charging_off` until the app charges for AI use; 404 for an org that
+ * does not exist.
  */
 
 import { withAuth } from '@/lib/auth/guards';

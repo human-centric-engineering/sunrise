@@ -12,8 +12,7 @@
  * **Three invariants** hold after every commit, and `npm run smoke:credits`
  * races debits and a grant against the database to prove them:
  *
- * 1. `balanceMicros` is the sum of the org's entries' `amountMicros`
- *    (prepaid ways; a postpaid entry moves no balance).
+ * 1. `balanceMicros` is the sum of the org's entries' `amountMicros`.
  * 2. While it is zero or more, it is the sum of the lots' `remainingMicros`.
  * 3. While it is negative, every lot's remainder is zero, and the negative
  *    amount is the shortfall the next lot settles.
@@ -324,7 +323,7 @@ export class LockedLedger {
     return written;
   }
 
-  /** An entry that moves no balance and draws no lot: a postpaid charge. */
+  /** An entry that moves no balance and draws no lot: a charge written off, of zero. */
   async record(
     kind: BillingEntryKind,
     amountMicros: bigint,

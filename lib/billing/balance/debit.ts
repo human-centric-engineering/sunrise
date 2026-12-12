@@ -12,8 +12,8 @@
  * not do: each of the debit's entries is reversed once, to its lot when the
  * lot has not lapsed, else as a new grant lot that never expires.
  *
- * Prepaid ways only: with no way chosen, or under `postpaid`, both throw
- * {@link BalanceError} `NOT_PREPAID`, since there is no balance to draw.
+ * While the app does not charge for AI use both throw {@link BalanceError}
+ * `NOT_PREPAID`, since there is no balance to draw.
  */
 
 import { Prisma } from '@prisma/client';
@@ -83,7 +83,7 @@ function requirePrepaid() {
   if (!charging) {
     throw new BalanceError(
       'NOT_PREPAID',
-      'The balance is not in use: the app chose no prepaid way to charge'
+      'The balance is not in use: the app does not charge for AI use'
     );
   }
   return charging;

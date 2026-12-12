@@ -314,10 +314,13 @@ export async function resolveOrgPricing(orgId: string, at: Date): Promise<OrgPri
   };
 }
 
-/** What a balance is held in for an org: `unit`, or its billing currency. */
-export function balanceKeyOf(charging: AiCharging, currency?: string | null): string {
-  if (charging.way === 'prepaid_unit') return UNIT_BALANCE_KEY;
-  return currency ?? charging.currencies[0];
+/**
+ * What a balance is held in, and so what rates and allowances are keyed by:
+ * `unit`, the app's own (credits). A function so a later way to charge can
+ * key by something else.
+ */
+export function balanceKeyOf(): string {
+  return UNIT_BALANCE_KEY;
 }
 
 // ─── Checking a version against the app ──────────────────────────────────────
@@ -337,10 +340,9 @@ export function checkPriceBookForPublish(
   const issues: PriceBookIssue[] = [];
   const add = (path: string, message: string) => issues.push({ path, message });
   const currencies = new Set(charging.currencies);
-  const isUnit = charging.way === 'prepaid_unit';
-  // What a balance can be held in, and so what rates and allowances are keyed by.
-  const balanceKeys = isUnit ? new Set([UNIT_BALANCE_KEY]) : currencies;
-  const conversionKeys = isUnit ? new Set([UNIT_BALANCE_KEY, ...currencies]) : currencies;
+  // What a balance is held in, and so what rates and allowances are keyed by.
+  const balanceKeys = new Set([UNIT_BALANCE_KEY]);
+  const conversionKeys = new Set([UNIT_BALANCE_KEY, ...currencies]);
   const describe = (keys: ReadonlySet<string>) => [...keys].join(', ');
 
   if (content.tiers.length === 0) add('tiers', 'A version needs at least one tier');
@@ -380,12 +382,6 @@ export function checkPriceBookForPublish(
     add('ownKeyFeeBps', 'The app charges no own-key fee');
   }
 
-  if (charging.way === 'postpaid') {
-    if (content.packs.length > 0) add('packs', 'A postpaid app sells no packs');
-    if (Object.keys(content.planAllowances).length > 0) {
-      add('planAllowances', 'A postpaid app has no balance for a plan to include');
-    }
-  }
   content.packs.forEach((pack, index) => {
     for (const code of Object.keys(pack.prices)) {
       if (!currencies.has(code)) {
@@ -408,9 +404,6 @@ export function checkPriceBookForPublish(
     }
   }
 
-  if (!isUnit && Object.keys(content.unitValue).length > 0) {
-    add('unitValue', 'Only a prepaid_unit app has a unit to value');
-  }
   for (const code of Object.keys(content.unitValue)) {
     if (!currencies.has(code)) {
       add(`unitValue.${code}`, `"${code}" is not one of ${describe(currencies)}`);

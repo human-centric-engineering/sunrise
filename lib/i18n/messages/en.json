@@ -1644,7 +1644,6 @@
         },
         "packs": {
           "heading": "Buy {unit}",
-          "headingMoney": "Add to your balance",
           "intro": "You pay on our payment provider's page and come back here. It is added once the payment is confirmed.",
           "loadFailed": "What you can buy could not be loaded. Reload the page to try again.",
           "none": "Nothing is on sale at the moment.",
@@ -1767,21 +1766,6 @@
           "shortfallSettled": "Settled what was owed",
           "older": "Show older activity",
           "newest": "Back to the newest"
-        },
-        "postpaid": {
-          "heading": "AI use this period",
-          "covers": "From {from} to {to}, before tax.",
-          "invoiced": "Added to your invoice on {date}.",
-          "noSubscription": "This calendar month so far. It is invoiced with your plan.",
-          "noBalance": "You pay for AI use after each period, so there is no balance to keep topped up.",
-          "recent": "Recent charges",
-          "none": "No AI use has been charged this period.",
-          "date": "Date",
-          "what": "What happened",
-          "charge": "Charge",
-          "soFar": "Period so far",
-          "usage": "AI use: {label}",
-          "loadFailed": "This period's AI use could not be loaded. Reload the page to try again."
         }
       }
     },
@@ -2668,7 +2652,6 @@
           "startedFrom": "Started from version {number}.",
           "startedEmpty": "Started as an empty price list.",
           "unitIntro": "Balances are in {unit}; organisations are billed in {currencies}.",
-          "moneyIntro": "Organisations are billed in {currencies}.",
           "save": "Save draft",
           "saving": "Saving…",
           "saveFailed": "The draft could not be saved. Try again.",
@@ -2892,10 +2875,6 @@
           "noCurrency": "no currency yet",
           "reserve": "New work is refused below {reserve}",
           "readOnly": "Grants, adjustments and offline purchases can only be made from the install organisation.",
-          "postpaidHeading": "AI use this period",
-          "postpaidInvoice": "Before tax. Added to the org's invoice on {date}.",
-          "postpaidNoSubscription": "Before tax, this calendar month. The org has no subscription period.",
-          "postpaidLoadFailed": "This period's AI use could not be loaded.",
           "topUp": {
             "failed": "Automatic top-up could not be loaded.",
             "off": "Automatic top-up is off.",
@@ -3076,8 +3055,7 @@
             "all": "Try all {count} now",
             "oneTitle": "Try this charge now",
             "allTitle": "Try {count} waiting charges now",
-            "descriptionPrepaid": "Each call is charged at once, at the price in force when it was made, whatever the organisation's status now. A charge may take the balance below zero, as any late charge can.",
-            "descriptionPostpaid": "Each call is charged at once, at the price in force when it was made, whatever the organisation's status now. It is billed in the period it is written in, as a late charge.",
+            "description": "Each call is charged at once, at the price in force when it was made, whatever the organisation's status now. A charge may take the balance below zero, as any late charge can.",
             "submit": "Try now",
             "trying": "Trying…",
             "failed": "The charges could not be tried",

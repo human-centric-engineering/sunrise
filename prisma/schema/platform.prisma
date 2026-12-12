@@ -252,9 +252,9 @@ model OrgBillingSubscription {
   /// a write has not finished, which re-assigning the plan heals.
   planAppliedAt     DateTime?
   /// The subscription's currency, lower-case ISO 4217, as the provider last
-  /// reported it (§144 t-1221); null when the adapter reports none. Under
-  /// postpaid AI charging it is written to the org's billing account, and
-  /// config health compares the two.
+  /// reported it (§144); null when the adapter reports none. An org whose
+  /// billing account has no currency yet buys packs in it, when the app
+  /// sells in it (`orgCurrency()`, lib/billing/balance/packs.ts).
   currency          String?
 
   orgId String @unique
@@ -616,13 +616,13 @@ model BillingLedgerEntry {
   kind               BillingEntryKind
   /// Signed, in micros of the balance's unit. 0 for SHORTFALL_SETTLED.
   amountMicros       BigInt
-  /// The balance after this entry. Under postpaid, the unchanged balance.
+  /// The balance after this entry.
   balanceAfterMicros BigInt
   /// The entries one movement wrote (a debit spanning lots) share this.
   movementId         String
   /// The entry's place in its movement, from 0.
   part               Int                 @default(0)
-  /// The lot it drew from or added; null for a shortfall and under postpaid.
+  /// The lot it drew from or added; null for a shortfall.
   lotId              String?
   lot                BillingLot?         @relation(fields: [lotId], references: [id], onDelete: NoAction)
   /// SHORTFALL_SETTLED: how much of the lot went to the earlier shortfall.

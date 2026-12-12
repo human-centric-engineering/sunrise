@@ -32,8 +32,6 @@ export interface OrgWaitingChargesProps {
   total: number;
   /** Whether this viewer may try or write them off (from the install org). */
   mayChange: boolean;
-  /** How the app charges, for what the retry's confirmation says. */
-  way: StaffBalanceJson['way'];
   /** What a charge's amount is counted in. */
   measure: BalanceMeasure;
   /** Why the sweep does not retry them by itself (the org is exempt or suspended), if so. */
@@ -45,7 +43,6 @@ export function OrgWaitingCharges({
   charges,
   total,
   mayChange,
-  way,
   measure,
   notRetried,
 }: OrgWaitingChargesProps) {
@@ -77,7 +74,6 @@ export function OrgWaitingCharges({
                 orgId={orgId}
                 charges={retryable}
                 all
-                way={way}
                 measure={measure}
               />
             )}
@@ -127,7 +123,6 @@ export function OrgWaitingCharges({
                     orgId={orgId}
                     charges={[{ costLogId: charge.costLogId, what: whatOf(charge) }]}
                     all={false}
-                    way={way}
                     measure={measure}
                   />
                 )}

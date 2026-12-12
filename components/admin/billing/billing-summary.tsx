@@ -28,7 +28,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { minorUnitExponent } from '@/lib/billing/currency';
 import type { OrgBilling } from '@/lib/billing/org-billing';
 
 type Allowance = NonNullable<OrgBilling['allowances']>[number];
@@ -185,17 +184,11 @@ export function BillingSummary({ billing }: BillingSummaryProps) {
                   </TableHeader>
                   <TableBody>
                     {billing.allowances.map((item) => {
-                      // AI spend is US cents; AI use billed after the period
-                      // is minor units of the org's own currency.
+                      // AI spend is US cents.
                       const amount = (n: number) =>
-                        item.currency
-                          ? format.number(n / 10 ** minorUnitExponent(item.currency), {
-                              style: 'currency',
-                              currency: item.currency.toUpperCase(),
-                            })
-                          : item.money
-                            ? format.number(n / 100, { style: 'currency', currency: 'USD' })
-                            : format.number(n);
+                        item.money
+                          ? format.number(n / 100, { style: 'currency', currency: 'USD' })
+                          : format.number(n);
                       return (
                         <TableRow key={item.key}>
                           <TableCell>

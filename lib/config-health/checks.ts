@@ -18,7 +18,6 @@ import { failingChargeSweeps } from '@/lib/billing/balance/charge';
 import { orgsWithFailedRefunds } from '@/lib/billing/balance/payments';
 import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
 import { topUpChargeable } from '@/lib/billing/balance/top-up';
-import { postpaidCurrencyMismatches, postpaidOrgsNotBilled } from '@/lib/billing/balance/postpaid';
 import {
   billingEnabled,
   billingProviderState,
@@ -290,7 +289,7 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     key: 'billing_packs_unsupported',
     label: 'Packs at checkout',
     severity: 'warning',
-    applicable: () => billingEnabled() && aiCharging() !== null && aiCharging()?.way !== 'postpaid',
+    applicable: () => billingEnabled() && aiCharging() !== null,
     description:
       'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
       'take a one-off payment, so no organisation can buy one: every pack checkout is refused.',
@@ -308,7 +307,7 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     key: 'billing_top_up_unsupported',
     label: 'Automatic top-up',
     severity: 'info',
-    applicable: () => billingEnabled() && aiCharging() !== null && aiCharging()?.way !== 'postpaid',
+    applicable: () => billingEnabled() && aiCharging() !== null,
     description:
       'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
       'charge a saved card without the customer present, so no organisation can turn on ' +
@@ -320,8 +319,8 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     docsPath: '.context/billing/prepaid-balances.md',
     detect: topUpChargeable,
   },
-  // AI charging (§144 t-1215). Each applies only once the app chose a way to
-  // charge (setAiCharging()), so an install that does not charge sees none.
+  // AI charging (§144 t-1215). Each applies only once the app turned charging
+  // on (setAiCharging()), so an install that does not charge sees none.
   {
     key: 'ai_charging_price_book',
     label: 'Price list for AI charging',
@@ -329,7 +328,7 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     applicable: () => aiCharging() !== null,
     description:
       'The app charges for AI use and no price list has been published, so nothing can be ' +
-      'priced: organisations on a prepaid balance are refused paid AI calls, and no charge is made.',
+      'priced: organisations are refused paid AI calls, and no charge is made.',
     remediation:
       'Draft a price list version, fill in its tiers and rates, and publish it ' +
       '(POST /api/v1/admin/billing/price-book, then …/[id]/publish).',
@@ -402,41 +401,6 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'such refund is resolved.',
     docsPath: '.context/billing/prepaid-balances.md',
     detect: async (): Promise<boolean> => (await orgsWithFailedRefunds()).length === 0,
-  },
-  // Billing AI use after the period (§144 t-1221). Only under postpaid.
-  {
-    key: 'ai_charging_postpaid_unbilled',
-    label: 'AI use recorded and not billed',
-    severity: 'warning',
-    applicable: () => aiCharging()?.way === 'postpaid',
-    description:
-      'An organisation was charged for AI use in the last 31 days and has no live subscription ' +
-      'at the payment provider in use on a plan that bills ai_charge_minor, so its charges are ' +
-      'recorded and nothing is billed.',
-    remediation:
-      'Have the organisation subscribe to a plan that bills ai_charge_minor, or check the ' +
-      'payment provider (BILLING_PROVIDER) and its webhook.',
-    docsPath: '.context/billing/prepaid-balances.md',
-    detect: async (): Promise<boolean> => {
-      const state = billingProviderState();
-      return (await postpaidOrgsNotBilled(state.on ? state.providerKey : null)).length === 0;
-    },
-  },
-  {
-    key: 'ai_charging_currency_mismatch',
-    label: 'Subscription in another currency than the AI charges',
-    severity: 'warning',
-    applicable: () => aiCharging()?.way === 'postpaid',
-    description:
-      "An organisation's subscription is in a currency other than its billing currency: either " +
-      'it has already been charged for AI use in its billing currency, which is not converted, ' +
-      'or the app does not bill in the subscription’s currency. The provider bills the reported ' +
-      'minor units in the subscription’s currency.',
-    remediation:
-      'Move the subscription to a price in the billing currency at the provider, or settle the ' +
-      "organisation's charges by hand.",
-    docsPath: '.context/billing/prepaid-balances.md',
-    detect: async (): Promise<boolean> => (await postpaidCurrencyMismatches()).length === 0,
   },
   {
     key: 'db_pooler',

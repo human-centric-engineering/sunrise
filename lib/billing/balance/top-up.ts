@@ -32,7 +32,6 @@ import { MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { orgCurrency } from '@/lib/billing/balance/packs';
 import { billingProvider, billingProviderChargesWithoutCustomer } from '@/lib/billing/config';
 import { minorUnitExponent } from '@/lib/billing/currency';
-import { aiCharging } from '@/lib/billing/plans';
 import { priceBookVersionAt, resolveOrgPricing } from '@/lib/billing/price-book';
 import type { BillingProvider } from '@/lib/billing/provider';
 import { lockOrgBilling } from '@/lib/billing/subscriptions';
@@ -59,7 +58,6 @@ export const TOP_UP_COUNTED: readonly BillingPaymentStatus[] = [
 export type TopUpErrorCode =
   | 'BILLING_OFF'
   | 'AI_CHARGING_OFF'
-  | 'NOT_PREPAID'
   /** The provider in use cannot charge a saved card without the customer. */
   | 'PROVIDER_CANNOT'
   | 'ORG_NOT_FOUND'
@@ -267,23 +265,12 @@ function money(locale: string, minor: bigint, currency: string): string {
   });
 }
 
-/** An amount of balance in `locale`: money, or a count of the app's unit. */
-function balanceAmount(
-  locale: string,
-  micros: bigint,
-  charging: AiCharging,
-  currency: string
-): string {
+/** An amount of balance in `locale`: a count of the app's unit. */
+function balanceAmount(locale: string, micros: bigint, charging: AiCharging): string {
   const major = Number(micros) / 1_000_000;
-  if (charging.way === 'prepaid_unit' && charging.unit) {
-    const count = formatterFor(locale).number(major, { maximumFractionDigits: 2 });
-    const shown = Math.round(major * 100) / 100;
-    return `${count} ${shown === 1 ? charging.unit.singular : charging.unit.plural}`;
-  }
-  return formatterFor(locale).number(major, {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  });
+  const count = formatterFor(locale).number(major, { maximumFractionDigits: 2 });
+  const shown = Math.round(major * 100) / 100;
+  return `${count} ${shown === 1 ? charging.unit.singular : charging.unit.plural}`;
 }
 
 /**
@@ -317,7 +304,7 @@ export async function topUpTerms(
   const price = money(locale, priced.priceMinor, priced.currency);
   const paragraphs = [
     t('pack', {
-      threshold: balanceAmount(locale, settings.thresholdMicros, charging, priced.currency),
+      threshold: balanceAmount(locale, settings.thresholdMicros, charging),
       pack: priced.packLabel,
       price,
       taxInclusive: String(priced.taxInclusive),
@@ -428,7 +415,7 @@ async function resolveTopUp(
 }
 
 /**
- * Billing is on, the app sells from a prepaid balance, and the provider can
+ * Billing is on, the app charges for AI use, and the provider can
  * charge without the customer; else the refusal, with a sentence.
  */
 async function assertMayTopUp(): Promise<AiCharging> {
@@ -436,12 +423,7 @@ async function assertMayTopUp(): Promise<AiCharging> {
   if (!provider) throw new TopUpError('BILLING_OFF', 'Billing is not switched on');
   const charging = prepaidCharging();
   if (!charging) {
-    throw aiCharging()
-      ? new TopUpError(
-          'NOT_PREPAID',
-          'This app bills AI use after the period, so there is no balance to top up.'
-        )
-      : new TopUpError('AI_CHARGING_OFF', 'AI charging is off: there is no balance to top up.');
+    throw new TopUpError('AI_CHARGING_OFF', 'AI charging is off: there is no balance to top up.');
   }
   if (!chargesWithoutCustomer(provider)) {
     throw new TopUpError('PROVIDER_CANNOT', topUpProviderCannotMessage(provider.key));

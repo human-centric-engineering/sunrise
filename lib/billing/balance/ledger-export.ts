@@ -20,7 +20,7 @@
  * rows are in the all-orgs file, with the org's id and name blank.
  *
  * **Units.** Amounts are whole micros of the balance's unit (the `unit`
- * column: the app's unit under `prepaid_unit`, else the currency); money is
+ * column: the app's unit); money is
  * whole minor units of `lot_currency`. Dates are UTC.
  *
  * **The provider's payment and invoice reference** is the lot's `reference`
@@ -57,7 +57,7 @@ export interface LedgerExportRow {
   orgId: string | null;
   orgName: string | null;
   kind: BillingEntryKind;
-  /** What a micro is a millionth of: the app's unit, or the currency. */
+  /** What a micro is a millionth of: the app's unit. */
   unit: string | null;
   amountMicros: bigint;
   balanceAfterMicros: bigint;
@@ -174,18 +174,6 @@ function after(
   };
 }
 
-/** What a micro is a millionth of, for one entry. */
-function unitOf(
-  charging: AiCharging,
-  accountCurrency: string | null | undefined,
-  lotCurrency: string | null
-): string | null {
-  if (charging.way === 'prepaid_unit') return charging.unit?.key ?? null;
-  // A money balance, or postpaid charges: the org's currency, which pricing
-  // takes as the app's first while the account has none.
-  return accountCurrency ?? lotCurrency ?? charging.currencies[0] ?? null;
-}
-
 /** One page of entries, joined to their lots, versions, orgs and accounts. */
 async function readPage(
   filter: LedgerExportFilter,
@@ -209,7 +197,7 @@ async function readPage(
     const lotIds = unique(entries.map((e) => e.lotId));
     const versionIds = unique(entries.map((e) => e.priceBookVersionId));
     const orgIds = unique(entries.map((e) => e.orgId));
-    const [lots, versions, orgs, accounts] = await Promise.all([
+    const [lots, versions, orgs] = await Promise.all([
       lotIds.length === 0
         ? []
         : prisma.billingLot.findMany({
@@ -233,17 +221,10 @@ async function readPage(
       orgIds.length === 0
         ? []
         : prisma.org.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } }),
-      orgIds.length === 0
-        ? []
-        : prisma.orgBillingAccount.findMany({
-            where: { orgId: { in: orgIds } },
-            select: { orgId: true, currency: true },
-          }),
     ]);
     const lotOf = new Map(lots.map((lot) => [lot.id, lot]));
     const numberOf = new Map(versions.map((v) => [v.id, v.number]));
     const nameOf = new Map(orgs.map((org) => [org.id, org.name]));
-    const currencyOf = new Map(accounts.map((a) => [a.orgId, a.currency]));
 
     const rows = entries.map((entry): LedgerExportRow => {
       const lot = entry.lotId === null ? undefined : lotOf.get(entry.lotId);
@@ -254,11 +235,7 @@ async function readPage(
         orgId: entry.orgId,
         orgName: entry.orgId === null ? null : (nameOf.get(entry.orgId) ?? null),
         kind: entry.kind,
-        unit: unitOf(
-          charging,
-          entry.orgId === null ? null : currencyOf.get(entry.orgId),
-          lot?.currency ?? null
-        ),
+        unit: charging.unit.key,
         amountMicros: entry.amountMicros,
         balanceAfterMicros: entry.balanceAfterMicros,
         settledMicros: entry.settledMicros,

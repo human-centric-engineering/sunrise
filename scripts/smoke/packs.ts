@@ -72,7 +72,7 @@ const PROVIDER = 'smoke';
 const SECRET = 'smoke-packs-secret';
 const FIXTURE_NOTE = 'smoke:packs fixture';
 const PACK = 'smoke_pack_10';
-/** The pack: £10.00 before tax buys 10,000,000 micros of a pound. */
+/** The pack: £10.00 before tax buys 10 credits (10,000,000 micros). */
 const PACK_MICROS = 10_000_000n;
 const PRICE_MINOR = 1_000n;
 const TAX_MINOR = 200n;
@@ -191,7 +191,7 @@ async function fixtureVersion(): Promise<string> {
     if (found) return found.id;
     const content: PriceBookContent = {
       ...emptyPriceBookContent(),
-      microsPerUsd: { gbp: 790_000n },
+      microsPerUsd: { unit: 100_000_000n },
       tiers: [{ key: 'standard', label: 'Standard', markupBps: 2_000 }],
       defaultTier: 'standard',
       packs: [
@@ -297,7 +297,7 @@ async function main(): Promise<void> {
   // The app's choices, made here because lib/app/billing.ts ships with none.
   aiCharging();
   setAiCharging({
-    way: 'prepaid_money',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
     currencies: ['gbp'],
     rule: 'cost_plus_markup',
     refundRule: 'claw_back',

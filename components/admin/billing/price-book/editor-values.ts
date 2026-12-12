@@ -88,9 +88,9 @@ export interface EditorValues {
 const micros = (value: string) => fromScaledInteger(value, MICROS_DECIMALS);
 const fromBps = (bps: number | null) => (bps === null ? '' : basisPointsToPercent(bps));
 
-/** The keys the conversion section shows: the balance keys, then (unit only) nothing else. */
-export function conversionKeysOf(charging: StaffChargingView): string[] {
-  return balanceKeysOf(charging);
+/** The keys the conversion section shows: the balance keys. */
+export function conversionKeysOf(): string[] {
+  return balanceKeysOf();
 }
 
 /** The currencies a pack is priced in: the app's, then any the content holds besides. */
@@ -133,10 +133,10 @@ export function contentToValues(
   content: PriceBookContentWire,
   charging: StaffChargingView
 ): EditorValues {
-  const balanceKeys = balanceKeysOf(charging);
+  const balanceKeys = balanceKeysOf();
   return {
     conversion: Object.fromEntries(
-      conversionKeysOf(charging).map((key) => [
+      conversionKeysOf().map((key) => [
         key,
         content.microsPerUsd[key] === undefined ? '' : micros(content.microsPerUsd[key]),
       ])
@@ -218,23 +218,17 @@ function setOrDelete(record: Record<string, string>, key: string, value: string 
   else record[key] = value;
 }
 
-/** Which of the price list's sections the app's way of charging uses. */
+/** Which of the price list's optional sections the app's choices use. */
 export interface ShownSections {
-  unitValue: boolean;
   ownKeyFee: boolean;
   tokenRates: boolean;
-  packs: boolean;
-  planAllowances: boolean;
 }
 
-/** Which sections the app's way of charging uses: the others are not shown, and pass through. */
+/** Which optional sections the app's choices use: the others are not shown, and pass through. */
 export function sectionsFor(charging: StaffChargingView): ShownSections {
   return {
-    unitValue: charging.way === 'prepaid_unit',
     ownKeyFee: charging.ownKeyFee,
     tokenRates: charging.rule === 'per_native_token',
-    packs: charging.way !== 'postpaid',
-    planAllowances: charging.way !== 'postpaid',
   };
 }
 
@@ -252,28 +246,21 @@ export function valuesToContent(
   // does not read, which the form hides, is cleared where publishing would
   // refuse it, so a draft copied before the app changed how it charges can
   // still be published from the page. Anything publishing accepts is kept.
-  const conversionAllowed = new Set([
-    ...(charging.way === 'prepaid_unit' ? [UNIT_BALANCE_KEY] : []),
-    ...charging.currencies,
-  ]);
+  const conversionAllowed = new Set([UNIT_BALANCE_KEY, ...charging.currencies]);
   const microsPerUsd = Object.fromEntries(
     Object.entries(original.microsPerUsd).filter(([key]) => conversionAllowed.has(key))
   );
-  for (const key of conversionKeysOf(charging)) {
+  for (const key of conversionKeysOf()) {
     setOrDelete(microsPerUsd, key, scaled(values.conversion[key] ?? '', MICROS_DECIMALS));
   }
   // Only the app's currencies: a stale one has no field, and publishing refuses it.
-  const unitValue: Record<string, string> = shown.unitValue
-    ? Object.fromEntries(
-        Object.entries(original.unitValue).filter(([currency]) =>
-          charging.currencies.includes(currency)
-        )
-      )
-    : {};
-  if (shown.unitValue) {
-    for (const currency of charging.currencies) {
-      setOrDelete(unitValue, currency, scaled(values.unitValue[currency] ?? '', MICROS_DECIMALS));
-    }
+  const unitValue: Record<string, string> = Object.fromEntries(
+    Object.entries(original.unitValue).filter(([currency]) =>
+      charging.currencies.includes(currency)
+    )
+  );
+  for (const currency of charging.currencies) {
+    setOrDelete(unitValue, currency, scaled(values.unitValue[currency] ?? '', MICROS_DECIMALS));
   }
   const bps = (typed: string) => (typed.trim() === '' ? null : percentToBasisPoints(typed));
 
@@ -335,34 +322,31 @@ export function valuesToContent(
       : charging.rule === 'cost_plus_markup'
         ? null
         : original.fallbackMarkupBps,
-    packs: shown.packs
-      ? values.packs.map((pack) => ({
-          key: pack.key.trim(),
-          label: pack.label.trim(),
-          priceLookupKey: pack.priceLookupKey.trim(),
-          expiresAfterDays:
-            pack.expiresAfterDays.trim() === '' ? null : Number(pack.expiresAfterDays),
-          prices: Object.fromEntries(
-            pack.prices.flatMap((price) => {
-              const amount = scaled(price.amount, MICROS_DECIMALS);
-              const minor = scaled(price.price, priceDecimals(price.currency));
-              if (amount === undefined || minor === undefined) return [];
-              return [
-                [
-                  price.currency,
-                  {
-                    micros: amount,
-                    priceMinor: minor,
-                    taxInclusive: price.taxInclusive,
-                    taxAt: price.taxAt,
-                  },
-                ],
-              ];
-            })
-          ),
-        }))
-      : [],
-    planAllowances: shown.planAllowances ? planAllowances : {},
+    packs: values.packs.map((pack) => ({
+      key: pack.key.trim(),
+      label: pack.label.trim(),
+      priceLookupKey: pack.priceLookupKey.trim(),
+      expiresAfterDays: pack.expiresAfterDays.trim() === '' ? null : Number(pack.expiresAfterDays),
+      prices: Object.fromEntries(
+        pack.prices.flatMap((price) => {
+          const amount = scaled(price.amount, MICROS_DECIMALS);
+          const minor = scaled(price.price, priceDecimals(price.currency));
+          if (amount === undefined || minor === undefined) return [];
+          return [
+            [
+              price.currency,
+              {
+                micros: amount,
+                priceMinor: minor,
+                taxInclusive: price.taxInclusive,
+                taxAt: price.taxAt,
+              },
+            ],
+          ];
+        })
+      ),
+    })),
+    planAllowances,
   };
 }
 

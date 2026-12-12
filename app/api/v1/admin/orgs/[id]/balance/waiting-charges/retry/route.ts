@@ -16,8 +16,7 @@
  *      tried.
  *
  * Platform admin only, from the install org; audited
- * (`org.balance.charges_retried`). 409 `ai_charging_off`. Under every way to
- * charge, postpaid included.
+ * (`org.balance.charges_retried`). 409 `ai_charging_off`.
  */
 
 import { retryWaitingCharges } from '@/lib/billing/balance/staff';

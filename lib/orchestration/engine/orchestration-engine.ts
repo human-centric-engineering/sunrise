@@ -403,8 +403,7 @@ export class OrchestrationEngine {
 
   /**
    * The execution's admission marker (§144 t-1216), or `null` when it runs
-   * inside work already admitted. At rest, and under postpaid, no balance
-   * applies, so every execution is admitted without a read.
+   * inside work already admitted. At rest no balance applies, so every execution is admitted without a read.
    *
    * A new execution is asked the balance and, below the reserve, never starts:
    * this throws the refusal (`SpendCapExceededError`, cap `balance`). The

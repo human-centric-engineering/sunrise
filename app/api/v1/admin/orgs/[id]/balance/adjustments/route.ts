@@ -12,7 +12,7 @@
  *      mark in the same transaction; 404 when it carries none.
  *
  * Platform admin only, from the install org; audited (`org.balance.adjust`).
- * 409 `ai_charging_off` / `not_prepaid`.
+ * 409 `ai_charging_off`.
  */
 
 import { adjustBalance } from '@/lib/billing/balance/staff';

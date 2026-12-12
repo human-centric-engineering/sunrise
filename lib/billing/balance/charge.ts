@@ -4,8 +4,7 @@
  *
  * **Inline, after the cost row commits.** `writeCostLog` calls
  * {@link chargeCostRowQuietly} with the row it just created, as a second
- * transaction: price it, then under a prepaid way debit it, under postpaid
- * record it. A failure is logged and swallowed, so a failed charge never
+ * transaction: price it, then debit it from the org's balance. A failure is logged and swallowed, so a failed charge never
  * loses a cost row.
  *
  * **The sweep makes it durable.** {@link aiChargeSweep}, a per-org job every
@@ -165,7 +164,7 @@ function neverCharged(charging: AiCharging, row: AiCostLog): boolean {
 
 /**
  * Charge one cost row: price it as of its `createdAt` under the org's
- * version and terms, then debit it (prepaid) or record it (postpaid), once.
+ * version and terms, then debit it from the org's balance, once.
  * Throws on a database or pricing failure; {@link chargeCostRowQuietly} is
  * the form that never does.
  *
@@ -181,18 +180,13 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
   if (!row.chargeable || neverCharged(charging, row)) return 'not_charged';
 
   // Priced before the account row is taken, so the lock is held for a few
-  // statements, not for the price book reads. The currency read here is
-  // checked again under the lock, since it can be fixed meanwhile.
-  const account = await runAsOrg(orgId, () =>
-    prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { currency: true } })
-  );
+  // statements, not for the price book reads.
   let charge: AiCharge;
   try {
     charge = await priceAiCall({
       orgId,
       at: row.createdAt,
       cost: costRowOf(row),
-      currency: account?.currency ?? null,
       // Decided when the call was made: the row is chargeable.
       askExempt: false,
     });
@@ -228,19 +222,7 @@ export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
         select: { id: true },
       });
       if (done) return 'already_charged';
-      // Priced unlocked, in the currency the account held then. A webhook may
-      // have fixed another since (an account with no currency, no charge yet):
-      // this charge is left to the sweep, which prices it again.
-      if (ledger.account.currency !== (account?.currency ?? null)) {
-        throw new Error(
-          "The org's billing currency changed while the call was priced; the sweep prices it again"
-        );
-      }
-      if (charging.way === 'postpaid') {
-        await ledger.record('USAGE', -charge.chargeMicros, fields);
-      } else {
-        await ledger.draw('USAGE', charge.chargeMicros, fields);
-      }
+      await ledger.draw('USAGE', charge.chargeMicros, fields);
       return 'charged';
     });
   } catch (error) {
@@ -599,10 +581,8 @@ async function sweepOrg(
   }
 
   // The watermark passes settled rows only (a row with a recorded failure is
-  // not in this query: the retry pass keeps it, whatever the watermark; under
-  // postpaid its late charge is billed in the period it is written in, by the
-  // LATE rule, review round 2), and trails the newest row looked
-  // at by an hour. A full batch may have more behind it, so it stops at the
+  // not in this query: the retry pass keeps it, whatever the watermark), and
+  // trails the newest row looked at by an hour. A full batch may have more behind it, so it stops at the
   // last row the batch reached; an empty or short one has looked up to `newest`.
   const full = rows.length === SWEEP_BATCH;
   const reached = full ? rows[rows.length - 1].createdAt : newest;

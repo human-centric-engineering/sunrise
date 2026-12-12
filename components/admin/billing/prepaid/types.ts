@@ -5,7 +5,6 @@
  */
 
 import type { OrgBalanceView, StaffBalanceView } from '@/lib/billing/balance/staff';
-import type { OrgPeriodChargesView } from '@/lib/billing/balance/period-charges';
 import type { TopUpTerms, TopUpView } from '@/lib/billing/balance/top-up';
 
 /** `T` as JSON carries it: `bigint` and `Date` become strings. */
@@ -31,14 +30,11 @@ export type TopUpJson = Json<TopUpView> & {
   cardNeeded?: boolean;
 };
 
-/** `GET /api/v1/orgs/[id]/billing/ai-use`. */
-export type PeriodChargesJson = Json<OrgPeriodChargesView>;
-
 /** `GET /api/v1/admin/orgs/[id]/balance`. */
 export type StaffBalanceJson = Json<StaffBalanceView> & { orgId: string; mayChange: boolean };
 
-/** What an amount of balance is counted in: the app's unit, or money. */
+/** What an amount of balance is counted in: the app's unit, and the org's currency for money beside it. */
 export interface BalanceMeasure {
-  unit: { singular: string; plural: string } | null;
+  unit: { singular: string; plural: string };
   currency: string | null;
 }

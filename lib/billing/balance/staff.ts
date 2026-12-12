@@ -59,12 +59,7 @@ import { runAsOrg } from '@/lib/tenancy/context';
 function requirePrepaid() {
   const charging = prepaidCharging();
   if (!charging) {
-    throw new BalanceError(
-      'NOT_PREPAID',
-      aiCharging()
-        ? 'The app bills AI use after the period (postpaid), so there is no balance to change'
-        : 'AI charging is off: the app chose no way to charge'
-    );
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app does not charge for AI use');
   }
   return charging;
 }
@@ -90,8 +85,7 @@ export interface StaffActResult {
 
 /**
  * What staff trying one waiting AI charge again did (t-1237): charged, with
- * what it took in micros of the balance's unit (under postpaid, of the
- * currency); already charged by the sweep; settled with nothing to charge;
+ * what it took in micros of the balance's unit; already charged by the sweep; settled with nothing to charge;
  * or failed again, with the error's class or code, never its message.
  */
 export type WaitingChargeRetry =
@@ -289,8 +283,7 @@ export const MAX_WRITE_OFF = 100;
  * Write off AI charges that failed and are waiting (t-1233): for each cost
  * row, a USAGE entry of zero whose `notCharged` is `written_off` and whose
  * reason is staff's, and its `FailedAiCharge` deleted, so the sweep never
- * retries it and the ledger's CSV shows it. Under any way to charge, since a
- * postpaid org's charges wait too.
+ * retries it and the ledger's CSV shows it.
  *
  * Staff decide on the charges they saw: under the account row (which the
  * sweep's charge also takes), every one must still be waiting, or nothing is
@@ -382,9 +375,8 @@ const RETRY_SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
  * whose cost row is gone (`cost_row_missing`) cannot be priced, so naming
  * one refuses the act too: it can only be written off. Each charge then
  * takes the account row itself, with the part-0 check under it, so a sweep
- * racing this charges it once and this answers `already_charged`. Under a
- * prepaid way a charge may take the balance below zero, as any late charge
- * can; under postpaid it is billed by the LATE rule.
+ * racing this charges it once and this answers `already_charged`. A charge
+ * may take the balance below zero, as any late charge can.
  *
  * One that goes through (or needs nothing) loses its record; one that fails
  * keeps it, its last failure and code moved, and never brought back if staff
@@ -700,9 +692,7 @@ const WAITING_SELECT = {
 
 /** Everything about an org's balance, for platform staff. */
 export interface StaffBalanceView {
-  /** How the app charges: under `postpaid` there are no lots and no balance to change. */
-  way: 'prepaid_unit' | 'prepaid_money' | 'postpaid';
-  unit: { key: string; singular: string; plural: string } | null;
+  unit: { key: string; singular: string; plural: string };
   account: {
     currency: string | null;
     balanceMicros: bigint;
@@ -717,7 +707,7 @@ export interface StaffBalanceView {
   spendableMicros: bigint;
   /** The org's billing currency: its account's, else what it would buy in; null when unknown. */
   currency: string | null;
-  /** New work is refused below this balance (prepaid only). */
+  /** New work is refused below this balance. */
   reserveMicros: bigint;
   /** Whether the org sees the reason given for a grant (`display.showGrantReason`), for the grant form. */
   orgSeesGrantReason: boolean;
@@ -727,7 +717,7 @@ export interface StaffBalanceView {
   /**
    * AI charges that failed and wait to be charged or written off (t-1233),
    * the longest waiting first, at most {@link MAX_WRITE_OFF}; and how many
-   * there are in all. Under every way to charge.
+   * there are in all.
    */
   waitingCharges: (Prisma.FailedAiChargeGetPayload<{ select: typeof WAITING_SELECT }> & {
     /** Its cost row has been pruned (t-1237): it cannot be tried again, only written off. */
@@ -763,22 +753,15 @@ async function costsOf(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((row) => [row.id, row.totalCostUsd.toFixed(6)]));
 }
 
-/**
- * Everything about an org's balance, for platform staff. Under `postpaid`
- * there is no balance: the account (its currency) and the entries, each
- * with how it was priced, are still shown (t-1219).
- */
+/** Everything about an org's balance, for platform staff (t-1219). */
 export async function staffBalanceView(
   orgId: string,
   page: EntryPage,
   now: Date = new Date()
 ): Promise<StaffBalanceView> {
   await requireOrg(orgId);
-  const charging = aiCharging();
-  if (!charging)
-    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
-  const prepaid = prepaidCharging();
-  const shown = prepaid ? await orgPriceListShown(orgId, prepaid, now) : null;
+  const charging = requirePrepaid();
+  const shown = await orgPriceListShown(orgId, charging, now);
   return runAsOrg(orgId, async () => {
     const account = await prisma.orgBillingAccount.findUnique({
       where: { orgId },
@@ -789,13 +772,11 @@ export async function staffBalanceView(
         createdAt: true,
       },
     });
-    const lots = prepaid
-      ? await prisma.billingLot.findMany({
-          where: { orgId },
-          orderBy: { createdAt: 'desc' },
-          select: LOT_SELECT,
-        })
-      : [];
+    const lots = await prisma.billingLot.findMany({
+      where: { orgId },
+      orderBy: { createdAt: 'desc' },
+      select: LOT_SELECT,
+    });
     const waitingCharges = await prisma.failedAiCharge.findMany({
       where: { orgId },
       orderBy: [{ firstFailedAt: 'asc' }, { costLogId: 'asc' }],
@@ -811,27 +792,21 @@ export async function staffBalanceView(
     const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
     // What the org can spend, as its own view reads it: lots past their date
     // that no writer has lapsed yet are left out (review round 1).
-    const lapsed = prepaid
-      ? await prisma.billingLot.aggregate({
-          where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
-          _sum: { remainingMicros: true },
-        })
-      : null;
-    const spendableMicros = (account?.balanceMicros ?? 0n) - (lapsed?._sum.remainingMicros ?? 0n);
-    // Postpaid prices in the app's first currency until the account has one,
-    // as `postpaidCurrency()` does.
-    const currency =
-      account?.currency ?? (prepaid ? (shown?.currency ?? null) : (charging.currencies[0] ?? null));
+    const lapsed = await prisma.billingLot.aggregate({
+      where: { orgId, remainingMicros: { gt: 0n }, expiresAt: { lte: now } },
+      _sum: { remainingMicros: true },
+    });
+    const spendableMicros = (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n);
+    const currency = account?.currency ?? shown?.currency ?? null;
     return {
-      way: charging.way,
       spendableMicros,
-      unit: charging.unit ? { ...charging.unit } : null,
+      unit: { ...charging.unit },
       account,
       currency,
       reserveMicros: charging.reserveMicros,
       orgSeesGrantReason: displayOf(charging).showGrantReason,
       worth:
-        charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros
+        currency && shown?.unitValueMicros
           ? {
               currency,
               unitValueMicros: shown.unitValueMicros,
@@ -945,8 +920,7 @@ export interface OrgPackOffer {
 
 /** An org's balance as its OWNER and ADMIN see it: no cost, markup, tier rate or conversion. */
 export interface OrgBalanceView {
-  way: 'prepaid_unit' | 'prepaid_money';
-  unit: { key: string; singular: string; plural: string } | null;
+  unit: { key: string; singular: string; plural: string };
   currency: string | null;
   balanceMicros: bigint;
   reserveMicros: bigint;
@@ -959,8 +933,7 @@ export interface OrgBalanceView {
   /**
    * What the balance is worth in the org's currency, at the price list's
    * display value of one unit (`unitValueMicros`: micros of money). `null`
-   * when there is nothing to say it in (a balance held in money, no currency
-   * yet, no display value). **Absent** when the app turned it off
+   * when there is nothing to say it in (no currency yet, no display value). **Absent** when the app turned it off
    * (`display.showWorth: false`): not sent, not merely hidden.
    */
   worth?: { currency: string; unitValueMicros: bigint; amountMinor: bigint } | null;
@@ -1030,8 +1003,7 @@ async function orgPriceListShown(
             ]
           : [];
       }),
-      unitValueMicros:
-        charging.way === 'prepaid_unit' ? (content.unitValue[currency] ?? null) : null,
+      unitValueMicros: content.unitValue[currency] ?? null,
     };
   } catch (error) {
     logger.error("billing: could not read the org's price list for its billing page", {
@@ -1127,10 +1099,10 @@ export async function orgBalanceView(
       account?.currency ??
       // What the packs are priced in, so the balance and the packs agree (review round 3).
       shown?.currency ??
-      (charging.way === 'prepaid_money' ? charging.currencies[0] : null);
+      null;
     const balanceMicros = (account?.balanceMicros ?? 0n) - (lapsed._sum.remainingMicros ?? 0n);
     const worth =
-      charging.way === 'prepaid_unit' && currency && shown?.unitValueMicros
+      currency && shown?.unitValueMicros
         ? {
             currency,
             unitValueMicros: shown.unitValueMicros,
@@ -1142,8 +1114,7 @@ export async function orgBalanceView(
           }
         : null;
     return {
-      way: charging.way === 'prepaid_unit' ? 'prepaid_unit' : 'prepaid_money',
-      unit: charging.unit ? { ...charging.unit } : null,
+      unit: { ...charging.unit },
       currency,
       balanceMicros,
       reserveMicros: charging.reserveMicros,

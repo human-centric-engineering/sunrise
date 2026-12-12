@@ -113,12 +113,7 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
 
   const pricing = await resolveOrgPricing(orgId, period.start);
   if (!pricing) return false;
-  const account = await prisma.orgBillingAccount.findUnique({
-    where: { orgId },
-    select: { currency: true },
-  });
-  const amount =
-    pricing.version.content.planAllowances[planKey]?.[balanceKeyOf(charging, account?.currency)];
+  const amount = pricing.version.content.planAllowances[planKey]?.[balanceKeyOf()];
   if (amount === undefined || amount <= 0n) return false;
 
   try {
@@ -158,8 +153,7 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
 /**
  * The hourly per-org job (`balanceExpiry`): lapse the org's lots that are
  * due, and make its plan allowance for the period it is in. Runs as the org
- * the job visits; at rest, under postpaid and for an exempt org it makes no
- * query.
+ * the job visits; at rest and for an exempt org it makes no query.
  */
 export async function balanceExpiry(now: Date = new Date()): Promise<BalanceExpiryResult> {
   const charging = prepaidCharging();
@@ -197,8 +191,8 @@ const NONE_DELETED: FinancialRecordPruneResult = {
  * org's) older than the app's retention period (t-1230), a batch at a time. A system job: a
  * detached row is no org's, so no org's scope can see it. An entry is deleted
  * with the entry reversing it, and a lot only once no entry names it. At rest
- * (no way to charge chosen) it makes no query, as every job here does, so a
- * declared period applies while the app charges in some way: an app that
+ * (the app does not charge) it makes no query, as every job here does, so a
+ * declared period applies while the app charges: an app that
  * stops charging keeps its detached records until it charges again (review
  * round 2).
  *

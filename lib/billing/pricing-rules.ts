@@ -54,7 +54,7 @@ export interface AiCharge {
   usedFallback: boolean;
   /** No version was in force at `at`, so the earliest published one priced it. */
   lateVersion: boolean;
-  /** What the balance is held in: `unit`, or a currency code. */
+  /** What the balance is held in: `unit`, the app's own. */
   balanceKey: string;
 }
 
@@ -290,10 +290,10 @@ function runAppRule(
 export function priceUnder(
   charging: AiCharging,
   pricing: OrgPricing,
-  input: { orgId: string; cost: AiCostRow; currency?: string | null; askExempt?: boolean }
+  input: { orgId: string; cost: AiCostRow; askExempt?: boolean }
 ): AiCharge {
   const { cost, orgId } = input;
-  const balanceKey = balanceKeyOf(charging, input.currency);
+  const balanceKey = balanceKeyOf();
   const { content } = pricing.version;
   const base = {
     priceBookVersionId: pricing.version.id,
@@ -364,8 +364,7 @@ export function priceUnder(
 
 /**
  * What a cost row is charged, for an org, as of `at` (the cost row's
- * `createdAt`, so a charge made late is priced as of the call). `currency` is
- * the org's billing currency under a money way; left out, the app's first.
+ * `createdAt`, so a charge made late is priced as of the call).
  * Throws {@link AiPricingError} when charging is off or no version has been
  * published: there is then nothing to price by.
  */
@@ -373,7 +372,6 @@ export async function priceAiCall(input: {
   orgId: string;
   at: Date;
   cost: AiCostRow;
-  currency?: string | null;
   /** False when the caller decided chargeability when the call was made (t-1235). */
   askExempt?: boolean;
 }): Promise<AiCharge> {
@@ -381,7 +379,7 @@ export async function priceAiCall(input: {
   if (!charging) {
     throw new AiPricingError(
       'ai_charging_off',
-      'AI charging is off: the app chose no way to charge'
+      'AI charging is off: the app does not charge for AI use'
     );
   }
   const pricing = await resolveOrgPricing(input.orgId, input.at);
