@@ -21,7 +21,6 @@ vi.mock('@/lib/api/client', async (importOriginal) => ({
 import { PrepaidActivitySection } from '@/components/admin/billing/prepaid/activity-section';
 import { apiClient } from '@/lib/api/client';
 import {
-  MONEY_MEASURE,
   UNIT_MEASURE,
   credits,
   makeEntry,
@@ -84,19 +83,6 @@ describe('PrepaidActivitySection', () => {
       '−1.5 credits',
       '1,238.5 credits',
     ]);
-  });
-
-  it('shows amounts as money under a balance held in money', () => {
-    render(
-      <PrepaidActivitySection
-        entries={[makeEntry({ amountMicros: '-340000', balanceAfterMicros: '12160000' })]}
-        measure={MONEY_MEASURE}
-      />
-    );
-
-    const cells = onlyRow();
-    expect(cells[2]).toBe('−£0.34');
-    expect(cells[3]).toBe('£12.16');
   });
 
   describe('plain words for each kind', () => {

@@ -430,9 +430,7 @@ export function PrepaidTopUpSection({
                   onChange={(e) => change('threshold', e.target.value)}
                 />
                 <p className="text-muted-foreground text-xs">
-                  {measure.unit
-                    ? t('inUnit', { unit: measure.unit.plural })
-                    : t('inCurrency', { currency: (currency ?? '').toUpperCase() })}
+                  {t('inUnit', { unit: measure.unit.plural })}
                 </p>
               </div>
               <div className="space-y-1.5">

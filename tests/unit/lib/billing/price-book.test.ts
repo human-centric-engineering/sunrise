@@ -510,13 +510,12 @@ describe('checkPriceBookForPublish', () => {
     expect(check(content())).toEqual([]);
   });
 
-  it('needs a tier, a default tier, and a conversion for every balance key', () => {
-    expect(
-      check(
-        { ...emptyPriceBookContent() },
-        { way: 'prepaid_money', currencies: ['gbp', 'usd'], rule: 'cost_plus_markup' }
-      )
-    ).toEqual(['tiers', 'defaultTier', 'microsPerUsd.gbp', 'microsPerUsd.usd']);
+  it('needs a tier, a default tier, and a conversion for the unit, not for each currency', () => {
+    expect(check({ ...emptyPriceBookContent() })).toEqual([
+      'tiers',
+      'defaultTier',
+      'microsPerUsd.unit',
+    ]);
   });
 
   it('refuses a currency the app does not list, wherever it appears', () => {
@@ -579,28 +578,6 @@ describe('checkPriceBookForPublish', () => {
     expect(check(content({ planAllowances: { gold: { unit: 1n } } }))).toEqual([
       'planAllowances.gold',
     ]);
-  });
-
-  it('refuses packs and allowances under postpaid, and a unit value under a money way', () => {
-    const pack = {
-      key: 'p',
-      label: 'P',
-      priceLookupKey: 'p_v1',
-      expiresAfterDays: 365,
-      prices: { gbp: { micros: 1n, priceMinor: 1n, taxInclusive: true, taxAt: 'spend' as const } },
-    };
-    expect(
-      check(
-        content({
-          microsPerUsd: { gbp: 790_000n },
-          packs: [pack],
-          planAllowances: { pro: { gbp: 1n } },
-          unitValue: { gbp: 1n },
-        }),
-        { way: 'postpaid', currencies: ['gbp'], rule: 'cost_plus_markup' },
-        new Set(['pro'])
-      )
-    ).toEqual(['packs', 'planAllowances', 'unitValue']);
   });
 
   it('refuses a pack lookup key another version already used', () => {

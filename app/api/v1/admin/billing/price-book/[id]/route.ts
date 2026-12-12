@@ -14,7 +14,7 @@
  *
  * A published version cannot be changed or deleted: 409 `not_a_draft` here,
  * and the database refuses it whoever asks. Platform admin only; 409
- * `ai_charging_off` until the app chooses a way to charge; writes are
+ * `ai_charging_off` until the app charges for AI use; writes are
  * refused from a customer's org and audited.
  */
 

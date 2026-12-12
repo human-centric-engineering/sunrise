@@ -96,18 +96,16 @@ describe('problemsIn', () => {
 });
 
 describe('balanceKeysOf and keyName', () => {
-  it('holds a unit balance under unit and a money balance in each currency', () => {
-    expect(balanceKeysOf(charging)).toEqual(['unit']);
-    expect(balanceKeysOf(chargingView({ way: 'prepaid_money', unit: null }))).toEqual([
-      'gbp',
-      'usd',
-    ]);
+  it('holds the balance under unit, the app’s own, and never in a currency', () => {
+    expect(balanceKeysOf()).toEqual(['unit']);
   });
 
   it('names the unit by its plural and a currency by its code in capitals', () => {
     expect(keyName('unit', charging)).toBe('credits');
+    expect(keyName('unit', chargingView({ unit: { singular: 'token', plural: 'tokens' } }))).toBe(
+      'tokens'
+    );
     expect(keyName('gbp', charging)).toBe('GBP');
-    expect(keyName('unit', chargingView({ unit: null }))).toBe('unit');
   });
 });
 

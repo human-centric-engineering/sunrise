@@ -80,9 +80,7 @@ export function PrepaidPacksSection({
   return (
     <section id={id} className="space-y-3" data-testid="prepaid-packs">
       <div>
-        <h2 className="text-lg font-semibold">
-          {measure.unit ? t('heading', { unit: measure.unit.plural }) : t('headingMoney')}
-        </h2>
+        <h2 className="text-lg font-semibold">{t('heading', { unit: measure.unit.plural })}</h2>
         <p className="text-muted-foreground text-sm">{t('intro')}</p>
       </div>
       {packs === null ? (

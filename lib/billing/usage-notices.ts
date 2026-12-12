@@ -38,18 +38,14 @@ import { emailTranslator } from '@/lib/email/translate';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logging';
 import {
-  AI_CHARGE_METER_KEY,
   AI_SPEND_METER_KEY,
   allowanceState,
-  isPlatformAiMeter,
   type AllowanceState,
   type MeteredItem,
   type OverageRule,
   type UsageNotice,
 } from '@/lib/billing/overage';
-import { postpaidCurrency } from '@/lib/billing/balance/postpaid';
 import {
-  aiCharging,
   appUsageNoticeHandler,
   billingPlansEnabled,
   planOf,
@@ -95,10 +91,9 @@ async function utcMonth(orgId: string, now: Date): Promise<{ from: Date; to: Dat
   return { from: month.from, to: month.to };
 }
 
-/** The label a metered item goes by: its meter's, "AI spend" or "AI use". */
+/** The label a metered item goes by: its meter's, or "AI spend". */
 export function meteredItemLabel(meterKey: string): string {
   if (meterKey === AI_SPEND_METER_KEY) return 'AI spend';
-  if (meterKey === AI_CHARGE_METER_KEY) return 'AI use';
   return meterOf(meterKey)?.label ?? meterKey;
 }
 
@@ -154,7 +149,7 @@ export async function allowanceWindow(
     return period;
   }
   const meterKey = item.meterKey;
-  const meter = isPlatformAiMeter(meterKey) ? undefined : meterOf(meterKey);
+  const meter = meterKey === AI_SPEND_METER_KEY ? undefined : meterOf(meterKey);
   if (!meter || meter.period === 'standing') return utcMonth(record.orgId, now);
   const window = await meterWindow(meter.period, record.orgId, now);
   return window.from && window.to
@@ -170,12 +165,6 @@ export interface PlanAllowance {
   allowance: number;
   /** AI spend, counted in US cents. */
   money: boolean;
-  /**
-   * AI use billed after the period (`ai_charge_minor`, §144 t-1221): the
-   * currency its count and allowance are minor units of, the org's billing
-   * currency; `null` for every other item.
-   */
-  currency?: string | null;
   /** Within the window; `null` when it could not be counted. */
   used: number | null;
   /**
@@ -210,19 +199,8 @@ export async function loadPlanAllowances(
         overage: item.overage,
         allowance: item.allowance,
         money: item.meterKey === AI_SPEND_METER_KEY,
-        currency: null as string | null,
         billed: billedHere(record),
       };
-      // Only AI use billed after the period is money in the org's currency.
-      // Read within the item, so a failure costs this row only.
-      const charging = item.meterKey === AI_CHARGE_METER_KEY ? aiCharging() : null;
-      if (charging) {
-        // A failed read shows the app's first, which is what the count reads
-        // while the org has none: never minor units with no currency.
-        base.currency = await postpaidCurrency(orgId, charging).catch(
-          () => charging.currencies[0] ?? null
-        );
-      }
       try {
         const window = await allowanceWindow(record, item, now);
         const used = await countUsage(orgId, item.meterKey, window);

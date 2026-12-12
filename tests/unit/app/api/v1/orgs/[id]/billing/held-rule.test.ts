@@ -3,10 +3,10 @@
  *
  * **Whatever an app declares, no answer an org can read carries vendor cost,
  * a markup, a tier's rate or how cost converts** (owner ruling, 2026-12-06,
- * held by Sunrise under every display setting). The org's balance, its
- * automatic top-up and its postpaid AI use are asked over the REAL routes,
- * the REAL views (`orgBalanceView`, `topUpView`, `topUpTerms`,
- * `orgPeriodChargesView`), the real policy and `toWire`; only Prisma, the
+ * held by Sunrise under every display setting). The org's balance and its
+ * automatic top-up are asked over the REAL routes, the REAL views
+ * (`orgBalanceView`, `topUpView`, `topUpTerms`), the real policy and
+ * `toWire`; only Prisma, the
  * price list and the provider are mocked, and the rows and price list they
  * return are laced with sentinel pricing. Every combination of the display
  * settings is asked, and the whole answer text is searched.
@@ -109,17 +109,8 @@ vi.mock('@/lib/billing/subscriptions', () => ({
   lockOrgBilling: vi.fn(),
 }));
 
-const mockChargeWithin = vi.hoisted(() => vi.fn());
-const mockPostpaidCurrency = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/balance/postpaid', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/billing/balance/postpaid')>()),
-  aiChargeMicrosWithin: mockChargeWithin,
-  postpaidCurrency: mockPostpaidCurrency,
-}));
-
 import { GET as getBalance } from '@/app/api/v1/orgs/[id]/billing/balance/route';
 import { GET as getTopUp } from '@/app/api/v1/orgs/[id]/billing/top-up/route';
-import { GET as getAiUse } from '@/app/api/v1/orgs/[id]/billing/ai-use/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import {
   defaultDisplay,
@@ -377,11 +368,6 @@ beforeEach(() => {
   mockOrgCurrency.mockResolvedValue('gbp');
   mockResolveOrgPricing.mockResolvedValue(pricedVersion());
   mockLoadSubscription.mockResolvedValue(null);
-  mockPostpaidCurrency.mockResolvedValue('gbp');
-  mockChargeWithin.mockResolvedValue(18_734_480n);
-  // The period's recent charges, read raw: a row with pricing columns the
-  // query never selects, to prove none can reach the answer.
-  mockDb.$queryRaw.mockResolvedValue([{ ...pricedRow('e3', 'USAGE'), amountMicros: '-30' }]);
 });
 
 describe.each(combos())('display $name', ({ display }) => {
@@ -401,7 +387,7 @@ describe.each(combos())('display $name', ({ display }) => {
   });
 
   it('the top-up answer, with its terms, carries none of them either', async () => {
-    mockAiCharging.mockReturnValue(charging(display, { way: 'prepaid_money', unit: null }));
+    mockAiCharging.mockReturnValue(charging(display));
 
     const { status, text } = await ask(
       getTopUp,
@@ -414,23 +400,11 @@ describe.each(combos())('display $name', ({ display }) => {
     // `priceBookVersionId` on the terms is asked in its own test below.
     expectHeld(text, ['priceBookVersionId', 'ver-secret']);
   });
-
-  it('the postpaid AI-use answer carries none of them either', async () => {
-    mockAiCharging.mockReturnValue(charging(display, { way: 'postpaid', unit: null }));
-
-    const { status, text } = await ask(getAiUse, 'ai-use');
-
-    expect(status).toBe(200);
-    expect(text).toContain('"chargedMinor":"1873"');
-    expectHeld(text);
-  });
 });
 
 describe('the top-up terms', () => {
   it('carry no price list version id, which is not the org’s to read', async () => {
-    mockAiCharging.mockReturnValue(
-      charging(defaultDisplay(500n), { way: 'prepaid_money', unit: null })
-    );
+    mockAiCharging.mockReturnValue(charging(defaultDisplay(500n)));
 
     const { text } = await ask(
       getTopUp,

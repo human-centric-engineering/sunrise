@@ -17,11 +17,7 @@ import { OrgPrivacyForm, type OrgPrivacyView } from '@/components/admin/orgs/org
 import { OrgUsageSummary } from '@/components/admin/orgs/org-usage-summary';
 import { OrgAiBalance } from '@/components/admin/orgs/org-ai-balance';
 import { OrgAiPricing, type OrgPricingTermsView } from '@/components/admin/orgs/org-ai-pricing';
-import type {
-  PeriodChargesJson,
-  StaffBalanceJson,
-  TopUpJson,
-} from '@/components/admin/billing/prepaid/types';
+import type { StaffBalanceJson, TopUpJson } from '@/components/admin/billing/prepaid/types';
 import {
   StaffSubdomainsTable,
   type StaffSubdomainRow,
@@ -174,31 +170,27 @@ interface OrgAiData {
   tiers: { key: string; label: string; markupBps: number }[] | null;
   balance: StaffBalanceJson | null;
   topUp: TopUpJson | null;
-  charges: PeriodChargesJson | null;
 }
 
 /**
  * The org's AI pricing and balance (§144 t-1219), from their routes. `null`
- * when the app has chosen no way to charge for AI: the page is as it was.
+ * when the app does not charge for AI use: the page is as it was.
  */
 async function getOrgAi(
   id: string,
   group: EntryGroup | null,
   cursor: string | null
 ): Promise<OrgAiData | null> {
-  const charging = aiCharging();
-  if (!charging) return null;
+  if (!aiCharging()) return null;
   const query = new URLSearchParams();
   if (group) query.set('group', group);
   if (cursor) query.set('cursor', cursor);
   const balanceQuery = query.size > 0 ? `?${query.toString()}` : '';
-  const prepaid = charging.way !== 'postpaid';
-  const [pricing, versionList, balance, topUp, charges] = await Promise.all([
+  const [pricing, versionList, balance, topUp] = await Promise.all([
     loadOrNull<OrgPricingTermsView>(API.ADMIN.orgPricingTerms(id)),
     loadOrNull<unknown>(API.ADMIN.PRICE_BOOK),
     loadOrNull<StaffBalanceJson>(`${API.ADMIN.orgBalance(id)}${balanceQuery}`),
-    prepaid ? loadOrNull<TopUpJson>(API.ORGS.billingTopUp(id)) : Promise.resolve(null),
-    prepaid ? Promise.resolve(null) : loadOrNull<PeriodChargesJson>(API.ORGS.billingAiUse(id)),
+    loadOrNull<TopUpJson>(API.ORGS.billingTopUp(id)),
   ]);
   const listed = versionListSchema.safeParse(versionList);
   const versions = listed.success
@@ -213,7 +205,7 @@ async function getOrgAi(
     );
     tiers = detail.success ? detail.data.content.tiers : null;
   }
-  return { pricing, versions, tiers, balance, topUp, charges };
+  return { pricing, versions, tiers, balance, topUp };
 }
 
 /** The page's own URL with the ledger's filter and cursor. */
@@ -254,9 +246,8 @@ function ledgerHref(id: string, group: EntryGroup | null, cursor: string | null)
  * Once the app charges for AI (§144 t-1219), two more sections below Plan:
  * **AI pricing** (`GET …/pricing-terms`, the price list's versions and the
  * tiers of the version the org is on) and **AI balance** (`GET …/balance`,
- * with the org's automatic top-up under a prepaid way, or its period's
- * charges under postpaid). `?ledger=` filters the movements by kind and
- * `?ledgerBefore=` pages them. With no way to charge chosen, nothing is
+ * with the org's automatic top-up). `?ledger=` filters the movements by kind
+ * and `?ledgerBefore=` pages them. While the app does not charge, nothing is
  * loaded and the page is as it was.
  */
 export default async function OrgPage({
@@ -384,7 +375,6 @@ export default async function OrgPage({
               orgId={org.id}
               balance={ai.balance}
               topUp={ai.topUp}
-              charges={ai.charges}
               group={group}
               links={{
                 groups: {

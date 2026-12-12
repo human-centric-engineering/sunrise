@@ -3,9 +3,11 @@
 An app on Sunrise that resells AI can cap an org's monthly spend (§110) and
 sell it a subscription ([`billing.md`](./billing.md), §139). It cannot charge
 for the AI itself: there is no markup, no price per token and no prepaid
-balance. This spec adds that. An app chooses **how orgs pay for AI use** and
-**how a call is priced**; the platform keeps the ledger, the balance, the
-price lists, the checkout and the saved-card charge.
+balance. This spec adds that. An app charges for AI use **in prepaid credits
+in its own unit**, or does not charge for it, and chooses **how a call is
+priced**; the platform keeps the ledger, the balance, the price lists, the
+checkout and the saved-card charge. There is no money balance and no AI line
+on the subscription invoice ([Not built](#not-built)).
 
 This is the binding spec for §144 (`f-prepaid-ai-credits`). Its tasks point
 here rather than restate it. It was written from the tree at v0.24.0 and from
@@ -29,7 +31,7 @@ Each section describes the design whether or not its task has merged.
 | Automatic top-up                                                      | t-1218 | **Built** |
 | The org billing page and the staff org page                           | t-1219 | Not built |
 | The price list page for staff                                         | t-1223 | Not built |
-| Billing AI use after the period                                       | t-1221 | **Built** |
+| Billing AI use after the period                                       | t-1221 | Removed   |
 | The ledger as a CSV                                                   | t-1222 | **Built** |
 | A refund takes nothing for credits that expired unused                | t-1231 | **Built** |
 | Telling staff when a pack's refund fails at the provider              | t-1232 | **Built** |
@@ -38,6 +40,7 @@ Each section describes the design whether or not its task has merged.
 | Never charging use made while exempt or before charging was on        | t-1235 | **Built** |
 | Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
 | Deleting an erased org's top-up consents with its other records       | t-1236 | **Built** |
+| Credits only: the two other ways removed ([Not built](#not-built))    | t-1238 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -52,9 +55,7 @@ three config-health checks (`ai_charging_price_book`,
 `ai_charging_missing_tier`, `ai_charging_unrated_model`); and `npm run smoke:price-book`, which proves the
 trigger against Postgres. Where it chose something this spec leaves open, the
 call is recorded on t-1215. Two details beyond the text above:
-`priceAiCall()` takes an optional `currency` (the org's billing currency,
-which t-1216's account holds) and its answer also carries `balanceKey` and
-`lateVersion`; and a published version's `publishedById` may only be nulled
+`priceAiCall()`'s answer also carries `balanceKey` and `lateVersion`; and a published version's `publishedById` may only be nulled
 **alone**, so the trigger compares every other column.
 
 **What t-1216 built.** `OrgBillingAccount`, `BillingLot` and
@@ -90,8 +91,7 @@ provider manager passes for every gated method that names one; and
 by `failingChargeSweeps()` (`charge.ts`) for the config-health check
 `ai_charging_sweep_failing`. Calls recorded on t-1224: the refusal is a
 spend cap, so it reaches chat, workflows and the API as the balance's does;
-it is named after the monthly caps and before the balance; it applies under
-the prepaid ways only; a run fails when it throws or leaves a row it could
+it is named after the monthly caps and before the balance; a run fails when it throws or leaves a row it could
 not charge; the check is critical; a lone row failing until it ages out of
 the day's look-back clears the record before it reaches 24 hours (asked of
 the owner, and answered by t-1233: a failed charge is now kept until it is
@@ -115,8 +115,8 @@ t-1235 closed it.
 
 **What t-1235 built.** `AiCostLog.chargeable` (migration
 `20261212100000_exempt_use_never_charged`), set by `logCost` in the cost
-row's own insert from `chargeableAtCall()` (`charge.ts`): a way to charge is
-chosen and the org is not exempt. The sweep selects only chargeable rows,
+row's own insert from `chargeableAtCall()` (`charge.ts`): charging is on and
+the org is not exempt. The sweep selects only chargeable rows,
 and `chargeCostRow` charges a row by its mark without asking `exempt()`
 again (`priceAiCall({ askExempt: false })`). Use is charged only if, when
 the call was made, charging was on and the org was not exempt; what the org
@@ -139,6 +139,18 @@ deletes detached top-up consents past the app's retention period, and its
 answer and log line count them (`consentsDeleted`). No migration. Call
 recorded on t-1236: a consent's age runs from when it ended, not when it was
 agreed.
+
+**What t-1238 changed.** Credits only (owner ruling, 12 Dec 2026): the money
+balance and billing after the period, and everything that branched on them,
+are gone ([Not built](#not-built)). `AI_CHARGING_WAYS` holds `prepaid_unit`
+alone; `setAiCharging()`'s `way` is optional and defaults to it, its `unit`
+is required, and the two old values are refused with a message saying they
+are not offered. `balanceKeyOf()` is always `unit`, so pricing
+reads no currency; the org's and staff's balance reads carry no `way`; the
+billing page, the staff org page and the price list page show the credits
+screens only. No migration changed what the database holds. Calls recorded
+on t-1238: `way` stays, optional, so a later way is a new value and not a
+breaking change; the subscription's currency stays, because packs read it.
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -214,44 +226,18 @@ threshold that no debit marked, and never one with no open consent; a
 failed at 24 hours; a price missing at the provider fails and pauses with
 no email.
 
-**What t-1221 built.** The meter `ai_charge_minor`: `countAiCharges()` and
-`aiChargesSettledThrough()` (`lib/billing/balance/postpaid.ts`), joined to
-§139's report in `countUsage` and `countReport` (`lib/billing/usage-report.ts`),
-checked in `checkMeteredItems` (`lib/billing/overage.ts`); the subscription's
-currency (`ProviderSubscription.currency`, `OrgBillingSubscription.currency`,
-migration `20261207110000_ai_charge_meter`, `syncSubscriptionCurrency()` from
-the webhook); two config-health checks (`ai_charging_postpaid_unbilled`,
-`ai_charging_currency_mismatch`); the AI charges export
-(`GET /api/v1/admin/billing/ai-charges/export`,
-`lib/billing/balance/ai-charges-export.ts`, on t-1222's CSV writer); and
-`npm run smoke:postpaid`. The postpaid write itself was t-1216's
-(`ledger.record`), checked against the section below and unchanged. Where it
-chose what the section leaves open, the call is recorded on t-1221:
-`ai_charge_minor` is billed only, as a soft cap (no warn notices, no hard
-cap); the app must call `setAiCharging({ way: 'postpaid' })` before
-registering a plan that names it, since the seam test pins the billing init
-to the shared gate unwrapped; a plan naming both AI meters is refused
-whatever their rules; an org whose subscription currency differs once a
-charge exists is reported in the account's minor units meanwhile, and shown
-in config health; the billing page shows the meter in the org's currency.
-An entry is "late" when a counted `ai_charge_minor` report's period holds
-its `occurredAt` and was counted before its `createdAt`; it is counted in
-the window holding its `createdAt`, and the export marks it
-`counted_late`. "Charges caught up" is read without waiting out the
-sweep's hour of trail: the period counts once the watermark is past its end,
-or, a minute after it, once no chargeable cost row in the period still lacks
-its entry; and after 45 minutes it counts what there is, inside Stripe's
-default hour of grace, since a call charged later is billed in the next
-period. A period's count takes only entries written up to a cutoff a minute
-before it, which is stored as the report's `countedAt`, so the LATE rule and
-the count never both take an entry. Under postpaid the webhook takes the
-subscription's currency only if the app bills in it, and compares it with
-the app's first while the account has none.
+**What t-1221 built, and t-1238 removed.** Billing AI use after the period:
+its meter, its rules in plan registration, usage reports and notices, its
+export, two config-health checks and its smoke script. All of it went with
+the owner's ruling of 12 Dec 2026 ([Not built](#not-built)). What stayed from it: the subscription's
+currency (`ProviderSubscription.currency`, `OrgBillingSubscription.currency`),
+which packs read ([Currency](#currency)), and the ledger export's index on
+`("occurredAt", "id")`, both in migration `20261207110000_ai_charge_meter`.
 
 **What t-1219 built.** The screens. On the org's billing page
 (`/admin/billing`), below the plan: the balance, the packs, automatic top-up
-and the activity under a prepaid way, or the period's charges under postpaid
-(design `prepaid-balances-agreed-screen-designs`, sections A and B). Each of
+and the activity (design `prepaid-balances-agreed-screen-designs`, sections
+A and B). Each of
 the four is its own component in `components/admin/billing/prepaid/`, given
 what it shows and making no request beyond its own saves, so a fork can place
 one on a page of its own; `OrgAiBilling` arranges them as Sunrise draws them.
@@ -262,26 +248,25 @@ from, every movement with cost and markup, a filter by kind, paging and the
 CSV). The routes gained what the screens read: the org's balance view carries
 `belowReserve`, `lowBalanceMicros`, `sections`, `worth`, `packs`, each
 entry's `source`, a grant's reason and `mayChange`; the top-up view carries
-`mayChange` and `agreedBy`, and its `GET` admits an ADMIN read-only;
-`GET /api/v1/orgs/[id]/billing/ai-use` answers a postpaid org's period; the
-staff balance read answers under postpaid, takes `group=`, and carries
+`mayChange` and `agreedBy`, and its `GET` admits an ADMIN read-only; the
+staff balance read takes `group=`, and carries
 `worth`, the reserve and each entry's `costUsd`. The fork's
 [display settings](#display-settings) are new. Where it chose what the design
 left open, the call is recorded on t-1219.
 
 ## Owner rulings this spec is built on
 
-| Ruling                                                                                                                | When       |
-| --------------------------------------------------------------------------------------------------------------------- | ---------- |
-| The balance is built in Sunrise: the mechanism is the platform's, the product is the app's (billing decision D1)      | 2026-12-06 |
-| Credits are one option. An app may prepay in its own unit, prepay in money, or bill afterwards in money               | 2026-12-06 |
-| Provider-agnostic throughout: Stripe is the first adapter and nothing stored or decided names it                      | 2026-12-06 |
-| The org never sees vendor cost or markup                                                                              | 2026-12-06 |
-| Price lists are rows platform staff publish from an admin page, not constants in code                                 | 2026-12-06 |
-| A prepaid balance and §110's monthly spend limit both apply; work stops at whichever is reached first                 | 2026-12-06 |
-| A model with no token rate is charged at vendor cost plus a fallback markup; with no fallback set the call is refused | 2026-12-06 |
-| A lost dispute on value already spent takes the balance negative, and new work stops                                  | 2026-12-06 |
-| Reporting by financial period is deferred; until then staff export the ledger as a CSV                                | 2026-12-06 |
+| Ruling                                                                                                                                                                                        | When       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| The balance is built in Sunrise: the mechanism is the platform's, the product is the app's (billing decision D1)                                                                              | 2026-12-06 |
+| AI use is charged in prepaid credits in the app's own unit, or not at all: no money balance, no billing after the period (replaces the 6 Dec ruling that credits were one option among three) | 2026-12-12 |
+| Provider-agnostic throughout: Stripe is the first adapter and nothing stored or decided names it                                                                                              | 2026-12-06 |
+| The org never sees vendor cost or markup                                                                                                                                                      | 2026-12-06 |
+| Price lists are rows platform staff publish from an admin page, not constants in code                                                                                                         | 2026-12-06 |
+| A prepaid balance and §110's monthly spend limit both apply; work stops at whichever is reached first                                                                                         | 2026-12-06 |
+| A model with no token rate is charged at vendor cost plus a fallback markup; with no fallback set the call is refused                                                                         | 2026-12-06 |
+| A lost dispute on value already spent takes the balance negative, and new work stops                                                                                                          | 2026-12-06 |
+| Reporting by financial period is deferred; until then staff export the ledger as a CSV                                                                                                        | 2026-12-06 |
 
 ## What the tree has, and has not
 
@@ -326,22 +311,20 @@ Checked against `main` at `ee97a594d`:
 - **A cost row outlives its org and its user** (`onDelete: SetNull` on both):
   it is a billing record. Every other billing table cascades with the org.
 
-## The three ways to charge
+## Charging in credits
 
-An app chooses one, in `initAppBilling()` (`lib/app/billing.ts`), with
-`setAiCharging()`. It chooses for the install, not per org.
-
-| Way             | The org holds                                  | A paid call                                       | Needs from the provider                    |
-| --------------- | ---------------------------------------------- | ------------------------------------------------- | ------------------------------------------ |
-| `prepaid_unit`  | A balance in the app's own unit (credits, say) | Draws the balance down by its price in that unit  | One-off checkout, to sell packs            |
-| `prepaid_money` | A balance in its billing currency              | Draws the balance down by its price in that money | One-off checkout, to sell packs            |
-| `postpaid`      | No balance                                     | Is priced, recorded, and invoiced with the period | A subscription with a metered price (§139) |
+An app that charges for AI use does it in **prepaid credits in its own unit**,
+turned on in `initAppBilling()` (`lib/app/billing.ts`) with `setAiCharging()`,
+for the install, not per org. An org holds a balance in the app's unit
+(credits, say); a paid call draws it down by its price in that unit; packs
+are sold in the org's own currency, through a provider with a one-off
+checkout. How credits map to AI use is the app's choice, through the
+[pricing rules](#pricing-rules).
 
 ```ts
 setAiCharging({
-  way: 'prepaid_unit',
-  unit: { key: 'credits', singular: 'credit', plural: 'credits' }, // prepaid_unit only
-  currencies: ['gbp', 'usd'], // what an org may be billed in; the first is the default
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+  currencies: ['gbp', 'usd'], // what packs may be sold in; the first is the default
   rule: 'cost_plus_markup', // or 'per_native_token', or the key of a rule the app registers
   reserveMicros: 0n, // new work is refused below this; see The reserve check
   ownKeyFee: false, // whether calls on the org's own key (§137) are charged a fee
@@ -351,19 +334,24 @@ setAiCharging({
 });
 ```
 
-**What is in code and what is a row.** The way, the unit's name, which rule
+**`way` is optional.** Its one value is `prepaid_unit`, the default; an app
+may write `way: 'prepaid_unit'` or leave it out. The two ways an earlier
+design offered are refused with a message saying they are not offered
+([Not built](#not-built)). The field stays so that a way added later is a new
+value, never a breaking change to an app's setup.
+
+**What is in code and what is a row.** The unit's name, which rule
 prices a call, and the rule functions are code: they change what the system
 does, so they ship with a deploy. Every number an org is charged by is a row
 in a price list that staff publish ([The price book](#the-price-book)).
 
-**Prepaid needs no provider.** Like a plan given away, a balance fed only by
+**Credits need no provider.** Like a plan given away, a balance fed only by
 grants, plan allowances and purchases recorded by hand works with
 `BILLING_PROVIDER` unset. Packs and automatic top-up need one.
 
-**Every org is charged once a way is chosen**, except those `exempt` answers
+**Every org is charged once charging is on**, except those `exempt` answers
 true for. The default exempts the install org, whose AI use is the
-operator's own. Under a prepaid way an org with no balance is refused paid AI
-calls; staff grant one, a plan includes an allowance, or the org buys a pack.
+operator's own. An org with no balance is refused paid AI calls; staff grant one, a plan includes an allowance, or the org buys a pack.
 
 ### Before you turn charging on
 
@@ -372,21 +360,21 @@ deploy that makes the call:
 
 - **Every org is charged** for its AI use except those `exempt` answers
   `true` for, which by default is the install org alone.
-- **Under a prepaid way an org with no balance is refused** new paid AI calls
+- **An org with no balance is refused** new paid AI calls
   on the platform's key at once (or one below `reserveMicros`): work already
   admitted finishes, a call on the org's own key is refused only when the app
   charges an own-key fee, and a local call never is
   ([The reserve check](#the-reserve-check)).
 - **Nothing made before the deploy is charged**, the hour before it
   included. Each cost row records whether it could be charged when the call
-  was made, and a row written while no way was chosen could not, so the
+  was made, and a row written while charging was off could not, so the
   sweep's first visit, which opens an org's account with its watermark an
   hour back, finds nothing to charge there. Rows written before Sunrise
   recorded this are never charged either, bar a charge already waiting
   (t-1233), which the migration keeps owed
   ([Where a debit happens](#where-a-debit-happens)).
-- **Prices, grants and plan allowances can only be written once a way is
-  chosen.** Before it, every route here answers `409 ai_charging_off`, so
+- **Prices, grants and plan allowances can only be written once charging is
+  on.** Before it, every route here answers `409 ai_charging_off`, so
   none of them can be put in place ahead of the deploy.
 
 Three ways to prepare the orgs that already exist:
@@ -405,8 +393,8 @@ Three ways to prepare the orgs that already exist:
 2. **Grant them credits.** Platform staff, from the install org, on the
    org's page (`/admin/orgs/[id]`, AI balance, the grant button) or with
    `POST /api/v1/admin/orgs/[id]/balance/grants`
-   ([Grants](#grants-adjustments-and-offline-purchases)). A prepaid way
-   must be chosen first, so to have balances in place before anyone is
+   ([Grants](#grants-adjustments-and-offline-purchases)). Charging must
+   be on first, so to have balances in place before anyone is
    refused, deploy with the existing orgs exempt, grant, then narrow
    `exempt` in a later deploy.
 3. **Include credits in a plan.** Staff give a plan key an allowance
@@ -428,8 +416,6 @@ Three ways to prepare the orgs that already exist:
 - `spendCapRefusal` reads no balance;
 - no ledger entry, lot or account is ever made, and no job here does any
   work;
-- the meter `ai_charge_minor` is not offered, so a plan naming it fails as it
-  registers;
 - every route here answers `ai_charging_off`.
 
 A test proves each of these (`platform.seam-design`), and the ships-empty
@@ -440,7 +426,7 @@ init gate's snapshot, so an `initAppBilling()` that throws after calling
 ### Display settings
 
 What an org is shown of its balance is Sunrise's default, which a fork may
-change (owner, 2026-12-09). An app declares it beside its way to charge, as
+change (owner, 2026-12-09). An app declares it beside the rest of its choice, as
 `setAiCharging({ ..., display })`, checked and frozen with the rest of the
 definition and rolled back with it by the billing init gate:
 
@@ -453,7 +439,6 @@ definition and rolled back with it by the billing init gate:
 
 ```typescript
 setAiCharging({
-  way: 'prepaid_unit',
   unit: { key: 'credits', singular: 'credit', plural: 'credits' },
   currencies: ['gbp'],
   rule: 'cost_plus_markup',
@@ -466,7 +451,7 @@ setAiCharging({
 the org-facing answer at all, not merely hidden by the page. `sections`
 filters only: the page keeps Sunrise's order, and a fork that wants another
 order or place puts the pieces (`PrepaidBalanceCard`, `PrepaidPacksSection`,
-`PrepaidTopUpSection`, `PrepaidActivitySection`, or `PostpaidUseSection`) on
+`PrepaidTopUpSection`, `PrepaidActivitySection`) on
 a page of its own, loading what they show from the same routes. With no
 `display` declared, everything is as the design draws it. The low notice
 shows only while automatic top-up is off: with it on there is nothing for
@@ -487,10 +472,8 @@ No amount here is a float.
 - **Money** is a whole number of the currency's minor units (pence, cents;
   yen has none), with its ISO 4217 code in lower case beside it.
 - **A balance, a charge and a lot** are whole numbers of **micros**:
-  millionths of the balance's unit. For `prepaid_unit` that is a millionth
-  of a credit. For money it is a millionth of the currency's major unit
-  (1 GBP is 1,000,000 micros), whatever the currency's minor unit is. One AI
-  call can cost a fraction of a penny, and a millionth leaves room for it.
+  millionths of the app's unit, a millionth of a credit. One AI call can cost
+  a fraction of a credit, and a millionth leaves room for it.
 - **Stored as `BigInt`** (Postgres `bigint`), and sent over the API as
   decimal strings. A JSON number loses precision past 2^53.
 - **Rates are whole numbers too**: a markup in basis points (2,500 is 25%),
@@ -503,36 +486,32 @@ the pricing function. Everything after is integer arithmetic on `BigInt`.
 
 **Rounding.**
 
-| Where             | Rule                                                                              |
-| ----------------- | --------------------------------------------------------------------------------- |
-| A charge          | Computed exactly as a fraction, rounded half up to a whole micro, once per call   |
-| A purchase        | No rounding: a pack is a whole number of micros for a whole number of minor units |
-| A postpaid period | Charges summed in micros, rounded half up to whole minor units once per period    |
-| A refund's share  | Rounded half up to a whole micro; a payment's last refund takes what is left      |
-| Showing a balance | Rounded down for display only; the stored figure is never rounded                 |
+| Where      | Rule                                                                              |
+| ---------- | --------------------------------------------------------------------------------- |
+| A charge   | Computed exactly as a fraction, rounded half up to a whole micro, once per call   |
+| A purchase | No rounding: a pack is a whole number of micros for a whole number of minor units |
 
-So a call's rounding error is at most half a micro, and a period's at most
-half a minor unit, and neither builds up.
+| A refund's share | Rounded half up to a whole micro; a payment's last refund takes what is left |
+| Showing a balance | Rounded down for display only; the stored figure is never rounded |
+
+So a call's rounding error is at most half a micro, and it does not build up.
 
 ### Currency
 
 An org has one **billing currency**, held on its account
-([`OrgBillingAccount`](#the-models)). It is the first of the app's
-`currencies` when the account is opened; staff may change it while the
-account holds no lot with a money value and no payment. After that it is
-fixed: a balance in pounds cannot become one in dollars.
+([`OrgBillingAccount`](#the-models)): what packs are priced in, and the
+currency of each lot's money value. It is null until the first thing that
+fixes it (a purchase, or staff setting it); until then the org buys in its
+subscription's currency, if the app sells in it, else in the app's first
+(`orgCurrency()`, `lib/billing/balance/packs.ts`). That is why the adapter
+reports a subscription's currency (`ProviderSubscription.currency`) and the
+webhook keeps it on the subscription row. Staff may change the account's
+currency while it holds no lot with a money value and no payment. After that
+it is fixed.
 
-- Under `prepaid_money` it is what the balance is held in.
-- Under `prepaid_unit` it is what packs are priced in, and the currency of
-  each lot's money value.
-- Under `postpaid` it must be the currency of the org's subscription. The
-  adapter reports that (`ProviderSubscription.currency`, an addition), the
-  webhook writes it to the account, and a mismatch after a charge exists is
-  logged and shown in config health, not silently converted.
-
-Vendor cost is in US dollars. Turning it into the balance's unit is a rate
-in the price list ([Cost plus markup](#cost-plus-markup)), fixed for that
-version, so a currency review is a new version.
+Vendor cost is in US dollars. Turning it into credits is a rate in the price
+list ([Cost plus markup](#cost-plus-markup)), fixed for that version, so a
+review of the rate is a new version.
 
 ## Pricing rules
 
@@ -580,12 +559,21 @@ charge = costMicroUsd × (10,000 + markupBps) × microsPerUsd ÷ (10,000 × 1,00
 
 - `markupBps` is the org's: its override if it has one in force at `at`,
   else its tier's, else the price list's default tier's.
-- `microsPerUsd` is the price list's rate for the balance's unit: for
-  `prepaid_unit`, how many micros of the unit one US dollar of charge buys
-  (ConQuest: a credit worth one US cent is 100,000,000); for money, the
-  exchange rate into the org's currency, per currency.
+- `microsPerUsd` is the price list's rate for the app's unit: how many
+  micros of a credit one US dollar of charge buys (ConQuest: a credit worth
+  one US cent is 100,000,000).
 - A cost row nobody could price (`metadata.pricing: 'unknown'`, cost zero)
   is charged zero. Config health already says the model has no price (#813).
+
+**Under this rule the app's margin depends on Sunrise's cost figures matching
+the vendor's bill.** The charge is the cost row's `totalCostUsd` plus the
+markup, and that figure is Sunrise's own estimate from the model's listed
+rates (`calculateCost`), not the vendor's invoice. A rate out of date in the
+model catalogue, a vendor discount or surcharge, or a part of a call
+Sunrise does not price makes the markup larger or smaller than the app
+meant, and can make it negative. An operator compares the cost reports with
+the vendor's bill; an app that needs a margin it can state exactly prices by
+[per native token](#per-native-token) or a rule of its own.
 
 ### Per native token
 
@@ -662,15 +650,15 @@ and publish, and that never changes afterwards.
 
 | Field               | Meaning                                                                                                                                                                                                                                                      |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `microsPerUsd`      | Per currency (and `unit`, under `prepaid_unit`): what one US dollar of charge is in the balance's unit                                                                                                                                                       |
+| `microsPerUsd`      | `unit`: what one US dollar of charge is in credits                                                                                                                                                                                                           |
 | `tiers`             | Each a key, a label and a markup in basis points                                                                                                                                                                                                             |
 | `defaultTier`       | The tier an org with no term of its own is on                                                                                                                                                                                                                |
 | `fallbackMarkupBps` | Per native token only: the markup for what has no rate; `null` to refuse instead                                                                                                                                                                             |
 | `ownKeyFeeBps`      | The own-key fee rate, when the app charges one                                                                                                                                                                                                               |
-| `tokenRates`        | Per model, per currency or `unit`: input, output, and optionally cache read and cache write                                                                                                                                                                  |
+| `tokenRates`        | Per model, in `unit`: input, output, and optionally cache read and cache write                                                                                                                                                                               |
 | `packs`             | Each a key, a label, and per currency: the balance it adds (micros), its price (minor units), whether that price includes tax, and when tax is charged (`purchase` or `spend`); its lookup key at the provider; and how many days until it expires, or never |
-| `planAllowances`    | Per plan key: the balance each period includes, per currency or `unit`                                                                                                                                                                                       |
-| `unitValue`         | `prepaid_unit` only: the unit's value per currency in micros of money, for display and for valuing a grant                                                                                                                                                   |
+| `planAllowances`    | Per plan key: the balance each period includes, in `unit`                                                                                                                                                                                                    |
+| `unitValue`         | The unit's value per currency in micros of money, for display and for valuing a grant                                                                                                                                                                        |
 
 The schema is checked against the app's registration as a version is
 published: a plan key no plan has, a currency the app does not list, a tier
@@ -692,8 +680,8 @@ the field.
 
 **The current version at a date** is the published one with the latest
 `effectiveFrom` at or before it. With none published, charging is switched
-on but nothing can be priced: prepaid orgs are refused paid calls, config
-health says why, and no charge is invented.
+on but nothing can be priced: orgs are refused paid calls, config health
+says why, and no charge is invented.
 
 **Immutability is enforced by the database**, since a mistyped price can now
 go live with no code review (the cost the owner accepted). A trigger on
@@ -716,8 +704,8 @@ version, its effective date and note. So are creating and deleting a draft.
 **Staff do it on a page** (t-1223): `/admin/billing/price-book`, "Price
 list", platform admin only, linked from the admin sidebar while the app
 charges for AI use. It lists the versions with how many orgs are pinned to
-each, edits the draft section by section (only the sections the app's way
-of charging reads), lists what publishing would refuse while the draft is
+each, edits the draft section by section (only the sections the app's rule
+and own-key fee read), lists what publishing would refuse while the draft is
 saved, and publishes behind a confirmation that says it cannot be undone.
 A published version is shown read only, with what changed from the version
 before. Every amount stays a decimal string from the route to the form and
@@ -761,7 +749,7 @@ All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 | -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
 | `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
-| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros` (prepaid), `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`, `topUpMaximumNotifiedAt`                |
+| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros`, `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`, `topUpMaximumNotifiedAt`                          |
 | `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
 | `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
 | `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up, whether its checkout saved the card                                                 |
@@ -771,8 +759,8 @@ All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 **The account row is made on first need, never by hand.** Every writer and
 the gate's read first run `INSERT … ON CONFLICT ("orgId") DO NOTHING` for the
 org, with a zero balance and `chargedThrough` at that moment. Its currency
-is null until the first thing that fixes it: a purchase, a subscription's
-sync, or staff setting it ([Currency](#currency)).
+is null until the first thing that fixes it: a purchase, or staff setting it
+([Currency](#currency)).
 
 `OrgBillingAccount.topUpPriceRoseAt` (t-1229) is top-up's second pause, set
 when the pack's price rose above the consent's: apart from `topUpPausedAt`,
@@ -860,11 +848,6 @@ was paid for it, and when it lapses.
 | A plan's allowance  | Zero                                        | The end of the period it is for        |
 | A grant             | Zero                                        | As staff set, or never                 |
 
-**Under `prepaid_money` a lot is the same shape.** Its `amountMicros` is
-money and its `moneyValueMinor` is the same money in minor units for a
-purchase, and zero for a grant: £10 granted is £10 of balance that nobody
-paid for.
-
 **A debit draws from lots in this order:** allowance lots first; then the
 lot that expires soonest; a lot that never expires last; the older lot on a
 tie. **Every writer, once it holds the account row, first lapses the lots
@@ -932,11 +915,10 @@ committed**, with a sweep behind it.
 
 1. `writeCostLog` creates the cost row, and in the same insert records
    whether the call can be charged (`chargeable`, from `chargeableAtCall()`,
-   t-1235): a way to charge is chosen and the org is not exempt, asked at
+   t-1235): charging is on and the org is not exempt, asked at
    the moment of the call. A failed debit never loses a cost row.
-2. It then calls `chargeCostRow(row)`: if a way is chosen and the row is
-   chargeable and has an org, price it, then under a prepaid way debit it,
-   under postpaid record it. A failure is logged and swallowed, as the cost
+2. It then calls `chargeCostRow(row)`: if charging is on and the row is
+   chargeable and has an org, price it, then debit it. A failure is logged and swallowed, as the cost
    write's own failures are.
 3. **The sweep makes it durable.** A per-org maintenance job
    (`aiChargeSweep`, every tick) finds the org's chargeable cost rows
@@ -946,10 +928,10 @@ committed**, with a sweep behind it.
    that failed, is charged within a tick or two.
 
 **Chargeability is decided when the call is made** (t-1235). Use is charged
-only if, at the moment of the call, a way to charge was chosen and the org
-was not exempt. What the org is later never changes that, in either
-direction: a call made while exempt, or before the app chose a way, is never
-charged, however soon the exemption ends or charging starts; a call made
+only if, at the moment of the call, charging was on and the org was not
+exempt. What the org is later never changes that, in either
+direction: a call made while exempt, or before the app turned charging on,
+is never charged, however soon the exemption ends or charging starts; a call made
 while the org was charged stays owed if the org becomes exempt afterwards,
 and `chargeCostRow` charges it without asking `exempt()` again. The mark is
 in the cost row's own insert, so it holds for a call whose inline charge
@@ -990,11 +972,9 @@ never stalls an org's sweep.
   with `cost_row_missing`, for staff. Rows waiting for a price book are not
   a failure, and while they wait the retries wait too.
 - **A late charge is an ordinary one.** It is priced as of the call's time
-  and dated by it (`occurredAt`). Under a prepaid way it may take the
-  balance below zero, as any debit of use already had can: the reserve
-  check refuses new work, never a charge for work done. Under postpaid it
-  is billed in the period it is written in, by the LATE rule
-  ([Postpaid](#postpaid)).
+  and dated by it (`occurredAt`). It may take the balance below zero, as any
+  debit of use already had can: the reserve check refuses new work, never a
+  charge for work done.
 - **The day's look-back is a backstop on the scan, and nothing more.** The
   sweep never looks for new rows more than a day back, which bounds its
   query after the watermark has stood still. A chargeable row older than
@@ -1012,10 +992,9 @@ never stalls an org's sweep.
   works whatever the org's status now**, exempt or suspended included: the
   use was made while the org was charged, so it is owed, and `chargeCostRow`
   decides by the row's own mark, so the staff retry calls it directly while
-  the sweep and the inline charge stay as they are. Under a prepaid way the
-  charge may take the balance below zero, as any late charge can, and the
-  confirmation says so before staff press it; under postpaid it is billed
-  by the LATE rule. Same guards as the write-off: platform staff only, from
+  the sweep and the inline charge stay as they are. The charge may take the
+  balance below zero, as any late charge can, and the confirmation says so
+  before staff press it. Same guards as the write-off: platform staff only, from
   the install org, audited (`org.balance.charges_retried`, with each
   outcome), at most 100 a request, and refused, trying none, when any named
   charge stopped waiting since the page was loaded (checked under the
@@ -1033,8 +1012,7 @@ never stalls an org's sweep.
   whose reason is staff's, and its record is deleted, so it is never retried
   and the ledger's CSV shows it. Platform staff only, from the install org,
   audited (`org.balance.charges_written_off`); refused, writing off none,
-  when any of them stopped waiting since the page was loaded. Under every
-  way to charge.
+  when any of them stopped waiting since the page was loaded.
 - **Config health warns after an hour** (`ai_charging_sweep_failing`,
   critical) while any org has a charge that has waited the app's level,
   whatever the org's status or exemption, until none waits: an exempt or
@@ -1114,13 +1092,13 @@ naming the entry it reverses (unique, so a second call does nothing):
   when the debit drew from no lot (a shortfall), in which case it settles
   the shortfall first as any new lot does.
 
-So the three invariants hold after it. Prepaid ways only: under
-`postpaid` both throw, since there is no balance to draw.
+So the three invariants hold after it. While the app does not charge for AI
+use both throw, since there is no balance to draw.
 
 ### The reserve check
 
-Under a prepaid way, **new work is refused when the org's balance is at or
-below zero, or below the app's `reserveMicros`**. Work already running
+**New work is refused when the org's balance is at or below zero, or below
+the app's `reserveMicros`**. Work already running
 finishes.
 
 The existing gate runs before every vendor call, including the tenth call of
@@ -1162,8 +1140,7 @@ nothing.
 call on a model the org's version has no rate for, inside admitted work too:
 there is no price to charge it at. It is the `unrated` cap (`model_unrated`,
 "Model Not Priced"), named after the monthly caps and before the balance,
-since a top-up would not make the call priced. Under a prepaid way only, on
-the platform's key only (an own-key call is priced by the own-key fee, never
+since a top-up would not make the call priced. On the platform's key only (an own-key call is priced by the own-key fee, never
 a token rate; a local call costs nothing). The provider manager passes the
 call's model (`chat`, `chatStream`, `embedMany`, `transcribe`,
 `transcribeStream`); no other cap reads it. The org's version and balance
@@ -1179,9 +1156,6 @@ seconds, and is the same trade the caps make. A purchase or a grant made by
 another process is likewise seen up to ten seconds late, which refuses work
 for that long after a top-up. The gate's read lapses nothing: it subtracts
 the remainder of lots past their date from the counter it read.
-
-**Not under `postpaid`.** There is no balance; §110's caps are what hold a
-postpaid org.
 
 ### Beside the monthly budget
 
@@ -1226,49 +1200,6 @@ Platform admin only, each with a reason, each audited:
 An offline purchase's currency must be the org's billing currency. Its
 reference (an invoice number, a bank transfer's) is free text of the
 operator's, shown in the CSV so the accountant can match it.
-
-## Postpaid
-
-An app that chose `postpaid` sells no balance. Each paid call is priced by
-the same function and recorded as a `USAGE` entry on the same ledger, with
-no lot and no change to a balance. The period's total reaches the provider
-through §139's usage report.
-
-- **A second platform meter, `ai_charge_minor`**: the org's charges in the
-  period, in minor units of its currency. It is offered only when the app
-  chose `postpaid`; a plan naming it otherwise fails as it registers, as a
-  plan naming an unregistered meter does. `countUsage` sums the org's
-  `USAGE` entries with `occurredAt` in the period, in micros, and rounds to
-  minor units once.
-- **A period is not counted until its calls are all charged.** §139 counts
-  a period once, five minutes after it ends, and a call charged late by the
-  sweep would otherwise fall in a period already sent and never be billed.
-  For this meter the count waits until the org's `chargedThrough` is past
-  the period's end. An entry that still lands in a counted period (the
-  sweep's hour of slack was not enough) is counted in the period current
-  when it was written: the sum also takes entries whose `createdAt` is in
-  the period and whose `occurredAt` is before a period already reported.
-  The CSV marks them.
-- **A plan bills it as a metered item**, the way it bills any other:
-  `ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' }`.
-  An allowance above zero is AI included in the plan, in minor units. The
-  provider's price is one minor unit per unit reported, in each currency.
-- **§139's report needs two additions and no redesign**: this meter's key
-  beside `ai_spend_cents` where `countUsage`, `checkMeteredItems` and the
-  usage notices special-case the platform's meter; and the currency on
-  `ProviderSubscription`. The rest (count once, record before sending, the
-  last period, the `last` aggregation) applies as written.
-- **Tokens with the provider pricing them was rejected.** It would put the
-  price list at the provider, where per-org tiers, dated versions and the
-  fallback rule cannot live, and a meter per model.
-- **`ai_spend_cents` stays** for an app that bills vendor cost at one markup
-  for every org. A plan must not bill both meters: it is refused as it
-  registers.
-- **Each period's figure can be explained**: the entries it summed carry
-  their versions and terms. t-1221's CSV lists, per org and period, what was
-  reported and the entries behind it.
-- **An org with no subscription is not billed.** Its entries are still
-  recorded, config health lists it, and nothing is sent.
 
 ## The provider interface
 
@@ -1752,10 +1683,10 @@ Platform admin only.
 | `entry_id`, `movement_id`, `part`        | The entry; the entries one movement wrote (a debit spanning lots) share a movement and are numbered from 0             |
 | `org_id`, `org_name`                     | Blank for an erased org                                                                                                |
 | `kind`                                   | One of the kinds in [The models](#the-models)                                                                          |
-| `unit`                                   | What a micro is a millionth of: the app's unit (`credits`) under `prepaid_unit`, else the currency (`gbp`)             |
-| `amount_micros`, `balance_after_micros`  | Signed whole micros of `unit`; the balance after the entry. Under postpaid the balance does not move                   |
+| `unit`                                   | What a micro is a millionth of: the app's unit (`credits`)                                                             |
+| `amount_micros`, `balance_after_micros`  | Signed whole micros of `unit`; the balance after the entry                                                             |
 | `settled_micros`                         | `SHORTFALL_SETTLED` only: how much of the lot went to the earlier shortfall (its `amount_micros` is 0)                 |
-| `lot_id`, `lot_kind`                     | The lot the entry drew from or made; blank for a debit past the last lot (a shortfall) and under postpaid              |
+| `lot_id`, `lot_kind`                     | The lot the entry drew from or made; blank for a debit past the last lot (a shortfall)                                 |
 | `lot_amount_micros`                      | What the lot added                                                                                                     |
 | `lot_money_value_minor`, `lot_currency`  | What was paid for the lot, before tax, in whole minor units (pence, cents) of its currency; 0 for a grant or allowance |
 | `lot_expires_at_utc`                     | When what is left of the lot lapses; blank for never                                                                   |
@@ -1819,10 +1750,6 @@ the balance's unit, and never to `lot_money_value_minor` as a whole, which
 is what was paid, used or not. Under `taxAt: purchase` the provider charged
 tax at purchase and the file needs nothing more for it. Which packs are
 which is in the price book version the lot was read from.
-
-**Postpaid.** Every `USAGE` row has no lot: its `amount_micros` is the
-charge in micros of the currency, and what was invoiced for a period is in
-the AI charges export (t-1221).
 
 ## Who may do what
 
@@ -1895,7 +1822,7 @@ published prices.
   logs why: the period it declared was rolled back with everything else, and
   the default could be shorter than the app meant. A live org's records are
   not pruned: its balance is the sum of its ledger. The job runs while the app
-  charges in any way, prepaid or postpaid; an app that stops charging keeps
+  charges for AI use; an app that stops charging keeps
   its detached records until it charges again. **A top-up consent's age runs
   from when it ended** (t-1236): it authorised every top-up charged while it
   was open, and those payments are kept for the period from their own dates,
@@ -1959,50 +1886,43 @@ credits. A top-up of 1,000 credits then leaves 997.9: the new lot starts
 with 997.9 remaining, and a `SHORTFALL_SETTLED` entry says 2.1 of it went to
 the earlier calls.
 
-## Worked example: a money balance, per token
+## Worked example: per token
 
 ```ts
 setAiCharging({
-  way: 'prepaid_money',
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
   currencies: ['gbp'],
   rule: 'per_native_token',
 });
 ```
 
-Version 1: for `claude-sonnet-5-5` in `gbp`, input 2,800,000 micros per
-million tokens (£2.80), output 14,000,000 (£14.00), cache reads 280,000;
-`fallbackMarkupBps` 2,000 and `microsPerUsd.gbp` 790,000 (one US dollar is
-79 pence). A pack `balance_50` adds 50,000,000 micros for £50.00.
+Version 1: a credit is one US cent of charge (`microsPerUsd.unit`
+100,000,000). For `claude-sonnet-5-5`, in `unit`: input 300,000,000 micros
+per million tokens (300 credits), output 1,500,000,000 (1,500 credits), cache
+reads 30,000,000 (30 credits); `fallbackMarkupBps` 2,000. A pack
+`credits_5000` adds 5,000,000,000 micros (5,000 credits) for £40.00.
 
-An org buys it: one lot of 50,000,000 micros worth 5,000 pence. A call with
+An org buys it: one lot of 5,000 credits worth 4,000 pence. A call with
 12,000 uncached input tokens, 30,000 cache-read tokens and 1,500 output
 tokens:
 
 ```
-charge = (12,000 × 2,800,000 + 30,000 × 280,000 + 1,500 × 14,000,000) ÷ 1,000,000
-       = 33,600 + 8,400 + 21,000 = 63,000 micros = 6.3 pence
+charge = (12,000 × 300,000,000 + 30,000 × 30,000,000 + 1,500 × 1,500,000,000) ÷ 1,000,000
+       = 3,600,000 + 900,000 + 2,250,000 = 6,750,000 micros = 6.75 credits
 ```
 
-The page shows £49.93 (49.937, rounded down). The entry records version 1,
-rule `per_native_token`, no fallback.
+The page shows 4,993.25 credits. The entry records version 1, rule
+`per_native_token`, no fallback.
 
 The same org then uses a model added to the catalogue yesterday, with no
 rate, on a call costing the platform $0.0100:
 
 ```
-charge = 10,000 × 12,000 × 790,000 ÷ (10,000 × 1,000,000) = 9,480 micros = 0.948 pence
+charge = 10,000 × 12,000 × 100,000,000 ÷ (10,000 × 1,000,000) = 1,200,000 micros = 1.2 credits
 ```
 
 The entry says the fallback was used, and config health lists the model
 until staff publish a version that rates it.
-
-The same app as **postpaid** changes one line (`way: 'postpaid'`), sells no
-packs, and gives its plan
-`ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: 'ai_charges' }`.
-The two calls above are two entries of 63,000 and 9,480 micros and no
-balance moves. At the period's end the org's entries sum, say, to
-18,734,480 micros, reported as 1,873 (pence) on the `ai_charges` meter, and
-invoiced with the subscription.
 
 ## Calls made in this spec
 
@@ -2011,7 +1931,7 @@ Each is recorded on t-1214 for the owner to change.
 | Call                                                                                        | The alternative                                                  |
 | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | An org follows the current version unless staff pin it                                      | Every org stays on the version it started on until staff move it |
-| Once a way is chosen every org is charged, bar the install org and any the app exempts      | An org is charged only once staff open an account for it         |
+| Once charging is on every org is charged, bar the install org and any the app exempts       | An org is charged only once staff open an account for it         |
 | A declined top-up is not retried; top-up pauses until the owner buys a pack                 | Retry on a schedule (a day, three days) before pausing           |
 | A top-up waiting on the cardholder fails after 24 hours                                     | Wait indefinitely, or a week                                     |
 | Detached financial records are deleted after the app's period, 7 years by default (t-1230)  | A period fixed in Sunrise, 6 years exactly, or never             |
@@ -2025,6 +1945,31 @@ Each is recorded on t-1214 for the owner to change.
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
 | Use is charged only if chargeable when made, marked on the cost row (t-1235)                | A per-org floor moved forward whenever the org is seen exempt    |
 | Exempt or suspended orgs' waiting charges wait for staff to retry or write off (t-1237)     | The sweep retries them by itself, whatever the org's status      |
+| `setAiCharging()` keeps an optional `way` with one value, the default (t-1238)              | Drop the field, or keep it required                              |
+
+## Not built
+
+**Money balances and billing AI use on the invoice.** An earlier design
+(owner, 6 Dec 2026) offered three ways to charge: credits, a prepaid balance
+held in money (`prepaid_money`), and AI use priced and added to the
+subscription's invoice after each period (`postpaid`, built by t-1221 as the
+`ai_charge_minor` meter, the AI charges export and `smoke:postpaid`). The
+owner ruled on 12 Dec 2026 to charge in credits only, the industry's usual
+shape, and t-1238 removed the other two before the feature reached main.
+`setAiCharging()` refuses either value with a message saying it is not
+offered.
+
+Why: in money, the amount charged for a call becomes a price a customer can
+check against the vendor's published list, so a wrong figure in Sunrise's
+cost estimate or a price list is a published price, or an invoice already
+sent. In credits the app sets what a credit buys, and a correction is a new
+price list version. None of the apps on Sunrise charged for anything yet, so
+nothing was lost.
+
+A fork that needs a money balance or billing after the period builds it: a
+new value in `AI_CHARGING_WAYS`, its balance key, its debit or record, and
+its report. The ledger, the pricing rules and the price book were built to
+take one, so the work is the parts named above, not a new design.
 
 ## Not decided here
 

@@ -33,7 +33,7 @@ import { getPublicUrl } from '@/lib/api/server-fetch';
 import type { AiCharging } from '@/lib/billing/ai-charging';
 import { prepaidCharging } from '@/lib/billing/balance/gate';
 import { billingProvider, billingProviderOneOffCheckout } from '@/lib/billing/config';
-import { aiCharging, billingTaxMode } from '@/lib/billing/plans';
+import { billingTaxMode } from '@/lib/billing/plans';
 import { priceBookVersionAt, resolveOrgPricing } from '@/lib/billing/price-book';
 import { BillingPriceMissingError, type BillingProvider } from '@/lib/billing/provider';
 import { lockOrgBilling } from '@/lib/billing/subscriptions';
@@ -67,10 +67,8 @@ export const OPEN_PACK_CHECKOUT_MS = PACK_PAGE_MS + 4 * 60 * 1000;
 /** Why a pack checkout was refused. Nothing was created at the provider. */
 export type PackCheckoutErrorCode =
   | 'BILLING_OFF'
-  /** The app chose no way to charge for AI use. */
+  /** The app does not charge for AI use. */
   | 'AI_CHARGING_OFF'
-  /** The app bills AI use after the period: there is no balance to buy. */
-  | 'NOT_PREPAID'
   /** The provider in use cannot take a one-off payment. */
   | 'PROVIDER_CANNOT'
   | 'ORG_NOT_FOUND'
@@ -198,12 +196,7 @@ export async function startPackCheckout(orgId: string, packKey: string): Promise
   if (!provider) throw new PackCheckoutError('BILLING_OFF', 'Billing is not switched on');
   const charging = prepaidCharging();
   if (!charging) {
-    throw aiCharging()
-      ? new PackCheckoutError(
-          'NOT_PREPAID',
-          'This app bills AI use after the period, so there is no balance to buy packs for.'
-        )
-      : new PackCheckoutError('AI_CHARGING_OFF', 'AI charging is off: the app sells no packs.');
+    throw new PackCheckoutError('AI_CHARGING_OFF', 'AI charging is off: the app sells no packs.');
   }
   const seller = provider;
   if (!sellsPacks(seller)) {

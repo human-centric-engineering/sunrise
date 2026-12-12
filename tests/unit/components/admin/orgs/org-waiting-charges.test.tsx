@@ -61,18 +61,12 @@ const CREDITS = { unit: { singular: 'credit', plural: 'credits' }, currency: 'gb
 interface RenderOptions {
   total?: number;
   mayChange?: boolean;
-  way?: StaffBalanceJson['way'];
   notRetried?: StaffBalanceJson['waitingNotRetried'];
 }
 
 function renderWaiting(
   charges: Waiting[],
-  {
-    total = charges.length,
-    mayChange = true,
-    way = 'prepaid_unit',
-    notRetried = null,
-  }: RenderOptions = {}
+  { total = charges.length, mayChange = true, notRetried = null }: RenderOptions = {}
 ) {
   return render(
     <OrgWaitingCharges
@@ -80,7 +74,6 @@ function renderWaiting(
       charges={charges}
       total={total}
       mayChange={mayChange}
-      way={way}
       measure={CREDITS}
       notRetried={notRetried}
     />
@@ -299,14 +292,6 @@ describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
     expect(results).toHaveTextContent('embedding: failed again, error P2034. It is still waiting.');
     expect(results).toHaveTextContent('chat: nothing to charge.');
     expect(results).toHaveTextContent('embedding: written off meanwhile, so not charged.');
-  });
-
-  it('says under postpaid that a retried charge is billed late, not that it reaches the balance', async () => {
-    const user = userEvent.setup();
-    renderWaiting([waiting('cost-1')], { way: 'postpaid' });
-    await user.click(screen.getByRole('button', { name: 'Try now' }));
-    expect(dialog()).toHaveTextContent('It is billed in the period it is written in');
-    expect(dialog()).not.toHaveTextContent('below zero');
   });
 
   it('offers only the write-off for a charge whose cost row is gone, and says why on its line', () => {

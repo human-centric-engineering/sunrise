@@ -51,7 +51,7 @@ async function draftChangeCount(draftId: string, latestId: string): Promise<numb
  *
  * A thin shell over `GET /api/v1/admin/billing/price-book`: every version,
  * the draft first, with how many orgs each holds. While the app has not
- * chosen a way to charge for AI the routes answer `ai_charging_off`, and the
+ * turned AI charging on the routes answer `ai_charging_off`, and the
  * page says so in its place.
  */
 export default async function PriceBookPage() {

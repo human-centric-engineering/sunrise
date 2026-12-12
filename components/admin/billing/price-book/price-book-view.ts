@@ -100,14 +100,14 @@ export function problemsIn(details: unknown): PriceBookProblem[] {
 /** The page's translator for `englishOnly.staff.priceBook`, taking a key built at run time. */
 export type PriceBookT = (key: string, values?: Record<string, string | number>) => string;
 
-/** What a balance is held in, in the order the page shows them: `unit`, or each currency. */
-export function balanceKeysOf(charging: StaffChargingView): string[] {
-  return charging.way === 'prepaid_unit' ? [UNIT_BALANCE_KEY] : [...charging.currencies];
+/** What a balance is held in: `unit`, the app's own. */
+export function balanceKeysOf(): string[] {
+  return [UNIT_BALANCE_KEY];
 }
 
 /** A balance key or currency as people read it: the unit's plural, or the code in capitals. */
 export function keyName(key: string, charging: StaffChargingView): string {
-  if (key === UNIT_BALANCE_KEY) return charging.unit?.plural ?? key;
+  if (key === UNIT_BALANCE_KEY) return charging.unit.plural;
   return key.toUpperCase();
 }
 
@@ -208,11 +208,7 @@ export function formatChangeValue(
       if (field === 'expiresAfterDays') return t('values.days', { days: value });
       const [, currency, part] = field.split('.');
       if (part === 'micros') {
-        return formatBalance(
-          value,
-          charging.way === 'prepaid_unit' ? UNIT_BALANCE_KEY : currency,
-          charging
-        );
+        return formatBalance(value, UNIT_BALANCE_KEY, charging);
       }
       if (part === 'priceMinor') return formatPrice(value, currency);
       if (part === 'taxInclusive') return value === 'true' ? t('values.yes') : t('values.no');
@@ -236,7 +232,7 @@ export function describeChangePlace(change: PriceBookChange, ctx: ChangeContext)
     case 'unitValue':
       return t('places.unitValue', {
         currency: item.toUpperCase(),
-        unit: charging.unit?.singular ?? '',
+        unit: charging.unit.singular,
       });
     case 'tiers': {
       const name = ctx.tierLabels[item] ?? item;
@@ -362,7 +358,7 @@ export function describeProblemPath(
       return second
         ? t('places.unitValue', {
             currency: second.toUpperCase(),
-            unit: charging.unit?.singular ?? '',
+            unit: charging.unit.singular,
           })
         : t('sections.unitValue');
     case 'tiers': {

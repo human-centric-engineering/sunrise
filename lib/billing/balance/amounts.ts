@@ -81,18 +81,6 @@ export function formatMoney(locale: string, minor: bigint | string, currency: st
   }).format(minorDecimal(minor, currency) as Intl.StringNumericLiteral);
 }
 
-/** Micros of money formatted in `locale`, to the currency's own minor digits. */
-export function formatMoneyMicros(
-  locale: string,
-  micros: bigint | string,
-  currency: string
-): string {
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(microsDecimal(micros) as Intl.StringNumericLiteral);
-}
-
 /** A count of the app's unit from micros, formatted in `locale` with at most `maxFraction` decimals. */
 export function formatUnitCount(locale: string, micros: bigint | string, maxFraction = 2): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: maxFraction }).format(

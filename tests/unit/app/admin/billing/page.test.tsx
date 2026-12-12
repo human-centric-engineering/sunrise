@@ -81,20 +81,14 @@ vi.mock('@/components/admin/billing/signup-plan-notice', () => ({
   ),
 }));
 
-import BillingPage from '@/app/admin/billing/page';
+import BillingPage, { generateMetadata } from '@/app/admin/billing/page';
 import { AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
 import { requestActingOrg } from '@/lib/auth/admin-page-viewer';
 import { serverFetch } from '@/lib/api/server-fetch';
 import { logger } from '@/lib/logging';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
-import {
-  credits,
-  makeBalance,
-  makeCharges,
-  makeEntry,
-  makeTopUp,
-} from '@/tests/helpers/prepaid-billing';
+import { credits, makeBalance, makeEntry, makeTopUp } from '@/tests/helpers/prepaid-billing';
 
 const ORG = { id: 'org-entered', name: 'Acme' };
 const BILLING = { orgId: ORG.id, plan: null, mayChange: true, signupPlan: null };
@@ -319,14 +313,13 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
     plans: [{ key: 'pro', label: 'Pro', description: '', current: true }],
   };
 
-  /** Answers each route the page reads: billing, balance, top-up, ai-use. */
-  function answer(routes: { balance?: unknown; topUp?: unknown; aiUse?: unknown } = {}) {
+  /** Answers each route the page reads: billing, balance, top-up. */
+  function answer(routes: { balance?: unknown; topUp?: unknown } = {}) {
     vi.mocked(serverFetch).mockImplementation(async (path: string) => {
       const route = path.split('?')[0];
       if (route === ROOT) return apiSuccess(WITH_PLANS);
       if (route === `${ROOT}/balance`) return apiSuccess(routes.balance ?? makeBalance());
       if (route === `${ROOT}/top-up`) return apiSuccess(routes.topUp ?? makeTopUp());
-      if (route === `${ROOT}/ai-use`) return apiSuccess(routes.aiUse ?? makeCharges());
       return apiFailure(404);
     });
   }
@@ -339,7 +332,7 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
     vi.mocked(requestActingOrg).mockResolvedValue(ORG);
   });
 
-  describe('with no way to charge for AI chosen', () => {
+  describe('while the app does not charge for AI use', () => {
     it('fetches exactly what it did before, and shows nothing of the AI balance', async () => {
       answer();
 
@@ -350,7 +343,6 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
       for (const id of ['prepaid-balance', 'prepaid-packs', 'prepaid-top-up', 'prepaid-activity']) {
         expect(screen.queryByTestId(id)).not.toBeInTheDocument();
       }
-      expect(screen.queryByTestId('postpaid-use')).not.toBeInTheDocument();
     });
 
     it('shows no pack notice for a return that has nothing to do with it', async () => {
@@ -364,7 +356,7 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
     });
   });
 
-  describe('under a prepaid way', () => {
+  describe('while the app charges for AI use', () => {
     beforeEach(() => {
       charging.value = { way: 'prepaid_unit' };
     });
@@ -380,7 +372,6 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
       expect(screen.getByTestId('prepaid-packs')).toBeInTheDocument();
       expect(screen.getByTestId('prepaid-top-up')).toBeInTheDocument();
       expect(screen.getByTestId('prepaid-activity')).toBeInTheDocument();
-      expect(fetched().some((path) => path.endsWith('/ai-use'))).toBe(false);
     });
 
     it('shows only the sections the balance says to', async () => {
@@ -520,34 +511,13 @@ describe('BillingPage — the AI balance (§144 t-1219)', () => {
       expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
     });
   });
+});
 
-  describe('under postpaid', () => {
-    beforeEach(() => {
-      charging.value = { way: 'postpaid' };
-    });
-
-    it('reads the period’s charges, and neither a balance nor top-up', async () => {
-      answer();
-
-      render(await page());
-
-      expect(fetched()).toEqual([ROOT, `${ROOT}/ai-use`]);
-      expect(screen.getByTestId('postpaid-amount')).toHaveTextContent('£12.34');
-      expect(screen.queryByTestId('prepaid-balance')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('prepaid-packs')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('prepaid-top-up')).not.toBeInTheDocument();
-    });
-
-    it('says the period’s use could not be loaded when its read fails', async () => {
-      vi.mocked(serverFetch).mockImplementation(async (path: string) =>
-        path === ROOT ? apiSuccess(WITH_PLANS) : apiFailure(500)
-      );
-
-      render(await page());
-
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        "This period's AI use could not be loaded"
-      );
+describe('generateMetadata', () => {
+  it('titles and describes the page from the catalogue', async () => {
+    expect(await generateMetadata()).toEqual({
+      title: 'Billing',
+      description: "This organisation's plan, what it has used this period, and paying for it.",
     });
   });
 });

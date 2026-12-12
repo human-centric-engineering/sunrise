@@ -34,8 +34,8 @@
  * says otherwise with `setWhoMayBuy()`), acting in it, in a browser session, and
  * never in a support session or the install org (`lib/billing/org-access.ts`),
  * as the pack checkout. Refused with 409 and a
- * sentence: billing off (`billing_off`), no way to charge for AI chosen
- * (`ai_charging_off`), AI billed after the period (`not_prepaid`), a provider
+ * sentence: billing off (`billing_off`), no charging for AI use
+ * (`ai_charging_off`), a provider
  * that cannot charge without the customer (`provider_cannot`), no price list
  * or no price in the org's currency (`not_purchasable`), and terms that
  * changed since they were shown (`terms_changed`). A bad setting is 400 on

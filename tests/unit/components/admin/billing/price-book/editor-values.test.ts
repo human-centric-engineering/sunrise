@@ -96,16 +96,15 @@ describe('contentToValues', () => {
     expect(values.tokenRates[0]).toMatchObject({ cacheRead: '', cacheWrite: '' });
   });
 
-  it('adds a blank row for each balance key a model has no rate in', () => {
+  it('adds a blank unit row for a model with no unit rate, keeping a rate held under another key', () => {
     const content = fullContent();
+    content.tokenRates = { 'm-a': { gbp: { input: '1000000', output: '2000000' } } };
 
-    const values = contentToValues(content, chargingView({ way: 'prepaid_money' }));
+    const values = contentToValues(content, chargingView());
 
-    // Balances are money now: one row per currency, the stored rate for none of them.
-    expect(values.tokenRates.map((r) => [r.balanceKey, r.input])).toEqual([
-      ['gbp', ''],
-      ['usd', ''],
-      ['unit', '3'],
+    expect(values.tokenRates.map((r) => [r.model, r.balanceKey, r.input])).toEqual([
+      ['m-a', 'unit', ''],
+      ['m-a', 'gbp', '1'],
     ]);
   });
 
@@ -272,7 +271,7 @@ describe('valuesToContent', () => {
   });
 
   it('drops a token rate row with no model or only half a rate, and merges a model across balance keys', () => {
-    const charging = chargingView({ way: 'prepaid_money' });
+    const charging = chargingView();
     const values = baseValues();
     values.tokenRates = [
       { model: 'm-a', balanceKey: 'gbp', input: '1', output: '2', cacheRead: '', cacheWrite: '' },
@@ -331,26 +330,15 @@ describe('valuesToContent', () => {
       expect(content.fallbackMarkupBps).toBe(original.fallbackMarkupBps);
     });
 
-    it('clears packs, allowances, unit values and conversions publishing refuses under postpaid', () => {
-      const charging = chargingView({
-        way: 'postpaid',
-        unit: null,
-        currencies: ['usd'],
-        rule: 'cost_plus_markup',
-      });
+    it('clears a conversion publishing refuses, keyed neither by the unit nor an app currency', () => {
+      const charging = chargingView({ currencies: ['gbp'] });
       const original = fullContent();
+      original.microsPerUsd = { unit: '12500000', gbp: '800000', eur: '900000' };
       const values = contentToValues(original, charging);
-      values.conversion = { usd: '1' };
 
       const content = valuesToContent(values, original, charging);
 
-      expect(content.packs).toEqual([]);
-      expect(content.planAllowances).toEqual({});
-      expect(content.unitValue).toEqual({});
-      // Only the app's currencies are conversions publishing accepts here.
-      expect(Object.keys(content.microsPerUsd)).toEqual(['usd']);
-      // What it does show is still written: a dollar of cost is charged as 1 USD.
-      expect(content.microsPerUsd.usd).toBe('1000000');
+      expect(content.microsPerUsd).toEqual({ unit: '12500000', gbp: '800000' });
     });
 
     it('clears the own-key fee when the app charges none', () => {
@@ -365,31 +353,15 @@ describe('valuesToContent', () => {
 });
 
 describe('sectionsFor', () => {
-  it('shows each section only for the ways that use it', () => {
-    expect(sectionsFor(chargingView())).toEqual({
-      unitValue: true,
-      ownKeyFee: true,
-      tokenRates: true,
-      packs: true,
-      planAllowances: true,
-    });
-    expect(
-      sectionsFor(chargingView({ way: 'prepaid_money', unit: null, ownKeyFee: false }))
-    ).toEqual({
-      unitValue: false,
+  it('shows the own-key fee only when the app charges one, and token rates only per native token', () => {
+    expect(sectionsFor(chargingView())).toEqual({ ownKeyFee: true, tokenRates: true });
+    expect(sectionsFor(chargingView({ ownKeyFee: false, rule: 'cost_plus_markup' }))).toEqual({
       ownKeyFee: false,
-      tokenRates: true,
-      packs: true,
-      planAllowances: true,
+      tokenRates: false,
     });
-    expect(
-      sectionsFor(chargingView({ way: 'postpaid', unit: null, rule: 'cost_plus_markup' }))
-    ).toEqual({
-      unitValue: false,
+    expect(sectionsFor(chargingView({ rule: 'per_document' }))).toEqual({
       ownKeyFee: true,
       tokenRates: false,
-      packs: false,
-      planAllowances: false,
     });
   });
 });
@@ -615,9 +587,9 @@ describe('editorSchema', () => {
 describe('token rates hidden from the form', () => {
   it('builds no rows when the app does not price by token rates, so a draft with rates still saves', () => {
     const content = fullContent();
-    // A rate in a balance key the money app has, with the other key blank:
-    // shown, this would be a blank row whose rates are required.
-    const charging = chargingView({ way: 'prepaid_money', rule: 'cost_plus_markup', unit: null });
+    // A rate held under another key, with the unit blank: shown, this would
+    // add a blank unit row.
+    const charging = chargingView({ rule: 'cost_plus_markup' });
     content.tokenRates = { 'claude-haiku-5-5': { gbp: { input: '1', output: '2' } } };
 
     const values = contentToValues(content, charging);
@@ -630,15 +602,15 @@ describe('token rates hidden from the form', () => {
   });
 });
 
-describe('a model rated in some currencies only', () => {
-  const charging = chargingView({ way: 'prepaid_money', unit: null, currencies: ['gbp', 'usd'] });
+describe('a model with no unit rate', () => {
+  const charging = chargingView();
 
-  it("leaves the other currency's blank row out, so the draft saves", () => {
+  it('leaves its blank unit row out, so the draft saves', () => {
     const content = fullContent();
     content.tokenRates = { 'gpt-4.1': { gbp: { input: '1000000', output: '2000000' } } };
     const values = contentToValues(content, charging);
 
-    expect(values.tokenRates.map((row) => row.balanceKey)).toEqual(['gbp', 'usd']);
+    expect(values.tokenRates.map((row) => row.balanceKey)).toEqual(['unit', 'gbp']);
     expect(schema.safeParse(values).success).toBe(true);
     expect(valuesToContent(values, content, charging).tokenRates).toEqual(content.tokenRates);
   });
@@ -648,7 +620,7 @@ describe('a model rated in some currencies only', () => {
     values.tokenRates = [
       {
         model: 'gpt-4.1',
-        balanceKey: 'usd',
+        balanceKey: 'unit',
         input: '',
         output: '2',
         cacheRead: '',

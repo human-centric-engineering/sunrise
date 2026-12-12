@@ -7,7 +7,7 @@
  * Save draft and Publish… at the top and the bottom. Sections follow how the
  * app charges (`charging`): what a unit or a dollar is worth, tiers, the fee
  * on an org's own keys (when charged), token rates (per native token only),
- * packs and plan allowances (prepaid only). A field that differs from the
+ * packs and plan allowances. A field that differs from the
  * version the draft started from says what it was there.
  *
  * Every amount is kept as the text typed and converted to the stored whole
@@ -58,7 +58,7 @@ import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { changeAt, diffPriceBooks, type PriceBookChange } from '@/lib/billing/price-book-diff';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
-import type { PriceBookContentWire } from '@/lib/validations/price-book';
+import { UNIT_BALANCE_KEY, type PriceBookContentWire } from '@/lib/validations/price-book';
 
 /**
  * The token rates table's model field is at least wide enough for a 30
@@ -143,8 +143,8 @@ export function PriceBookEditor({
   );
   const router = useRouter();
   const shown = sectionsFor(charging);
-  const balanceKeys = balanceKeysOf(charging);
-  const unitName = charging.unit?.plural ?? '';
+  const balanceKeys = balanceKeysOf();
+  const unitName = charging.unit.plural;
 
   const schema = useMemo(
     () => editorSchema((key: EditorErrorKey) => tRaw(`errors.${key}`)),
@@ -269,14 +269,10 @@ export function PriceBookEditor({
             </div>
             <p className="text-muted-foreground text-sm">
               {base ? t('editor.startedFrom', { number: base.number }) : t('editor.startedEmpty')}{' '}
-              {charging.way === 'prepaid_unit'
-                ? t('editor.unitIntro', {
-                    unit: unitName,
-                    currencies: charging.currencies.map((c) => c.toUpperCase()).join(', '),
-                  })
-                : t('editor.moneyIntro', {
-                    currencies: charging.currencies.map((c) => c.toUpperCase()).join(', '),
-                  })}
+              {t('editor.unitIntro', {
+                unit: unitName,
+                currencies: charging.currencies.map((c) => c.toUpperCase()).join(', '),
+              })}
             </p>
           </div>
           {mayChange && buttons('top')}
@@ -285,9 +281,7 @@ export function PriceBookEditor({
         {/* 1. What a unit (or a dollar of AI cost) is worth. */}
         <section className="space-y-3" aria-labelledby="pb-conversion">
           <h2 id="pb-conversion" className="text-lg font-semibold">
-            {charging.way === 'prepaid_unit'
-              ? t('sections.unitWorth', { unit: charging.unit?.singular ?? '' })
-              : t('sections.conversion')}
+            {t('sections.unitWorth', { unit: charging.unit.singular })}
           </h2>
           <div className="bg-card grid gap-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-3">
             {balanceKeys.map((key) => {
@@ -317,40 +311,37 @@ export function PriceBookEditor({
                 </div>
               );
             })}
-            {shown.unitValue &&
-              charging.currencies.map((currency) => {
-                const id = `unitValue.${currency}`;
-                return (
-                  <div key={currency}>
-                    <Label htmlFor={id} className="flex items-center gap-1.5">
-                      {t('fields.unitValue', {
-                        unit: charging.unit?.singular ?? '',
-                        currency: currency.toUpperCase(),
-                      })}
-                      <FieldHelp title={t('fields.unitValueTitle')}>
-                        <p>{t('help.unitValue')}</p>
-                      </FieldHelp>
-                    </Label>
-                    <Input
-                      id={id}
-                      inputMode="decimal"
-                      className="mt-1.5"
-                      disabled={disabled}
-                      {...register(`unitValue.${currency}`)}
-                    />
-                    <FieldError message={errors.unitValue?.[currency]?.message} />
-                    <Changed
-                      change={changeAt(changes, 'unitValue', currency)}
-                      baseNumber={baseNumber}
-                      ctx={ctx}
-                    />
-                  </div>
-                );
-              })}
+            {charging.currencies.map((currency) => {
+              const id = `unitValue.${currency}`;
+              return (
+                <div key={currency}>
+                  <Label htmlFor={id} className="flex items-center gap-1.5">
+                    {t('fields.unitValue', {
+                      unit: charging.unit.singular,
+                      currency: currency.toUpperCase(),
+                    })}
+                    <FieldHelp title={t('fields.unitValueTitle')}>
+                      <p>{t('help.unitValue')}</p>
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id={id}
+                    inputMode="decimal"
+                    className="mt-1.5"
+                    disabled={disabled}
+                    {...register(`unitValue.${currency}`)}
+                  />
+                  <FieldError message={errors.unitValue?.[currency]?.message} />
+                  <Changed
+                    change={changeAt(changes, 'unitValue', currency)}
+                    baseNumber={baseNumber}
+                    ctx={ctx}
+                  />
+                </div>
+              );
+            })}
           </div>
-          {shown.unitValue && (
-            <p className="text-muted-foreground text-sm">{t('editor.unitValueNote')}</p>
-          )}
+          <p className="text-muted-foreground text-sm">{t('editor.unitValueNote')}</p>
         </section>
 
         {/* 2. Tiers, and 3. the fee on an org's own keys. */}
@@ -632,131 +623,125 @@ export function PriceBookEditor({
           </section>
         )}
 
-        {/* 5. Packs, prepaid only. */}
-        {shown.packs && (
-          <section className="space-y-3" aria-labelledby="pb-packs">
-            <h2 id="pb-packs" className="text-lg font-semibold">
-              {t('sections.packs')}
-            </h2>
-            {packs.fields.map((field, index) => (
-              <PackCard
-                key={field.id}
-                index={index}
-                control={control}
-                register={register}
-                errors={errors}
-                disabled={disabled}
-                open={openPacks.has(index)}
-                onToggle={() =>
-                  setOpenPacks((open) => {
-                    const next = new Set(open);
-                    if (next.has(index)) next.delete(index);
-                    else next.add(index);
-                    return next;
-                  })
-                }
-                onRemove={() => {
-                  packs.remove(index);
-                  setOpenPacks(new Set());
-                }}
-                charging={charging}
-                changes={changes}
-                baseNumber={baseNumber}
-                ctx={ctx}
-                t={t}
-              />
-            ))}
-            {packs.fields.length === 0 && (
-              <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
-            )}
-            <Button
-              type="button"
-              variant="outline"
+        {/* 5. Packs. */}
+        <section className="space-y-3" aria-labelledby="pb-packs">
+          <h2 id="pb-packs" className="text-lg font-semibold">
+            {t('sections.packs')}
+          </h2>
+          {packs.fields.map((field, index) => (
+            <PackCard
+              key={field.id}
+              index={index}
+              control={control}
+              register={register}
+              errors={errors}
               disabled={disabled}
-              onClick={() => {
-                setOpenPacks((open) => new Set([...open, packs.fields.length]));
-                packs.append(emptyPack(charging));
+              open={openPacks.has(index)}
+              onToggle={() =>
+                setOpenPacks((open) => {
+                  const next = new Set(open);
+                  if (next.has(index)) next.delete(index);
+                  else next.add(index);
+                  return next;
+                })
+              }
+              onRemove={() => {
+                packs.remove(index);
+                setOpenPacks(new Set());
               }}
-            >
-              {t('editor.addPack')}
-            </Button>
-          </section>
-        )}
+              charging={charging}
+              changes={changes}
+              baseNumber={baseNumber}
+              ctx={ctx}
+              t={t}
+            />
+          ))}
+          {packs.fields.length === 0 && (
+            <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => {
+              setOpenPacks((open) => new Set([...open, packs.fields.length]));
+              packs.append(emptyPack(charging));
+            }}
+          >
+            {t('editor.addPack')}
+          </Button>
+        </section>
 
-        {/* 6. Plan allowances, prepaid only. */}
-        {shown.planAllowances && (
-          <section className="space-y-3" aria-labelledby="pb-plans">
-            <div>
-              <h2 id="pb-plans" className="text-lg font-semibold">
-                {t('sections.planAllowances')}
-              </h2>
-              <p className="text-muted-foreground text-sm">{t('editor.allowancesIntro')}</p>
-            </div>
-            <div className="bg-card overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[420px] text-sm">
-                <thead>
-                  <tr className="text-muted-foreground border-b text-left text-xs">
-                    <th className="px-3 py-2 font-medium">{t('fields.plan')}</th>
-                    {balanceKeys.map((key) => (
-                      <th key={key} className="px-3 py-2 font-medium">
-                        <span className="inline-flex items-center gap-1.5">
-                          {t('fields.eachPeriod', { key: keyName(key, charging) })}
-                          <FieldHelp
-                            title={t('fields.eachPeriod', { key: keyName(key, charging) })}
-                          >
-                            <p>{t('help.allowance')}</p>
-                          </FieldHelp>
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {allowancePlanKeys(content, charging).map((plan) => {
-                    const label = charging.plans.find((p) => p.key === plan)?.label;
-                    return (
-                      <tr key={plan} className="border-b last:border-0">
-                        <td className="px-3 py-2 align-top">
-                          {label ?? (
-                            <span>
-                              <span className="font-mono">{plan}</span>{' '}
-                              <span className="text-destructive text-xs">
-                                {t('editor.noSuchPlan')}
-                              </span>
+        {/* 6. Plan allowances. */}
+        <section className="space-y-3" aria-labelledby="pb-plans">
+          <div>
+            <h2 id="pb-plans" className="text-lg font-semibold">
+              {t('sections.planAllowances')}
+            </h2>
+            <p className="text-muted-foreground text-sm">{t('editor.allowancesIntro')}</p>
+          </div>
+          <div className="bg-card overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[420px] text-sm">
+              <thead>
+                <tr className="text-muted-foreground border-b text-left text-xs">
+                  <th className="px-3 py-2 font-medium">{t('fields.plan')}</th>
+                  {balanceKeys.map((key) => (
+                    <th key={key} className="px-3 py-2 font-medium">
+                      <span className="inline-flex items-center gap-1.5">
+                        {t('fields.eachPeriod', { key: keyName(key, charging) })}
+                        <FieldHelp title={t('fields.eachPeriod', { key: keyName(key, charging) })}>
+                          <p>{t('help.allowance')}</p>
+                        </FieldHelp>
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {allowancePlanKeys(content, charging).map((plan) => {
+                  const label = charging.plans.find((p) => p.key === plan)?.label;
+                  return (
+                    <tr key={plan} className="border-b last:border-0">
+                      <td className="px-3 py-2 align-top">
+                        {label ?? (
+                          <span>
+                            <span className="font-mono">{plan}</span>{' '}
+                            <span className="text-destructive text-xs">
+                              {t('editor.noSuchPlan')}
                             </span>
-                          )}
+                          </span>
+                        )}
+                      </td>
+                      {balanceKeys.map((key) => (
+                        <td key={key} className="px-3 py-2 align-top">
+                          <Input
+                            aria-label={t('fields.allowanceFor', {
+                              plan: label ?? plan,
+                              key: keyName(key, charging),
+                            })}
+                            inputMode="decimal"
+                            className="max-w-[200px]"
+                            disabled={disabled}
+                            {...register(`planAllowances.${plan}.${key}`)}
+                          />
+                          <FieldError message={errors.planAllowances?.[plan]?.[key]?.message} />
+                          <Changed
+                            change={
+                              changeAt(changes, 'planAllowances', plan, key) ??
+                              changeAt(changes, 'planAllowances', plan)
+                            }
+                            baseNumber={baseNumber}
+                            ctx={ctx}
+                          />
                         </td>
-                        {balanceKeys.map((key) => (
-                          <td key={key} className="px-3 py-2 align-top">
-                            <Input
-                              aria-label={t('fields.allowanceFor', {
-                                plan: label ?? plan,
-                                key: keyName(key, charging),
-                              })}
-                              inputMode="decimal"
-                              className="max-w-[200px]"
-                              disabled={disabled}
-                              {...register(`planAllowances.${plan}.${key}`)}
-                            />
-                            <FieldError message={errors.planAllowances?.[plan]?.[key]?.message} />
-                            <Changed
-                              change={
-                                changeAt(changes, 'planAllowances', plan, key) ??
-                                changeAt(changes, 'planAllowances', plan)
-                              }
-                              baseNumber={baseNumber}
-                              ctx={ctx}
-                            />
-                          </td>
-                        ))}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
         {problems.length > 0 && (
           <section
@@ -934,15 +919,12 @@ function PackCard({
   const packErrors = errors.packs?.[index];
   const packKey = pack.key;
   const isNew = changeAt(changes, 'packs', packKey)?.kind === 'added' && baseNumber !== null;
-  const unitKey = charging.way === 'prepaid_unit' ? 'unit' : null;
   const prices = pack.prices
     .filter((price) => price.price.trim() !== '')
     .map((price) => `${price.price} ${price.currency.toUpperCase()}`)
     .join(t('editor.or'));
   const firstAmount = pack.prices.find((price) => price.amount.trim() !== '');
-  const amount = firstAmount
-    ? `${firstAmount.amount} ${keyName(unitKey ?? firstAmount.currency, charging)}`
-    : '';
+  const amount = firstAmount ? `${firstAmount.amount} ${keyName(UNIT_BALANCE_KEY, charging)}` : '';
   const fieldChanged = (field: string) => changeAt(changes, 'packs', packKey, field);
   const hasChanges = changes.some(
     (change) => change.section === 'packs' && change.item === packKey
@@ -1054,10 +1036,10 @@ function PackCard({
                   <th className="px-2 py-2 font-medium">{t('fields.billedIn')}</th>
                   <th className="px-2 py-2 font-medium">
                     <span className="inline-flex items-center gap-1.5">
-                      {unitKey
-                        ? t('fields.packAdds', { key: keyName(unitKey, charging) })
-                        : t('fields.packAddsMoney')}
-                      <FieldHelp title={t('fields.packAddsMoney')}>
+                      {t('fields.packAdds', { key: keyName(UNIT_BALANCE_KEY, charging) })}
+                      <FieldHelp
+                        title={t('fields.packAdds', { key: keyName(UNIT_BALANCE_KEY, charging) })}
+                      >
                         <p>{t('help.packAmount')}</p>
                       </FieldHelp>
                     </span>

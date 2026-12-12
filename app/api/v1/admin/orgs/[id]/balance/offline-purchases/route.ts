@@ -9,7 +9,7 @@
  *      `{ lotId, entryIds, balanceAfterMicros }`.
  *
  * Platform admin only, from the install org; audited
- * (`org.balance.offline_purchase`). 409 `ai_charging_off` / `not_prepaid`.
+ * (`org.balance.offline_purchase`). 409 `ai_charging_off`.
  */
 
 import { recordOfflinePurchase } from '@/lib/billing/balance/staff';

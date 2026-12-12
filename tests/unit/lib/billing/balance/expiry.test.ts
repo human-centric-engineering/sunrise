@@ -55,12 +55,11 @@ vi.mock('@/lib/billing/plans', () => ({
 vi.mock('@/lib/logging', () => ({ logger: mocks.logger }));
 vi.mock('@/lib/billing/price-book', () => ({
   resolveOrgPricing: mocks.resolveOrgPricing,
-  balanceKeyOf: (charging: { way: string; currencies: string[] }, currency?: string | null) =>
-    charging.way === 'prepaid_unit' ? 'unit' : (currency ?? charging.currencies[0]),
+  balanceKeyOf: () => 'unit',
 }));
 vi.mock('@/lib/tenancy/context', () => ({ orgIdForCall: mocks.orgIdForCall }));
 
-import type { AiCharging, AiChargingWay } from '@/lib/billing/ai-charging';
+import type { AiCharging } from '@/lib/billing/ai-charging';
 import {
   RETENTION_BATCH,
   allowancePeriodOf,
@@ -77,10 +76,10 @@ const DEC_START = new Date('2026-12-01T00:00:00.000Z');
 const JAN_START = new Date('2027-01-01T00:00:00.000Z');
 const VERSION_ID = 'pbv-3';
 
-function chargingFor(way: AiChargingWay): AiCharging {
+function chargingFor(): AiCharging {
   return {
-    way,
-    unit: way === 'prepaid_unit' ? { key: 'credits', singular: 'credit', plural: 'credits' } : null,
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
     currencies: ['gbp', 'usd'],
     rule: 'cost_plus_markup',
     reserveMicros: 0n,
@@ -101,13 +100,11 @@ const fakeLedger = {
 /** An org on a hand-assigned plan with an allowance, in the one state that makes a lot. */
 function seedAllowance(
   options: {
-    way?: AiChargingWay;
     amount?: bigint;
     subscription?: Record<string, unknown>;
-    currency?: string | null;
   } = {}
 ): AiCharging {
-  const charging = chargingFor(options.way ?? 'prepaid_money');
+  const charging = chargingFor();
   mocks.prepaidCharging.mockReturnValue(charging);
   mocks.db.orgBillingSubscription.findUnique.mockResolvedValue({
     planKey: 'pro',
@@ -117,16 +114,14 @@ function seedAllowance(
     periodEnd: null,
     ...options.subscription,
   });
-  mocks.db.orgBillingAccount.findUnique.mockResolvedValue({
-    currency: options.currency === undefined ? 'gbp' : options.currency,
-  });
   mocks.resolveOrgPricing.mockResolvedValue({
     version: {
       id: VERSION_ID,
       content: {
         planAllowances: {
-          pro: { gbp: options.amount ?? 500_000_000n, usd: 111n, unit: 222n },
-          free: { gbp: 0n },
+          pro: { unit: options.amount ?? 500_000_000n, gbp: 111n, usd: 222n },
+          free: { unit: 0n },
+          legacy: { gbp: 333n },
         },
       },
     },
@@ -320,9 +315,9 @@ describe('ensurePlanAllowance', () => {
     expect(mocks.withAccountLock).not.toHaveBeenCalled();
   });
 
-  it('makes nothing when the plan’s allowance is not in the org’s balance key', async () => {
-    // `free` lists gbp only; this org is billed in usd.
-    seedAllowance({ subscription: { planKey: 'free' }, currency: 'usd' });
+  it('makes nothing when the plan’s allowance is not in the app’s unit', async () => {
+    // `legacy` lists an amount in gbp only, which is no balance's key.
+    seedAllowance({ subscription: { planKey: 'legacy' } });
 
     await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
     expect(mocks.credit).not.toHaveBeenCalled();
@@ -358,28 +353,13 @@ describe('ensurePlanAllowance', () => {
     );
   });
 
-  it('takes the allowance in the org’s billing currency under prepaid_money', async () => {
-    seedAllowance({ way: 'prepaid_money', currency: 'usd' });
+  it('takes the allowance in the app’s unit, never an amount the version lists in a currency', async () => {
+    seedAllowance({ amount: 444n });
 
     await ensurePlanAllowance(ORG, NOW);
 
-    expect(mocks.credit.mock.calls[0]?.[2]).toBe(111n);
-  });
-
-  it('takes the allowance in the first listed currency when the org has none set yet', async () => {
-    seedAllowance({ way: 'prepaid_money', currency: null });
-
-    await ensurePlanAllowance(ORG, NOW);
-
-    expect(mocks.credit.mock.calls[0]?.[2]).toBe(500_000_000n);
-  });
-
-  it('takes the allowance in the app’s unit under prepaid_unit, whatever the org’s currency', async () => {
-    seedAllowance({ way: 'prepaid_unit', currency: 'gbp' });
-
-    await ensurePlanAllowance(ORG, NOW);
-
-    expect(mocks.credit.mock.calls[0]?.[2]).toBe(222n);
+    expect(mocks.credit.mock.calls[0]?.[2]).toBe(444n);
+    expect(mocks.db.orgBillingAccount.findUnique).not.toHaveBeenCalled();
   });
 
   it('makes the lot for the provider’s period, and prices it as of that period’s start', async () => {
@@ -471,7 +451,7 @@ describe('balanceExpiry', () => {
   });
 
   it('takes no lock when no lot is due, asking only about this org’s lots past their date', async () => {
-    mocks.prepaidCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.prepaidCharging.mockReturnValue(chargingFor());
     mocks.db.billingLot.count.mockResolvedValue(0);
 
     await expect(balanceExpiry(NOW)).resolves.toEqual({ lapsed: 0, allowances: 0 });
@@ -483,7 +463,7 @@ describe('balanceExpiry', () => {
   });
 
   it('takes the lock when lots are due, and answers what the lock lapsed', async () => {
-    mocks.prepaidCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.prepaidCharging.mockReturnValue(chargingFor());
     mocks.db.billingLot.count.mockResolvedValue(5);
     // The lock is what lapses them; the count is only the reason to take it.
     fakeLedger.lapsedLots = 2;
@@ -542,7 +522,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('keeps records for seven years, and looks only at detached rows older than that', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     const before = NOW.getTime();
 
     await pruneDetachedFinancialRecords(NOW);
@@ -561,7 +541,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('holds back an entry whose reversal is not itself past the cutoff', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
 
     await pruneDetachedFinancialRecords(NOW);
 
@@ -573,7 +553,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('deletes an entry together with the entry reversing it, only among detached rows', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingLedgerEntry.findMany.mockResolvedValue([
       { id: 'e1', reversedBy: { id: 'r1' } },
       { id: 'e2', reversedBy: null },
@@ -589,7 +569,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('deletes no entry when none is old enough', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
 
     await expect(pruneDetachedFinancialRecords(NOW)).resolves.toEqual({
@@ -602,7 +582,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('deletes only the lots found with no entry naming them, after the entries are gone', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
     mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 1 });
     mocks.db.billingLot.findMany.mockResolvedValue([{ id: 'lot-a' }, { id: 'lot-b' }]);
@@ -626,7 +606,7 @@ describe('pruneDetachedFinancialRecords', () => {
   });
 
   it('deletes no lot when none is found', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingLot.findMany.mockResolvedValue([]);
 
     await pruneDetachedFinancialRecords(NOW);
@@ -647,7 +627,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
   });
 
   it('finds only detached payments older than the cutoff, a batch at a time', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
 
     await pruneDetachedFinancialRecords(NOW);
 
@@ -659,7 +639,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
   });
 
   it('deletes exactly the payments it found and counts them', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingPayment.findMany.mockResolvedValue([{ id: 'pay-a' }, { id: 'pay-b' }]);
     mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 2 });
 
@@ -677,7 +657,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
   });
 
   it('reports each of the three counts from its own delete', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     mocks.db.billingLedgerEntry.findMany.mockResolvedValue([{ id: 'e1', reversedBy: null }]);
     mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 4 });
     mocks.db.billingLot.findMany.mockResolvedValue([{ id: 'lot-a' }]);
@@ -694,7 +674,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
   });
 
   it('deletes no payment id when none is old enough', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
 
     const result = await pruneDetachedFinancialRecords(NOW);
 
@@ -708,7 +688,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
 describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () => {
   beforeEach(() => {
     mocks.billingPlansFailed.mockReturnValue(false);
-    mocks.aiCharging.mockReturnValue(chargingFor('postpaid'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
   });
 
   const cutoffs = () => [
@@ -727,12 +707,6 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
     await pruneDetachedFinancialRecords(NOW);
 
     expect(cutoffs()).toEqual([{ lt: new Date(at) }, { lt: new Date(at) }, { lt: new Date(at) }]);
-  });
-
-  it('runs whichever way the app charges: under postpaid as under a prepaid way', async () => {
-    mocks.retentionYears.mockReturnValue(7);
-    await pruneDetachedFinancialRecords(NOW);
-    expect(mocks.db.billingLedgerEntry.findMany).toHaveBeenCalledTimes(1);
   });
 
   it.each([1, 7, 10])(
@@ -854,7 +828,7 @@ describe('pruneDetachedFinancialRecords: top-up consents (§144 t-1236)', () => 
 
   beforeEach(() => {
     mocks.billingPlansFailed.mockReturnValue(false);
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    mocks.aiCharging.mockReturnValue(chargingFor());
     table = [];
     mocks.db.topUpConsent.findMany.mockImplementation(
       ({ where, take }: { where: ConsentWhere; take: number }) =>

@@ -7,7 +7,6 @@
 import type {
   BalanceMeasure,
   OrgBalanceJson,
-  PeriodChargesJson,
   TopUpJson,
 } from '@/components/admin/billing/prepaid/types';
 
@@ -23,8 +22,6 @@ export const UNIT_MEASURE: BalanceMeasure = {
   unit: { singular: 'credit', plural: 'credits' },
   currency: null,
 };
-
-export const MONEY_MEASURE: BalanceMeasure = { unit: null, currency: 'gbp' };
 
 export type Pack = NonNullable<OrgBalanceJson['packs']>[number];
 export type Entry = OrgBalanceJson['entries'][number];
@@ -54,7 +51,6 @@ export const PRO_PACK: Pack = {
 /** A balance of 1,240 credits, healthy, with both packs and every section. */
 export function makeBalance(overrides: Partial<OrgBalanceJson> = {}): OrgBalanceJson {
   return {
-    way: 'prepaid_unit',
     unit: { key: 'credit', singular: 'credit', plural: 'credits' },
     currency: 'gbp',
     balanceMicros: credits(1240),
@@ -170,29 +166,4 @@ export function makeTopUpOn(overrides: Partial<TopUpJson> = {}): TopUpJson {
     },
     ...overrides,
   });
-}
-
-export function makeCharges(overrides: Partial<PeriodChargesJson> = {}): PeriodChargesJson {
-  return {
-    way: 'postpaid',
-    currency: 'gbp',
-    period: {
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2027-01-01T00:00:00.000Z',
-      fromSubscription: true,
-    },
-    chargedMicros: '12340000',
-    chargedMinor: '1234',
-    charges: [
-      {
-        id: 'c1',
-        label: 'Support bot chat',
-        chargeMicros: '340000',
-        periodSoFarMicros: '12340000',
-        occurredAt: '2026-12-02T09:30:00.000Z',
-      },
-    ],
-    more: false,
-    ...overrides,
-  };
 }

@@ -12,7 +12,7 @@
  *      an adjustment naming the payment (`…/balance/adjustments`).
  *
  * Platform admin only, from the install org; audited
- * (`org.balance.refund_failure_settled`). 409 `ai_charging_off` / `not_prepaid`.
+ * (`org.balance.refund_failure_settled`). 409 `ai_charging_off`.
  */
 
 import { settleRefundFailure } from '@/lib/billing/balance/staff';

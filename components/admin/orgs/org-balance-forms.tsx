@@ -250,7 +250,7 @@ function ExpiryField({
 }
 
 function unitsLabel(measure: BalanceMeasure): string {
-  return measure.unit ? measure.unit.plural : (measure.currency ?? '').toUpperCase();
+  return measure.unit.plural;
 }
 
 // ─── Grant ──────────────────────────────────────────────────────────────────
@@ -656,8 +656,6 @@ export interface RetryChargesProps {
   charges: ReadonlyArray<{ costLogId: string; what: string }>;
   /** Whether this tries every charge listed that can be tried, rather than one. */
   all: boolean;
-  /** How the app charges: the confirmation says what a late charge does under it. */
-  way: 'prepaid_unit' | 'prepaid_money' | 'postpaid';
   measure: BalanceMeasure;
 }
 
@@ -669,7 +667,7 @@ export interface RetryChargesProps {
  * leaves the list. The route refuses, trying none, when any of them stopped
  * waiting since the page was loaded or its cost row is gone.
  */
-export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryChargesProps) {
+export function RetryChargesDialog({ orgId, charges, all, measure }: RetryChargesProps) {
   const t = useTranslations('englishOnly.staff.orgAi.forms');
   const locale = useLocale();
   const router = useRouter();
@@ -737,9 +735,7 @@ export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryC
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{all ? t('retry.allTitle', { count }) : t('retry.oneTitle')}</DialogTitle>
-            <DialogDescription>
-              {way === 'postpaid' ? t('retry.descriptionPostpaid') : t('retry.descriptionPrepaid')}
-            </DialogDescription>
+            <DialogDescription>{t('retry.description')}</DialogDescription>
           </DialogHeader>
           {results === null ? (
             <form

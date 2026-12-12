@@ -114,7 +114,6 @@ function read(orgId = ORG, query = '') {
 interface Answer {
   success: boolean;
   data?: {
-    way: string;
     unit: unknown;
     currency: string | null;
     balanceMicros: string;
@@ -205,7 +204,6 @@ describe.each([
 
     expect(res.status).toBe(200);
     expect(body.data).toMatchObject({
-      way: 'prepaid_unit',
       unit: { key: 'credits', singular: 'credit', plural: 'credits' },
       currency: null,
       balanceMicros: '9007199254740993',
@@ -343,16 +341,6 @@ describe('refusals', () => {
     expect(res.status).toBe(409);
     expect(body.error?.details).toEqual({ reason: 'ai_charging_off' });
     expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
-  });
-
-  it('answers 409 not_prepaid under postpaid', async () => {
-    actingAs(ORG_OWNER_ROLE);
-    mockAiCharging.mockReturnValue(charging({ way: 'postpaid', unit: null }));
-
-    const res = await read();
-
-    expect(res.status).toBe(409);
-    expect((await json(res)).error?.details).toEqual({ reason: 'not_prepaid' });
   });
 
   it('refuses an org that does not exist at the guard, without revealing it, and reads nothing', async () => {

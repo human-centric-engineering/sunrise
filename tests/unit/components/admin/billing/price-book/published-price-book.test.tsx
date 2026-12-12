@@ -152,23 +152,6 @@ describe('PublishedPriceBook: sections follow how the app charges', () => {
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
-  it('hides packs and plan allowances under postpaid, and the unit worth section is the conversion', () => {
-    view({
-      charging: chargingView({ way: 'postpaid', unit: null, ownKeyFee: false }),
-      content: { ...fullContent(), microsPerUsd: { gbp: '800000' }, unitValue: {} },
-    });
-
-    expect(screen.queryByRole('heading', { name: 'Packs' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Included with a plan' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Starter')).not.toBeInTheDocument();
-    expect(screen.queryByText(/What a .* is worth/)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: 'What a US dollar of AI cost is charged as' })
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Shown to organisations as/)).not.toBeInTheDocument();
-    expect(screen.getByText(/0\.8 GBP per US dollar of AI cost/)).toBeInTheDocument();
-  });
-
   it('hides token rates unless the rule prices by published token rates', () => {
     view({ charging: chargingView({ rule: 'per_usd_cost' }) });
 

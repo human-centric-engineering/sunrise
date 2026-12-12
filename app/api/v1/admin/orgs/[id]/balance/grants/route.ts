@@ -8,7 +8,7 @@
  *      balanceAfterMicros }`.
  *
  * Platform admin only, from the install org; audited (`org.balance.grant`).
- * 409 `ai_charging_off` / `not_prepaid`.
+ * 409 `ai_charging_off`.
  */
 
 import { grantBalance } from '@/lib/billing/balance/staff';

@@ -629,7 +629,7 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
     });
     // §144 t-1216: charge the row to the org's balance, as a second
     // transaction after the row is committed. Never throws, and does nothing
-    // until the app chooses a way to charge: a failed charge is logged and
+    // until the app charges for AI use: a failed charge is logged and
     // left to the sweep (`aiChargeSweep`), and never loses the cost row.
     await chargeCostRowQuietly(row);
     return row;

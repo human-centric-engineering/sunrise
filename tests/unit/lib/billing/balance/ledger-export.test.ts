@@ -675,12 +675,20 @@ describe('one org or all', () => {
 });
 
 describe('the unit', () => {
-  it('is the currency under a money way: the account’s, else the lot’s, else the app’s first', async () => {
-    const money: AiCharging = { ...CREDITS, way: 'prepaid_money', unit: null, currencies: ['eur'] };
-    const stream = csvStream(LEDGER_EXPORT_COLUMNS, ledgerExportPages(NOVEMBER, money));
+  it('is the app’s unit key on every row, whatever currency the org’s account or lots are in', async () => {
+    const tokens: AiCharging = {
+      ...CREDITS,
+      unit: { key: 'tokens', singular: 'token', plural: 'tokens' },
+      currencies: ['eur'],
+    };
+    const stream = csvStream(LEDGER_EXPORT_COLUMNS, ledgerExportPages(NOVEMBER, tokens));
     const rows = parseCsv((await new Response(stream).text()).replace(/^\uFEFF/, ''));
-    expect(rows.find((r) => r.org_id === ORG)?.unit).toBe('gbp');
-    expect(rows.find((r) => r.org_id === OTHER)?.unit).toBe('eur');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.find((r) => r.org_id === ORG)?.unit).toBe('tokens');
+    expect(rows.find((r) => r.org_id === OTHER)?.unit).toBe('tokens');
+    expect(rows.every((r) => r.unit === 'tokens')).toBe(true);
+    // The unit is the app's: no org's account is read for it.
+    expect(mockPrisma.orgBillingAccount.findMany).not.toHaveBeenCalled();
   });
 });
 

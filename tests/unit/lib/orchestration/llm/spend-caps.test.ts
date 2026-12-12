@@ -765,7 +765,7 @@ describe('the balance cap (§144 t-1216)', () => {
     });
   });
 
-  describe('with the balance answering null (at rest, postpaid, admitted work)', () => {
+  describe('with the balance answering null (at rest, admitted work)', () => {
     it('passes a call nothing else holds', async () => {
       await expect(spendCapRefusal('openai', false)).resolves.toBeNull();
       await expect(assertWithinSpendCaps('openai', false)).resolves.toBeUndefined();

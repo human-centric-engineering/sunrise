@@ -13,9 +13,8 @@
  *     (`ai_use`, `purchases`, `grants_adjustments`, `expiry`,
  *     `refunds_disputes`).
  *
- * Platform admin only. 409 `ai_charging_off` until the app chooses a way to
- * charge. Under postpaid there is no balance: the account and the entries
- * are answered, with no lots (t-1219; it answered `not_prepaid` before).
+ * Platform admin only. 409 `ai_charging_off` until the app charges for AI
+ * use.
  */
 
 import { z } from 'zod';

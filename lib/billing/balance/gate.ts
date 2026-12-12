@@ -26,7 +26,7 @@
  * so {@link unratedModel} refuses it before it is made, inside admitted work
  * too. Its read of the org's pricing is cached as the balance is.
  *
- * **At rest** (no way to charge chosen, or `postpaid`) nothing here reads a
+ * **At rest** (the app does not charge for AI use) nothing here reads a
  * balance: {@link prepaidCharging} answers null and every check passes.
  *
  * Tenancy posture: the cache is row-keyed by org id and filled by queries
@@ -104,10 +104,12 @@ export async function* withWorkAdmission<T, R>(
   }
 }
 
-/** The app's choice when it holds a balance (`prepaid_unit`, `prepaid_money`); null otherwise. */
+/**
+ * The app's choice when it charges for AI use, from a balance of credits;
+ * null when it does not charge. The name every balance reader asks by.
+ */
 export function prepaidCharging(): AiCharging | null {
-  const charging = aiCharging();
-  return charging && charging.way !== 'postpaid' ? charging : null;
+  return aiCharging();
 }
 
 /** Whether the app exempts this org from charging. A throw charges it. */
@@ -208,7 +210,7 @@ export function isBelowReserve(balanceMicros: bigint, reserveMicros: bigint): bo
 
 /**
  * Whether the balance refuses a paid call by `orgId` now, as new work: null
- * when it may go. Passes at rest and under postpaid, for no org, an exempt
+ * when it may go. Passes at rest, for no org, an exempt
  * org, inside admitted work, and on the org's own key unless the app charges
  * an own-key fee. A balance that cannot be read is skipped and logged, as a
  * cap that cannot be read is: a read that fails must not stop every call.
@@ -283,17 +285,10 @@ const ratedEntries = new Map<string, RatedEntry>();
  * The org's version as the unrated-model check reads it, now, in its balance
  * key; null when no version is published (the price book check says why).
  */
-async function readRatedModels(
-  charging: AiCharging,
-  orgId: string,
-  now: Date
-): Promise<RatedModels | null> {
+async function readRatedModels(orgId: string, now: Date): Promise<RatedModels | null> {
   const pricing = await resolveOrgPricing(orgId, now);
   if (!pricing) return null;
-  const account = await runAsOrg(orgId, () =>
-    prisma.orgBillingAccount.findUnique({ where: { orgId }, select: { currency: true } })
-  );
-  const balanceKey = balanceKeyOf(charging, account?.currency ?? null);
+  const balanceKey = balanceKeyOf();
   const { content } = pricing.version;
   const rated = new Set<string>();
   for (const [model, rates] of Object.entries(content.tokenRates)) {
@@ -307,12 +302,12 @@ async function readRatedModels(
 }
 
 /** {@link readRatedModels}, cached per org for {@link BALANCE_TTL_MS}. A failed read is not kept. */
-function cachedRatedModels(charging: AiCharging, orgId: string): Promise<RatedModels | null> {
+function cachedRatedModels(orgId: string): Promise<RatedModels | null> {
   const current = ratedEntries.get(orgId);
   if (current && Date.now() - current.cachedAt < BALANCE_TTL_MS) return current.value;
   const entry: RatedEntry = {
     cachedAt: Date.now(),
-    value: readRatedModels(charging, orgId, new Date()),
+    value: readRatedModels(orgId, new Date()),
   };
   ratedEntries.set(orgId, entry);
   entry.value.catch(() => {
@@ -339,12 +334,12 @@ export interface UnratedModel {
 
 /**
  * Whether a paid call by `orgId` on `model` has no price, so is refused
- * before it is made (t-1224): under a prepaid way and per native token, on
+ * before it is made (t-1224): under per native token, on
  * the platform's key, when the org's version has no rate for the model in
  * its balance key and no fallback markup. Null when it may go. Inside
  * admitted work too: there is no price to charge the call at.
  *
- * Passes at rest, under postpaid, under any other rule, with a fallback
+ * Passes at rest, under any other rule, with a fallback
  * markup, for no org, an exempt org, a call on the org's own key (priced by
  * the own-key fee, never a token rate) and a call whose model is not known
  * (the gate cannot tell; the cost row is then recorded `refused_unpriced`).
@@ -363,7 +358,7 @@ export async function unratedModel(
   if (isExemptOrg(charging, orgId)) return null;
   let pricing: RatedModels | null;
   try {
-    pricing = await cachedRatedModels(charging, orgId);
+    pricing = await cachedRatedModels(orgId);
   } catch (error) {
     logger.warn("Spend caps: the org's price list could not be read, so the model is not checked", {
       orgId,

@@ -199,22 +199,6 @@ describe('GrantCreditsDialog', () => {
     expect(within(dialog()).getByRole('textbox', { name: /Amount in credits/ })).toHaveValue('');
     expect(apiClient.post).not.toHaveBeenCalled();
   });
-
-  it('is worded for a balance held in money when the app has no unit', async () => {
-    const user = userEvent.setup();
-    render(
-      <GrantCreditsDialog
-        orgId={ORG}
-        measure={{ unit: null, currency: 'gbp' }}
-        orgSeesReason={true}
-      />
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Grant GBP' }));
-    await user.type(within(dialog()).getByRole('textbox', { name: /Amount in GBP/ }), '20');
-
-    expect(within(dialog()).getByRole('button', { name: 'Grant £20.00' })).toBeInTheDocument();
-  });
 });
 
 describe('AdjustBalanceDialog', () => {

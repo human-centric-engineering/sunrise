@@ -145,8 +145,7 @@ function isDate(value: unknown): value is Date {
 }
 
 /**
- * `GET /api/v1/admin/billing/ledger/export` and `…/ai-charges/export`: the
- * range, `from` inclusive and `to` exclusive, and one org or every org.
+ * `GET /api/v1/admin/billing/ledger/export`: the range, `from` inclusive and `to` exclusive, and one org or every org.
  */
 export const billingExportQuerySchema = z
   .object({

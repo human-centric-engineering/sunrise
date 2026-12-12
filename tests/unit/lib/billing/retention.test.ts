@@ -56,8 +56,8 @@ import { __resetEntitlementRegistryForTests } from '@/lib/tenancy/entitlements';
 
 const NOW = new Date('2026-12-07T10:00:00.000Z');
 
-const POSTPAID: AiChargingDefinition = {
-  way: 'postpaid',
+const CREDITS: AiChargingDefinition = {
+  unit: { key: 'credits', singular: 'credit', plural: 'credits' },
   currencies: ['gbp'],
   rule: 'cost_plus_markup',
 };
@@ -99,7 +99,7 @@ beforeEach(() => {
 
 describe('the retention period at rest', () => {
   it('is seven years with nothing declared, and the cutoff is seven years back, as before', async () => {
-    appRegisters(() => setAiCharging(POSTPAID));
+    appRegisters(() => setAiCharging(CREDITS));
 
     expect(DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS).toBe(7);
     expect(financialRecordRetentionYears()).toBe(7);
@@ -115,7 +115,7 @@ describe('setFinancialRecordRetention', () => {
     ['shorter', 3, '2023-12-07T10:00:00.000Z'],
   ])('moves the job’s cutoff to a %s period the app declares', async (_label, years, at) => {
     appRegisters(() => {
-      setAiCharging(POSTPAID);
+      setAiCharging(CREDITS);
       setFinancialRecordRetention({ years });
     });
 
@@ -155,7 +155,7 @@ describe('setFinancialRecordRetention', () => {
     ['nothing', null],
   ])('refuses %s at init, rolling back what the init registered', async (_label, definition) => {
     appRegisters(() => {
-      setAiCharging(POSTPAID);
+      setAiCharging(CREDITS);
       // Deliberately unchecked: an init written in JavaScript can pass anything.
       setFinancialRecordRetention(definition as unknown as FinancialRecordRetentionDefinition);
     });
@@ -179,7 +179,7 @@ describe('setFinancialRecordRetention', () => {
 describe('a failed billing init', () => {
   it('deletes nothing that run, rather than fall back to a period the app did not mean', async () => {
     appRegisters(() => {
-      setAiCharging(POSTPAID);
+      setAiCharging(CREDITS);
       setFinancialRecordRetention({ years: 30 });
       throw new Error('the app’s init broke');
     });

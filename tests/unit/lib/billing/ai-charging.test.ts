@@ -125,7 +125,7 @@ describe('setAiCharging', () => {
     const exempt = vi.fn(() => false);
     appRegisters(() =>
       setAiCharging({
-        way: 'prepaid_money',
+        unit: { key: 'tokens', singular: 'token', plural: 'tokens' },
         currencies: ['gbp'],
         rule: 'per_native_token',
         reserveMicros: 5_000_000n,
@@ -136,8 +136,10 @@ describe('setAiCharging', () => {
       })
     );
     expect(aiCharging()).toMatchObject({
-      way: 'prepaid_money',
-      unit: null,
+      way: 'prepaid_unit',
+      unit: { key: 'tokens', singular: 'token', plural: 'tokens' },
+      currencies: ['gbp'],
+      rule: 'per_native_token',
       reserveMicros: 5_000_000n,
       ownKeyFee: true,
       refundRule: 'lot_only',
@@ -149,14 +151,48 @@ describe('setAiCharging', () => {
   it('replaces an earlier choice with a later one', () => {
     appRegisters(() => {
       setAiCharging(CREDITS);
-      setAiCharging({ way: 'postpaid', currencies: ['usd'], rule: 'cost_plus_markup' });
+      setAiCharging({
+        unit: { key: 'tokens', singular: 'token', plural: 'tokens' },
+        currencies: ['usd'],
+        rule: 'per_native_token',
+      });
     });
-    expect(aiCharging()?.way).toBe('postpaid');
+    expect(aiCharging()).toMatchObject({
+      unit: { key: 'tokens' },
+      currencies: ['usd'],
+      rule: 'per_native_token',
+    });
   });
 
+  it('charges in prepaid credits when the app leaves the way out', () => {
+    appRegisters(() =>
+      setAiCharging({
+        unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+        currencies: ['gbp'],
+        rule: 'cost_plus_markup',
+      })
+    );
+    expect(aiCharging()?.way).toBe('prepaid_unit');
+  });
+
+  it.each([['prepaid_money'], ['postpaid']])(
+    'refuses way %s as not offered, leaving nothing chosen',
+    (way) => {
+      const message = refusal({ ...CREDITS, way });
+      expect(message).toContain(`AI charging way "${way}" is not offered`);
+      expect(message).toContain('prepaid credits only');
+    }
+  );
+
   it.each([
-    ['a way that is not one of the three', { ...CREDITS, way: 'credits' }, /must be one of/],
-    ['prepaid_unit with no unit', { ...CREDITS, unit: undefined }, /needs a unit/],
+    [
+      'a way that is not prepaid_unit',
+      { ...CREDITS, way: 'credits' },
+      /AI charging way "credits" must be one of prepaid_unit$/,
+    ],
+    ['a way that is not a string', { ...CREDITS, way: 7 }, /way 7 must be one of prepaid_unit/],
+    ['no unit', { ...CREDITS, unit: undefined }, /AI charging needs a unit/],
+    ['a unit that is a string', { ...CREDITS, unit: 'credits' }, /AI charging needs a unit/],
     [
       'a unit key that is not a key',
       { ...CREDITS, unit: { key: 'Credits!', singular: 'credit', plural: 'credits' } },
@@ -167,7 +203,6 @@ describe('setAiCharging', () => {
       { ...CREDITS, unit: { key: 'credits', singular: 'credit', plural: '  ' } },
       /singular and a plural/,
     ],
-    ['a unit under a money way', { ...CREDITS, way: 'prepaid_money' }, /takes no unit/],
     ['no currency', { ...CREDITS, currencies: [] }, /at least one currency/],
     ['an upper-case currency', { ...CREDITS, currencies: ['GBP'] }, /ISO 4217/],
     ['a code that is no currency', { ...CREDITS, currencies: ['xyz'] }, /ISO 4217/],
@@ -211,8 +246,8 @@ describe('topUpPriceRise (t-1229)', () => {
 
   it('reads as pause for a choice built without it', () => {
     const built: AiCharging = {
-      way: 'prepaid_money',
-      unit: null,
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
       currencies: ['gbp'],
       rule: 'cost_plus_markup',
       reserveMicros: 0n,
@@ -258,8 +293,8 @@ describe('waitingChargeAlertMinutes (t-1233)', () => {
 
   it('reads as an hour for a choice built without it', () => {
     const built: AiCharging = {
-      way: 'postpaid',
-      unit: null,
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
       currencies: ['gbp'],
       rule: 'cost_plus_markup',
       reserveMicros: 0n,

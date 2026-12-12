@@ -1,13 +1,9 @@
 /**
  * Unit Tests: balanceErrorResponse in lib/billing/route-errors.ts (§144 t-1216)
  *
- * Real `errorResponse` and `BalanceError`; only the app's charging choice is
- * mocked, since it decides which reason a NOT_PREPAID refusal names.
+ * Real `errorResponse` and `BalanceError`; nothing is mocked.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-
-const mockAiCharging = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/plans', () => ({ aiCharging: mockAiCharging }));
+import { describe, it, expect } from 'vitest';
 
 import { BalanceError, type BalanceErrorCode } from '@/lib/billing/balance/debit';
 import { balanceErrorResponse } from '@/lib/billing/route-errors';
@@ -26,14 +22,8 @@ async function answer(code: BalanceErrorCode, message: string) {
   return { status: res.status, body: JSON.parse(await res.text()) as Body };
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
-
 describe('balanceErrorResponse', () => {
-  it('answers NOT_PREPAID with 409 CONFLICT and reason ai_charging_off when the app chose no way', async () => {
-    mockAiCharging.mockReturnValue(null);
-
+  it('answers NOT_PREPAID with 409 CONFLICT and reason ai_charging_off', async () => {
     const { status, body } = await answer('NOT_PREPAID', 'AI charging is off');
 
     expect(status).toBe(409);
@@ -45,15 +35,6 @@ describe('balanceErrorResponse', () => {
         details: { reason: 'ai_charging_off' },
       },
     });
-  });
-
-  it('answers NOT_PREPAID with reason not_prepaid under postpaid', async () => {
-    mockAiCharging.mockReturnValue({ way: 'postpaid' });
-
-    const { status, body } = await answer('NOT_PREPAID', 'postpaid');
-
-    expect(status).toBe(409);
-    expect(body.error.details).toEqual({ reason: 'not_prepaid' });
   });
 
   it('splits an INVALID message "field: text" into a path and a message', async () => {

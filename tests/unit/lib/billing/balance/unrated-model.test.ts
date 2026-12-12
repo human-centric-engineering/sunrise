@@ -44,7 +44,7 @@ vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import type { AiCharging, AiChargingWay } from '@/lib/billing/ai-charging';
+import type { AiCharging } from '@/lib/billing/ai-charging';
 import {
   BALANCE_TTL_MS,
   forgetBalances,
@@ -69,11 +69,11 @@ const RATED = 'claude-sonnet-5-5';
 const UNRATED = 'some-new-model';
 const VERSION_ID = 'cmversion0000000000000001';
 
-function chargingFor(way: AiChargingWay, overrides: Partial<AiCharging> = {}): AiCharging {
+function chargingFor(overrides: Partial<AiCharging> = {}): AiCharging {
   return {
-    way,
-    unit: way === 'prepaid_unit' ? { key: 'credits', singular: 'credit', plural: 'credits' } : null,
-    currencies: way === 'prepaid_unit' ? [] : ['gbp', 'usd'],
+    way: 'prepaid_unit',
+    unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+    currencies: ['gbp', 'usd'],
     rule: 'per_native_token',
     reserveMicros: 0n,
     ownKeyFee: false,
@@ -134,7 +134,7 @@ beforeEach(() => {
   forgetBalances();
   forgetRatedModels();
   forgetSpendCaps();
-  mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+  mocks.aiCharging.mockReturnValue(chargingFor());
   mocks.resolveOrgPricing.mockResolvedValue(pricing(content()));
   // An account in gbp with plenty of balance: the balance never refuses here.
   mocks.findAccount.mockResolvedValue({ currency: 'gbp', balanceMicros: 1_000_000_000n });
@@ -174,32 +174,29 @@ describe('the unrated-model refusal at the spend gate', () => {
     await expect(refusalFor(RATED)).resolves.toBeNull();
   });
 
-  it('refuses a model rated only in another currency than the org’s', async () => {
-    mocks.findAccount.mockResolvedValue({ currency: 'usd', balanceMicros: 1_000_000_000n });
+  it('refuses a model rated only in a currency, not in the app’s unit', async () => {
+    mocks.resolveOrgPricing.mockResolvedValue(
+      pricing(
+        content({ tokenRates: { [RATED]: { gbp: { input: 2_800_000n, output: 14_000_000n } } } })
+      )
+    );
 
     await expect(refusalFor(RATED)).resolves.toMatchObject({ cap: 'unrated' });
   });
 
-  it('reads an account with no currency in the app’s first currency', async () => {
-    mocks.findAccount.mockResolvedValue(null);
+  it('reads the unit’s rates whatever currency the org’s account is in, reading no account', async () => {
+    mocks.findAccount.mockResolvedValue({ currency: 'usd', balanceMicros: 1_000_000_000n });
+    mocks.resolveOrgPricing.mockResolvedValue(
+      pricing(content({ tokenRates: { [RATED]: { unit: { input: 1n, output: 1n } } } }))
+    );
 
-    // gbp is the app's first currency and rates RATED: no refusal on it.
     await expect(unratedModel(ORG, RATED)).resolves.toBeNull();
     forgetRatedModels();
     await expect(unratedModel(ORG, UNRATED)).resolves.toEqual({
       model: UNRATED,
       priceBookVersionId: VERSION_ID,
     });
-  });
-
-  it('reads the unit’s rates under prepaid_unit', async () => {
-    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_unit'));
-    mocks.resolveOrgPricing.mockResolvedValue(
-      pricing(content({ tokenRates: { [RATED]: { unit: { input: 1n, output: 1n } } } }))
-    );
-
-    await expect(refusalFor(RATED)).resolves.toBeNull();
-    await expect(refusalFor(UNRATED)).resolves.toMatchObject({ cap: 'unrated' });
+    expect(mocks.findAccount).not.toHaveBeenCalled();
   });
 
   it('refuses inside admitted work too: there is no price to charge it at', async () => {
@@ -228,7 +225,7 @@ describe('the unrated-model refusal at the spend gate', () => {
 
   describe('on the platform’s key only', () => {
     it('never refuses a call on the org’s own key, even with an own-key fee', async () => {
-      mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money', { ownKeyFee: true }));
+      mocks.aiCharging.mockReturnValue(chargingFor({ ownKeyFee: true }));
 
       await expect(refusalFor(UNRATED, { ownKey: true })).resolves.toBeNull();
       await expect(unratedModel(ORG, UNRATED, { ownKey: true })).resolves.toBeNull();
@@ -255,26 +252,19 @@ describe('the unrated-model refusal at the spend gate', () => {
     });
 
     it('under cost plus markup nothing is read and nothing refused', async () => {
-      mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money', { rule: 'cost_plus_markup' }));
+      mocks.aiCharging.mockReturnValue(chargingFor({ rule: 'cost_plus_markup' }));
 
       await expect(refusalFor(UNRATED)).resolves.toBeNull();
       expect(mocks.resolveOrgPricing).not.toHaveBeenCalled();
     });
 
     it('under an app’s own rule nothing is refused', async () => {
-      mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money', { rule: 'per_document' }));
+      mocks.aiCharging.mockReturnValue(chargingFor({ rule: 'per_document' }));
 
       await expect(refusalFor(UNRATED)).resolves.toBeNull();
     });
 
-    it('under postpaid nothing is refused', async () => {
-      mocks.aiCharging.mockReturnValue(chargingFor('postpaid'));
-
-      await expect(refusalFor(UNRATED)).resolves.toBeNull();
-      expect(mocks.resolveOrgPricing).not.toHaveBeenCalled();
-    });
-
-    it('at rest (no way to charge) nothing is refused', async () => {
+    it('at rest (the app does not charge) nothing is refused', async () => {
       mocks.aiCharging.mockReturnValue(null);
 
       await expect(refusalFor(UNRATED)).resolves.toBeNull();
@@ -286,7 +276,7 @@ describe('the unrated-model refusal at the spend gate', () => {
     });
 
     it('an exempt org is not refused', async () => {
-      mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money', { exempt: () => true }));
+      mocks.aiCharging.mockReturnValue(chargingFor({ exempt: () => true }));
 
       await expect(refusalFor(UNRATED)).resolves.toBeNull();
     });

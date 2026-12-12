@@ -159,10 +159,11 @@ export interface ProviderSubscription {
   /** The org id `createCheckout` wrote into its metadata; `null` when there is none. */
   orgId: string | null;
   /**
-   * The subscription's currency, lower-case ISO 4217 (§144 t-1221). Under
-   * postpaid AI charging the webhook writes it to the org's billing account.
+   * The subscription's currency, lower-case ISO 4217 (§144). The webhook
+   * keeps it on the org's subscription row, and an org whose account has no
+   * currency yet buys packs in it when the app sells in it (`orgCurrency()`).
    * Optional so an adapter written before it still compiles; left out, the
-   * account's currency is not touched.
+   * row keeps the currency it had.
    */
   currency?: string | null;
 }

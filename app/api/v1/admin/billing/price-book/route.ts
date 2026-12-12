@@ -12,7 +12,7 @@
  *      time: a second is 409 `draft_exists`.
  *
  * Platform admin only. Every route here answers 409 `ai_charging_off` until
- * the app chooses a way to charge (`setAiCharging()`). A write from a
+ * the app charges for AI use (`setAiCharging()`). A write from a
  * customer's org is refused (`mayChangeOrgCommercialSettings`), and every
  * write is in the admin audit log.
  */

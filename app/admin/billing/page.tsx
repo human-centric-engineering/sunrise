@@ -8,11 +8,7 @@ import {
   OrgAiBilling,
   type OrgAiBillingData,
 } from '@/components/admin/billing/prepaid/org-ai-billing';
-import type {
-  OrgBalanceJson,
-  PeriodChargesJson,
-  TopUpJson,
-} from '@/components/admin/billing/prepaid/types';
+import type { OrgBalanceJson, TopUpJson } from '@/components/admin/billing/prepaid/types';
 import { SignupPlanNotice } from '@/components/admin/billing/signup-plan-notice';
 import { SignupPlanTakeUp } from '@/components/admin/billing/signup-plan-take-up';
 import { API } from '@/lib/api/endpoints';
@@ -30,23 +26,15 @@ const ACTIVITY_QUERY = 'activity';
 const CURSOR_PATTERN = /^[a-z0-9]{1,64}$/;
 
 /**
- * The AI part of the page (§144 t-1219), loaded from its routes: a prepaid
- * balance with automatic top-up, or a postpaid period's charges. `null` when
- * the app has chosen no way to charge for AI, so the page is as it was.
+ * The AI part of the page (§144 t-1219), loaded from its routes: the org's
+ * balance with automatic top-up. `null` when the app does not charge for AI
+ * use, so the page is as it was.
  */
 async function loadAiBilling(
   orgId: string,
   cursor: string | null
 ): Promise<{ data: OrgAiBillingData; nextCursor: string | null } | null> {
-  const charging = aiCharging();
-  if (!charging) return null;
-  if (charging.way === 'postpaid') {
-    const charges = await loadServerData<PeriodChargesJson>(API.ORGS.billingAiUse(orgId));
-    return {
-      data: { way: 'postpaid', charges: charges.ok ? charges.data : null },
-      nextCursor: null,
-    };
-  }
+  if (!aiCharging()) return null;
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
   const [balance, topUp] = await Promise.all([
     loadServerData<OrgBalanceJson>(`${API.ORGS.billingBalance(orgId)}${query}`),
@@ -54,7 +42,6 @@ async function loadAiBilling(
   ]);
   return {
     data: {
-      way: 'prepaid',
       balance: balance.ok ? balance.data : null,
       topUp: topUp.ok ? topUp.data : null,
     },
@@ -87,12 +74,11 @@ export async function generateMetadata(): Promise<Metadata> {
  * loaded says so in its place, never as "no plan"; `loadServerData` logs the
  * failure (#518).
  *
- * Below the plan, the org's AI billing (§144 t-1219): under a prepaid way,
- * its balance, packs, automatic top-up and activity (`GET …/billing/balance`
- * and `…/billing/top-up`), each section shown unless the app's display
- * settings turn it off; under postpaid, the period's charges
- * (`GET …/billing/ai-use`). The buy and top-up controls follow the server's
- * `mayChange`, never a role. With no way to charge for AI chosen, nothing is
+ * Below the plan, the org's AI billing (§144 t-1219): its balance, packs,
+ * automatic top-up and activity (`GET …/billing/balance` and
+ * `…/billing/top-up`), each section shown unless the app's display settings
+ * turn it off. The buy and top-up controls follow the server's `mayChange`,
+ * never a role. While the app does not charge for AI use, nothing is
  * loaded and the page is as it was. A pack bought comes back here with
  * `?pack=success|cancelled`; `?activity=` pages the activity.
  */

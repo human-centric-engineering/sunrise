@@ -194,19 +194,15 @@ describe('billing config-health checks', () => {
       expect(check('billing_packs_unsupported').severity).toBe('warning');
     });
 
-    it.each([
-      ['prepaid_money', true],
-      ['prepaid_unit', true],
-      ['postpaid', false],
-    ])('applies under %s charging only while billing is on: %s', (way, expected) => {
+    it('applies while the app charges for AI use and billing is on', () => {
       mockEnv.BILLING_PROVIDER = 'acme';
       state.on = true;
-      state.charging = { way };
-      expect(check('billing_packs_unsupported').applicable).toBe(expected);
+      state.charging = { way: 'prepaid_unit' };
+      expect(check('billing_packs_unsupported').applicable).toBe(true);
     });
 
-    it('does not apply when billing is off, or when the app chose no way to charge', () => {
-      state.charging = { way: 'prepaid_money' };
+    it('does not apply when billing is off, or when the app does not charge for AI use', () => {
+      state.charging = { way: 'prepaid_unit' };
       state.on = false;
       expect(check('billing_packs_unsupported').applicable).toBe(false);
 
@@ -229,15 +225,11 @@ describe('billing config-health checks', () => {
       expect(check('billing_top_up_unsupported').severity).toBe('info');
     });
 
-    it.each([
-      ['prepaid_money', true],
-      ['prepaid_unit', true],
-      ['postpaid', false],
-    ])('applies under %s charging only while billing is on: %s', (way, expected) => {
+    it('applies while the app charges for AI use and billing is on', () => {
       mockEnv.BILLING_PROVIDER = 'acme';
       state.on = true;
-      state.charging = { way };
-      expect(check('billing_top_up_unsupported').applicable).toBe(expected);
+      state.charging = { way: 'prepaid_unit' };
+      expect(check('billing_top_up_unsupported').applicable).toBe(true);
       state.on = false;
       expect(check('billing_top_up_unsupported').applicable).toBe(false);
     });

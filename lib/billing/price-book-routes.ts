@@ -75,9 +75,8 @@ export interface StaffPriceBookVersion extends PriceBookVersionSummary {
 
 /** How the app charges, as the staff page needs it to choose what to show. */
 export interface StaffChargingView {
-  way: AiCharging['way'];
-  /** The unit's names under `prepaid_unit`; null otherwise. */
-  unit: { singular: string; plural: string } | null;
+  /** The unit's names. */
+  unit: { singular: string; plural: string };
   currencies: string[];
   rule: string;
   ownKeyFee: boolean;
@@ -91,7 +90,7 @@ export function requireChargingForStaff(): AiCharging {
   if (!charging) {
     throw new PriceBookError(
       'AI_CHARGING_OFF',
-      'AI charging is off: the app has not chosen a way to charge (setAiCharging() in lib/app/billing.ts)'
+      'AI charging is off: the app does not charge for AI use (setAiCharging() in lib/app/billing.ts)'
     );
   }
   return charging;
@@ -100,8 +99,7 @@ export function requireChargingForStaff(): AiCharging {
 /** {@link StaffChargingView} for the app's choice. */
 export function staffChargingView(charging: AiCharging): StaffChargingView {
   return {
-    way: charging.way,
-    unit: charging.unit ? { singular: charging.unit.singular, plural: charging.unit.plural } : null,
+    unit: { singular: charging.unit.singular, plural: charging.unit.plural },
     currencies: [...charging.currencies],
     rule: charging.rule,
     ownKeyFee: charging.ownKeyFee,

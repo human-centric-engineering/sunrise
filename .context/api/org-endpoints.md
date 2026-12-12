@@ -49,7 +49,6 @@ the per-admin export sub-cap noted below.
 | `GET/POST …/orgs/[id]/pricing-terms`          | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
 | `GET …/orgs/[id]/balance`, `POST …/balance/*` | `withAdminAuth` | Platform admins; writes from the install org only.                                                                                                                                                          |
 | `GET /api/v1/orgs/[id]/billing/balance`       | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin.                                                                                                                                  |
-| `GET /api/v1/orgs/[id]/billing/ai-use`        | `withAuth`      | As the balance: a postpaid org's AI charges this period.                                                                                                                                                    |
 | `GET /api/v1/orgs/[id]/billing`               | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal; `whoMayBuy` (`'owner'` or `'app'`) says whose rule decides that. |
 | `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | Whoever may buy for the org while acting in it: its **OWNER**, unless the app says otherwise with `setWhoMayBuy()`. Browser session only; not a support session, a platform admin, or the install org.      |
 | `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                                                                                   |
@@ -872,8 +871,7 @@ a `reason`, bar the retry:
   charges written off: each gets a USAGE entry of zero with `notCharged:
 written_off` and the reason, and is never retried. `400` when any is no
   longer waiting, and none is written off. Answers `writtenOff` beside the
-  usual fields. Audited as `org.balance.charges_written_off`; under every way
-  to charge, postpaid included;
+  usual fields. Audited as `org.balance.charges_written_off`;
 - **waiting-charges/retry**: `{ costLogIds }` (t-1237), 1 to 100 waiting
   charges tried at once, whatever the org's status now (an exempt or
   suspended org's included: the use was made while it was charged). Answers
@@ -884,10 +882,9 @@ written_off` and the reason, and is never retried. `400` when any is no
   (it needed no charge), or `failed` (and `code`, the error's class or code,
   never its message; it keeps waiting with that as its last error). A charge
   that goes through leaves the list. `400` when any is no longer waiting, or
-  its cost row is gone (`cost_row_missing`), and none is tried. Under a
-  prepaid way a charge may take the balance below zero; under postpaid it is
-  billed by the LATE rule. Audited as `org.balance.charges_retried`, with
-  the outcomes; under every way to charge;
+  its cost row is gone (`cost_row_missing`), and none is tried. A charge
+  may take the balance below zero. Audited as `org.balance.charges_retried`,
+  with the outcomes;
 - **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
 reason?, expiresAt? }`; the currency must be the org's billing currency (an
   account with none takes this one).
@@ -898,8 +895,7 @@ A new lot settles a negative balance first.
 
 **Error Responses**: `400 VALIDATION_ERROR` · `403 FORBIDDEN` (a write from a
 customer's org) · `404 NOT_FOUND` · `409 CONFLICT` (`details.reason:
-ai_charging_off` until the app chooses a way to charge, `not_prepaid` under
-postpaid).
+ai_charging_off` until the app charges for AI use).
 
 ### An org's prepaid balance, for its own admins
 
@@ -907,10 +903,9 @@ postpaid).
 GET /api/v1/orgs/[id]/billing/balance?limit=&cursor=
 ```
 
-`{ way, unit, currency, balanceMicros, reserveMicros, lots, entries,
-nextCursor }`: how the app charges (`prepaid_unit` with the unit's names, or
-`prepaid_money` with the currency), the balance and the reserve new work
-needs, the lots with something left (`kind`, `amountMicros`,
+`{ unit, currency, balanceMicros, reserveMicros, lots, entries,
+nextCursor }`: the app's unit and its names, the org's currency, the balance
+and the reserve new work needs, the lots with something left (`kind`, `amountMicros`,
 `remainingMicros`, `expiresAt`), and a page of entries (`kind`,
 `amountMicros`, `balanceAfterMicros`, `label`, `reason`, `occurredAt`). The
 label is the app's activity key, else the call's operation, else the kind;
@@ -924,20 +919,6 @@ sale in the org's currency, with `expiresAfterDays`), each entry's `source`
 **It never carries vendor cost, a markup, a tier's rate or `microsPerUsd`,
 whatever the app's display settings.** Same errors as above, bar 403 for a
 write.
-
-### A postpaid org's AI charges this period
-
-```
-GET /api/v1/orgs/[id]/billing/ai-use?limit=
-```
-
-`{ way: 'postpaid', currency, period: { from, to, fromSubscription },
-chargedMicros, chargedMinor, charges, more }` (§144 t-1219): what has been
-charged so far this period before tax (`chargedMinor` as the usage report
-will count it), the period (the subscription's, else this UTC month), and the
-newest charges (`label`, `chargeMicros`, `periodSoFarMicros`, `occurredAt`;
-`limit` 1 to 100, default 20). 409 `ai_charging_off`, or `not_postpaid` under
-a prepaid way. Never cost or markup.
 
 ### An org's billing, for its own admins
 

@@ -19,8 +19,6 @@ const state = vi.hoisted(() => ({
   charging: null as null | { way: string; rule?: string },
   unrated: [] as string[],
   published: false,
-  notBilled: [] as string[],
-  mismatches: [] as { orgId: string; accountCurrency: string; subscriptionCurrency: string }[],
   provider: ((): ProviderState => ({ on: true, providerKey: 'stripe' }))(),
   missing: [] as { orgId: string; versionId: string; tierKey: string }[],
 }));
@@ -40,12 +38,6 @@ vi.mock('@/lib/billing/balance/charge', () => ({ failingChargeSweeps: mockFailin
 const mockFailedRefunds = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/payments', () => ({ orgsWithFailedRefunds: mockFailedRefunds }));
 
-const mockNotBilled = vi.hoisted(() => vi.fn());
-const mockMismatches = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/billing/balance/postpaid', () => ({
-  postpaidOrgsNotBilled: mockNotBilled,
-  postpaidCurrencyMismatches: mockMismatches,
-}));
 vi.mock('@/lib/billing/config', () => ({
   billingEnabled: () => state.provider.on,
   billingProviderState: () => state.provider,
@@ -68,17 +60,11 @@ beforeEach(() => {
   state.published = false;
   state.missing = [];
   state.unrated = [];
-  state.notBilled = [];
-  state.mismatches = [];
   state.provider = { on: true, providerKey: 'stripe' };
-  mockNotBilled.mockReset();
-  mockNotBilled.mockImplementation(async () => state.notBilled);
   mockFailingSweeps.mockReset();
   mockFailingSweeps.mockResolvedValue([]);
   mockFailedRefunds.mockReset();
   mockFailedRefunds.mockResolvedValue([]);
-  mockMismatches.mockReset();
-  mockMismatches.mockImplementation(async () => state.mismatches);
 });
 
 describe('AI charging config-health checks', () => {
@@ -87,8 +73,7 @@ describe('AI charging config-health checks', () => {
     expect((await check('ai_charging_sweep_failing')).applicable).toBe(false);
     expect((await check('ai_charging_price_book')).applicable).toBe(false);
     expect((await check('ai_charging_missing_tier')).applicable).toBe(false);
-    expect((await check('ai_charging_postpaid_unbilled')).applicable).toBe(false);
-    expect((await check('ai_charging_currency_mismatch')).applicable).toBe(false);
+    expect((await check('ai_charging_refund_failed')).applicable).toBe(false);
   });
 
   it('ai_charging_price_book: critical while charging is chosen and nothing is published', async () => {
@@ -116,7 +101,7 @@ describe('AI charging config-health checks', () => {
   it('ai_charging_unrated_model: applies only per native token, and warns while a model in use has no rate', async () => {
     state.charging = { way: 'prepaid_unit', rule: 'cost_plus_markup' };
     expect((await check('ai_charging_unrated_model')).applicable).toBe(false);
-    state.charging = { way: 'prepaid_money', rule: 'per_native_token' };
+    state.charging = { way: 'prepaid_unit', rule: 'per_native_token' };
     expect(await check('ai_charging_unrated_model')).toEqual({
       applicable: true,
       present: true,
@@ -124,45 +109,6 @@ describe('AI charging config-health checks', () => {
     });
     state.unrated = ['brand-new-model'];
     expect((await check('ai_charging_unrated_model')).present).toBe(false);
-  });
-
-  it('the postpaid checks apply only to postpaid, not to a prepaid way', async () => {
-    state.charging = { way: 'prepaid_unit' };
-    expect((await check('ai_charging_postpaid_unbilled')).applicable).toBe(false);
-    expect((await check('ai_charging_currency_mismatch')).applicable).toBe(false);
-    state.charging = { way: 'postpaid' };
-    expect((await check('ai_charging_postpaid_unbilled')).applicable).toBe(true);
-    expect((await check('ai_charging_currency_mismatch')).applicable).toBe(true);
-  });
-
-  it('ai_charging_postpaid_unbilled: warns while an org is charged and not billed, asking about the provider in use', async () => {
-    state.charging = { way: 'postpaid' };
-    expect(await check('ai_charging_postpaid_unbilled')).toEqual({
-      applicable: true,
-      present: true,
-      severity: 'warning',
-    });
-    expect(mockNotBilled).toHaveBeenCalledWith('stripe');
-    state.notBilled = ['org_a'];
-    expect((await check('ai_charging_postpaid_unbilled')).present).toBe(false);
-  });
-
-  it('ai_charging_postpaid_unbilled: asks about no provider while billing is off', async () => {
-    state.charging = { way: 'postpaid' };
-    state.provider = { on: false, reason: 'not_configured', providerKey: 'stripe' };
-    await check('ai_charging_postpaid_unbilled');
-    expect(mockNotBilled).toHaveBeenCalledWith(null);
-  });
-
-  it('ai_charging_currency_mismatch: warns while a subscription is in another currency than the charges', async () => {
-    state.charging = { way: 'postpaid' };
-    expect(await check('ai_charging_currency_mismatch')).toEqual({
-      applicable: true,
-      present: true,
-      severity: 'warning',
-    });
-    state.mismatches = [{ orgId: 'org_a', accountCurrency: 'usd', subscriptionCurrency: 'gbp' }];
-    expect((await check('ai_charging_currency_mismatch')).present).toBe(false);
   });
 
   it('ai_charging_sweep_failing (t-1224, t-1233): critical while an org has a charge waiting the level', async () => {
@@ -174,11 +120,6 @@ describe('AI charging config-health checks', () => {
     });
     mockFailingSweeps.mockResolvedValue([{ orgId: 'org_a', orgName: 'Alpha' }]);
     expect((await check('ai_charging_sweep_failing')).present).toBe(false);
-  });
-
-  it('ai_charging_sweep_failing applies under postpaid too: its charges are swept the same way', async () => {
-    state.charging = { way: 'postpaid' };
-    expect((await check('ai_charging_sweep_failing')).applicable).toBe(true);
   });
 
   it('ai_charging_sweep_failing says nothing of amounts: presence only', () => {
@@ -193,7 +134,7 @@ describe('AI charging config-health checks', () => {
 
   it('ai_charging_refund_failed (t-1232): a warning while an org holds a pack refund that failed, clearing once resolved', async () => {
     expect((await check('ai_charging_refund_failed')).applicable).toBe(false);
-    state.charging = { way: 'prepaid_money' };
+    state.charging = { way: 'prepaid_unit' };
     expect(await check('ai_charging_refund_failed')).toEqual({
       applicable: true,
       present: true,

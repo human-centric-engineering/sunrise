@@ -2,7 +2,7 @@
  * The `balanceTopUps` job: charging a top-up, and following it to its end
  * (§144 t-1218, `.context/billing/prepaid-balances.md#the-charge`).
  *
- * Per org, every tick, as the org. At rest (no prepaid way chosen) and for an
+ * Per org, every tick, as the org. At rest (the app does not charge) and for an
  * exempt org it makes no query; for an org with no account, one read; for
  * any other, two (the account and any top-up in flight, which is followed
  * even once top-up is off).
