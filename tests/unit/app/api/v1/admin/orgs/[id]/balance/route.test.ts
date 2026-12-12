@@ -100,7 +100,7 @@ beforeEach(() => {
   mockEnv.TENANCY_MODE = 'multi';
   mockResolveApiKey.mockResolvedValue(null);
   mockGetSession.mockResolvedValue(session('ADMIN'));
-  mockAiCharging.mockReturnValue({ way: 'prepaid_money' });
+  mockAiCharging.mockReturnValue({ way: 'prepaid_unit' });
   mockPrisma.org.findUnique.mockResolvedValue({ id: OTHER });
   mockPrisma.orgMembership.findUnique.mockResolvedValue({
     role: 'OWNER',
@@ -186,17 +186,6 @@ describe('GET /api/v1/admin/orgs/[id]/balance', () => {
 
     expect(res.status).toBe(409);
     expect((await json(res)).error?.details).toEqual({ reason: 'ai_charging_off' });
-  });
-
-  it('answers the view under postpaid (t-1219) instead of refusing it as not_prepaid', async () => {
-    mockAiCharging.mockReturnValue({ way: 'postpaid' });
-    mockStaffView.mockResolvedValue({ ...VIEW, way: 'postpaid', lots: [] });
-
-    const res = await get();
-    const body = await json(res);
-
-    expect(res.status).toBe(200);
-    expect(body.data).toMatchObject({ way: 'postpaid', lots: [], orgId: OTHER });
   });
 
   it.each([

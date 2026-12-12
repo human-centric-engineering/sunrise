@@ -99,10 +99,13 @@ export function OrgWaitingCharges({
         {charges.map((charge) => (
           <li
             key={charge.costLogId}
-            className="flex min-w-0 flex-wrap items-start justify-between gap-2 text-sm"
+            className="flex min-w-0 flex-col gap-2 text-sm sm:flex-row sm:items-start sm:justify-between"
             data-testid="org-waiting-charge"
           >
-            <div className="min-w-0 flex-1 space-y-1">
+            {/* At phone width the sentence takes the line and its buttons go
+                below it; beside them it would be squeezed into a narrow column
+                and broken mid-word. */}
+            <div className="min-w-0 space-y-1 sm:flex-1">
               <p className="min-w-0 break-words">
                 {t('line', {
                   what: whatOf(charge),
@@ -116,7 +119,7 @@ export function OrgWaitingCharges({
               )}
             </div>
             {mayChange && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex shrink-0 flex-wrap gap-2">
                 {!charge.costRowMissing && (
                   <RetryChargesDialog
                     key={`retry:${charge.costLogId}`}

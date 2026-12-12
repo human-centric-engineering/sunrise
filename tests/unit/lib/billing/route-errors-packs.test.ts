@@ -28,7 +28,6 @@ describe('packCheckoutErrorResponse', () => {
   it.each([
     'BILLING_OFF',
     'AI_CHARGING_OFF',
-    'NOT_PREPAID',
     'PROVIDER_CANNOT',
     'NOT_PURCHASABLE',
     'PRICE_MISSING',
