@@ -632,6 +632,17 @@ async function sweepOrg(
   return result;
 }
 
+/**
+ * A cost row whose charge was recorded as failed, as one that may be charged
+ * (review round 1): a `FailedAiCharge` is written only after a charge was
+ * tried, which happens only for a chargeable row, so the record proves it.
+ * This keeps owed a row an older process wrote without the mark during a
+ * rolling deploy, whose charge failed and was recorded.
+ */
+export function owedRow(row: AiCostLog): AiCostLog {
+  return row.chargeable ? row : { ...row, chargeable: true };
+}
+
 /** The outcomes that settle a recorded failure: the row needs nothing more. */
 const SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
   'charged',
@@ -698,7 +709,7 @@ async function retryFailedCharges(
     }
     let outcome: ChargeOutcome;
     try {
-      outcome = await chargeCostRow(row);
+      outcome = await chargeCostRow(owedRow(row));
     } catch (error) {
       logger.error('billing: a waiting AI charge failed again; it is retried next tick', {
         costLogId,

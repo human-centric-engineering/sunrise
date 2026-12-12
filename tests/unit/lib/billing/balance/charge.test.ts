@@ -997,6 +997,19 @@ describe('use made while exempt, or before charging was on, is never charged (t-
     expect(entriesFor(row.id)).toHaveLength(1);
   });
 
+  it('retries a recorded failure on a row written without the mark (an older process mid-deploy), and charges it once', async () => {
+    await grant(1_000n * M);
+    // Written by code from before the mark, so false; its charge was tried and failed.
+    const row = costRow({ chargeable: false, createdAt: at(10 * 60_000) });
+    state.costRows.push(row);
+    expect(await recordChargeFailure(row, 'P2034', at(9 * 60_000))).toBe(true);
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+
+    expect(entriesFor(row.id)).toHaveLength(1);
+    expect(db().failed).toHaveLength(0);
+  });
+
   it('sweeps a call made while charged whose inline charge never ran, as before', async () => {
     await grant(1_000n * M);
     watermarkAt(at(HOUR));

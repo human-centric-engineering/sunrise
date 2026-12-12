@@ -591,7 +591,8 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
     ownKey,
     // §144 t-1235: whether this call can be charged, decided now and stored in
     // the same insert, so an exemption that ends (or charging turned on) later
-    // never charges it, and a crash before the inline charge cannot lose it.
+    // never charges it, and a crash before the inline charge does not change
+    // the answer (the sweep charges it within its day, as before).
     chargeable: chargeableAtCall(orgIdForCall()),
     operation: params.operation,
   };

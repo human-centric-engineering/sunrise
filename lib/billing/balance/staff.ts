@@ -37,6 +37,7 @@ import { unitWorthMinor } from '@/lib/billing/balance/amounts';
 import {
   chargeCostRow,
   failureCodeOf,
+  owedRow,
   recordChargeFailure,
   type ChargeOutcome,
 } from '@/lib/billing/balance/charge';
@@ -432,7 +433,7 @@ export async function retryWaitingCharges(
     if (!row) continue;
     let outcome: ChargeOutcome;
     try {
-      outcome = await chargeCostRow(row);
+      outcome = await chargeCostRow(owedRow(row));
     } catch (error) {
       const code = failureCodeOf(error);
       logger.warn('billing: a waiting AI charge staff retried failed again', {
