@@ -419,7 +419,7 @@ function requireCharging(): AiCharging {
   if (!charging) {
     throw new PriceBookError(
       'AI_CHARGING_OFF',
-      'AI charging is off: the app has not chosen a way to charge (setAiCharging() in lib/app/billing.ts)'
+      'AI charging is off: the app does not charge for AI use (setAiCharging() in lib/app/billing.ts)'
     );
   }
   return charging;

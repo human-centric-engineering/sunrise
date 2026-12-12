@@ -41,7 +41,7 @@
  *   • **Erasing the org keeps its lots and ledger**, detached, and the audit
  *     row records the balance.
  *
- * It sets the app's way to charge itself (`setAiCharging`), since
+ * It turns AI charging on itself (`setAiCharging`), since
  * `lib/app/*` ships with none. The price book version it pins its org to is
  * published, so it cannot be deleted: it is made once, noted
  * `smoke:credits fixture`, and reused on every later run. Everything else it

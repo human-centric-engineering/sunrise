@@ -27,7 +27,7 @@
  *
  * **Chargeability is decided when the call is made** (t-1235). `logCost`
  * marks each cost row `chargeable` in the same insert ({@link chargeableAtCall}):
- * a way to charge was chosen and the org was not exempt. Only a chargeable row
+ * charging was on and the org was not exempt. Only a chargeable row
  * is ever charged, and a chargeable row is charged whatever the org's state
  * later: an exemption that ends never charges the use made during it, and one
  * that begins never forgives use made before it (bar a row whose inline
@@ -87,7 +87,7 @@ export const SWEEP_RETRY_BATCH = 50;
 
 /** What charging one cost row did. */
 export type ChargeOutcome =
-  /** No way to charge is chosen. */
+  /** The app does not charge for AI use. */
   | 'off'
   /** The row has no org (detached, or written outside one). */
   | 'no_org'
@@ -128,7 +128,7 @@ export function activityOf(metadata: Prisma.JsonValue | null): string | null {
 
 /**
  * Whether a call made now by `orgId` could be charged (t-1235): the app has
- * chosen a way to charge and the org is not exempt. `logCost` stores the
+ * turned charging on and the org is not exempt. `logCost` stores the
  * answer on the cost row it writes (`chargeable`), so it is decided at the
  * time of the call and never asked again. An `exempt()` that throws charges
  * the org, as everywhere else. Never throws.
@@ -170,7 +170,7 @@ function neverCharged(charging: AiCharging, row: AiCostLog): boolean {
  *
  * Whether the row may be charged is its `chargeable` mark, set when the call
  * was made (t-1235): the org's exemption now is not asked, in either
- * direction. A way to charge must still be chosen now, or nothing is priced.
+ * direction. Charging must still be on now, or nothing is priced.
  */
 export async function chargeCostRow(row: AiCostLog): Promise<ChargeOutcome> {
   const charging = aiCharging();
@@ -348,7 +348,7 @@ const EMPTY: ChargeSweepResult = { charged: 0, failed: 0, settled: 0, waiting: f
 
 /**
  * The per-org maintenance job behind the inline charge (`aiChargeSweep`).
- * Runs as the org the job visits. At rest, under no way to charge, and for an
+ * Runs as the org the job visits. At rest, with no AI charging, and for an
  * exempt org it makes no query.
  *
  * **Whether its runs are failing** (t-1224, narrowed by t-1233). A run that
@@ -453,7 +453,7 @@ const MAX_LISTED = 100;
 /**
  * Orgs config health lists under `ai_charging_sweep_failing` (t-1224, t-1233),
  * by id and name only, longest waiting first, at most 100. Empty when the app
- * chose no way to charge. An org is listed when, for the app's warning level
+ * does not charge for AI use. An org is listed when, for the app's warning level
  * (`waitingChargeAlertMinutes`, an hour by default) or more:
  *
  * - **a charge has waited**: a `FailedAiCharge` first recorded that long ago,

@@ -370,7 +370,7 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
   job({
     name: 'aiChargeSweep',
     // §144 t-1216: per org, as the org, so it reads the org's cost rows and
-    // ledger through the row policy. At rest (no way to charge chosen) and
+    // ledger through the row policy. At rest (no AI charging) and
     // for an exempt org it makes no query.
     scope: 'per-org',
     intervalMs: 0,

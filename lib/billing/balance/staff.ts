@@ -360,7 +360,7 @@ const RETRY_SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
 
 /**
  * Try AI charges that failed and are waiting again, now (t-1237), and say
- * what happened to each. Under any way to charge, as the write-off is.
+ * what happened to each.
  *
  * **Whatever the org's status now.** The use was made while the org was
  * charged (its cost row is `chargeable`, t-1235), so it is owed: an org that

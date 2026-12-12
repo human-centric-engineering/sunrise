@@ -239,7 +239,7 @@ describe('withAccountLock', () => {
     expectInvariants();
   });
 
-  it('records a postpaid charge without moving the balance or a lot', async () => {
+  it('records an entry that moves neither the balance nor a lot, whatever its amount (as a write-off of zero)', async () => {
     await withAccountLock(ORG, (ledger) => ledger.credit('GRANT', 'GRANT', 2n * M, {}, {}), NOW);
     const entry = await withAccountLock(ORG, (ledger) => ledger.record('USAGE', -M, {}), NOW);
     expect(entry).toMatchObject({ amountMicros: -M, balanceAfterMicros: 2n * M, lotId: null });

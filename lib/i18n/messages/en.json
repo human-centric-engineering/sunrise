@@ -2554,7 +2554,6 @@
           "eachPeriod": "{key} each period",
           "allowanceFor": "{key} each period on {plan}",
           "packAdds": "{key} added",
-          "packAddsMoney": "Balance added",
           "packAddsIn": "Added, billed in {currency}",
           "priceIn": "Price in {currency}",
           "taxInclusiveIn": "Price in {currency} includes tax",

@@ -7,7 +7,7 @@
  * Save draft and Publish… at the top and the bottom. Sections follow how the
  * app charges (`charging`): what a unit or a dollar is worth, tiers, the fee
  * on an org's own keys (when charged), token rates (per native token only),
- * packs and plan allowances (prepaid only). A field that differs from the
+ * packs and plan allowances. A field that differs from the
  * version the draft started from says what it was there.
  *
  * Every amount is kept as the text typed and converted to the stored whole
@@ -623,7 +623,7 @@ export function PriceBookEditor({
           </section>
         )}
 
-        {/* 5. Packs, prepaid only. */}
+        {/* 5. Packs. */}
         <section className="space-y-3" aria-labelledby="pb-packs">
           <h2 id="pb-packs" className="text-lg font-semibold">
             {t('sections.packs')}
@@ -672,7 +672,7 @@ export function PriceBookEditor({
           </Button>
         </section>
 
-        {/* 6. Plan allowances, prepaid only. */}
+        {/* 6. Plan allowances. */}
         <section className="space-y-3" aria-labelledby="pb-plans">
           <div>
             <h2 id="pb-plans" className="text-lg font-semibold">
@@ -1037,7 +1037,9 @@ function PackCard({
                   <th className="px-2 py-2 font-medium">
                     <span className="inline-flex items-center gap-1.5">
                       {t('fields.packAdds', { key: keyName(UNIT_BALANCE_KEY, charging) })}
-                      <FieldHelp title={t('fields.packAddsMoney')}>
+                      <FieldHelp
+                        title={t('fields.packAdds', { key: keyName(UNIT_BALANCE_KEY, charging) })}
+                      >
                         <p>{t('help.packAmount')}</p>
                       </FieldHelp>
                     </span>

@@ -330,7 +330,7 @@ const appInit = createAppInitGate({
   // the log said nothing registered.
   // So is the usage-notice handler (t-1097): one set by an init that threw
   // would take over the owners' emails while the log said nothing registered.
-  // So are the way to charge for AI use and the pricing rules (§144 t-1215):
+  // So are the app's AI charging and the pricing rules (§144 t-1215):
   // a way chosen by an init that threw would start charging every org while
   // the log said nothing registered.
   // So is the tax mode (t-1210): `provider` chosen by an init that threw
