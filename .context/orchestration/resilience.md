@@ -151,7 +151,7 @@ list version has no rate for: the call has no price. It is named after the
 monthly caps and before the balance, and applies inside admitted work too.
 `spendCapRefusal` reads it only when given the call's `model`, which the
 provider manager's gate passes; own-key and local calls, a fallback markup,
-other rules and postpaid are not affected. See
+and other rules are not affected. See
 [`prepaid-balances.md`](../billing/prepaid-balances.md#the-reserve-check).
 
 ## Chat Rate Limiting

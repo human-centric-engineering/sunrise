@@ -137,30 +137,12 @@ release process.
   capability without `chargeForPack` and `fetchPayment`, fails to build).
   The Stripe adapter charges through an invoice paid off-session, so tax is
   calculated (see `.context/billing/prepaid-balances.md#stripes-mapping`).
-- **AI use billed after the period** (§144 t-1221): the platform meter
-  `ai_charge_minor` (`AI_CHARGE_METER_KEY` in `lib/billing/overage.ts`), an
-  org's priced AI use in the period in minor units of its billing currency,
-  summed in micros and rounded half up once. Offered only when the app chose
-  `setAiCharging({ way: 'postpaid' })` **before** registering the plan; a
-  plan naming it otherwise is refused, as is a warn or hard cap on it, a plan
-  that also names `ai_spend_cents`, and a later `setAiCharging()` away from
-  postpaid while a plan bills it. A period's report waits until the org's
-  calls up to its end are charged. Bill it as
-  `ai_charge_minor: { overage: 'soft_cap', allowance: 0, providerMeter: … }`.
-  `npm run smoke:postpaid` checks it against the dev database.
 - **`ProviderSubscription.currency`** (§144 t-1221): optional, lower-case
   ISO 4217. The Stripe adapter fills it; the webhook stores it on
   `OrgBillingSubscription.currency` (migration
-  `20261207110000_ai_charge_meter`) and, under postpaid, writes it to the
-  org's billing account. A fork's adapter that leaves it out still compiles
-  and changes no account. `PlanAllowance` gains an optional `currency` for
-  the billing page.
-- **The AI charges export** (§144 t-1221):
-  `GET /api/v1/admin/billing/ai-charges/export?from=&to=[&orgId=]`, platform
-  admin only and audited (`billing.ai_charges.export`): per org and period,
-  what was reported for `ai_charge_minor` and the entries behind it, as a
-  streamed CSV. Two config-health checks, `ai_charging_postpaid_unbilled`
-  and `ai_charging_currency_mismatch`.
+  `20261207110000_ai_charge_meter`), and an org whose billing account has no
+  currency yet buys packs in it when the app sells in it. A fork's adapter
+  that leaves it out still compiles.
 - **The prepaid ledger as a CSV** (§144 t-1222):
   `GET /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]`, platform
   admin only and audited (`billing.ledger.export`), streams every ledger
@@ -170,18 +152,18 @@ release process.
   spreadsheet; amounts stay numbers. The spec's "Reading the ledger export"
   shows how to read amount owed, value used and value lapsed from it.
 
-- **Charging for AI use: the seam** (§144 t-1215). `setAiCharging()` chooses,
-  from `initAppBilling()` in `lib/app/billing.ts`, how orgs pay for AI use
-  (`prepaid_unit`, `prepaid_money` or `postpaid`), the currencies they may be
-  billed in, the pricing rule and the exempt orgs; `registerPricingRule()`
+- **Charging for AI use: the seam** (§144 t-1215, t-1238). `setAiCharging()`
+  turns charging for AI use on, from `initAppBilling()` in
+  `lib/app/billing.ts`, in prepaid credits in the app's own unit (`unit`,
+  required; `way` optional, its one value `prepaid_unit`), with the
+  currencies packs may be sold in, the pricing rule and the exempt orgs; `registerPricingRule()`
   adds a rule of the app's own. Both are in the billing init gate's snapshot,
   so an init that throws leaves nothing chosen; read them with `aiCharging()`
   and `pricingRuleOf()` (`lib/billing/plans.ts`). Not called, nothing changes.
   The ships-empty test's `lib/app/billing.ts` row now also pins
   `aiCharging()` to `null` and no pricing rule: a fork that charges pins its
   own values there. See `.context/billing/prepaid-balances.md`.
-- **Pricing a cost row** (§144 t-1215): `priceAiCall({ orgId, at, cost,
-  currency? })` in `lib/billing/pricing-rules.ts` answers what an AI cost row
+- **Pricing a cost row** (§144 t-1215): `priceAiCall({ orgId, at, cost })` in `lib/billing/pricing-rules.ts` answers what an AI cost row
   is charged, in micros, under cost plus markup, per native token (with the
   fallback markup and the refusal) or the app's rule, with integer arithmetic
   only. `resolveOrgPricing(orgId, at)` in `lib/billing/price-book.ts` answers
@@ -193,7 +175,7 @@ release process.
   `POST /api/v1/admin/billing/price-book/[id]/publish`, and
   `GET/POST /api/v1/admin/orgs/[id]/pricing-terms`. Each write is audited and
   refused from a customer's org; every route answers `409 ai_charging_off`
-  until the app chooses a way to charge.
+  until the app charges for AI use.
 - **Models `PriceBookVersion` and `OrgPricingTerm`** (§144 t-1215, migration
   `20261207090000_price_book`). A version is install-wide (global config); a
   database trigger refuses any change to a published one bar erasure clearing
@@ -210,7 +192,7 @@ release process.
   passed its check, so the balance never stops it part way. AI use is charged
   by the platform: `logCost` charges each cost row once, after it commits, and
   the `aiChargeSweep` job catches one it missed. Nothing changes until the app
-  calls `setAiCharging()` with a prepaid way.
+  calls `setAiCharging()`.
 - **`LogCostParams.activity`** (§144 t-1216): an optional key an app names a
   call by (`report_draft`), stored in the cost row's metadata and on the
   ledger entry that charges it.
@@ -225,7 +207,7 @@ release process.
   and before the balance. `spendCapRefusal()` and `assertWithinSpendCaps()`
   take an optional `model`, which the provider manager passes for every
   gated method that names one; a call with none is not checked. Own-key and
-  local calls, a fallback markup, other rules and postpaid are unaffected.
+  local calls, a fallback markup and other rules are unaffected.
   In the user-facing error registry as "Model Not Priced".
 - **Config-health check `ai_charging_sweep_failing`** (§144 t-1224, critical):
   an org whose AI charge sweep has failed for 24 hours or more, read from
@@ -238,8 +220,7 @@ release process.
   `POST …/balance/grants`, `…/balance/adjustments` and
   `…/balance/offline-purchases` (platform admin only, from the install org,
   each audited); `GET /api/v1/orgs/[id]/billing/balance` (the org's OWNER and
-  ADMIN; never cost, markup or `microsPerUsd`). 409 `ai_charging_off` at rest,
-  `not_prepaid` under postpaid.
+  ADMIN; never cost, markup or `microsPerUsd`). 409 `ai_charging_off` at rest.
 - **Models `OrgBillingAccount`, `BillingLot` and `BillingLedgerEntry`** (§144
   t-1216, migration `20261207100000_billing_ledger`). The account cascades
   with its org; lots and entries are financial records, `onDelete: SetNull`,
@@ -255,19 +236,16 @@ release process.
   and frozen; read with `displayOf()`; with none declared everything shows,
   and "low" starts at twice the reserve. The four pieces of the org's
   billing page are components a fork can place on a page of its own
-  (`PrepaidBalanceCard`, `PrepaidPacksSection`, `PrepaidTopUpSection`,
-  `PrepaidActivitySection`, and `PostpaidUseSection`, in
+  (`PrepaidBalanceCard`, `PrepaidPacksSection`, `PrepaidTopUpSection` and
+  `PrepaidActivitySection`, in
   `components/admin/billing/prepaid/`). `GET /api/v1/orgs/[id]/billing/balance`
   adds `belowReserve`, `lowBalanceMicros`, `sections`, `worth` (left out
   when turned off), `packs`, each entry's `source`, a grant's `reason` and
   `mayChange`. `GET …/billing/top-up` adds `mayChange` and `agreedBy`, and
   now answers the org's ADMIN read-only (`PUT` and `DELETE` stay owner-only);
-  its `terms` no longer carry `priceBookVersionId`.
-  New `GET /api/v1/orgs/[id]/billing/ai-use`: a postpaid org's charges this
-  period (409 `not_postpaid` under a prepaid way). The staff
+  its `terms` no longer carry `priceBookVersionId`. The staff
   `GET /api/v1/admin/orgs/[id]/balance` takes `group=`, adds `worth`, the
-  reserve and each entry's `costUsd`, and answers under postpaid where it
-  answered `not_prepaid`.
+  reserve and each entry's `costUsd`. Neither balance read carries a `way`.
 
 ### Removed
 
@@ -285,7 +263,7 @@ release process.
 ### Fixed
 
 - **An erased org's top-up consents are deleted with its other financial records** (§144 t-1236). The `financialRecordRetention` job (`pruneDetachedFinancialRecords()`, `lib/billing/balance/expiry.ts`) also deletes detached `TopUpConsent` rows once the app's retention period has passed since each ended (since it was agreed, for one with no end); until now they were kept for good. A live org's consents are never touched, and a run after a failed billing init deletes none. `FinancialRecordPruneResult` gains `consentsDeleted`, and the run's log line carries it.
-- **AI use made while an org was exempt, or before the app chose a way to charge, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
+- **AI use made while an org was exempt, or before the app turned charging on, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
 
 ## [0.24.0] — 2026-12-05
 

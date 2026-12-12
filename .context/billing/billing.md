@@ -137,22 +137,8 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
 7. **The invoice grace period** (Billing → Subscriptions and emails →
    invoices finalise after), if a plan has a soft cap: several hours rather
    than the default hour, so a maintenance tick that stalls briefly does not
-   miss the invoice. A report sent after it is logged. For `ai_charge_minor` it matters
-   more: its report waits until the org's AI calls in the period are all
-   charged (usually a few minutes after the end, at most 45), so it goes out
-   later than the other meters.
-8. **AI use billed after the period** (`ai_charge_minor`, only when the app
-   chose `setAiCharging({ way: 'postpaid' })`,
-   [prepaid-balances.md](./prepaid-balances.md#postpaid)): a meter as in
-   step 6, `Last` aggregation, whose event name is the item's
-   `providerMeter` (`ai_charges`), and on each plan's price a metered
-   component on it priced at **one minor unit per unit** (1p, 1¢, ¥1) **in
-   every currency the app bills in** (`currency_options` on the price). The
-   reported quantity is the period's charges in minor units of the org's
-   billing currency, which the webhook takes from the subscription: so an
-   org must subscribe to a price in the currency it is charged in. An
-   allowance above 0 is AI included in the plan, in minor units.
-9. **Stripe Tax**, only when the app chose
+   miss the invoice. A report sent after it is logged.
+8. **Stripe Tax**, only when the app chose
    `setBillingTax({ mode: 'provider' })` ([Tax at checkout](#tax-at-checkout)):
    the tax settings (head office address, preset product tax code, default
    tax behaviour), a registration for each country or state you are
@@ -160,18 +146,18 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
    warns), each price's tax behaviour, the seller details invoices show, and
    any exempt customers, as [Setting up Stripe Tax](#setting-up-stripe-tax)
    lists. Do it before choosing `provider`.
-10. **A price for each pack**, only if the app sells prepaid packs: a
-    one-off price (not recurring) whose **lookup key** is the pack's
-    `priceLookupKey` in the price list, with an amount in **every currency
-    the pack lists** (`currency_options` on the price), each matching the
-    pack's `priceMinor` in that currency, and the tax behaviour matching
-    the price's `taxInclusive` (`inclusive` or `exclusive`). Each price list
-    version's packs need lookup keys of their own: a price is never edited.
-    **Keep a superseded version's pack prices active while any org is
-    pinned to that version**: a pinned org buys its version's packs, and a
-    checkout for an archived price is refused (`price_missing`). A paid amount that differs from the price list
-    is credited as the price list says and logged as an error.
-11. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
+9. **A price for each pack**, only if the app sells credit packs: a
+   one-off price (not recurring) whose **lookup key** is the pack's
+   `priceLookupKey` in the price list, with an amount in **every currency
+   the pack lists** (`currency_options` on the price), each matching the
+   pack's `priceMinor` in that currency, and the tax behaviour matching
+   the price's `taxInclusive` (`inclusive` or `exclusive`). Each price list
+   version's packs need lookup keys of their own: a price is never edited.
+   **Keep a superseded version's pack prices active while any org is
+   pinned to that version**: a pinned org buys its version's packs, and a
+   checkout for an archived price is refused (`price_missing`). A paid amount that differs from the price list
+   is credited as the price list says and logged as an error.
+10. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
     overview says if either key is missing, if the install is not at `multi`,
     if the app names no fallback plan, if the app chose `provider` tax
     with a provider that cannot calculate it (`billing_tax_unsupported`),
@@ -970,13 +956,6 @@ key (`ownKey`). The vendor bills the org for those, as §110's caps already
 assume. It is summed, then rounded to whole cents once, so rounding error does
 not build up per call. Any markup is the app's price per cent at the provider.
 
-**AI use billed after the period** is the second platform meter,
-`ai_charge_minor` (§144 t-1221): the org's priced AI calls in the period, in
-minor units of its own currency, for an app that chose postpaid AI charging.
-Its report waits until the org's calls up to the period's end are all
-charged, then joins the steps above unchanged. See
-[prepaid-balances.md](./prepaid-balances.md#postpaid).
-
 **Standing meters** (seats) have no window. The report is the count when the
 closing tick picks the period up, a few minutes after it ends, not the count
 at the boundary itself. A seat added or removed in those minutes moves the
@@ -1324,7 +1303,7 @@ passes it, which decides two of the rows.
 ### Setting up Stripe Tax
 
 In the Stripe Dashboard, in test mode and again in live mode, before
-choosing `provider`. [Setting up Stripe](#setting-up-stripe) step 9 points
+choosing `provider`. [Setting up Stripe](#setting-up-stripe) step 8 points
 here.
 
 1. **Tax settings** (Settings → Tax): the head office address, the preset
@@ -1564,13 +1543,15 @@ any task's done-when.
   an org's billing details page, financial years and a period report are
   Financial period reporting's (`f-financial-period-reporting`), deferred
   ([Tax at checkout](#what-is-deferred-and-why)).
-- **Charging for AI use**: a markup, a price per token, a prepaid balance,
-  one-off payments and saved-card charges are §144's, specified in
-  [`prepaid-balances.md`](./prepaid-balances.md).
+- **Charging for AI use**: a markup, a price per token, a prepaid balance of
+  credits, one-off payments and saved-card charges are §144's, specified in
+  [`prepaid-balances.md`](./prepaid-balances.md). AI use is charged in
+  credits only: there is no money balance and no AI line on the
+  subscription invoice.
 
 ## Related
 
-- [`prepaid-balances.md`](./prepaid-balances.md): charging for AI use itself (§144): prepaid balances, pricing rules, the price book, packs and automatic top-up
+- [`prepaid-balances.md`](./prepaid-balances.md): charging for AI use itself (§144): prepaid credits, pricing rules, the price book, packs and automatic top-up
 - [`../tenancy/entitlements.md`](../tenancy/entitlements.md): switches, meters and limits, which a plan writes
 - [`../architecture/multi-tenancy-design.md`](../architecture/multi-tenancy-design.md): principle 8
 - [`../admin/config-health.md`](../admin/config-health.md): where missing keys and a missing fallback plan are reported
