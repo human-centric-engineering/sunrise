@@ -10,6 +10,13 @@
 -- Every existing row takes false: none was made under this rule, so use from
 -- before it (charging off, or an exempt org) is never charged. A constant
 -- default, so Postgres adds the column without rewriting the table.
+--
+-- Except a charge already waiting (t-1233): its charge was tried, which the
+-- old code did only for an org it charged, so it stays owed and is retried
+-- as before rather than settled as never chargeable.
 
 -- AlterTable
 ALTER TABLE "ai_cost_log" ADD COLUMN     "chargeable" BOOLEAN NOT NULL DEFAULT false;
+
+UPDATE "ai_cost_log" SET "chargeable" = true
+WHERE "id" IN (SELECT "costLogId" FROM "failed_ai_charge");

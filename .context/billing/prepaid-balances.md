@@ -365,7 +365,8 @@ deploy that makes the call:
   was made, and a row written while no way was chosen could not, so the
   sweep's first visit, which opens an org's account with its watermark an
   hour back, finds nothing to charge there. Rows written before Sunrise
-  recorded this are never charged either
+  recorded this are never charged either, bar a charge already waiting
+  (t-1233), which the migration keeps owed
   ([Where a debit happens](#where-a-debit-happens)).
 - **Prices, grants and plan allowances can only be written once a way is
   chosen.** Before it, every route here answers `409 ai_charging_off`, so
