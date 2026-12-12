@@ -838,6 +838,7 @@ POST /api/v1/admin/orgs/[id]/balance/adjustments
 POST /api/v1/admin/orgs/[id]/balance/offline-purchases
 POST /api/v1/admin/orgs/[id]/balance/refund-failures
 POST /api/v1/admin/orgs/[id]/balance/waiting-charges
+POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry
 ```
 
 The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-balances.md#grants-adjustments-and-offline-purchases)).
@@ -849,8 +850,12 @@ page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
 entry id), each with how it was priced. It also carries `waitingCharges`,
 the AI charges that failed and wait to be charged or written off (t-1233),
 longest waiting first and at most 100 (`{ costLogId, operation, activityKey,
-occurredAt, firstFailedAt, lastFailedAt, lastError }`, `lastError` a class or
-code, never a message), and `waitingChargesTotal`. The writes take a `reason`:
+occurredAt, firstFailedAt, lastFailedAt, lastError, costRowMissing }`,
+`lastError` a class or code, never a message; `costRowMissing` true when its
+cost row has been pruned, so it can only be written off, t-1237),
+`waitingChargesTotal`, and `waitingNotRetried` (`exempt`, `suspended` or
+null: why the sweep does not retry them by itself, t-1237). The writes take
+a `reason`, bar the retry:
 
 - **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
 - **adjustments**: `{ amountMicros, reason, refundFailurePaymentId?, refundFailureMicros? }`,
@@ -869,6 +874,19 @@ written_off` and the reason, and is never retried. `400` when any is no
   longer waiting, and none is written off. Answers `writtenOff` beside the
   usual fields. Audited as `org.balance.charges_written_off`; under every way
   to charge, postpaid included;
+- **waiting-charges/retry**: `{ costLogIds }` (t-1237), 1 to 100 waiting
+  charges tried at once, whatever the org's status now (an exempt or
+  suspended org's included: the use was made while it was charged). Answers
+  `retried` beside the usual fields, one per charge in the order named:
+  `{ costLogId, outcome }` with `outcome` `charged` (and `amountMicros`, what
+  it took), `already_charged` (the sweep charged it first), `not_charged`
+  (it needed no charge), or `failed` (and `code`, the error's class or code,
+  never its message; it keeps waiting with that as its last error). A charge
+  that goes through leaves the list. `400` when any is no longer waiting, or
+  its cost row is gone (`cost_row_missing`), and none is tried. Under a
+  prepaid way a charge may take the balance below zero; under postpaid it is
+  billed by the LATE rule. Audited as `org.balance.charges_retried`, with
+  the outcomes; under every way to charge;
 - **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
 reason?, expiresAt? }`; the currency must be the org's billing currency (an
   account with none takes this one).

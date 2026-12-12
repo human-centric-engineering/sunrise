@@ -29,6 +29,10 @@
  *     as if the inline charge had died, up to the minute before the exemption
  *     ends and with the watermark two days behind, are charged by nothing
  *     when it ends; the first call after it is charged once.
+ *   • **Staff try a waiting charge of an exempt org** (t-1237): the sweep
+ *     leaves it while the org is exempt; staff's retry charges it once, at
+ *     the hand-computed 3.9 credits, and removes its record; a second retry
+ *     is refused, and the sweep afterwards charges nothing more.
  *   • **A shortfall, and its settlement** by the next lot.
  *   • **New work is refused below the reserve** with the `balance` code, and
  *     admitted work is not.
@@ -54,11 +58,16 @@ import {
   chargeCostRowQuietly,
   chargeableAtCall,
   failingChargeSweeps,
+  recordChargeFailure,
 } from '@/lib/billing/balance/charge';
 import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
 import { balanceExpiry } from '@/lib/billing/balance/expiry';
 import { forgetBalances, withAdmittedWork } from '@/lib/billing/balance/gate';
-import { grantBalance, writeOffWaitingCharges } from '@/lib/billing/balance/staff';
+import {
+  grantBalance,
+  retryWaitingCharges,
+  writeOffWaitingCharges,
+} from '@/lib/billing/balance/staff';
 import { mayStartWork } from '@/lib/billing/balance/start';
 import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
@@ -498,6 +507,50 @@ async function main(): Promise<void> {
     check(after.charged === 0 && after.failed === 0, 'a later sweep charges and tries nothing');
     checkInvariants(await ledgerState(id), 'after the late charge');
 
+    console.log('\nStaff try an exempt org’s waiting charge now (t-1237)');
+    // A call made while the org was charged, whose charge failed and waits.
+    const owed = await strayCostRow(id, 0.03, 2 * 60 * 1000);
+    costRowIds.push(owed.id);
+    check(
+      await recordChargeFailure(owed, 'P2034', new Date()),
+      'its failed charge is recorded, waiting'
+    );
+    exempted.add(id);
+    const exemptSweep = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      exemptSweep.charged === 0 && exemptSweep.failed === 0,
+      'the org is exempt now: the sweep leaves the waiting charge'
+    );
+    check((await entriesFor(id, owed.id)).length === 0, 'so it has no entry yet');
+    const retry = await retryWaitingCharges(id, { costLogIds: [owed.id] });
+    const outcome = retry.retried?.[0];
+    check(
+      outcome?.outcome === 'charged' && outcome.amountMicros === 3_900_000n,
+      `staff's retry charges it, for 3.9 credits (${JSON.stringify(outcome, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))})`
+    );
+    const owedEntries = await entriesFor(id, owed.id);
+    check(
+      owedEntries.length === 1 && owedEntries[0].amountMicros === -3_900_000n,
+      'it is charged once, at its price'
+    );
+    check(
+      (await runAsOrg(id, () => prisma.failedAiCharge.count({ where: { costLogId: owed.id } }))) ===
+        0,
+      'and no longer waits'
+    );
+    const retryAgain = await retryWaitingCharges(id, { costLogIds: [owed.id] }).then(
+      () => 'tried',
+      (error: unknown) => (error instanceof Error ? error.message : String(error))
+    );
+    check(retryAgain.includes('no longer waiting'), 'a second retry is refused: it is not waiting');
+    exempted.delete(id);
+    const afterRetry = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      afterRetry.charged === 0 && (await entriesFor(id, owed.id)).length === 1,
+      'the sweep after the exemption charges it no more'
+    );
+    checkInvariants(await ledgerState(id), 'after the staff retry');
+
     console.log('\nThe general debit');
     const first = await debitBalance(id, {
       activity: 'smoke_export',
@@ -664,7 +717,7 @@ async function main(): Promise<void> {
         where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
       })
     );
-    check(kept === 7, `the org's usage entries outlive it, detached (${kept})`);
+    check(kept === 8, `the org's usage entries outlive it, detached (${kept})`);
     const audit = await runAsSystem('smoke:credits audit row', () =>
       prisma.aiAdminAuditLog.findFirst({
         where: { action: 'org.erase', entityId: id },

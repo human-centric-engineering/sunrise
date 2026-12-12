@@ -58,14 +58,21 @@ function waiting(id: string, overrides: Partial<Waiting> = {}): Waiting {
 
 const CREDITS = { unit: { singular: 'credit', plural: 'credits' }, currency: 'gbp' };
 
+interface RenderOptions {
+  total?: number;
+  mayChange?: boolean;
+  way?: StaffBalanceJson['way'];
+  notRetried?: StaffBalanceJson['waitingNotRetried'];
+}
+
 function renderWaiting(
   charges: Waiting[],
   {
     total = charges.length,
     mayChange = true,
     way = 'prepaid_unit',
-    notRetried = null as StaffBalanceJson['waitingNotRetried'],
-  } = {}
+    notRetried = null,
+  }: RenderOptions = {}
 ) {
   return render(
     <OrgWaitingCharges

@@ -36,6 +36,7 @@ Each section describes the design whether or not its task has merged.
 | Keeping a failed AI charge until it is charged or written off         | t-1233 | **Built** |
 | How long an erased org's financial records are kept, the app's        | t-1230 | **Built** |
 | Never charging use made while exempt or before charging was on        | t-1235 | **Built** |
+| Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -122,6 +123,15 @@ is later never changes that, in either direction. Calls recorded on t-1235:
 a mark on the cost row, not a per-org floor or a billing-owned record,
 because only the row's own insert holds for a call whose inline charge never
 ran; and the day's look-back stays, as a backstop on the scan only.
+
+**What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
+`POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
+`org.balance.charges_retried`; "Try now" beside "Write off" on the staff
+org page (`RetryChargesDialog`), for one charge or every one listed; and
+`costRowMissing` on each waiting charge and `waitingNotRetried` in the staff
+balance read, so the page makes no new request. Calls recorded on t-1237:
+the sweep still does not retry an exempt or suspended org's waiting charges
+by itself; a person ends that wait.
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -987,6 +997,25 @@ never stalls an org's sweep.
   exemption ends none of its use is charged, its last minute included
   (t-1235, on the owner's ruling of 12 Dec 2026 that the last day being
   charged was a gap).
+- **Staff try one now** (t-1237). Beside the write-off, staff may try one
+  waiting charge, or every one listed, at once, and are told for each
+  whether it was charged (and for how much, in the org's unit), was already
+  charged, or failed again with its code. A charge that goes through leaves
+  the list; one that fails stays, its last failure and error moved. **It
+  works whatever the org's status now**, exempt or suspended included: the
+  use was made while the org was charged, so it is owed, and `chargeCostRow`
+  decides by the row's own mark, so the staff retry calls it directly while
+  the sweep and the inline charge stay as they are. Under a prepaid way the
+  charge may take the balance below zero, as any late charge can, and the
+  confirmation says so before staff press it; under postpaid it is billed
+  by the LATE rule. Same guards as the write-off: platform staff only, from
+  the install org, audited (`org.balance.charges_retried`, with each
+  outcome), at most 100 a request, and refused, trying none, when any named
+  charge stopped waiting since the page was loaded (checked under the
+  account row; each charge then takes it itself, so a racing sweep charges
+  it once and the retry answers already charged). A charge whose cost row
+  has been pruned (`cost_row_missing`) cannot be priced: its line says so
+  and offers only the write-off, and naming one refuses the retry.
 - **Staff write one off.** On the org's page, its waiting charges are listed
   (when the call was made, what it was, how long it has failed, the error's
   code), and staff may write off one, or every one listed, with a reason:
@@ -1008,10 +1037,13 @@ never stalls an org's sweep.
   `chargeSweepFailingSince`, and a run that completes clears it, since rows
   such a run never tried still age out after a day. It names nothing but
   each org's id and name (`failingChargeSweeps()`), and no amount.
-- **When the org changes.** While it is exempt or suspended, its waiting
-  charges are not retried but stay, listed, until staff write them off or
-  it is charged and active again, when they are charged. Erasing the org
-  ends them with it (Cascade).
+- **When the org changes.** While it is exempt or suspended, the sweep does
+  not visit it, so Sunrise does not retry its waiting charges by itself, and
+  the box on the org's page says so. They stay owed and listed until staff
+  try them now or write them off, or until the org is charged and active
+  again, when the sweep charges them (t-1237's call: t-1235's rule keeps the
+  debt, it does not collect it while the app says the org is not charged).
+  Erasing the org ends them with it (Cascade).
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the
 inline debit and the sweep can both try, and the second is a no-op.
@@ -1784,13 +1816,13 @@ the AI charges export (t-1221).
 
 ## Who may do what
 
-| Who                | May                                                                                                                                          |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                                                         |
-| An org ADMIN       | See the balance and entries                                                                                                                  |
-| A MEMBER           | Nothing here                                                                                                                                 |
-| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; write off a waiting AI charge; export the ledger |
-| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                                                         |
+| Who                | May                                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                                                                |
+| An org ADMIN       | See the balance and entries                                                                                                                         |
+| A MEMBER           | Nothing here                                                                                                                                        |
+| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; try or write off a waiting AI charge; export the ledger |
+| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                                                                |
 
 The OWNER row is Sunrise's default. **Who may buy a pack and set automatic
 top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
@@ -1974,6 +2006,7 @@ Each is recorded on t-1214 for the owner to change.
 | A charge that failed is kept and retried until it is charged or staff write it off (t-1233) | Leave it once it is past the sweep's day                         |
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
 | Use is charged only if chargeable when made, marked on the cost row (t-1235)                | A per-org floor moved forward whenever the org is seen exempt    |
+| Exempt or suspended orgs' waiting charges wait for staff to retry or write off (t-1237)     | The sweep retries them by itself, whatever the org's status      |
 
 ## Not decided here
 
