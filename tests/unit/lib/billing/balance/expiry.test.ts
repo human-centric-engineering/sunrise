@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     },
     billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
     billingPayment: { findMany: vi.fn(), deleteMany: vi.fn() },
+    topUpConsent: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
   withAccountLock: vi.fn(),
   credit: vi.fn(),
@@ -151,6 +152,8 @@ beforeEach(() => {
   mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 0 });
   mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
   mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.db.topUpConsent.findMany.mockResolvedValue([]);
+  mocks.db.topUpConsent.deleteMany.mockResolvedValue({ count: 0 });
   mocks.txFindFirst.mockResolvedValue(null);
   mocks.credit.mockResolvedValue({ lotId: 'lot-1', entries: [] });
   mocks.withAccountLock.mockImplementation(
@@ -527,6 +530,7 @@ describe('pruneDetachedFinancialRecords', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      consentsDeleted: 0,
     });
 
     expect(mocks.db.billingPayment.findMany).not.toHaveBeenCalled();
@@ -592,6 +596,7 @@ describe('pruneDetachedFinancialRecords', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      consentsDeleted: 0,
     });
     expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
   });
@@ -608,7 +613,12 @@ describe('pruneDetachedFinancialRecords', () => {
     expect(mocks.db.billingLot.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['lot-a', 'lot-b'] } },
     });
-    expect(result).toEqual({ entriesDeleted: 1, lotsDeleted: 2, paymentsDeleted: 0 });
+    expect(result).toEqual({
+      entriesDeleted: 1,
+      lotsDeleted: 2,
+      paymentsDeleted: 0,
+      consentsDeleted: 0,
+    });
     // A lot becomes deletable only once its entries have gone.
     expect(mocks.db.billingLedgerEntry.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.db.billingLot.findMany.mock.invocationCallOrder[0] ?? 0
@@ -658,7 +668,12 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
     expect(mocks.db.billingPayment.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['pay-a', 'pay-b'] } },
     });
-    expect(result).toEqual({ entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 2 });
+    expect(result).toEqual({
+      entriesDeleted: 0,
+      lotsDeleted: 0,
+      paymentsDeleted: 2,
+      consentsDeleted: 0,
+    });
   });
 
   it('reports each of the three counts from its own delete', async () => {
@@ -674,6 +689,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
       entriesDeleted: 4,
       lotsDeleted: 5,
       paymentsDeleted: 6,
+      consentsDeleted: 0,
     });
   });
 
@@ -743,6 +759,8 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
     mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 5 });
     mocks.db.billingPayment.findMany.mockResolvedValue([{ id: 'pay-a' }]);
     mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 6 });
+    mocks.db.topUpConsent.findMany.mockResolvedValue([{ id: 'consent-a' }]);
+    mocks.db.topUpConsent.deleteMany.mockResolvedValue({ count: 7 });
 
     await pruneDetachedFinancialRecords(NOW);
 
@@ -754,6 +772,7 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
         entriesDeleted: 4,
         lotsDeleted: 5,
         paymentsDeleted: 6,
+        consentsDeleted: 7,
       }
     );
   });
@@ -782,15 +801,176 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      consentsDeleted: 0,
     });
 
     expect(mocks.db.billingLedgerEntry.findMany).not.toHaveBeenCalled();
     expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
     expect(mocks.db.billingLot.deleteMany).not.toHaveBeenCalled();
     expect(mocks.db.billingPayment.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.db.topUpConsent.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.topUpConsent.deleteMany).not.toHaveBeenCalled();
     expect(mocks.retentionYears).not.toHaveBeenCalled();
     expect(mocks.logger.error).toHaveBeenCalledWith(
       expect.stringContaining('no financial record was deleted this run')
     );
+  });
+});
+
+describe('pruneDetachedFinancialRecords: top-up consents (§144 t-1236)', () => {
+  /** A consent as the table holds it, for a stand-in that applies the job's own filter. */
+  interface Consent {
+    id: string;
+    orgId: string | null;
+    agreedAt: Date;
+    endedAt: Date | null;
+  }
+  type Range = { lt: Date };
+  interface ConsentWhere {
+    orgId?: null;
+    OR?: Array<{ endedAt?: Range | null; agreedAt?: Range }>;
+    id?: { in: string[] };
+  }
+  const before = (at: Date | null, range: Range | null | undefined) =>
+    range === undefined ? true : range === null ? at === null : at !== null && at < range.lt;
+  const matches = (row: Consent, where: ConsentWhere) =>
+    (where.orgId !== null || row.orgId === null) &&
+    (where.id === undefined || where.id.in.includes(row.id)) &&
+    (where.OR === undefined ||
+      where.OR.some(
+        (branch) =>
+          before(row.endedAt, branch.endedAt) &&
+          (branch.agreedAt === undefined || before(row.agreedAt, branch.agreedAt))
+      ));
+
+  let table: Consent[];
+  const ids = () => table.map((row) => row.id).sort();
+  const years = (n: number, from = NOW) => {
+    const at = new Date(from);
+    at.setUTCFullYear(at.getUTCFullYear() - n);
+    return at;
+  };
+  const day = 24 * 60 * 60 * 1000;
+
+  beforeEach(() => {
+    mocks.billingPlansFailed.mockReturnValue(false);
+    mocks.aiCharging.mockReturnValue(chargingFor('prepaid_money'));
+    table = [];
+    mocks.db.topUpConsent.findMany.mockImplementation(
+      ({ where, take }: { where: ConsentWhere; take: number }) =>
+        Promise.resolve(
+          table
+            .filter((row) => matches(row, where))
+            .slice(0, take)
+            .map(({ id }) => ({ id }))
+        )
+    );
+    mocks.db.topUpConsent.deleteMany.mockImplementation(({ where }: { where: ConsentWhere }) => {
+      const gone = table.filter((row) => matches(row, where));
+      table = table.filter((row) => !gone.includes(row));
+      return Promise.resolve({ count: gone.length });
+    });
+  });
+
+  it.each([1, 7, 10])(
+    'deletes a detached consent ended past the period and keeps one ended inside it, under %i years',
+    async (period) => {
+      mocks.retentionYears.mockReturnValue(period);
+      table = [
+        {
+          id: 'past',
+          orgId: null,
+          agreedAt: years(period + 3),
+          endedAt: years(period, new Date(NOW.getTime() - day)),
+        },
+        {
+          id: 'inside',
+          orgId: null,
+          agreedAt: years(period + 3),
+          endedAt: years(period, new Date(NOW.getTime() + day)),
+        },
+      ];
+
+      const result = await pruneDetachedFinancialRecords(NOW);
+
+      expect(result.consentsDeleted).toBe(1);
+      expect(ids()).toEqual(['inside']);
+    }
+  );
+
+  it('dates a consent by when it ended, not when it was agreed: agreed eight years ago and ended last year, it stays', async () => {
+    mocks.retentionYears.mockReturnValue(7);
+    table = [
+      { id: 'long-running', orgId: null, agreedAt: years(8), endedAt: years(1) },
+      { id: 'ended-long-ago', orgId: null, agreedAt: years(9), endedAt: years(8) },
+    ];
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(ids()).toEqual(['long-running']);
+  });
+
+  it('dates a detached consent with no end by when it was agreed, on both sides of the cutoff', async () => {
+    mocks.retentionYears.mockReturnValue(7);
+    table = [
+      { id: 'old', orgId: null, agreedAt: years(7, new Date(NOW.getTime() - day)), endedAt: null },
+      {
+        id: 'young',
+        orgId: null,
+        agreedAt: years(7, new Date(NOW.getTime() + day)),
+        endedAt: null,
+      },
+    ];
+
+    await pruneDetachedFinancialRecords(NOW);
+
+    expect(ids()).toEqual(['young']);
+  });
+
+  it.each([1, 7, 10])(
+    'never deletes a live org’s consent, however old, under %i years',
+    async (period) => {
+      mocks.retentionYears.mockReturnValue(period);
+      table = [
+        { id: 'live-ended', orgId: 'org-live', agreedAt: years(40), endedAt: years(30) },
+        { id: 'live-open', orgId: 'org-live', agreedAt: years(40), endedAt: null },
+      ];
+
+      const result = await pruneDetachedFinancialRecords(NOW);
+
+      expect(result.consentsDeleted).toBe(0);
+      expect(ids()).toEqual(['live-ended', 'live-open']);
+      expect(mocks.db.topUpConsent.findMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+      expect(mocks.db.topUpConsent.deleteMany.mock.calls[0]?.[0].where.orgId).toBeNull();
+    }
+  );
+
+  it('takes a batch at a time, and counts what it deleted in the run’s log', async () => {
+    mocks.retentionYears.mockReturnValue(7);
+    table = Array.from({ length: RETENTION_BATCH + 5 }, (_, i) => ({
+      id: `c${i}`,
+      orgId: null,
+      agreedAt: years(20),
+      endedAt: years(10),
+    }));
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(result.consentsDeleted).toBe(RETENTION_BATCH);
+    expect(table).toHaveLength(5);
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      'billing: detached financial records past retention deleted',
+      expect.objectContaining({ consentsDeleted: RETENTION_BATCH })
+    );
+  });
+
+  it('deletes no consent when the app’s billing init failed', async () => {
+    mocks.billingPlansFailed.mockReturnValue(true);
+    table = [{ id: 'past', orgId: null, agreedAt: years(30), endedAt: years(20) }];
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(result.consentsDeleted).toBe(0);
+    expect(ids()).toEqual(['past']);
   });
 });
