@@ -37,6 +37,7 @@ Each section describes the design whether or not its task has merged.
 | How long an erased org's financial records are kept, the app's        | t-1230 | **Built** |
 | Never charging use made while exempt or before charging was on        | t-1235 | **Built** |
 | Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
+| Deleting an erased org's top-up consents with its other records       | t-1236 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -132,6 +133,12 @@ org page (`RetryChargesDialog`), for one charge or every one listed; and
 balance read, so the page makes no new request. Calls recorded on t-1237:
 the sweep still does not retry an exempt or suspended org's waiting charges
 by itself; a person ends that wait.
+
+**What t-1236 built.** `pruneDetachedFinancialRecords()` (`expiry.ts`) also
+deletes detached top-up consents past the app's retention period, and its
+answer and log line count them (`consentsDeleted`). No migration. Call
+recorded on t-1236: a consent's age runs from when it ended, not when it was
+agreed.
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -1860,14 +1867,16 @@ published prices.
   amounts, dates, kinds, the provider's references, and free-text reasons
   and references staff wrote.
 - **What erasure removes**: an erased person's `userId` from their consent
-  (the record of what was agreed stays), and from a version they published;
+  (the record of what was agreed stays until the retention job deletes it),
+  and from a version they published;
   the org's account, its terms and its top-up settings, which cascade; and
   free text is scrubbed where it could name someone: a consent's stored
   terms text is the platform's own wording and stays, while a grant's or an
   adjustment's `reason` and an offline purchase's `reference` are kept as
   the accounting record they are.
 - **Kept for the retention period, then deleted.** A detached ledger entry,
-  lot or payment is deleted once it is older than the app's period
+  lot, payment or top-up consent is deleted once it is older than the app's
+  period
   (t-1230): `setFinancialRecordRetention({ years })` in `initAppBilling()`
   (`lib/billing/retention.ts`), whole years from 1 to 100, its own
   registration rather than part of `setAiCharging()`. With none declared it
@@ -1878,14 +1887,20 @@ published prices.
   **A shorter period deletes, for good**, every detached record older than
   it at the job's next run. The daily `financialRecordRetention` job does it,
   and the ledger's trigger allows it because the row's org is null. Each run
-  logs how many entries, lots and payments it deleted and the cutoff it
-  used. A run while the app's billing init has failed deletes nothing and
+  logs how many entries, lots, payments and consents it deleted and the
+  cutoff it used. A run while the app's billing init has failed deletes nothing and
   logs why: the period it declared was rolled back with everything else, and
   the default could be shorter than the app meant. A live org's records are
   not pruned: its balance is the sum of its ledger. The job runs while the app
   charges in any way, prepaid or postpaid; an app that stops charging keeps
-  its detached records until it charges again. A top-up consent is
-  detached the same way and is not deleted by this job.
+  its detached records until it charges again. **A top-up consent's age runs
+  from when it ended** (t-1236): it authorised every top-up charged while it
+  was open, and those payments are kept for the period from their own dates,
+  so a consent agreed eight years ago and ended last year stays. Erasing an
+  org ends its open consent; one detached with no end date is aged from when
+  it was agreed. Nothing points at a consent by key (the audit log and the
+  top-up emails name its id as text only), so deleting one cannot fail or
+  orphan a row. A live org's consents are never deleted.
 - **The provider's own records** (the customer, invoices, payments, the
   card) stay with the provider. The export includes each payment's and
   invoice's reference so the org can ask for them.
