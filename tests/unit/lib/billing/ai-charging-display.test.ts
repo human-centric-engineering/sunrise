@@ -195,8 +195,8 @@ describe('refusals', () => {
 describe('displayOf', () => {
   it('answers the defaults for a choice built without display, from its own reserve', () => {
     const handBuilt: AiCharging = {
-      way: 'prepaid_money',
-      unit: null,
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
       currencies: ['gbp'],
       rule: 'cost_plus_markup',
       reserveMicros: 300n,

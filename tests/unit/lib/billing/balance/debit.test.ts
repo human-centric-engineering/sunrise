@@ -82,11 +82,12 @@ beforeEach(() => {
 });
 
 describe('debitBalance', () => {
-  it('throws NOT_PREPAID with no way chosen, and under postpaid', async () => {
+  it('throws NOT_PREPAID while the app does not charge for AI use', async () => {
     state.charging = null;
-    await expect(debit('k', M)).rejects.toMatchObject({ code: 'NOT_PREPAID' });
-    state.charging = charging({ way: 'postpaid', unit: null });
-    await expect(debit('k', M)).rejects.toMatchObject({ code: 'NOT_PREPAID' });
+    await expect(debit('k', M)).rejects.toMatchObject({
+      code: 'NOT_PREPAID',
+      message: 'The balance is not in use: the app does not charge for AI use',
+    });
     expect(db().entries).toHaveLength(0);
   });
 
@@ -189,11 +190,11 @@ describe('debitBalance', () => {
     await expect(debit('huge', 10n ** 19n)).rejects.toThrow(/at most/);
   });
 
-  it('works the same on a money balance', async () => {
-    state.charging = charging({ way: 'prepaid_money', unit: null, reserveMicros: M });
+  it('debits down to the app’s reserve, and refuses a debit that would go below it', async () => {
+    state.charging = charging({ reserveMicros: M });
     await grant(10n * M);
-    expect((await debit('gbp', 9n * M)).status).toBe('debited');
-    expect(await debit('gbp-2', M)).toEqual({ status: 'refused', why: 'below_reserve' });
+    expect((await debit('to-reserve', 9n * M)).status).toBe('debited');
+    expect(await debit('below-reserve', M)).toEqual({ status: 'refused', why: 'below_reserve' });
   });
 });
 

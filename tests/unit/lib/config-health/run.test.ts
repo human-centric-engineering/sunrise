@@ -140,8 +140,6 @@ describe('runConfigHealthChecks', () => {
       'ai_charging_unrated_model',
       'ai_charging_sweep_failing',
       'ai_charging_refund_failed',
-      'ai_charging_postpaid_unbilled',
-      'ai_charging_currency_mismatch',
       'db_pooler',
     ]);
   });
@@ -166,8 +164,6 @@ describe('runConfigHealthChecks', () => {
       'ai_charging_unrated_model',
       'ai_charging_sweep_failing',
       'ai_charging_refund_failed',
-      'ai_charging_postpaid_unbilled',
-      'ai_charging_currency_mismatch',
       'db_pooler',
       'CRON_SECRET',
     ]);
