@@ -202,7 +202,7 @@ beforeEach(() => {
   mockEnv.TENANCY_MODE = 'multi';
   mockResolveApiKey.mockResolvedValue(null);
   mockGetSession.mockResolvedValue(session('ADMIN'));
-  mockAiCharging.mockReturnValue({ way: 'prepaid_money' });
+  mockAiCharging.mockReturnValue({ way: 'prepaid_unit' });
   mockPrisma.org.findUnique.mockResolvedValue({ id: OTHER });
   mockPrisma.orgMembership.findUnique.mockResolvedValue({
     role: 'OWNER',
@@ -291,16 +291,6 @@ describe.each(ROUTES)('POST …/balance/$name (shared behaviour)', (route) => {
     expect(out.error?.code).toBe('CONFLICT');
     expect(out.error?.details).toEqual({ reason: 'ai_charging_off' });
     expect(mockLogAdminAction).not.toHaveBeenCalled();
-  });
-
-  it('answers 409 not_prepaid under postpaid', async () => {
-    mockAiCharging.mockReturnValue({ way: 'postpaid' });
-    route.act.mockRejectedValue(new BalanceError('NOT_PREPAID', 'postpaid'));
-
-    const res = await call(route.handler, route.path, route.body);
-
-    expect(res.status).toBe(409);
-    expect((await json(res)).error?.details).toEqual({ reason: 'not_prepaid' });
   });
 
   it('answers 404 for ORG_NOT_FOUND and writes no audit row', async () => {

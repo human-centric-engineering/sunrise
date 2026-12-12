@@ -116,31 +116,6 @@ describe('PriceBookEditor', () => {
       expect(screen.getByRole('heading', { name: 'Packs' })).toBeInTheDocument();
     });
 
-    it('hides the unit value, packs and plan allowances under postpaid', () => {
-      renderEditor({
-        charging: chargingView({
-          way: 'postpaid',
-          unit: null,
-          currencies: ['usd'],
-          rule: 'cost_plus_markup',
-        }),
-        content: { ...fullContent(), tokenRates: {} },
-      });
-
-      expect(
-        screen.getByRole('heading', { name: 'What a US dollar of AI cost is charged as' })
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole('heading', { name: 'What a credit is worth' })
-      ).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'Packs' })).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole('heading', { name: 'Included with a plan' })
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText(/shown to organisations in/)).not.toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'Tiers' })).toBeInTheDocument();
-    });
-
     it('hides the own-key fee when the app charges none', () => {
       renderEditor({ charging: chargingView({ ownKeyFee: false }) });
 
@@ -321,27 +296,6 @@ describe('PriceBookEditor', () => {
       expect(sent.tokenRates).toEqual({});
       expect(sent.fallbackMarkupBps).toBeNull();
       expect(sent.ownKeyFeeBps).toBeNull();
-    });
-
-    it('clears packs and allowances under postpaid', async () => {
-      const user = userEvent.setup();
-      renderEditor({
-        charging: chargingView({
-          way: 'postpaid',
-          unit: null,
-          currencies: ['usd'],
-          rule: 'cost_plus_markup',
-        }),
-        content: { ...fullContent(), tokenRates: {} },
-      });
-
-      await retype(user, textbox(/Charged per US dollar/), '1');
-      await user.click(saveButton());
-
-      const sent = sentContent();
-      expect(sent.packs).toEqual([]);
-      expect(sent.planAllowances).toEqual({});
-      expect(sent.microsPerUsd.usd).toBe('1000000');
     });
 
     it('blocks a value that is not a number, with its message, and sends nothing', async () => {

@@ -409,26 +409,23 @@ describe('PriceBookVersionPage: a published version is read only', () => {
     expect(screen.getByTestId('not-in-force')).toHaveTextContent('no version is in force');
   });
 
-  it('shows no price-list sections the app’s way of charging does not use', async () => {
+  it('shows no price-list sections the app’s choices do not use', async () => {
     answer({
-      [path('v-1')]: version(V1, { ...fullContent(), microsPerUsd: { gbp: '800000' } }),
+      [path('v-1')]: version(V1, fullContent()),
       [LIST_PATH]: ok({
         versions: [V1],
         mayChange: true,
-        charging: chargingView({
-          way: 'postpaid',
-          unit: null,
-          rule: 'per_usd_cost',
-          ownKeyFee: false,
-        }),
+        charging: chargingView({ rule: 'per_usd_cost', ownKeyFee: false }),
       }),
     });
 
     render(await open('v-1'));
 
-    expect(screen.queryByRole('heading', { name: 'Packs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Token rates' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Included with a plan' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/own AI keys/)).not.toBeInTheDocument();
+    // Packs and plan allowances are always shown.
+    expect(screen.getByRole('heading', { name: 'Packs' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Included with a plan' })).toBeInTheDocument();
   });
 });
 

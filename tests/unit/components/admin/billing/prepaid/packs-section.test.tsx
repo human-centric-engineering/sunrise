@@ -22,12 +22,7 @@ vi.mock('@/lib/api/client', async (importOriginal) => ({
 
 import { PrepaidPacksSection } from '@/components/admin/billing/prepaid/packs-section';
 import { APIClientError, apiClient } from '@/lib/api/client';
-import {
-  MONEY_MEASURE,
-  PRO_PACK,
-  STARTER_PACK,
-  UNIT_MEASURE,
-} from '@/tests/helpers/prepaid-billing';
+import { PRO_PACK, STARTER_PACK, UNIT_MEASURE } from '@/tests/helpers/prepaid-billing';
 
 const ORG = 'org-1';
 const PACKS = [STARTER_PACK, PRO_PACK];
@@ -60,13 +55,6 @@ describe('PrepaidPacksSection', () => {
     expect(pro.getByText('500 credits')).toBeInTheDocument();
     expect(pro.getByText('£40.00', { exact: false })).toHaveTextContent(/£40\.00\s*including tax/);
     expect(pro.getByText('Never expires.')).toBeInTheDocument();
-  });
-
-  it('is headed in money when the balance is held in money', () => {
-    render(<PrepaidPacksSection orgId={ORG} packs={PACKS} measure={MONEY_MEASURE} mayBuy />);
-
-    expect(screen.getByRole('heading', { name: 'Add to your balance' })).toBeInTheDocument();
-    expect(screen.getByText('£100.00', { exact: false, selector: 'p' })).toBeInTheDocument();
   });
 
   it('renders nothing, and no buttons, when the server says the viewer may not buy', () => {

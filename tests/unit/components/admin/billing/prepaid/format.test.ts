@@ -1,6 +1,6 @@
 /**
  * Amounts of balance as words (§144 t-1219): exact from micros, in the
- * unit's names or the currency, with a sign on a change.
+ * unit's names, with a sign on a change.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -12,8 +12,7 @@ import {
 } from '@/components/admin/billing/prepaid/format';
 
 const UNIT = { unit: { singular: 'credit', plural: 'credits' }, currency: null };
-const MONEY = { unit: null, currency: 'gbp' };
-const NEITHER = { unit: null, currency: null };
+const UNIT_WITH_CURRENCY = { unit: { singular: 'credit', plural: 'credits' }, currency: 'gbp' };
 
 describe('balanceAmount', () => {
   it('names the unit, singular for exactly one', () => {
@@ -22,15 +21,14 @@ describe('balanceAmount', () => {
     expect(balanceAmount('en-GB', '1500000', UNIT)).toBe('1.5 credits');
   });
 
-  it('reads a money balance in its currency, exactly past 2^53', () => {
-    expect(balanceAmount('en-GB', '12500000', MONEY)).toBe('£12.50');
-    expect(balanceAmount('en-GB', '9007199254740993000000', MONEY)).toBe(
-      '£9,007,199,254,740,993.00'
+  it('counts exactly past 2^53', () => {
+    expect(balanceAmount('en-GB', '9007199254740993000000', UNIT)).toBe(
+      '9,007,199,254,740,993 credits'
     );
   });
 
-  it('falls back to a bare count with neither unit nor currency', () => {
-    expect(balanceAmount('en-GB', '2500000', NEITHER)).toBe('2.5');
+  it('counts in the unit, never as money, when the org has a currency', () => {
+    expect(balanceAmount('en-GB', '12500000', UNIT_WITH_CURRENCY)).toBe('12.5 credits');
   });
 });
 

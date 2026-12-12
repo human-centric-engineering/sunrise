@@ -7,8 +7,8 @@
  * Pinned: the sections the server lists are the sections shown, in the page's
  * order; a viewer the server says may not buy sees no buy or top-up controls
  * whatever role they hold; a worth, a grant's reason or a low level the app
- * turned off is simply not there; postpaid shows the period in place of a
- * balance; nothing is requested by the arrangement itself.
+ * turned off is simply not there; nothing is requested by the arrangement
+ * itself.
  *
  * @see components/admin/billing/prepaid/org-ai-billing.tsx
  */
@@ -29,7 +29,6 @@ import { apiClient } from '@/lib/api/client';
 import {
   credits,
   makeBalance,
-  makeCharges,
   makeEntry,
   makeTopUp,
   makeTopUpOn,
@@ -40,7 +39,7 @@ function renderPrepaid(
   topUp = makeTopUp(),
   extra: { planLabels?: Record<string, string> } = {}
 ) {
-  const data: OrgAiBillingData = { way: 'prepaid', balance, topUp };
+  const data: OrgAiBillingData = { balance, topUp };
   return render(<OrgAiBilling orgId="org-1" orgName="Acme" data={data} {...extra} />);
 }
 
@@ -117,11 +116,7 @@ describe('OrgAiBilling', () => {
 
   it('says top-up could not be loaded in its own section when only that read failed', () => {
     render(
-      <OrgAiBilling
-        orgId="org-1"
-        orgName="Acme"
-        data={{ way: 'prepaid', balance: makeBalance(), topUp: null }}
-      />
+      <OrgAiBilling orgId="org-1" orgName="Acme" data={{ balance: makeBalance(), topUp: null }} />
     );
 
     expect(screen.getByTestId('prepaid-balance')).toBeInTheDocument();
@@ -179,7 +174,6 @@ describe('OrgAiBilling', () => {
         orgId="org-1"
         orgName="Acme"
         data={{
-          way: 'prepaid',
           balance: makeBalance({ entries: [makeEntry()] }),
           topUp: makeTopUp(),
         }}
@@ -294,33 +288,6 @@ describe('OrgAiBilling', () => {
       expect(screen.queryByTestId('prepaid-activity')).not.toBeInTheDocument();
       expect(screen.getByTestId('prepaid-packs')).toBeInTheDocument();
       expect(screen.getByTestId('prepaid-top-up')).toBeInTheDocument();
-    });
-  });
-
-  describe('under postpaid', () => {
-    it('shows the period’s charges in place of a balance, with no packs or top-up', () => {
-      render(
-        <OrgAiBilling
-          orgId="org-1"
-          orgName="Acme"
-          data={{ way: 'postpaid', charges: makeCharges() }}
-        />
-      );
-
-      expect(screen.getByTestId('postpaid-use')).toBeInTheDocument();
-      for (const id of PIECES) expect(screen.queryByTestId(id)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    });
-
-    it('says the period could not be loaded when there are no charges to show', () => {
-      render(
-        <OrgAiBilling orgId="org-1" orgName="Acme" data={{ way: 'postpaid', charges: null }} />
-      );
-
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        "This period's AI use could not be loaded"
-      );
-      expect(screen.queryByTestId('postpaid-use')).not.toBeInTheDocument();
     });
   });
 });

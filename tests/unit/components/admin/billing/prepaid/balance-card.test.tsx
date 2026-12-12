@@ -3,7 +3,7 @@
 /**
  * PrepaidBalanceCard (§144 t-1219, design A1 and A3).
  *
- * Pinned: the balance in the app's unit or in money, the worth line only when
+ * Pinned: the balance in the app's unit, the worth line only when
  * the server sent `worth`, the next expiry summing the lots that lapse on the
  * same day, the paused notice over the low one, the low notice only while
  * automatic top-up is not on, and the buy link only for a viewer the server
@@ -46,23 +46,6 @@ describe('PrepaidBalanceCard', () => {
     expect(apiClient.post).not.toHaveBeenCalled();
     expect(apiClient.put).not.toHaveBeenCalled();
     expect(apiClient.delete).not.toHaveBeenCalled();
-  });
-
-  it('shows a balance held in money as money', () => {
-    render(
-      <PrepaidBalanceCard
-        balance={makeBalance({
-          way: 'prepaid_money',
-          unit: null,
-          currency: 'gbp',
-          balanceMicros: '12500000',
-          worth: null,
-        })}
-        topUp={null}
-      />
-    );
-
-    expect(screen.getByTestId('prepaid-balance-amount')).toHaveTextContent('£12.50');
   });
 
   it('says what the balance is worth when the server sent it, and not otherwise', () => {

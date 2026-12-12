@@ -14,11 +14,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { OrgAiBalance, type OrgAiBalanceLinks } from '@/components/admin/orgs/org-ai-balance';
-import type {
-  PeriodChargesJson,
-  StaffBalanceJson,
-  TopUpJson,
-} from '@/components/admin/billing/prepaid/types';
+import type { StaffBalanceJson, TopUpJson } from '@/components/admin/billing/prepaid/types';
 import { testFormatter } from '@/tests/helpers/i18n';
 
 vi.mock('@/lib/api/client', () => ({
@@ -40,7 +36,6 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
   return {
     orgId: ORG,
     mayChange: true,
-    way: 'prepaid_unit',
     unit: { key: 'credit', singular: 'credit', plural: 'credits' },
     account: {
       currency: 'gbp',
@@ -184,23 +179,6 @@ function topUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
   };
 }
 
-function charges(overrides: Partial<PeriodChargesJson> = {}): PeriodChargesJson {
-  return {
-    way: 'postpaid',
-    currency: 'gbp',
-    period: {
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2027-01-01T00:00:00.000Z',
-      fromSubscription: true,
-    },
-    chargedMicros: '12340000',
-    chargedMinor: '1234',
-    charges: [],
-    more: false,
-    ...overrides,
-  };
-}
-
 const LINKS: OrgAiBalanceLinks = {
   groups: {
     all: '/admin/orgs/x#ai-balance',
@@ -219,7 +197,6 @@ function renderBalance(
   props: {
     balance?: StaffBalanceJson;
     topUp?: TopUpJson | null;
-    charges?: PeriodChargesJson | null;
     group?: Parameters<typeof OrgAiBalance>[0]['group'];
     links?: OrgAiBalanceLinks;
   } = {}
@@ -229,7 +206,6 @@ function renderBalance(
       orgId={ORG}
       balance={props.balance ?? balance()}
       topUp={props.topUp === undefined ? topUp() : props.topUp}
-      charges={props.charges === undefined ? null : props.charges}
       group={props.group ?? null}
       links={props.links ?? LINKS}
     />
@@ -273,28 +249,6 @@ describe('OrgAiBalance: the balance card', () => {
 
     expect(screen.getByTestId('staff-balance-amount')).toHaveTextContent('0 credits');
     expect(screen.getByText(/Billed in/)).toBeInTheDocument();
-  });
-
-  it('shows a balance held in money as money, with no unit', () => {
-    renderBalance({
-      balance: balance({
-        way: 'prepaid_money',
-        unit: null,
-        worth: null,
-        account: {
-          currency: 'gbp',
-          balanceMicros: '99200000',
-          chargedThrough: '2026-12-01T00:00:00.000Z',
-          createdAt: '2026-06-01T00:00:00.000Z',
-        },
-        spendableMicros: '99200000',
-        reserveMicros: '1000000',
-      }),
-    });
-
-    expect(screen.getByTestId('staff-balance-amount')).toHaveTextContent('£99.20');
-    expect(screen.getByText(/New work is refused below £1\.00/)).toBeInTheDocument();
-    expect(screen.queryByText(/credits/)).not.toBeInTheDocument();
   });
 
   it('shows the three staff acts when the server says staff may use them', () => {
@@ -763,83 +717,6 @@ describe('OrgAiBalance: every movement', () => {
   });
 });
 
-describe('OrgAiBalance: postpaid', () => {
-  const POSTPAID = () =>
-    balance({
-      way: 'postpaid',
-      unit: null,
-      account: null,
-      worth: null,
-      reserveMicros: '0',
-      entries: [entry({ id: 'p1', amountMicros: '-1500000', balanceAfterMicros: '0' })],
-    });
-
-  it('reads "AI use this period" with the charges so far and the invoice date', () => {
-    renderBalance({ balance: POSTPAID(), topUp: null, charges: charges() });
-
-    const card = within(screen.getByTestId('staff-postpaid'));
-    expect(card.getByText('AI use this period')).toBeInTheDocument();
-    expect(card.getByText('£12.34')).toBeInTheDocument();
-    expect(
-      card.getByText(
-        `Before tax. Added to the org's invoice on ${short('2027-01-01T00:00:00.000Z')}.`
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId('staff-balance-amount')).not.toBeInTheDocument();
-  });
-
-  it('says the month is calendar when the org has no subscription period', () => {
-    renderBalance({
-      balance: POSTPAID(),
-      topUp: null,
-      charges: charges({ period: { ...charges().period, fromSubscription: false } }),
-    });
-
-    expect(
-      screen.getByText('Before tax, this calendar month. The org has no subscription period.')
-    ).toBeInTheDocument();
-  });
-
-  it('says so when the period’s charges could not be loaded', () => {
-    renderBalance({ balance: POSTPAID(), topUp: null, charges: null });
-
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      "This period's AI use could not be loaded."
-    );
-  });
-
-  it('has no acts, no top-up line, no lots and no balance-after column, even when staff may change things', () => {
-    renderBalance({ balance: { ...POSTPAID(), mayChange: true }, topUp: null, charges: charges() });
-
-    expect(screen.queryByRole('button', { name: 'Grant credits' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Adjust' })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Record an offline purchase' })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/can only be made from the install organisation/)
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId('staff-top-up-line')).not.toBeInTheDocument();
-    expect(screen.queryByText('Where the balance came from')).not.toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Balance after' })).not.toBeInTheDocument();
-  });
-
-  it('still lists every movement, with its cost and markup', () => {
-    renderBalance({
-      balance: {
-        ...POSTPAID(),
-        entries: [entry({ id: 'p1', costUsd: '0.01', markupBps: 1000, amountMicros: '-1500000' })],
-      },
-      topUp: null,
-      charges: charges(),
-    });
-
-    const [row] = rowsUnder('Every movement');
-    expect(row).toHaveLength(6);
-    expect(row.slice(3, 5)).toEqual(['$0.01', '10%']);
-  });
-});
-
 describe('OrgAiBalance: AI charges waiting (t-1233)', () => {
   const charge = {
     costLogId: 'cost-1',
@@ -852,16 +729,9 @@ describe('OrgAiBalance: AI charges waiting (t-1233)', () => {
     costRowMissing: false,
   };
 
-  it('lists them from the balance it was given, under a prepaid way', () => {
+  it('lists them from the balance it was given', () => {
     renderBalance({ balance: balance({ waitingCharges: [charge], waitingChargesTotal: 1 }) });
     expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
-  });
-
-  it('lists them under postpaid too', () => {
-    renderBalance({
-      balance: balance({ way: 'postpaid', waitingCharges: [charge], waitingChargesTotal: 1 }),
-    });
-    expect(screen.getByTestId('org-waiting-charges')).toBeInTheDocument();
   });
 
   it('shows nothing for them while none waits', () => {

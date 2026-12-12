@@ -49,7 +49,7 @@ vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
 
 // No way of charging for AI unless a test chooses one (§144 t-1219): the page
 // as it was before the AI sections.
-const charging = vi.hoisted(() => ({ way: null as 'prepaid_unit' | 'postpaid' | null }));
+const charging = vi.hoisted(() => ({ way: null as 'prepaid_unit' | null }));
 vi.mock('@/lib/billing/plans', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/plans')>()),
   aiCharging: () => (charging.way ? { way: charging.way } : null),
@@ -800,7 +800,6 @@ describe('OrgPage', () => {
     const VERSION_PATH = '/api/v1/admin/billing/price-book/ver-3';
     const BALANCE_PATH = `/api/v1/admin/orgs/${ID}/balance`;
     const TOP_UP_PATH = `/api/v1/orgs/${ID}/billing/top-up`;
-    const AI_USE_PATH = `/api/v1/orgs/${ID}/billing/ai-use`;
 
     const PRICING = {
       orgId: ID,
@@ -830,7 +829,6 @@ describe('OrgPage', () => {
     const BALANCE = {
       orgId: ID,
       mayChange: true,
-      way: 'prepaid_unit',
       unit: { key: 'credit', singular: 'credit', plural: 'credits' },
       account: {
         currency: 'gbp',
@@ -871,19 +869,6 @@ describe('OrgPage', () => {
       termsUnavailable: null,
       agreedBy: null,
       mayChange: true,
-    };
-    const CHARGES = {
-      way: 'postpaid',
-      currency: 'gbp',
-      period: {
-        from: '2026-12-01T00:00:00.000Z',
-        to: '2027-01-01T00:00:00.000Z',
-        fromSubscription: true,
-      },
-      chargedMicros: '12340000',
-      chargedMinor: '1234',
-      charges: [],
-      more: false,
     };
     const PLAN_ON = {
       ...NO_PLANS,
@@ -963,7 +948,7 @@ describe('OrgPage', () => {
       expect(fetched().some((path) => path.includes('balance'))).toBe(false);
     });
 
-    it('shows both sections between Plan and Entitlements, and asks for what a prepaid org needs', async () => {
+    it('shows both sections between Plan and Entitlements, and asks for the balance and top-up', async () => {
       charging.way = 'prepaid_unit';
       serve({ ...prepaidBodies, [PLAN_PATH]: PLAN_ON, [ENTITLEMENTS_PATH]: SWITCHES_ON });
 
@@ -984,8 +969,6 @@ describe('OrgPage', () => {
           TOP_UP_PATH,
         ])
       );
-      // A prepaid org has no period's charges.
-      expect(fetched()).not.toContain(AI_USE_PATH);
       // One request each, not one per row.
       expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
 
@@ -1021,22 +1004,6 @@ describe('OrgPage', () => {
       expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
       expect(fetched().filter((path) => path.includes('waiting'))).toEqual([]);
       expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
-    });
-
-    it('asks for a postpaid org’s period charges, not its top-up', async () => {
-      charging.way = 'postpaid';
-      serve({
-        ...prepaidBodies,
-        [BALANCE_PATH]: { ...BALANCE, way: 'postpaid', unit: null, account: null },
-        [AI_USE_PATH]: CHARGES,
-      });
-
-      render(await OrgPage({ params }));
-
-      expect(fetched()).toContain(AI_USE_PATH);
-      expect(fetched()).not.toContain(TOP_UP_PATH);
-      expect(screen.getByTestId('staff-postpaid')).toHaveTextContent('AI use this period');
-      expect(screen.getByTestId('staff-postpaid')).toHaveTextContent('£12.34');
     });
 
     it('filters and pages the movements from ?ledger= and ?ledgerBefore=', async () => {
@@ -1158,21 +1125,6 @@ describe('OrgPage', () => {
         'Automatic top-up could not be loaded.'
       );
       expect(screen.getByTestId('staff-balance-amount')).toBeInTheDocument();
-    });
-
-    it('says the period’s charges could not be loaded when only they fail, under postpaid', async () => {
-      charging.way = 'postpaid';
-      serve({
-        ...prepaidBodies,
-        [BALANCE_PATH]: { ...BALANCE, way: 'postpaid', unit: null, account: null },
-        [AI_USE_PATH]: 500,
-      });
-
-      render(await OrgPage({ params }));
-
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        "This period's AI use could not be loaded."
-      );
     });
 
     it('names the tier by its key when the version’s tiers could not be loaded', async () => {
