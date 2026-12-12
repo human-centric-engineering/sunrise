@@ -396,11 +396,11 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // a run after a failed billing init deletes nothing.
     scope: {
       system:
-        'financialRecordRetention: delete erased orgs’ billing lots, ledger entries and payments past retention (t-1216, t-1217)',
+        'financialRecordRetention: delete erased orgs’ billing lots, ledger entries, payments and top-up consents past retention (t-1216, t-1217, t-1236)',
     },
     intervalMs: 24 * HOUR,
     run: () => pruneDetachedFinancialRecords(),
-    foundWork: (r) => r.entriesDeleted + r.lotsDeleted + r.paymentsDeleted > 0,
+    foundWork: (r) => r.entriesDeleted + r.lotsDeleted + r.paymentsDeleted + r.consentsDeleted > 0,
   }),
   job({
     name: 'balanceTopUps',

@@ -12,10 +12,11 @@
  * is on when the period starts.
  *
  * {@link pruneDetachedFinancialRecords} is the system job that deletes an
- * erased org's lots, entries and payments once they are older than the app's
- * retention period (`setFinancialRecordRetention()`, t-1230; seven years
- * unless it declares another). The ledger's trigger lets it, because their
- * org is null; a live org's records are never pruned.
+ * erased org's lots, entries, payments and top-up consents once they are
+ * older than the app's retention period (`setFinancialRecordRetention()`,
+ * t-1230; seven years unless it declares another; consents since t-1236).
+ * The ledger's trigger lets it, because their org is null; a live org's
+ * records are never pruned.
  */
 
 import { Prisma } from '@prisma/client';
@@ -180,17 +181,20 @@ export interface FinancialRecordPruneResult {
   entriesDeleted: number;
   lotsDeleted: number;
   paymentsDeleted: number;
+  /** Detached top-up consents (t-1236). */
+  consentsDeleted: number;
 }
 
 const NONE_DELETED: FinancialRecordPruneResult = {
   entriesDeleted: 0,
   lotsDeleted: 0,
   paymentsDeleted: 0,
+  consentsDeleted: 0,
 };
 
 /**
- * Delete detached lots, entries and payments (an erased org's) older than
- * the app's retention period (t-1230), a batch at a time. A system job: a
+ * Delete detached lots, entries, payments and top-up consents (an erased
+ * org's) older than the app's retention period (t-1230), a batch at a time. A system job: a
  * detached row is no org's, so no org's scope can see it. An entry is deleted
  * with the entry reversing it, and a lot only once no entry names it. At rest
  * (no way to charge chosen) it makes no query, as every job here does, so a
@@ -203,6 +207,14 @@ const NONE_DELETED: FinancialRecordPruneResult = {
  * stops and logs why. **Each run logs** how many rows of each kind it
  * deleted and the cutoff it used, so a shortened period leaves a record of
  * what went.
+ *
+ * **A consent's age runs from when it ended** (t-1236): it authorised every
+ * top-up charged while it was open, and those payments are kept for the
+ * period from their own dates, so a consent agreed eight years ago and ended
+ * last year stays. Erasing an org ends its open consent; one detached with no
+ * end date is aged from when it was agreed. Nothing points at a consent by
+ * key (the audit log and the top-up emails name its id as text only), so
+ * deleting one can neither fail nor orphan a row.
  */
 export async function pruneDetachedFinancialRecords(
   now: Date = new Date()
@@ -259,10 +271,29 @@ export async function pruneDetachedFinancialRecords(
       },
     },
   });
+  const consents = await prisma.topUpConsent.deleteMany({
+    where: {
+      id: {
+        in: (
+          await prisma.topUpConsent.findMany({
+            where: {
+              orgId: null,
+              OR: [{ endedAt: { lt: cutoff } }, { endedAt: null, agreedAt: { lt: cutoff } }],
+            },
+            select: { id: true },
+            take: RETENTION_BATCH,
+          })
+        ).map((consent) => consent.id),
+      },
+      // Detached still: an id found above is never a live org's.
+      orgId: null,
+    },
+  });
   const result: FinancialRecordPruneResult = {
     entriesDeleted: deletedEntries.count,
     lotsDeleted: lots.count,
     paymentsDeleted: payments.count,
+    consentsDeleted: consents.count,
   };
   logger.info('billing: detached financial records past retention deleted', {
     retentionYears: years,

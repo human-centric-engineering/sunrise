@@ -30,6 +30,7 @@ const mockDb = vi.hoisted(() => ({
   billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
   billingLot: { findMany: vi.fn(), deleteMany: vi.fn() },
   billingPayment: { findMany: vi.fn(), deleteMany: vi.fn() },
+  topUpConsent: { findMany: vi.fn(), deleteMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
 
@@ -65,13 +66,20 @@ function appRegisters(body: () => void) {
   vi.mocked(initAppBilling).mockImplementation(body);
 }
 
-/** The cutoff the job asks each of its three tables for, as an ISO date. */
+/**
+ * The cutoff the job asks each of its four tables for, as an ISO date: a
+ * consent's by when it ended, and by when it was agreed when it has no end
+ * (t-1236).
+ */
 async function cutoffOfRun(): Promise<string[]> {
   await pruneDetachedFinancialRecords(NOW);
+  const consents = mockDb.topUpConsent.findMany.mock.calls[0]?.[0].where.OR;
   return [
     mockDb.billingLedgerEntry.findMany.mock.calls[0]?.[0].where.createdAt.lt,
     mockDb.billingLot.findMany.mock.calls[0]?.[0].where.createdAt.lt,
     mockDb.billingPayment.findMany.mock.calls[0]?.[0].where.createdAt.lt,
+    consents?.[0].endedAt.lt,
+    consents?.[1].agreedAt.lt,
   ].map((date: Date) => date.toISOString());
 }
 
@@ -85,6 +93,8 @@ beforeEach(() => {
   mockDb.billingLot.deleteMany.mockResolvedValue({ count: 0 });
   mockDb.billingPayment.findMany.mockResolvedValue([]);
   mockDb.billingPayment.deleteMany.mockResolvedValue({ count: 0 });
+  mockDb.topUpConsent.findMany.mockResolvedValue([]);
+  mockDb.topUpConsent.deleteMany.mockResolvedValue({ count: 0 });
 });
 
 describe('the retention period at rest', () => {
@@ -93,11 +103,9 @@ describe('the retention period at rest', () => {
 
     expect(DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS).toBe(7);
     expect(financialRecordRetentionYears()).toBe(7);
-    expect(await cutoffOfRun()).toEqual([
-      '2019-12-07T10:00:00.000Z',
-      '2019-12-07T10:00:00.000Z',
-      '2019-12-07T10:00:00.000Z',
-    ]);
+    expect(await cutoffOfRun()).toEqual(
+      Array.from({ length: 5 }, () => '2019-12-07T10:00:00.000Z')
+    );
   });
 });
 
@@ -112,7 +120,7 @@ describe('setFinancialRecordRetention', () => {
     });
 
     expect(financialRecordRetentionYears()).toBe(years);
-    expect(await cutoffOfRun()).toEqual([at, at, at]);
+    expect(await cutoffOfRun()).toEqual([at, at, at, at, at]);
   });
 
   it('does not need a way to charge to be declared, nor a prepaid one', () => {
@@ -180,12 +188,14 @@ describe('a failed billing init', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      consentsDeleted: 0,
     });
 
     expect(mockDb.billingLedgerEntry.findMany).not.toHaveBeenCalled();
     expect(mockDb.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
     expect(mockDb.billingLot.deleteMany).not.toHaveBeenCalled();
     expect(mockDb.billingPayment.deleteMany).not.toHaveBeenCalled();
+    expect(mockDb.topUpConsent.deleteMany).not.toHaveBeenCalled();
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('no financial record was deleted this run')
     );

@@ -452,6 +452,17 @@ describe('calls never charged', () => {
     expect(charge).toMatchObject({ chargeMicros: 0n, notCharged: 'exempt' });
   });
 
+  it('prices an exempt org’s call as charged when the caller decided it when the call was made (t-1235)', () => {
+    const exempt = vi.fn(() => true);
+    const charge = priceUnder(charges({ ...CONQUEST, exempt }), pricing(conquestContent()), {
+      orgId: INSTALL_ORG_ID,
+      cost: cost({ totalCostUsd: 1 }),
+      askExempt: false,
+    });
+    expect(charge).toMatchObject({ chargeMicros: 130_000_000n, notCharged: null });
+    expect(exempt).not.toHaveBeenCalled();
+  });
+
   it('charges the org when the app’s exempt() throws, and logs it', () => {
     const charge = priceUnder(
       charges({

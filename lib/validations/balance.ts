@@ -79,6 +79,16 @@ export const writeOffWaitingChargesSchema = z
   })
   .strict();
 
+/**
+ * `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`: try waiting AI
+ * charges again now (t-1237), named by their cost rows as staff saw them.
+ */
+export const retryWaitingChargesSchema = z
+  .object({
+    costLogIds: z.array(z.string().trim().min(1).max(64)).min(1).max(100),
+  })
+  .strict();
+
 /** `POST /api/v1/admin/orgs/[id]/balance/offline-purchases`. */
 export const offlinePurchaseSchema = z
   .object({

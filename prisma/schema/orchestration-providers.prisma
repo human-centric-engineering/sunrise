@@ -23,6 +23,13 @@ model AiCostLog {
   // what the provider manager recorded about the call; false on every row
   // written before it existed, and whenever which key a call used is unclear.
   ownKey              Boolean  @default(false)
+  // Whether the call could be charged when it was made (§144 t-1235): the app
+  // had chosen a way to charge for AI use and the org was not exempt. Set by
+  // `logCost` in this same insert, from billing's `chargeableAtCall()`, so it
+  // holds for a call whose inline charge never ran. Only a chargeable row is
+  // ever charged, whatever the org's state later; false on every row written
+  // before it existed, so use from before charging was on is never charged.
+  chargeable          Boolean  @default(false)
   operation           String // "chat", "tool_call", "embedding", "evaluation"
   metadata            Json?
   // OTEL trace correlation — set when an active tracer span exists at the

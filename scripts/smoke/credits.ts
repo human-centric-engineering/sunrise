@@ -24,6 +24,15 @@
  *     once, at the hand-computed 3.9 credits, and remove the record. A
  *     second failed row is written off by staff first: a zero entry marked
  *     `written_off`, never retried.
+ *   • **Use made while exempt is never charged** (t-1235): calls made while
+ *     the org is exempt, through `logCost` and written straight to the table
+ *     as if the inline charge had died, up to the minute before the exemption
+ *     ends and with the watermark two days behind, are charged by nothing
+ *     when it ends; the first call after it is charged once.
+ *   • **Staff try a waiting charge of an exempt org** (t-1237): the sweep
+ *     leaves it while the org is exempt; staff's retry charges it once, at
+ *     the hand-computed 3.9 credits, and removes its record; a second retry
+ *     is refused, and the sweep afterwards charges nothing more.
  *   • **A shortfall, and its settlement** by the next lot.
  *   • **New work is refused below the reserve** with the `balance` code, and
  *     admitted work is not.
@@ -47,12 +56,18 @@ import {
   aiChargeSweep,
   chargeCostRow,
   chargeCostRowQuietly,
+  chargeableAtCall,
   failingChargeSweeps,
+  recordChargeFailure,
 } from '@/lib/billing/balance/charge';
 import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
 import { balanceExpiry } from '@/lib/billing/balance/expiry';
 import { forgetBalances, withAdmittedWork } from '@/lib/billing/balance/gate';
-import { grantBalance, writeOffWaitingCharges } from '@/lib/billing/balance/staff';
+import {
+  grantBalance,
+  retryWaitingCharges,
+  writeOffWaitingCharges,
+} from '@/lib/billing/balance/staff';
 import { mayStartWork } from '@/lib/billing/balance/start';
 import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
@@ -190,11 +205,19 @@ async function entriesFor(orgId: string, costLogId: string) {
   );
 }
 
-/** A cost row written straight to the table, as if the inline charge had died. */
-async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number) {
+/** The orgs the app exempts from charging, for the exemption case (t-1235). */
+const exempted = new Set<string>();
+
+/**
+ * A cost row written straight to the table, as if the inline charge had died.
+ * `chargeable` is what logCost would have marked it (t-1235): by default a
+ * call made while the org was charged.
+ */
+async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number, chargeable = true) {
   return runAsOrg(orgId, () =>
     prisma.aiCostLog.create({
       data: {
+        chargeable,
         model: 'claude-haiku-4-5',
         provider: 'anthropic',
         inputTokens: 1000,
@@ -228,6 +251,7 @@ async function main(): Promise<void> {
     currencies: ['gbp'],
     rule: 'cost_plus_markup',
     reserveMicros: RESERVE,
+    exempt: ({ orgId: exemptId }) => exempted.has(exemptId),
   });
 
   const versionId = await fixtureVersion();
@@ -306,6 +330,87 @@ async function main(): Promise<void> {
     const again = await runAsOrg(id, () => aiChargeSweep());
     check(again.charged === 0, 'a second sweep charges nothing');
     check((await entriesFor(id, stray.id)).length === 1, 'the row still has one entry');
+
+    console.log('\nUse made while exempt is never charged when the exemption ends (t-1235)');
+    exempted.add(id);
+    const exemptCall = await runAsOrg(id, () =>
+      logCost({
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 10_000,
+        outputTokens: 1_000,
+        operation: 'chat',
+      })
+    );
+    if (!exemptCall) throw new Error('no cost row');
+    costRowIds.push(exemptCall.id);
+    check(!exemptCall.chargeable, 'a call made while exempt is stored as not chargeable');
+    check(
+      (await entriesFor(id, exemptCall.id)).length === 0,
+      'and the inline charge wrote nothing'
+    );
+    // Rows whose inline charge never ran, marked as logCost marks them while
+    // exempt: one from 23 hours ago (inside the day's look-back) and one from
+    // the minute before the exemption ends.
+    const markedExempt = chargeableAtCall(id);
+    check(!markedExempt, 'chargeableAtCall says no while the org is exempt');
+    const earlier = await strayCostRow(id, 0.04, 23 * 60 * 60 * 1000, markedExempt);
+    const lastMinute = await strayCostRow(id, 0.04, 2 * 60 * 1000, markedExempt);
+    costRowIds.push(earlier.id, lastMinute.id);
+    await runAsOrg(id, () =>
+      prisma.aiCostLog.updateMany({
+        where: { id: exemptCall.id },
+        data: { createdAt: new Date(Date.now() - 3 * 60 * 1000) },
+      })
+    );
+    // The watermark stood still while exempt: two days behind.
+    await runAsOrg(id, () =>
+      prisma.orgBillingAccount.update({
+        where: { orgId: id },
+        data: { chargedThrough: new Date(Date.now() - 2 * DAY_MS) },
+      })
+    );
+    const whileExempt = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      whileExempt.charged === 0 && whileExempt.settled === 0,
+      'the sweep visits nothing while exempt'
+    );
+    exempted.delete(id);
+    check(chargeableAtCall(id), 'the exemption ends: a call now can be charged');
+    const afterExempt = await runAsOrg(id, () =>
+      logCost({
+        model: 'claude-haiku-4-5',
+        provider: 'anthropic',
+        inputTokens: 10_000,
+        outputTokens: 1_000,
+        operation: 'chat',
+      })
+    );
+    if (!afterExempt) throw new Error('no cost row');
+    costRowIds.push(afterExempt.id);
+    const firstAfter = await entriesFor(id, afterExempt.id);
+    check(
+      firstAfter.length === 1 &&
+        firstAfter[0].amountMicros === -expectedCharge(afterExempt.totalCostUsd),
+      'the first call after the exemption is charged once, at its price'
+    );
+    const ended = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      ended.charged === 0 && ended.settled === 0,
+      `the sweep after the exemption charges none of its use (${ended.charged} charged, ${ended.settled} settled)`
+    );
+    for (const [label, exemptRow] of [
+      ['the call through logCost', exemptCall],
+      ['the row from 23 hours before', earlier],
+      ['the row from the minute before it ended', lastMinute],
+    ] as const) {
+      check((await entriesFor(id, exemptRow.id)).length === 0, `${label} has no entry`);
+      check(
+        (await chargeCostRow(exemptRow)) === 'not_charged',
+        `and charging it again does nothing`
+      );
+    }
+    checkInvariants(await ledgerState(id), 'after the exemption');
 
     console.log('\nA failed charge is kept, retried past the day, and charged once (t-1233)');
     const failing = await strayCostRow(id, 0.03, 2 * 60 * 1000);
@@ -401,6 +506,50 @@ async function main(): Promise<void> {
     const after = await runAsOrg(id, () => aiChargeSweep());
     check(after.charged === 0 && after.failed === 0, 'a later sweep charges and tries nothing');
     checkInvariants(await ledgerState(id), 'after the late charge');
+
+    console.log('\nStaff try an exempt org’s waiting charge now (t-1237)');
+    // A call made while the org was charged, whose charge failed and waits.
+    const owed = await strayCostRow(id, 0.03, 2 * 60 * 1000);
+    costRowIds.push(owed.id);
+    check(
+      await recordChargeFailure(owed, 'P2034', new Date()),
+      'its failed charge is recorded, waiting'
+    );
+    exempted.add(id);
+    const exemptSweep = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      exemptSweep.charged === 0 && exemptSweep.failed === 0,
+      'the org is exempt now: the sweep leaves the waiting charge'
+    );
+    check((await entriesFor(id, owed.id)).length === 0, 'so it has no entry yet');
+    const retry = await retryWaitingCharges(id, { costLogIds: [owed.id] });
+    const outcome = retry.retried?.[0];
+    check(
+      outcome?.outcome === 'charged' && outcome.amountMicros === 3_900_000n,
+      `staff's retry charges it, for 3.9 credits (${JSON.stringify(outcome, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))})`
+    );
+    const owedEntries = await entriesFor(id, owed.id);
+    check(
+      owedEntries.length === 1 && owedEntries[0].amountMicros === -3_900_000n,
+      'it is charged once, at its price'
+    );
+    check(
+      (await runAsOrg(id, () => prisma.failedAiCharge.count({ where: { costLogId: owed.id } }))) ===
+        0,
+      'and no longer waits'
+    );
+    const retryAgain = await retryWaitingCharges(id, { costLogIds: [owed.id] }).then(
+      () => 'tried',
+      (error: unknown) => (error instanceof Error ? error.message : String(error))
+    );
+    check(retryAgain.includes('no longer waiting'), 'a second retry is refused: it is not waiting');
+    exempted.delete(id);
+    const afterRetry = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      afterRetry.charged === 0 && (await entriesFor(id, owed.id)).length === 1,
+      'the sweep after the exemption charges it no more'
+    );
+    checkInvariants(await ledgerState(id), 'after the staff retry');
 
     console.log('\nThe general debit');
     const first = await debitBalance(id, {
@@ -568,7 +717,7 @@ async function main(): Promise<void> {
         where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
       })
     );
-    check(kept === 6, `the org's usage entries outlive it, detached (${kept})`);
+    check(kept === 8, `the org's usage entries outlive it, detached (${kept})`);
     const audit = await runAsSystem('smoke:credits audit row', () =>
       prisma.aiAdminAuditLog.findFirst({
         where: { action: 'org.erase', entityId: id },

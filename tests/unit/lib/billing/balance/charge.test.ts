@@ -60,6 +60,7 @@ import {
   aiChargeSweep,
   chargeCostRow,
   chargeCostRowQuietly,
+  chargeableAtCall,
   costRowOf,
   failingChargeSweeps,
   failureCodeOf,
@@ -132,6 +133,8 @@ function costRow(over: Partial<AiCostLog> = {}): AiCostLog {
     totalCostUsd: 0.0421,
     isLocal: false,
     ownKey: false,
+    // Made while the org was charged (t-1235): the rows these tests charge.
+    chargeable: true,
     operation: 'chat',
     metadata: null,
     traceId: null,
@@ -187,6 +190,8 @@ beforeEach(() => {
           r.orgId === orgId &&
           r.createdAt > after &&
           r.createdAt <= upTo &&
+          // Only a row chargeable when made (t-1235).
+          (!sql.includes('"chargeable" = true') || r.chargeable) &&
           !r.isLocal &&
           (ownKeyFee || !r.ownKey) &&
           !db().entries.some((e) => e.costLogId === r.id && e.part === 0) &&
@@ -231,9 +236,9 @@ describe('chargeCostRow', () => {
     expect(db().entries).toHaveLength(0);
   });
 
-  it('settles an exempt org’s call with no entry', async () => {
-    state.charging = charging({ exempt: ({ orgId }) => orgId === ORG });
-    expect(await chargeCostRow(costRow())).toBe('not_charged');
+  it('settles a call not chargeable when made (the org was exempt) with no entry and no pricing', async () => {
+    expect(await chargeCostRow(costRow({ chargeable: false }))).toBe('not_charged');
+    expect(resolveOrgPricing).not.toHaveBeenCalled();
     expect(db().entries).toHaveLength(0);
   });
 
@@ -859,8 +864,9 @@ describe('use from a period the org was exempt is never charged (t-1233: the flo
   it('charges none of a week’s exempt use older than the day’s look-back when the exemption ends', async () => {
     await openAccount(new Date(NOW.getTime() - 8 * DAY));
     state.charging = charging({ exempt: () => true });
+    // Logged while exempt, so marked not chargeable (t-1235), as logCost marks them.
     const week = Array.from({ length: 7 }, (_, day) =>
-      costRow({ createdAt: new Date(NOW.getTime() - (8 - day) * DAY) })
+      costRow({ chargeable: false, createdAt: new Date(NOW.getTime() - (8 - day) * DAY) })
     );
     state.costRows.push(...week);
     // While exempt the inline charge settles each with no entry and no record.
@@ -871,6 +877,146 @@ describe('use from a period the org was exempt is never charged (t-1233: the flo
     expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 0, failed: 0 });
 
     expect(db().entries.filter((e) => e.kind === 'USAGE')).toHaveLength(0);
+  });
+});
+
+describe('chargeableAtCall: decided when the call is made (t-1235)', () => {
+  it('is true only when a way to charge is chosen and the org is not exempt', () => {
+    expect(chargeableAtCall(ORG)).toBe(true);
+    state.charging = null;
+    expect(chargeableAtCall(ORG)).toBe(false);
+    state.charging = charging({ exempt: ({ orgId }) => orgId === ORG });
+    expect(chargeableAtCall(ORG)).toBe(false);
+    expect(chargeableAtCall('org_other')).toBe(true);
+    expect(chargeableAtCall(null)).toBe(false);
+  });
+
+  it('charges the org when the app’s exempt() throws, as everywhere else', () => {
+    state.charging = charging({
+      exempt: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(chargeableAtCall(ORG)).toBe(true);
+  });
+});
+
+describe('use made while exempt, or before charging was on, is never charged (t-1235)', () => {
+  /** A cost row as logCost writes it now: marked by chargeableAtCall at the call. */
+  function logged(createdAt: Date, over: Partial<AiCostLog> = {}): AiCostLog {
+    const row = costRow({ createdAt, chargeable: chargeableAtCall(ORG), ...over });
+    state.costRows.push(row);
+    return row;
+  }
+  const at = (ms: number) => new Date(NOW.getTime() - ms);
+  const usage = () => db().entries.filter((e) => e.kind === 'USAGE');
+
+  it('charges none of a week’s exempt use when it ends, the last minute included, and charges the first call after', async () => {
+    await grant(1_000n * M);
+    watermarkAt(at(8 * DAY));
+    state.charging = charging({ exempt: () => true });
+    // A call every hour of the week, up to the minute before the exemption ends.
+    const exemptRows: AiCostLog[] = [];
+    for (let ms = 7 * DAY; ms >= 2 * 60_000; ms -= HOUR) exemptRows.push(logged(at(ms)));
+    const lastMinute = logged(at(2 * 60_000));
+    // One whose inline charge never ran (the process died after the row).
+    const crashed = logged(at(3 * 60_000));
+    for (const row of exemptRows) expect(await chargeCostRowQuietly(row)).toBe('not_charged');
+    expect(await chargeCostRowQuietly(lastMinute)).toBe('not_charged');
+    // While exempt the sweep visits nothing.
+    expect(await aiChargeSweep(NOW)).toEqual({ charged: 0, failed: 0, settled: 0, waiting: false });
+
+    // The exemption ends, a minute before NOW.
+    state.charging = charging();
+    const first = logged(at(90_000));
+    // The exempt rows are not even selected: none is settled, none priced.
+    expect(await aiChargeSweep(NOW)).toEqual({ charged: 1, failed: 0, settled: 0, waiting: false });
+    expect(usage().map((e) => e.costLogId)).toEqual([first.id]);
+    expect(entriesFor(lastMinute.id)).toHaveLength(0);
+    expect(entriesFor(crashed.id)).toHaveLength(0);
+    // Nothing else charges them either: not the inline charge, not a later run.
+    expect(await chargeCostRow(lastMinute)).toBe('not_charged');
+    expect(await chargeCostRow(crashed)).toBe('not_charged');
+    expect(await aiChargeSweep(new Date(NOW.getTime() + DAY))).toMatchObject({ charged: 0 });
+    expect(usage()).toHaveLength(1);
+  });
+
+  it('charges nothing made before the app chose a way to charge, the hour before included', async () => {
+    state.charging = null;
+    const before = [logged(at(59 * 60_000)), logged(at(30 * 60_000)), logged(at(2 * 60_000))];
+    expect(await chargeCostRowQuietly(before[2])).toBe('off');
+
+    // Charging is turned on: the sweep's first visit opens the account an hour back.
+    state.charging = charging();
+    expect(db().accounts.get(ORG)).toBeUndefined();
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 0, failed: 0 });
+    expect(db().accounts.get(ORG)?.chargedThrough.getTime()).toBeLessThanOrEqual(NOW.getTime());
+    for (const row of before) expect(await chargeCostRow(row)).toBe('not_charged');
+    expect(usage()).toHaveLength(0);
+
+    const after = logged(at(90_000));
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+    expect(usage().map((e) => e.costLogId)).toEqual([after.id]);
+  });
+
+  it('charges a call made while charged once, when the org is exempt for most of a day in between', async () => {
+    await grant(1_000n * M);
+    // The watermark well behind, so the sweep reaches the row when it returns.
+    watermarkAt(at(2 * DAY));
+    const row = logged(at(23 * HOUR));
+    expect(await chargeCostRowQuietly(row)).toBe('charged');
+    state.charging = charging({ exempt: () => true });
+    expect(await aiChargeSweep(at(10 * 60_000))).toMatchObject({ charged: 0 });
+    state.charging = charging();
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 0 });
+    expect(entriesFor(row.id)).toHaveLength(1);
+    expect(usage()).toHaveLength(1);
+  });
+
+  it('keeps a call made while charged owed when the org is exempt now, in either direction', async () => {
+    await grant(1_000n * M);
+    const owed = logged(at(5 * 60_000));
+    state.charging = charging({ exempt: () => true });
+    // Not forgiven by the exemption that began after it.
+    expect(await chargeCostRow(owed)).toBe('charged');
+    expect(entriesFor(owed.id)).toHaveLength(1);
+  });
+
+  it('keeps a failed charge from before an exemption waiting through it, and charges it once after', async () => {
+    await grant(1_000n * M);
+    watermarkAt(at(2 * DAY));
+    const row = logged(at(DAY + 10 * 60_000));
+    vi.mocked(resolveOrgPricing).mockRejectedValueOnce(new Error('down'));
+    expect(await chargeCostRowQuietly(row)).toBe('failed');
+    state.charging = charging({ exempt: () => true });
+    expect(await aiChargeSweep(at(10 * 60_000))).toMatchObject({ charged: 0, failed: 0 });
+    expect(db().failed).toHaveLength(1);
+    state.charging = charging();
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+    expect(db().failed).toHaveLength(0);
+    expect(entriesFor(row.id)).toHaveLength(1);
+  });
+
+  it('retries a recorded failure on a row written without the mark (an older process mid-deploy), and charges it once', async () => {
+    await grant(1_000n * M);
+    // Written by code from before the mark, so false; its charge was tried and failed.
+    const row = costRow({ chargeable: false, createdAt: at(10 * 60_000) });
+    state.costRows.push(row);
+    expect(await recordChargeFailure(row, 'P2034', at(9 * 60_000))).toBe(true);
+
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+
+    expect(entriesFor(row.id)).toHaveLength(1);
+    expect(db().failed).toHaveLength(0);
+  });
+
+  it('sweeps a call made while charged whose inline charge never ran, as before', async () => {
+    await grant(1_000n * M);
+    watermarkAt(at(HOUR));
+    const crashed = logged(at(5 * 60_000));
+    expect(crashed.chargeable).toBe(true);
+    expect(await aiChargeSweep(NOW)).toMatchObject({ charged: 1 });
+    expect(entriesFor(crashed.id)).toHaveLength(1);
   });
 });
 

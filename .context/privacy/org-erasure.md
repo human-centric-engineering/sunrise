@@ -81,8 +81,8 @@ Then one transaction, in this order, and then a storage sweep:
    **Financial records are detached, kept, then deleted** (§144). An erased
    org's ledger entries, lots, payments and top-up consents are `SetNull`, as
    its cost rows are. The daily `financialRecordRetention` job deletes the
-   detached entries, lots and payments once they are older than the app's
-   period: `setFinancialRecordRetention({ years })` in `initAppBilling()`,
+   detached entries, lots, payments and top-up consents once they are older
+   than the app's period (a consent by when it ended, t-1236): `setFinancialRecordRetention({ years })` in `initAppBilling()`,
    seven years when it declares none (t-1230). Seven years is a starting
    point, not advice: each operator confirms the period its own country and
    business ask for. A shorter period deletes, for good, every detached

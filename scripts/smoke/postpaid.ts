@@ -363,6 +363,8 @@ async function main(): Promise<void> {
           inputCostUsd: missedUsd,
           outputCostUsd: 0,
           totalCostUsd: missedUsd,
+          // Made while the org was charged, as logCost would mark it (t-1235).
+          chargeable: true,
         },
         select: { id: true },
       })

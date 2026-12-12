@@ -1,8 +1,9 @@
 /**
  * Unit Tests: POST /api/v1/admin/orgs/[id]/balance/{grants,adjustments,offline-purchases,
- * refund-failures,waiting-charges} and lib/billing/balance/staff-route.ts (§144
- * t-1216; the failed-refund resolution, t-1232; writing off waiting AI
- * charges, t-1233)
+ * refund-failures,waiting-charges,waiting-charges/retry} and
+ * lib/billing/balance/staff-route.ts (§144 t-1216; the failed-refund
+ * resolution, t-1232; writing off waiting AI charges, t-1233; trying them
+ * again, t-1237)
  *
  * Real `withAdminAuth`, `staffBalanceRoute`, `balanceErrorResponse`,
  * `toWire` and the request schemas; the three `lib/billing/balance/staff`
@@ -63,6 +64,7 @@ const mockActs = vi.hoisted(() => ({
   recordOfflinePurchase: vi.fn(),
   settleRefundFailure: vi.fn(),
   writeOffWaitingCharges: vi.fn(),
+  retryWaitingCharges: vi.fn(),
 }));
 vi.mock('@/lib/billing/balance/staff', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/staff')>()),
@@ -74,6 +76,7 @@ import { POST as ADJUST } from '@/app/api/v1/admin/orgs/[id]/balance/adjustments
 import { POST as OFFLINE } from '@/app/api/v1/admin/orgs/[id]/balance/offline-purchases/route';
 import { POST as SETTLE } from '@/app/api/v1/admin/orgs/[id]/balance/refund-failures/route';
 import { POST as WRITE_OFF } from '@/app/api/v1/admin/orgs/[id]/balance/waiting-charges/route';
+import { POST as RETRY } from '@/app/api/v1/admin/orgs/[id]/balance/waiting-charges/retry/route';
 import { BalanceError, type BalanceErrorCode } from '@/lib/billing/balance/debit';
 import { createMockAuthSession } from '@/tests/helpers/auth';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
@@ -182,6 +185,14 @@ const ROUTES = [
     body: { costLogIds: ['cost_1'], reason: 'Provider outage' },
     act: mockActs.writeOffWaitingCharges,
     action: 'org.balance.charges_written_off',
+  },
+  {
+    name: 'waiting-charges/retry',
+    handler: RETRY,
+    path: 'waiting-charges/retry',
+    body: { costLogIds: ['cost_1'] },
+    act: mockActs.retryWaitingCharges,
+    action: 'org.balance.charges_retried',
   },
 ];
 
@@ -731,5 +742,95 @@ describe('writing off waiting AI charges (t-1233)', () => {
 
     expect(res.status).toBe(403);
     expect(mockActs.writeOffWaitingCharges).not.toHaveBeenCalled();
+  });
+});
+
+describe('trying waiting AI charges again (t-1237)', () => {
+  it('passes the cost rows, answers what happened to each, and audits who and the outcomes', async () => {
+    mockActs.retryWaitingCharges.mockResolvedValue({
+      lotId: null,
+      entryIds: ['e1'],
+      balanceAfterMicros: -3_900_000n,
+      retried: [
+        { costLogId: 'cost_1', outcome: 'charged', amountMicros: 3_900_000n },
+        { costLogId: 'cost_2', outcome: 'failed', code: 'P2034' },
+      ],
+    });
+
+    const res = await call(RETRY, 'waiting-charges/retry', { costLogIds: [' cost_1 ', 'cost_2'] });
+    const out = await json(res);
+
+    expect(res.status).toBe(201);
+    expect(mockActs.retryWaitingCharges).toHaveBeenCalledWith(OTHER, {
+      costLogIds: ['cost_1', 'cost_2'],
+    });
+    expect(out.data).toEqual({
+      lotId: null,
+      entryIds: ['e1'],
+      balanceAfterMicros: '-3900000',
+      retried: [
+        { costLogId: 'cost_1', outcome: 'charged', amountMicros: '3900000' },
+        { costLogId: 'cost_2', outcome: 'failed', code: 'P2034' },
+      ],
+    });
+    expect(mockLogAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        action: 'org.balance.charges_retried',
+        entityType: 'org',
+        entityId: OTHER,
+        actingOrgId: OTHER,
+        metadata: expect.objectContaining({
+          costLogIds: ['cost_1', 'cost_2'],
+          retried: [
+            { costLogId: 'cost_1', outcome: 'charged', amountMicros: '3900000' },
+            { costLogId: 'cost_2', outcome: 'failed', code: 'P2034' },
+          ],
+        }),
+      })
+    );
+  });
+
+  it('answers 400 naming the field when a charge stopped waiting or its cost row is gone, and audits nothing', async () => {
+    mockActs.retryWaitingCharges.mockRejectedValue(
+      new BalanceError('INVALID', "costLogIds: a charge's cost row is gone (cost_row_missing)")
+    );
+
+    const res = await call(RETRY, 'waiting-charges/retry', { costLogIds: ['c'] });
+    const out = await json(res);
+
+    expect(res.status).toBe(400);
+    expect(out.error?.details?.errors?.[0]?.path).toBe('costLogIds');
+    expect(mockLogAdminAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no charges', { costLogIds: [] }],
+    ['more than 100', { costLogIds: Array.from({ length: 101 }, (_, i) => `c${i}`) }],
+    ['an unknown field', { costLogIds: ['c'], reason: 'r' }],
+  ])('refuses trying with %s, with 400, and calls nothing', async (_name, body) => {
+    const res = await call(RETRY, 'waiting-charges/retry', body);
+
+    expect(res.status).toBe(400);
+    expect(mockActs.retryWaitingCharges).not.toHaveBeenCalled();
+  });
+
+  it('refuses a user who is not a platform admin, calling nothing', async () => {
+    mockGetSession.mockResolvedValue(session('USER'));
+
+    const res = await call(RETRY, 'waiting-charges/retry', { costLogIds: ['c'] });
+
+    expect(res.status).toBe(403);
+    expect(mockActs.retryWaitingCharges).not.toHaveBeenCalled();
+    expect(mockLogAdminAction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a platform admin acting from a customer org, calling nothing', async () => {
+    mockGetSession.mockResolvedValue(session('ADMIN', OTHER));
+
+    const res = await call(RETRY, 'waiting-charges/retry', { costLogIds: ['c'] });
+
+    expect(res.status).toBe(403);
+    expect(mockActs.retryWaitingCharges).not.toHaveBeenCalled();
   });
 });

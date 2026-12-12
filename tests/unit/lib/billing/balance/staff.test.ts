@@ -694,10 +694,19 @@ describe('staffBalanceView: AI charges waiting (t-1233)', () => {
     lastError: 'P2034',
   });
 
+  /** As the read lists one whose cost row is still there (t-1237). */
+  const listed = (i: number) => ({ ...waiting(i), costRowMissing: false });
+
   beforeEach(() => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(null);
     mockPrisma.billingLot.findMany.mockResolvedValue([]);
     mockPrisma.billingLedgerEntry.findMany.mockResolvedValue([]);
+    // Every cost row asked for is there, unless a test says otherwise.
+    mockPrisma.aiCostLog.findMany.mockImplementation(
+      ({ where }: { where: { id: { in: string[] } } }) =>
+        Promise.resolve(where.id.in.map((id) => ({ id, totalCostUsd: 0 })))
+    );
+    mockPrisma.org.findUnique.mockResolvedValue({ id: ORG, status: 'ACTIVE' });
   });
 
   it('lists the org’s waiting charges longest first, at most 100, without counting a short list', async () => {
@@ -705,7 +714,8 @@ describe('staffBalanceView: AI charges waiting (t-1233)', () => {
 
     const view = await staffBalanceView(ORG, { limit: 5 });
 
-    expect(view.waitingCharges).toEqual([waiting(1), waiting(2)]);
+    expect(view.waitingCharges).toEqual([listed(1), listed(2)]);
+    expect(view.waitingNotRetried).toBeNull();
     expect(view.waitingChargesTotal).toBe(2);
     expect(mockPrisma.failedAiCharge.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -737,7 +747,46 @@ describe('staffBalanceView: AI charges waiting (t-1233)', () => {
     const view = await staffBalanceView(ORG, { limit: 5 });
 
     expect(view.way).toBe('postpaid');
-    expect(view.waitingCharges).toEqual([waiting(1)]);
+    expect(view.waitingCharges).toEqual([listed(1)]);
+  });
+
+  it('says which charge’s cost row is gone, so it can only be written off (t-1237)', async () => {
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1), waiting(2)]);
+    mockPrisma.aiCostLog.findMany.mockResolvedValue([{ id: 'cost2' }]);
+
+    const view = await staffBalanceView(ORG, { limit: 5 });
+
+    expect(view.waitingCharges.map((c) => [c.costLogId, c.costRowMissing])).toEqual([
+      ['cost1', true],
+      ['cost2', false],
+    ]);
+    expect(mockPrisma.aiCostLog.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['cost1', 'cost2'] } },
+      select: { id: true },
+    });
+  });
+
+  it('says the sweep will not retry them for an exempt org, or a suspended one (t-1237)', async () => {
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue([waiting(1)]);
+    mockAiCharging.mockReturnValue(charging({ exempt: ({ orgId }) => orgId === ORG }));
+    expect((await staffBalanceView(ORG, { limit: 5 })).waitingNotRetried).toBe('exempt');
+
+    mockAiCharging.mockReturnValue(charging());
+    mockPrisma.org.findUnique.mockResolvedValue({ id: ORG, status: 'SUSPENDED' });
+    expect((await staffBalanceView(ORG, { limit: 5 })).waitingNotRetried).toBe('suspended');
+  });
+
+  it('reads nothing more while none waits', async () => {
+    mockPrisma.failedAiCharge.findMany.mockResolvedValue([]);
+    mockPrisma.org.findUnique.mockResolvedValue({ id: ORG, status: 'SUSPENDED' });
+
+    const view = await staffBalanceView(ORG, { limit: 5 });
+
+    expect(view.waitingCharges).toEqual([]);
+    expect(view.waitingNotRetried).toBeNull();
+    expect(mockPrisma.org.findUnique).not.toHaveBeenCalledWith(
+      expect.objectContaining({ select: { status: true } })
+    );
   });
 });
 

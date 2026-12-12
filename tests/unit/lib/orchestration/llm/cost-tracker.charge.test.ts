@@ -22,9 +22,16 @@ vi.mock('@/lib/db/client', () => ({
 vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock('@/lib/billing/balance/charge', () => ({ chargeCostRowQuietly: vi.fn() }));
+vi.mock('@/lib/billing/balance/charge', () => ({
+  chargeCostRowQuietly: vi.fn(),
+  chargeableAtCall: vi.fn(),
+}));
+vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tenancy/context')>()),
+  orgIdForCall: vi.fn(() => 'org_1'),
+}));
 
-import { chargeCostRowQuietly } from '@/lib/billing/balance/charge';
+import { chargeCostRowQuietly, chargeableAtCall } from '@/lib/billing/balance/charge';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
@@ -49,6 +56,23 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.aiCostLog.create).mockResolvedValue(ROW as never);
   vi.mocked(chargeCostRowQuietly).mockResolvedValue('charged');
+  vi.mocked(chargeableAtCall).mockReturnValue(true);
+});
+
+describe('logCost decides whether the call can be charged when it is made (t-1235)', () => {
+  it.each([true, false])(
+    'stores chargeableAtCall’s answer (%s) for the call’s org in the row’s own insert',
+    async (answer) => {
+      vi.mocked(chargeableAtCall).mockReturnValue(answer);
+      await logCost(call);
+      expect(chargeableAtCall).toHaveBeenCalledWith('org_1');
+      expect(vi.mocked(prisma.aiCostLog.create).mock.calls[0][0].data.chargeable).toBe(answer);
+      // Decided before the row is written, never after it.
+      expect(vi.mocked(chargeableAtCall).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(prisma.aiCostLog.create).mock.invocationCallOrder[0]
+      );
+    }
+  );
 });
 
 describe('logCost charges the row it wrote', () => {

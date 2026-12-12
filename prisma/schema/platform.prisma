@@ -811,7 +811,9 @@ model BillingPayment {
 /// At most one open per org (a partial unique index, A20).
 ///
 /// A record of what was agreed, kept as a financial record is: SetNull on the
-/// org and on the user, so erasing either detaches it and the text stays.
+/// org and on the user, so erasing either detaches it and the text stays,
+/// until the retention job deletes a detached one whose end is older than the
+/// app's period (t-1236).
 model TopUpConsent {
   id                  String    @id @default(cuid())
   /// The terms exactly as shown, and the locale they were shown in.

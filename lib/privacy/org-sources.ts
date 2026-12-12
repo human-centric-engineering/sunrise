@@ -903,7 +903,7 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     section: 'topUpConsents',
     disposition: 'export',
     description:
-      'Each agreement an owner gave to automatic top-up of the organisation’s balance: the exact terms shown, the settings agreed to, who agreed and when, and when it ended. Kept, detached from the organisation, when the organisation is erased: it is the record of what was agreed.',
+      'Each agreement an owner gave to automatic top-up of the organisation’s balance: the exact terms shown, the settings agreed to, who agreed and when, and when it ended. Kept, detached from the organisation, when the organisation is erased, as the record of what was agreed, until the retention period after it ended has passed; then deleted with the other financial records.',
     // §144 t-1218. Retained and read as `BillingLot` above: SetNull on the
     // org, strict `where: { orgId }`. Names the owner who agreed by id
     // (SetNull when they are erased).

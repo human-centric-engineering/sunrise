@@ -198,7 +198,8 @@ export async function aiChargesSettledThrough(
   // Rows before the watermark are settled; rows past the sweep's look-back
   // (a day before now, as the sweep reads it) are never charged, so they
   // cannot hold the period. Nor can an own-key row: with no fee rate it is
-  // settled with no entry, and a fee charged late is billed next period.
+  // settled with no entry, and a fee charged late is billed next period. Nor
+  // a row not chargeable when made (t-1235): it is never charged.
   const starts = [period.from.getTime(), now.getTime() - SWEEP_LOOKBACK_MS];
   if (account) starts.push(account.chargedThrough.getTime());
   const from = new Date(Math.max(...starts));
@@ -210,6 +211,7 @@ export async function aiChargesSettledThrough(
       WHERE c."orgId" = ${orgId}
         AND c."createdAt" >= ${from}
         AND c."createdAt" < ${end}
+        AND c."chargeable" = true
         AND c."isLocal" = false
         AND c."ownKey" = false
         AND NOT EXISTS (

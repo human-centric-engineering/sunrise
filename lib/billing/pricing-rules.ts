@@ -282,11 +282,15 @@ function runAppRule(
   return charge;
 }
 
-/** Price one cost row under the org's resolved pricing. Pure given its inputs. */
+/**
+ * Price one cost row under the org's resolved pricing. Pure given its inputs.
+ * `askExempt: false` prices it as chargeable without asking the app's
+ * `exempt()`: the charge path decided that when the call was made (t-1235).
+ */
 export function priceUnder(
   charging: AiCharging,
   pricing: OrgPricing,
-  input: { orgId: string; cost: AiCostRow; currency?: string | null }
+  input: { orgId: string; cost: AiCostRow; currency?: string | null; askExempt?: boolean }
 ): AiCharge {
   const { cost, orgId } = input;
   const balanceKey = balanceKeyOf(charging, input.currency);
@@ -309,7 +313,7 @@ export function priceUnder(
   if (cost.isLocal) return notCharged('local');
   let exempt = false;
   try {
-    exempt = charging.exempt({ orgId }) === true;
+    exempt = input.askExempt !== false && charging.exempt({ orgId }) === true;
   } catch (error) {
     // Charged rather than given away: the operator can refund a charge, and
     // cannot recover one never made.
@@ -370,6 +374,8 @@ export async function priceAiCall(input: {
   at: Date;
   cost: AiCostRow;
   currency?: string | null;
+  /** False when the caller decided chargeability when the call was made (t-1235). */
+  askExempt?: boolean;
 }): Promise<AiCharge> {
   const charging = aiCharging();
   if (!charging) {

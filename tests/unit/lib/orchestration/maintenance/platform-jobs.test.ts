@@ -142,7 +142,12 @@ function contextsSeenBy(task: (typeof ALL_TASKS)[number]): Array<string | null |
 
 /** Every task reporting "nothing found" — the idle deployment this feature targets. */
 function mockIdleTasks(): void {
-  mockPruneFinancial.mockResolvedValue({ entriesDeleted: 0, lotsDeleted: 0, paymentsDeleted: 0 });
+  mockPruneFinancial.mockResolvedValue({
+    entriesDeleted: 0,
+    lotsDeleted: 0,
+    paymentsDeleted: 0,
+    consentsDeleted: 0,
+  });
   mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
@@ -484,6 +489,18 @@ describe('runDuePlatformJobs — foundWork', () => {
           entriesDeleted: 0,
           lotsDeleted: 0,
           paymentsDeleted: 2,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached top-up consents still found work (t-1236).
+      'financialRecordRetention — consents only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          consentsDeleted: 3,
         }),
     ],
     [

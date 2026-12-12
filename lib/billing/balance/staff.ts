@@ -16,7 +16,9 @@
  *
  * An AI charge that failed and waits to be charged (t-1233) is written off
  * here ({@link writeOffWaitingCharges}): a zero USAGE entry whose
- * `notCharged` is `written_off`, so the sweep never retries it.
+ * `notCharged` is `written_off`, so the sweep never retries it. Or staff try
+ * it again at once ({@link retryWaitingCharges}, t-1237), whatever the org's
+ * status now.
  *
  * The routes audit each act (`logAdminAction`) and refuse it from outside the
  * install org; this module moves the balance and answers what it did.
@@ -30,8 +32,15 @@
 
 import type { BillingEntryKind, BillingLotKind, Prisma } from '@prisma/client';
 
-import { displayOf, type BillingPageSection } from '@/lib/billing/ai-charging';
+import { displayOf, type AiCharging, type BillingPageSection } from '@/lib/billing/ai-charging';
 import { unitWorthMinor } from '@/lib/billing/balance/amounts';
+import {
+  chargeCostRow,
+  failureCodeOf,
+  owedRow,
+  recordChargeFailure,
+  type ChargeOutcome,
+} from '@/lib/billing/balance/charge';
 import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { isBelowReserve, isExemptOrg, prepaidCharging } from '@/lib/billing/balance/gate';
 import {
@@ -75,7 +84,23 @@ export interface StaffActResult {
   refundFailure?: { paymentId: string; micros: bigint };
   /** The cost rows whose waiting charges this act wrote off (t-1233). */
   writtenOff?: string[];
+  /** What trying each waiting charge again did (t-1237), in the order named. */
+  retried?: WaitingChargeRetry[];
 }
+
+/**
+ * What staff trying one waiting AI charge again did (t-1237): charged, with
+ * what it took in micros of the balance's unit (under postpaid, of the
+ * currency); already charged by the sweep; settled with nothing to charge;
+ * or failed again, with the error's class or code, never its message.
+ */
+export type WaitingChargeRetry =
+  | { costLogId: string; outcome: 'charged'; amountMicros: bigint }
+  | { costLogId: string; outcome: 'already_charged' }
+  /** Staff wrote it off between the waiting check and the charge (review round 1). */
+  | { costLogId: string; outcome: 'written_off' }
+  | { costLogId: string; outcome: 'not_charged' }
+  | { costLogId: string; outcome: 'failed'; code: string };
 
 /**
  * Clear a payment's mark for a refund that failed at the provider (t-1232),
@@ -326,6 +351,195 @@ export async function writeOffWaitingCharges(
   });
 }
 
+/** The most waiting charges one retry takes: as many as a write-off. */
+export const MAX_RETRY = MAX_WRITE_OFF;
+
+/** The code a retry reports for a charge whose cost row has been pruned (as the sweep records it). */
+export const COST_ROW_MISSING = 'cost_row_missing';
+
+/** The outcomes that settle a waiting charge: its record goes, as the sweep's retry pass does. */
+const RETRY_SETTLES: ReadonlySet<ChargeOutcome> = new Set<ChargeOutcome>([
+  'charged',
+  'already_charged',
+  'not_charged',
+  'no_org',
+]);
+
+/**
+ * Try AI charges that failed and are waiting again, now (t-1237), and say
+ * what happened to each. Under any way to charge, as the write-off is.
+ *
+ * **Whatever the org's status now.** The use was made while the org was
+ * charged (its cost row is `chargeable`, t-1235), so it is owed: an org that
+ * is exempt or suspended now, which the sweep does not visit, is charged
+ * when staff ask. `chargeCostRow` decides by the row's own mark and asks
+ * nothing of the org's present state, so this calls it directly; the sweep
+ * and the inline charge are unchanged.
+ *
+ * Staff decide on the charges they saw: under the account row, every one
+ * must still be waiting (its record still there), or none is tried and the
+ * act is refused. A charge
+ * whose cost row is gone (`cost_row_missing`) cannot be priced, so naming
+ * one refuses the act too: it can only be written off. Each charge then
+ * takes the account row itself, with the part-0 check under it, so a sweep
+ * racing this charges it once and this answers `already_charged`. Under a
+ * prepaid way a charge may take the balance below zero, as any late charge
+ * can; under postpaid it is billed by the LATE rule.
+ *
+ * One that goes through (or needs nothing) loses its record; one that fails
+ * keeps it, its last failure and code moved, and never brought back if staff
+ * wrote it off meanwhile. A write to a record that fails after its charge
+ * committed is logged and passed (review round 1): the loop always finishes,
+ * so the act is answered and audited with what it charged, and a record left
+ * behind is found settled by the sweep or the next retry. One found charged
+ * by then is told apart: `written_off` when its part-0 entry is staff's zero
+ * write-off, `already_charged` otherwise.
+ */
+export async function retryWaitingCharges(
+  orgId: string,
+  input: { costLogIds: readonly string[] },
+  now: Date = new Date()
+): Promise<StaffActResult> {
+  if (!aiCharging()) {
+    throw new BalanceError('NOT_PREPAID', 'AI charging is off: the app chose no way to charge');
+  }
+  await requireOrg(orgId);
+  const ids = [...new Set(input.costLogIds)];
+  if (ids.length === 0 || ids.length > MAX_RETRY) {
+    throw new BalanceError('INVALID', `costLogIds: from 1 to ${MAX_RETRY} waiting charges`);
+  }
+  await locked(orgId, async (ledger) => {
+    const records = await ledger.tx.failedAiCharge.findMany({
+      where: { orgId, costLogId: { in: ids } },
+      select: { costLogId: true },
+    });
+    // A record that is still there is still waiting, even when its charge
+    // has a part-0 entry (a record whose removal failed after its charge,
+    // review round 2): it goes through, is answered already charged or
+    // written off, and its record goes, so it cannot stay stuck.
+    if (records.length !== ids.length) {
+      throw new BalanceError(
+        'INVALID',
+        'costLogIds: a charge is no longer waiting (it was charged or written off since the page was loaded); reload it'
+      );
+    }
+  });
+  const rows = await runAsOrg(orgId, () =>
+    prisma.aiCostLog.findMany({ where: { id: { in: ids }, orgId } })
+  );
+  if (rows.length !== ids.length) {
+    throw new BalanceError(
+      'INVALID',
+      `costLogIds: a charge's cost row is gone (${COST_ROW_MISSING}), so it cannot be tried again; write it off instead`
+    );
+  }
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const retried: WaitingChargeRetry[] = [];
+  const chargedIds: string[] = [];
+  const foundIds: string[] = [];
+  // A write to a record after its charge: never throws (review round 1).
+  const bookkeep = async (costLogId: string, write: () => Promise<unknown>): Promise<void> => {
+    try {
+      await runAsOrg(orgId, write);
+    } catch (error) {
+      logger.error('billing: a retried AI charge’s record could not be updated', {
+        costLogId,
+        orgId,
+        code: failureCodeOf(error),
+      });
+    }
+  };
+  for (const costLogId of ids) {
+    const row = byId.get(costLogId);
+    if (!row) continue;
+    let outcome: ChargeOutcome;
+    try {
+      outcome = await chargeCostRow(owedRow(row));
+    } catch (error) {
+      const code = failureCodeOf(error);
+      logger.warn('billing: a waiting AI charge staff retried failed again', {
+        costLogId,
+        orgId,
+        code,
+      });
+      // Update only: a record written off meanwhile stays written off.
+      await recordChargeFailure(row, code, now, { create: false });
+      retried.push({ costLogId, outcome: 'failed', code });
+      continue;
+    }
+    if (!RETRY_SETTLES.has(outcome)) {
+      // Not charged and not settled (no price book, or charging turned off
+      // meanwhile): it keeps waiting, and keeps the error that made it wait,
+      // as the sweep's retry pass does (review round 3); staff are told why.
+      await bookkeep(costLogId, () =>
+        prisma.failedAiCharge.updateMany({
+          where: { orgId, costLogId },
+          data: { lastFailedAt: now },
+        })
+      );
+      retried.push({ costLogId, outcome: 'failed', code: outcome });
+      continue;
+    }
+    await bookkeep(costLogId, () =>
+      prisma.failedAiCharge.deleteMany({ where: { orgId, costLogId } })
+    );
+    if (outcome === 'charged') {
+      chargedIds.push(costLogId);
+      retried.push({ costLogId, outcome: 'charged', amountMicros: 0n });
+    } else if (outcome === 'already_charged') {
+      foundIds.push(costLogId);
+      retried.push({ costLogId, outcome: 'already_charged' });
+    } else {
+      retried.push({ costLogId, outcome: 'not_charged' });
+    }
+  }
+  const { entries, found, account } = await runAsOrg(orgId, async () => ({
+    entries:
+      chargedIds.length === 0
+        ? []
+        : await prisma.billingLedgerEntry.findMany({
+            where: { orgId, costLogId: { in: chargedIds } },
+            select: { id: true, costLogId: true, amountMicros: true },
+          }),
+    found:
+      foundIds.length === 0
+        ? []
+        : await prisma.billingLedgerEntry.findMany({
+            where: { orgId, costLogId: { in: foundIds }, part: 0 },
+            select: { costLogId: true, notCharged: true },
+          }),
+    account: await prisma.orgBillingAccount.findUnique({
+      where: { orgId },
+      select: { balanceMicros: true },
+    }),
+  }));
+  const writtenOff = new Set(
+    found.flatMap((entry) =>
+      entry.costLogId !== null && entry.notCharged === WRITTEN_OFF ? [entry.costLogId] : []
+    )
+  );
+  // What each charge took: its entries' sum, negated (a debit or a record is negative).
+  const taken = new Map<string, bigint>();
+  for (const entry of entries) {
+    if (entry.costLogId === null) continue;
+    taken.set(entry.costLogId, (taken.get(entry.costLogId) ?? 0n) - entry.amountMicros);
+  }
+  return {
+    lotId: null,
+    entryIds: entries.map((entry) => entry.id),
+    balanceAfterMicros: account?.balanceMicros ?? 0n,
+    retried: retried.map((item): WaitingChargeRetry => {
+      if (item.outcome === 'charged') {
+        return { ...item, amountMicros: taken.get(item.costLogId) ?? 0n };
+      }
+      if (item.outcome === 'already_charged' && writtenOff.has(item.costLogId)) {
+        return { costLogId: item.costLogId, outcome: 'written_off' };
+      }
+      return item;
+    }),
+  };
+}
+
 /**
  * Record a payment made outside the provider: a lot of `amountMicros` worth
  * `moneyValueMinor` in `currency`, which must be the org's billing currency.
@@ -515,8 +729,17 @@ export interface StaffBalanceView {
    * the longest waiting first, at most {@link MAX_WRITE_OFF}; and how many
    * there are in all. Under every way to charge.
    */
-  waitingCharges: Prisma.FailedAiChargeGetPayload<{ select: typeof WAITING_SELECT }>[];
+  waitingCharges: (Prisma.FailedAiChargeGetPayload<{ select: typeof WAITING_SELECT }> & {
+    /** Its cost row has been pruned (t-1237): it cannot be tried again, only written off. */
+    costRowMissing: boolean;
+  })[];
   waitingChargesTotal: number;
+  /**
+   * Why the sweep does not retry the org's waiting charges by itself (t-1237):
+   * the app exempts it, or it is suspended, so the sweep does not visit it;
+   * null when it does. Only staff end the wait then: retry or write off.
+   */
+  waitingNotRetried: 'exempt' | 'suspended' | null;
   entries: (Prisma.BillingLedgerEntryGetPayload<{ select: typeof STAFF_ENTRY_SELECT }> & {
     /** What the cost row says the call cost the platform, in US dollars; null when it has none or was pruned. */
     costUsd: string | null;
@@ -583,6 +806,7 @@ export async function staffBalanceView(
       waitingCharges.length < MAX_WRITE_OFF
         ? waitingCharges.length
         : await prisma.failedAiCharge.count({ where: { orgId } });
+    const waiting = await waitingState(charging, orgId, waitingCharges);
     const { rows, more } = await entryPage(orgId, page, STAFF_ENTRY_SELECT);
     const costs = await costsOf(rows.flatMap((row) => (row.costLogId ? [row.costLogId] : [])));
     // What the org can spend, as its own view reads it: lots past their date
@@ -619,8 +843,9 @@ export async function staffBalanceView(
             }
           : null,
       lots,
-      waitingCharges,
+      waitingCharges: waiting.charges,
       waitingChargesTotal,
+      waitingNotRetried: waiting.notRetried,
       entries: rows.map((row) => ({
         ...row,
         costUsd: row.costLogId ? (costs.get(row.costLogId) ?? null) : null,
@@ -628,6 +853,38 @@ export async function staffBalanceView(
       nextCursor: more ? rows[rows.length - 1].id : null,
     };
   });
+}
+
+/**
+ * What staff need beside each waiting charge (t-1237): whether its cost row
+ * is still there, and whether the sweep retries the org's charges at all.
+ * Reads nothing while none waits.
+ */
+async function waitingState(
+  charging: AiCharging,
+  orgId: string,
+  charges: Prisma.FailedAiChargeGetPayload<{ select: typeof WAITING_SELECT }>[]
+): Promise<{
+  charges: StaffBalanceView['waitingCharges'];
+  notRetried: StaffBalanceView['waitingNotRetried'];
+}> {
+  if (charges.length === 0) return { charges: [], notRetried: null };
+  const present = await prisma.aiCostLog.findMany({
+    where: { id: { in: charges.map((charge) => charge.costLogId) } },
+    select: { id: true },
+  });
+  const ids = new Set(present.map((row) => row.id));
+  // `Org` is a system model: its status needs no tenant scope.
+  const org = await prisma.org.findUnique({ where: { id: orgId }, select: { status: true } });
+  const notRetried = isExemptOrg(charging, orgId)
+    ? 'exempt'
+    : org && org.status !== 'ACTIVE'
+      ? 'suspended'
+      : null;
+  return {
+    charges: charges.map((charge) => ({ ...charge, costRowMissing: !ids.has(charge.costLogId) })),
+    notRetried,
+  };
 }
 
 /** The kinds whose `reason` the app wrote for the org to read. */

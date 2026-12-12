@@ -35,6 +35,9 @@ Each section describes the design whether or not its task has merged.
 | Telling staff when a pack's refund fails at the provider              | t-1232 | **Built** |
 | Keeping a failed AI charge until it is charged or written off         | t-1233 | **Built** |
 | How long an erased org's financial records are kept, the app's        | t-1230 | **Built** |
+| Never charging use made while exempt or before charging was on        | t-1235 | **Built** |
+| Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
+| Deleting an erased org's top-up consents with its other records       | t-1236 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -107,7 +110,35 @@ whole. Calls recorded on t-1233: its own table, not a mark on the cost row;
 an exempt or suspended org's waiting charges stay, listed, until a person
 ends them; the level is whole minutes from 1 to 1440; and (asked of the
 owner) the day's look-back still lets an exemption's last day be charged
-when it ends, as before.
+when it ends, as before. The owner ruled that a gap (12 Dec 2026), and
+t-1235 closed it.
+
+**What t-1235 built.** `AiCostLog.chargeable` (migration
+`20261212100000_exempt_use_never_charged`), set by `logCost` in the cost
+row's own insert from `chargeableAtCall()` (`charge.ts`): a way to charge is
+chosen and the org is not exempt. The sweep selects only chargeable rows,
+and `chargeCostRow` charges a row by its mark without asking `exempt()`
+again (`priceAiCall({ askExempt: false })`). Use is charged only if, when
+the call was made, charging was on and the org was not exempt; what the org
+is later never changes that, in either direction. Calls recorded on t-1235:
+a mark on the cost row, not a per-org floor or a billing-owned record,
+because only the row's own insert holds for a call whose inline charge never
+ran; and the day's look-back stays, as a backstop on the scan only.
+
+**What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
+`POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
+`org.balance.charges_retried`; "Try now" beside "Write off" on the staff
+org page (`RetryChargesDialog`), for one charge or every one listed; and
+`costRowMissing` on each waiting charge and `waitingNotRetried` in the staff
+balance read, so the page makes no new request. Calls recorded on t-1237:
+the sweep still does not retry an exempt or suspended org's waiting charges
+by itself; a person ends that wait.
+
+**What t-1236 built.** `pruneDetachedFinancialRecords()` (`expiry.ts`) also
+deletes detached top-up consents past the app's retention period, and its
+answer and log line count them (`consentsDeleted`). No migration. Call
+recorded on t-1236: a consent's age runs from when it ended, not when it was
+agreed.
 
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
@@ -346,10 +377,14 @@ deploy that makes the call:
   admitted finishes, a call on the org's own key is refused only when the app
   charges an own-key fee, and a local call never is
   ([The reserve check](#the-reserve-check)).
-- **Calls made in the hour before the deploy are charged too.** The sweep's
-  first visit opens an org's account with its watermark an hour back; an org
-  whose account was opened while charging was on before is looked at up to a
-  day back ([Where a debit happens](#where-a-debit-happens)).
+- **Nothing made before the deploy is charged**, the hour before it
+  included. Each cost row records whether it could be charged when the call
+  was made, and a row written while no way was chosen could not, so the
+  sweep's first visit, which opens an org's account with its watermark an
+  hour back, finds nothing to charge there. Rows written before Sunrise
+  recorded this are never charged either, bar a charge already waiting
+  (t-1233), which the migration keeps owed
+  ([Where a debit happens](#where-a-debit-happens)).
 - **Prices, grants and plan allowances can only be written once a way is
   chosen.** Before it, every route here answers `409 ai_charging_off`, so
   none of them can be put in place ahead of the deploy.
@@ -364,8 +399,9 @@ Three ways to prepare the orgs that already exist:
    by id already, since the function is given nothing else and cannot wait
    on a database read. Declaring it replaces Sunrise's default, so include
    the install org (`INSTALL_ORG_ID`, `lib/tenancy/constants.ts`) or it is
-   charged too. When an exemption ends, use from its last day is still
-   charged ([Where a debit happens](#where-a-debit-happens)).
+   charged too. When an exemption ends, none of the use made during it is
+   charged, its last minute included; use made before it began stays owed
+   ([Where a debit happens](#where-a-debit-happens)).
 2. **Grant them credits.** Platform staff, from the install org, on the
    org's page (`/admin/orgs/[id]`, AI balance, the grant button) or with
    `POST /api/v1/admin/orgs/[id]/balance/grants`
@@ -527,7 +563,9 @@ what lets a charge be explained later from its recorded version and terms.
 **Never charged, under any rule:**
 
 - a local call (`isLocal`): it cost nothing;
-- a call for an exempt org;
+- a call for an exempt org, asked when the call is made: the charge path
+  decides it then and passes `askExempt: false`, so a later exemption never
+  forgives a call made while charged (t-1235);
 - a call on the org's own key (`ownKey`), unless the app set `ownKeyFee`.
   With it set, the charge is the vendor cost times the org's own-key fee
   rate (basis points, from the price list or the org's override), converted
@@ -892,23 +930,37 @@ much of which lot went to it, so value used can still be read lot by lot.
 In `logCost`'s write path, as a **second transaction after the cost row is
 committed**, with a sweep behind it.
 
-1. `writeCostLog` creates the cost row as it does today. Nothing about that
-   write changes, and a failed debit never loses a cost row.
-2. If a way is chosen and the row has an org that is not exempt, it calls
-   `chargeCostRow(row)`: price it, then under a prepaid way debit it, under
-   postpaid record it. A failure is logged and swallowed, as the cost write's
-   own failures are.
+1. `writeCostLog` creates the cost row, and in the same insert records
+   whether the call can be charged (`chargeable`, from `chargeableAtCall()`,
+   t-1235): a way to charge is chosen and the org is not exempt, asked at
+   the moment of the call. A failed debit never loses a cost row.
+2. It then calls `chargeCostRow(row)`: if a way is chosen and the row is
+   chargeable and has an org, price it, then under a prepaid way debit it,
+   under postpaid record it. A failure is logged and swallowed, as the cost
+   write's own failures are.
 3. **The sweep makes it durable.** A per-org maintenance job
-   (`aiChargeSweep`, every tick) finds the org's cost rows created after
-   `chargedThrough` and more than a minute old that have no part-0 entry,
-   charges each oldest first, and moves `chargedThrough` forward. So a
-   process that died between the two transactions, or a debit that failed,
-   is charged within a tick or two.
+   (`aiChargeSweep`, every tick) finds the org's chargeable cost rows
+   created after `chargedThrough` and more than a minute old that have no
+   part-0 entry, charges each oldest first, and moves `chargedThrough`
+   forward. So a process that died between the two transactions, or a debit
+   that failed, is charged within a tick or two.
+
+**Chargeability is decided when the call is made** (t-1235). Use is charged
+only if, at the moment of the call, a way to charge was chosen and the org
+was not exempt. What the org is later never changes that, in either
+direction: a call made while exempt, or before the app chose a way, is never
+charged, however soon the exemption ends or charging starts; a call made
+while the org was charged stays owed if the org becomes exempt afterwards,
+and `chargeCostRow` charges it without asking `exempt()` again. The mark is
+in the cost row's own insert, so it holds for a call whose inline charge
+never ran, needs no account, and adds no write. The sweep does not visit an
+exempt org, so Sunrise charges nothing for an org while it is exempt: owed
+use waits until it is not, or until staff retry it.
 
 **The watermark only passes a row that is settled**, and stays an hour
 behind the newest row it has settled, so a cost row committed late is still
-found. A row is settled when it has a part-0 entry, or when it prices as
-never charged (local, own key with no fee, exempt: see
+found. A row is settled when it has a part-0 entry, or when it is never
+charged (not chargeable when made, local, own key with no fee: see
 [Zero charges](#where-a-debit-happens)), which needs no entry because
 pricing it again gives the same answer. A row that should be charged and
 cannot be is recorded as a zero entry with its `notCharged` reason
@@ -927,7 +979,8 @@ never stalls an org's sweep.
   `recordChargeFailure()` in a statement of its own after the failed charge,
   never inside its transaction, so a failing charge cannot take the record
   with it; a record that cannot be written is logged, and the row is still
-  within the sweep's day. The sweep's new-rows pass leaves recorded rows
+  within the sweep's day. Only a chargeable row's charge is ever tried, so
+  only one can be recorded. The sweep's new-rows pass leaves recorded rows
   out; after it, a retry pass takes what the new rows left of the run's 200
   (at least 50) of the org's records, the
   longest since tried first, **whatever their age**, and charges each. A
@@ -942,12 +995,37 @@ never stalls an org's sweep.
   check refuses new work, never a charge for work done. Under postpaid it
   is billed in the period it is written in, by the LATE rule
   ([Postpaid](#postpaid)).
-- **The day's look-back bounds rows never tried, and only those.** A row the
-  sweep has not tried by a day after it was made is never charged, so use
-  from a time the org was exempt, or charging was off, is not charged when
-  that ends, except its last day: the sweep does not visit an exempt org, so
-  its watermark is old when the exemption ends, and the rows of that day are
-  still within the look-back. (Asked of the owner on t-1233.)
+- **The day's look-back is a backstop on the scan, and nothing more.** The
+  sweep never looks for new rows more than a day back, which bounds its
+  query after the watermark has stood still. A chargeable row older than
+  that whose inline charge never ran, and that no failure record holds, is
+  left uncharged. It no longer protects exempt use or use from before
+  charging was on: the row's own mark does that, at any age, so when an
+  exemption ends none of its use is charged, its last minute included
+  (t-1235, on the owner's ruling of 12 Dec 2026 that the last day being
+  charged was a gap).
+- **Staff try one now** (t-1237). Beside the write-off, staff may try one
+  waiting charge, or every one listed, at once, and are told for each
+  whether it was charged (and for how much, in the org's unit), was already
+  charged, or failed again with its code. A charge that goes through leaves
+  the list; one that fails stays, its last failure and error moved. **It
+  works whatever the org's status now**, exempt or suspended included: the
+  use was made while the org was charged, so it is owed, and `chargeCostRow`
+  decides by the row's own mark, so the staff retry calls it directly while
+  the sweep and the inline charge stay as they are. Under a prepaid way the
+  charge may take the balance below zero, as any late charge can, and the
+  confirmation says so before staff press it; under postpaid it is billed
+  by the LATE rule. Same guards as the write-off: platform staff only, from
+  the install org, audited (`org.balance.charges_retried`, with each
+  outcome), at most 100 a request, and refused, trying none, when any named
+  charge stopped waiting since the page was loaded (checked under the
+  account row; each charge then takes it itself, so a racing sweep charges
+  it once and the retry answers already charged, or written off when staff
+  wrote it off in between). A failed write to a record after its charge is
+  logged and passed, so the act is always answered and audited with what it
+  charged. A charge whose cost row
+  has been pruned (`cost_row_missing`) cannot be priced: its line says so
+  and offers only the write-off, and naming one refuses the retry.
 - **Staff write one off.** On the org's page, its waiting charges are listed
   (when the call was made, what it was, how long it has failed, the error's
   code), and staff may write off one, or every one listed, with a reason:
@@ -969,10 +1047,13 @@ never stalls an org's sweep.
   `chargeSweepFailingSince`, and a run that completes clears it, since rows
   such a run never tried still age out after a day. It names nothing but
   each org's id and name (`failingChargeSweeps()`), and no amount.
-- **When the org changes.** While it is exempt or suspended, its waiting
-  charges are not retried but stay, listed, until staff write them off or
-  it is charged and active again, when they are charged. Erasing the org
-  ends them with it (Cascade).
+- **When the org changes.** While it is exempt or suspended, the sweep does
+  not visit it, so Sunrise does not retry its waiting charges by itself, and
+  the box on the org's page says so. They stay owed and listed until staff
+  try them now or write them off, or until the org is charged and active
+  again, when the sweep charges them (t-1237's call: t-1235's rule keeps the
+  debt, it does not collect it while the app says the org is not charged).
+  Erasing the org ends them with it (Cascade).
 
 **Exactly once per cost row** is the unique key on `(costLogId, part)`: the
 inline debit and the sweep can both try, and the second is a no-op.
@@ -995,8 +1076,8 @@ metadata and copied to the entry's `activityKey`, and is what the org's
 billing page groups by. Left out, the entry shows the cost row's
 `operation`.
 
-**Zero charges.** A call that is not charged (local, own key with no fee,
-exempt) gets no entry. A charged call whose charge rounds to zero gets an
+**Zero charges.** A call that is not charged (not chargeable when made,
+local, own key with no fee) gets no entry. A charged call whose charge rounds to zero gets an
 entry of zero, so the sweep can tell it was settled; so does a call that
 should have been charged and could not be (`refused_unpriced`,
 `unpriced_cost`), with the reason in the entry's `notCharged`.
@@ -1745,13 +1826,13 @@ the AI charges export (t-1221).
 
 ## Who may do what
 
-| Who                | May                                                                                                                                          |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                                                         |
-| An org ADMIN       | See the balance and entries                                                                                                                  |
-| A MEMBER           | Nothing here                                                                                                                                 |
-| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; write off a waiting AI charge; export the ledger |
-| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                                                         |
+| Who                | May                                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An org OWNER       | Buy a pack; turn automatic top-up on and off and set it; see the balance and entries                                                                |
+| An org ADMIN       | See the balance and entries                                                                                                                         |
+| A MEMBER           | Nothing here                                                                                                                                        |
+| Platform staff     | Draft and publish versions; set an org's terms; grant, adjust and record offline purchases; try or write off a waiting AI charge; export the ledger |
+| The webhook, a job | Acts as no person; its changes are audited with the provider or the job as the actor                                                                |
 
 The OWNER row is Sunrise's default. **Who may buy a pack and set automatic
 top-up is the app's to decide** (t-1225): `setWhoMayBuy()` from
@@ -1789,14 +1870,16 @@ published prices.
   amounts, dates, kinds, the provider's references, and free-text reasons
   and references staff wrote.
 - **What erasure removes**: an erased person's `userId` from their consent
-  (the record of what was agreed stays), and from a version they published;
+  (the record of what was agreed stays until the retention job deletes it),
+  and from a version they published;
   the org's account, its terms and its top-up settings, which cascade; and
   free text is scrubbed where it could name someone: a consent's stored
   terms text is the platform's own wording and stays, while a grant's or an
   adjustment's `reason` and an offline purchase's `reference` are kept as
   the accounting record they are.
 - **Kept for the retention period, then deleted.** A detached ledger entry,
-  lot or payment is deleted once it is older than the app's period
+  lot, payment or top-up consent is deleted once it is older than the app's
+  period
   (t-1230): `setFinancialRecordRetention({ years })` in `initAppBilling()`
   (`lib/billing/retention.ts`), whole years from 1 to 100, its own
   registration rather than part of `setAiCharging()`. With none declared it
@@ -1807,14 +1890,20 @@ published prices.
   **A shorter period deletes, for good**, every detached record older than
   it at the job's next run. The daily `financialRecordRetention` job does it,
   and the ledger's trigger allows it because the row's org is null. Each run
-  logs how many entries, lots and payments it deleted and the cutoff it
-  used. A run while the app's billing init has failed deletes nothing and
+  logs how many entries, lots, payments and consents it deleted and the
+  cutoff it used. A run while the app's billing init has failed deletes nothing and
   logs why: the period it declared was rolled back with everything else, and
   the default could be shorter than the app meant. A live org's records are
   not pruned: its balance is the sum of its ledger. The job runs while the app
   charges in any way, prepaid or postpaid; an app that stops charging keeps
-  its detached records until it charges again. A top-up consent is
-  detached the same way and is not deleted by this job.
+  its detached records until it charges again. **A top-up consent's age runs
+  from when it ended** (t-1236): it authorised every top-up charged while it
+  was open, and those payments are kept for the period from their own dates,
+  so a consent agreed eight years ago and ended last year stays. Erasing an
+  org ends its open consent; one detached with no end date is aged from when
+  it was agreed. Nothing points at a consent by key (the audit log and the
+  top-up emails name its id as text only), so deleting one cannot fail or
+  orphan a row. A live org's consents are never deleted.
 - **The provider's own records** (the customer, invoices, payments, the
   card) stay with the provider. The export includes each payment's and
   invoice's reference so the org can ask for them.
@@ -1934,6 +2023,8 @@ Each is recorded on t-1214 for the owner to change.
 | A refund that fails at the provider is not given back by itself: staff decide (t-1232)      | Restore the credits automatically                                |
 | A charge that failed is kept and retried until it is charged or staff write it off (t-1233) | Leave it once it is past the sweep's day                         |
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
+| Use is charged only if chargeable when made, marked on the cost row (t-1235)                | A per-org floor moved forward whenever the org is seen exempt    |
+| Exempt or suspended orgs' waiting charges wait for staff to retry or write off (t-1237)     | The sweep retries them by itself, whatever the org's status      |
 
 ## Not decided here
 
