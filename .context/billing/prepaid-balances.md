@@ -987,9 +987,12 @@ decides it, by the app's rule then:
 
 **The known limit:** an org whose exemption began or ended during the fault
 is judged by its status when the healthy process decides, not at the call.
-Nothing staff look at counts not-known rows: the fault itself is what config
-health reports (the init's failure), and once it is fixed they are decided
-within a tick or two.
+Nothing staff look at counts not-known rows: once the fault is fixed they
+are decided within a tick or two, and while it lasts the rows are the
+fault's effect, not a thing staff can act on. The fault itself is logged as
+an error by the init's gate in the broken process; config health has no
+check of its own for a failed billing init (it says so only for an app's
+provider under `BILLING_PROVIDER`, as `registration_failed`).
 
 **The watermark only passes a row that is settled**, and stays an hour
 behind the newest row it has settled, so a cost row committed late is still
