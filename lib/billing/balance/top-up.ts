@@ -32,7 +32,12 @@ import { MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { orgCurrency } from '@/lib/billing/balance/packs';
 import { billingProvider, billingProviderChargesWithoutCustomer } from '@/lib/billing/config';
 import { minorUnitExponent } from '@/lib/billing/currency';
-import { priceBookVersionAt, resolveOrgPricing } from '@/lib/billing/price-book';
+import {
+  priceBookVersionAt,
+  publishedPriceBookVersion,
+  resolveOrgPricing,
+  type PublishedPriceBookVersion,
+} from '@/lib/billing/price-book';
 import type { BillingProvider } from '@/lib/billing/provider';
 import { lockOrgBilling } from '@/lib/billing/subscriptions';
 import { prisma } from '@/lib/db/client';
@@ -630,6 +635,69 @@ export async function stopTopUpForErasure(orgId: string, now: Date = new Date())
 // ─── What the owner sees ────────────────────────────────────────────────────
 
 /** Where top-up stands, as a screen shows it. */
+// ─── The pack's price against the consent's (t-1229, t-1241) ────────────────
+
+/**
+ * Why the pack cannot be charged at all, whatever the app's rule for a rise
+ * (t-1241): it has left the price list in force (`withdrawn`), or it is still
+ * listed with no price in the consent's currency (`no_price`). `null` while
+ * it is on sale in that currency.
+ */
+export type PackGone = 'withdrawn' | 'no_price';
+
+/** The pack's state in a price list version, for a consent in `currency`. */
+export function packGone(
+  version: PublishedPriceBookVersion | null,
+  packKey: string,
+  currency: string
+): PackGone | null {
+  const pack = version?.content.packs.find((p) => p.key === packKey);
+  if (!pack) return 'withdrawn';
+  return pack.prices[currency] ? null : 'no_price';
+}
+
+/**
+ * Whether the consent's price included tax (t-1241). The consent stores the
+ * price as shown and the published version it was read from, which can
+ * never change, so the answer is read from that version: the pack's price in
+ * the consent's currency. `null` when that version does not hold it (it
+ * cannot happen through the API, which renders the terms from it); then
+ * only the listed amounts are compared, as before t-1241.
+ */
+export async function consentTaxInclusive(consent: {
+  priceBookVersionId: string;
+  packKey: string;
+  currency: string;
+}): Promise<boolean | null> {
+  const version = await publishedPriceBookVersion(consent.priceBookVersionId);
+  const price = version?.content.packs.find((p) => p.key === consent.packKey)?.prices[
+    consent.currency
+  ];
+  return price ? price.taxInclusive : null;
+}
+
+/**
+ * Whether the pack's listed price now is a rise over the price agreed, and
+ * why (t-1229, t-1241). Listed prices are compared, in the consent's currency;
+ * no tax is estimated:
+ *
+ * - `tax`: the price agreed included tax and the price now has tax added, at
+ *   the same or a higher listed amount (£40 including tax becoming £40 plus
+ *   tax costs the org more);
+ * - `price`: a higher listed amount, with no such switch;
+ * - `null`: the same or a lower amount, including a switch the other way
+ *   (plus tax becoming including tax), which costs the org no more.
+ */
+export function priceRise(
+  agreed: { priceMinor: bigint; taxInclusive: boolean | null },
+  now: { priceMinor: bigint; taxInclusive: boolean }
+): 'price' | 'tax' | null {
+  if (agreed.taxInclusive === true && !now.taxInclusive && now.priceMinor >= agreed.priceMinor) {
+    return 'tax';
+  }
+  return now.priceMinor > agreed.priceMinor ? 'price' : null;
+}
+
 export type TopUpState =
   /** Off: no consent. */
   | 'off'
@@ -689,7 +757,8 @@ export interface TopUpView {
   packs: TopUpPackChoice[];
   currency: string | null;
   /**
-   * While top-up is paused for a price rise (t-1229): when, the price the
+   * While top-up is paused for a price rise (t-1229), or because its pack is
+   * no longer sold in the consent's currency (t-1241): when, the price the
    * consent in force agreed, and the pack's price now in the consent's
    * currency (`null` when the pack is no longer on sale in it). Else `null`.
    */
@@ -698,6 +767,14 @@ export interface TopUpView {
     currency: string;
     agreedMinor: bigint;
     currentMinor: bigint | null;
+    /**
+     * Why (t-1241): `price`, a higher listed price (or, with `currentMinor`
+     * null, no longer on sale in the consent's currency at all because the
+     * account's currency differs); `tax`, the price agreed included tax and
+     * the price now adds it; `withdrawn`, the pack has left the price list;
+     * `no_price`, it is listed with no price in the consent's currency.
+     */
+    cause: 'price' | 'tax' | 'withdrawn' | 'no_price';
   } | null;
 }
 
@@ -767,10 +844,17 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
           packKey: true,
           currency: true,
           priceMinor: true,
+          priceBookVersionId: true,
         },
       }),
       monthTopUpsMinor(prisma, orgId, now, includesTax),
     ]);
+    // The pack the job would charge, in the price list in force (t-1241): one
+    // withdrawn, or with no price in the consent's currency, pauses top-up
+    // whatever the app's rule for a rise, so it is shown under any rule.
+    const packKey = account?.topUpPackKey ?? consent?.packKey ?? null;
+    const gone =
+      version && consent && packKey ? packGone(version.version, packKey, consent.currency) : null;
     const enabled = account?.topUpEnabled === true;
     const { from, to } = utcMonthOf(now);
     const atMaximum =
@@ -781,7 +865,10 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
     if (enabled) {
       if (inFlight) state = inFlight.status === 'NEEDS_CUSTOMER' ? 'needs_customer' : 'in_flight';
       // Only while the app's rule pauses: under `charge` the job charges it (review round 2).
-      else if (account.topUpPriceRoseAt && (!charging || topUpPriceRiseOf(charging) === 'pause'))
+      else if (
+        account.topUpPriceRoseAt &&
+        (!charging || topUpPriceRiseOf(charging) === 'pause' || gone !== null)
+      )
         state = 'price_rose';
       else if (account.topUpPausedAt) {
         const provider = await billingProvider();
@@ -825,25 +912,50 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       currency,
       priceRise:
         state === 'price_rose' && account?.topUpPriceRoseAt && consent
-          ? {
-              pausedAt: account.topUpPriceRoseAt,
-              currency: consent.currency,
-              agreedMinor: consent.priceMinor,
-              // The price the job would charge, and only when it is in the
-              // consent's currency; else none, read as "no longer on sale at"
-              // the price agreed (review round 2).
-              // Derived as the job derives it: the account's pack, in the
-              // account's currency or else the consent's (review round 3).
-              currentMinor:
-                (account.currency ?? consent.currency) === consent.currency
-                  ? (version?.version.content.packs.find(
-                      (p) => p.key === (account.topUpPackKey ?? consent.packKey)
-                    )?.prices[consent.currency]?.priceMinor ?? null)
-                  : null,
-            }
+          ? await pausedFor(
+              { ...account, topUpPriceRoseAt: account.topUpPriceRoseAt },
+              consent,
+              version?.version ?? null,
+              gone
+            )
           : null,
     };
   });
+}
+
+/**
+ * What the paused state shows (t-1229, t-1241): the price agreed, the pack's
+ * price now in the consent's currency, and why. Derived as the job derives
+ * it: the account's pack, in the account's currency or else the consent's
+ * (review round 3), so the page says what the job did.
+ */
+async function pausedFor(
+  account: { topUpPriceRoseAt: Date; topUpPackKey: string | null; currency: string | null },
+  consent: { packKey: string; currency: string; priceMinor: bigint; priceBookVersionId: string },
+  version: PublishedPriceBookVersion | null,
+  gone: PackGone | null
+): Promise<NonNullable<TopUpView['priceRise']>> {
+  const base = {
+    pausedAt: account.topUpPriceRoseAt,
+    currency: consent.currency,
+    agreedMinor: consent.priceMinor,
+  };
+  if (gone)
+    return { ...base, currentMinor: null, cause: gone === 'no_price' ? 'no_price' : 'withdrawn' };
+  // The price the job would charge, and only when it is in the consent's
+  // currency; else none, read as "no longer on sale at" the price agreed
+  // (review round 2).
+  const listed =
+    (account.currency ?? consent.currency) === consent.currency
+      ? version?.content.packs.find((p) => p.key === (account.topUpPackKey ?? consent.packKey))
+          ?.prices[consent.currency]
+      : undefined;
+  if (!listed) return { ...base, currentMinor: null, cause: 'price' };
+  const rise = priceRise(
+    { priceMinor: consent.priceMinor, taxInclusive: await consentTaxInclusive(consent) },
+    listed
+  );
+  return { ...base, currentMinor: listed.priceMinor, cause: rise === 'tax' ? 'tax' : 'price' };
 }
 
 // ─── Config health ───────────────────────────────────────────────────────────

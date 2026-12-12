@@ -294,7 +294,7 @@ export function PrepaidTopUpSection({
           <div className="flex items-center gap-2">
             <CardTitle>{t('heading')}</CardTitle>
             {view.state !== 'off' && view.available && (
-              <Badge variant="secondary">{t(`tag.${view.state}`)}</Badge>
+              <Badge variant="secondary">{t(`tag.${tagOf(view.state, view.priceRise)}`)}</Badge>
             )}
           </div>
           {!editing && view.state !== 'off' && (mayChange || mayTurnOff) && (
@@ -556,6 +556,17 @@ interface StateBoxProps {
  * state without being told to buy, raise or agree to anything, and without
  * the owner named (t-1228).
  */
+/** The badge beside the heading: a price-rise pause says why (t-1241). */
+function tagOf(
+  state: Exclude<TopUpJson['state'], 'off'>,
+  rise: TopUpJson['priceRise']
+): Exclude<TopUpJson['state'], 'off'> | 'price_tax' | 'pack_gone' {
+  if (state !== 'price_rose') return state;
+  if (rise?.cause === 'withdrawn' || rise?.cause === 'no_price') return 'pack_gone';
+  if (rise?.cause === 'tax' && rise.currentMinor) return 'price_tax';
+  return 'price_rose';
+}
+
 function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: StateBoxProps) {
   const t = useTranslations('admin.billing.prepaid.topUp.state');
   const locale = useLocale();
@@ -622,23 +633,28 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       // Back at or below the price agreed since the pause: no "more than" (review round 2).
       const back =
         !gone && rise !== null && toBigInt(rise.currentMinor ?? '0') <= toBigInt(rise.agreedMinor);
-      const key = gone
-        ? buyer
-          ? 'priceRoseGone'
-          : 'priceRoseGoneViewer'
-        : back
-          ? buyer
-            ? 'priceRoseBack'
-            : 'priceRoseBackViewer'
-          : buyer
-            ? 'priceRose'
-            : 'priceRoseViewer';
+      // The pack no longer sold in the consent's currency (t-1241): another
+      // pack must be chosen, so the button says so.
+      const packGone = rise?.cause === 'withdrawn' || rise?.cause === 'no_price';
+      const base =
+        rise?.cause === 'withdrawn'
+          ? 'packWithdrawn'
+          : rise?.cause === 'no_price'
+            ? 'packNoPrice'
+            : rise?.cause === 'tax' && !gone
+              ? 'priceTax'
+              : gone
+                ? 'priceRoseGone'
+                : back
+                  ? 'priceRoseBack'
+                  : 'priceRose';
+      const key = buyer ? base : (`${base}Viewer` as const);
       return (
         <div role="status" data-testid="top-up-state" className="space-y-2">
-          <p>{t(key, values)}</p>
+          <p>{t(key, { ...values, currency: (rise?.currency ?? '').toUpperCase() })}</p>
           {buyer && onAgreeAgain && (
             <Button size="sm" onClick={onAgreeAgain}>
-              {t('agreeAgain')}
+              {t(packGone ? 'choosePack' : 'agreeAgain')}
             </Button>
           )}
         </div>

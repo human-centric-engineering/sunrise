@@ -140,6 +140,17 @@ once per tick for the install, rather than a step in each org's sweep; an
 exempt org's rows decided without opening its account; not-known rows are
 counted nowhere staff look.
 
+**What t-1241 built.** Automatic top-up's job pauses, once and under any
+rule, an org whose pack has left the price list or has no price in the
+consent's currency, and tells those told (`pack_withdrawn`,
+`pack_no_price`); under `pause`, a price that stops including tax at the
+same or a higher amount is a rise (`price_tax`), the consent's tax read from
+the version it was agreed from (`consentTaxInclusive()`, `priceRise()` and
+`packGone()` in `top-up.ts`). The billing page's paused state says which
+(`TopUpView.priceRise.cause`). A member awaiting erasure is left out of both
+member queries behind top-up's emails. No migration. Calls recorded on
+t-1241.
+
 **What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
 `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
 `org.balance.charges_retried`; "Try now" beside "Write off" on the staff
@@ -1582,15 +1593,27 @@ next section says. A card removed at the provider is found by the charge
      `PENDING` or `NEEDS_CUSTOMER`): **never two at once**, by a partial
      unique index as well as the check;
    - stops if the balance is back above the threshold;
+   - under any rule, stops if the pack has left the price list in force
+     for the org, or is listed with no price in the consent's currency
+     (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and
+     those told get `emails/top-up-stopped.tsx` (`pack_withdrawn`, or
+     `pack_no_price`, which says there is no price rather than a new one)
+     once per consent and price list version. Nothing can be charged, so an
+     app whose rule is `charge` is paused too;
    - under `topUpPriceRise: 'pause'` (the default, t-1229), stops if the
      pack costs more, in the price list in force for the org (its pinned
-     version, if staff pinned it) and in the consent's currency, before
-     tax, than the open consent's `priceMinor`: no payment is written,
-     `topUpPriceRoseAt` is set, and those told get
-     `emails/top-up-stopped.tsx` (`price_rise`) once per consent and price
-     list version. A pack with no price in the consent's currency is not
-     charged either. An equal or lower price is charged at the price in
-     force, as is any price under `charge`;
+     version, if staff pinned it) and in the consent's currency, than the
+     open consent's `priceMinor`, or if its price included tax when agreed
+     and adds tax now at the same or a higher listed amount (t-1241): no
+     payment is written, `topUpPriceRoseAt` is set, and those told get
+     `emails/top-up-stopped.tsx` (`price_rise`, or `price_tax`) once per
+     consent and price list version. Listed prices are compared and no tax
+     is estimated, so a switch the other way (plus tax becoming including
+     tax) at the same or a lower amount is not a rise, nor is a lower amount
+     plus tax. The consent does not store whether its price included tax:
+     it stores the published version it was read from, which cannot change,
+     and the answer is read from it. An equal or lower price is charged at
+     the price in force, as is any price under `charge`;
    - stops, and notifies once, if this pack would take the month's top-ups
      (paid and in flight, with tax as the app set) past the maximum. A paid
      top-up counts what was charged; one not yet paid counts its price,
@@ -1629,7 +1652,9 @@ it is logged, not raised), and never one with no open consent.
 OWNERs always and every member the app's who-may-buy answer admits
 (`setWhoMayBuy()`, asked per member with no session; see
 [billing.md, Who may do what](./billing.md#who-may-do-what)). With no answer
-set, the OWNERs alone. "Those told" below means that list.
+set, the OWNERs alone. A member whose account erasure has been requested
+is left out of either list until the erasure runs (t-1241). "Those told"
+below means that list.
 
 - **`needs_customer`**: those told are emailed
   (`emails/top-up-needs-you.tsx`) with `actionUrl`. The top-up waits in
@@ -1666,7 +1691,18 @@ set, the OWNERs alone. "Those told" below means that list.
 - **A price missing at the provider** fails the top-up and pauses top-up
   with no email: it is the operator's setup, logged as an error, and the
   owner cannot fix it by buying a pack that cannot be sold either.
-- **A price above the one agreed** (t-1229, under `pause`): nothing is
+- **A pack withdrawn, or with no price in the consent's currency**
+  (t-1241, under any rule): nothing is charged and top-up pauses with the
+  price rise's reason, `topUpPriceRoseAt`, once; the job logs it once and
+  not every tick after. Those told are emailed once that the pack is no
+  longer sold (or has no price in the currency agreed) and asked to choose
+  another, and the billing page says the same, read-only to a viewer who may
+  not buy, with "Choose another pack" for one who may. Agreeing to the terms
+  of another pack lifts it. Under `charge` the job still looks each tick,
+  finds the pause written and does nothing more, and a pack listed again is
+  charged at its price, which lifts the pause, as for a price rise.
+- **A price above the one agreed** (t-1229, under `pause`), or one that now
+  adds tax where it included it (t-1241): nothing is
   charged and top-up pauses with its own reason, `topUpPriceRoseAt`, kept
   apart from the pause above. **Only agreeing to the terms again lifts it**
   (the settings `PUT`, which renders the terms at the new price and writes

@@ -26,6 +26,11 @@
  *   • **A declined charge** fails the top-up, pauses top-up, and is not
  *     retried; turning top-up off ends the consent at once.
  *   • **An org that has not opted in** is never charged.
+ *   • **A price that starts adding tax** (t-1241): agreed at £10.00
+ *     including tax, the list moved to £10.00 plus tax; two racing runs
+ *     charge nothing and pause once, and agreeing again lifts it.
+ *   • **A pack withdrawn** (t-1241): three ticks charge nothing and write no
+ *     payment, the pause is written once, and choosing another pack resumes.
  *   • The balance is the sum of the org's entries throughout.
  *
  * With `STRIPE_MOCK_URL` set, a last section drives the real Stripe
@@ -202,10 +207,31 @@ function deliver(ref: string, orgId: string) {
   });
 }
 
-async function fixtureVersion(): Promise<string> {
+/** The pack at £10.00, plus tax unless `taxInclusive`. */
+function smokePack(taxInclusive: boolean): PriceBookContent['packs'][number] {
+  return {
+    key: PACK,
+    label: 'Smoke top-up £10',
+    priceLookupKey: 'smoke_top_up_fixture_10',
+    expiresAfterDays: null,
+    prices: {
+      gbp: { micros: PACK_MICROS, priceMinor: PRICE_MINOR, taxInclusive, taxAt: 'purchase' },
+    },
+  };
+}
+
+/**
+ * A published version noted `note`, found or made once: the fixture (the pack
+ * at £10.00 plus tax), and for t-1241 one with the pack at £10.00 including
+ * tax and one with the pack withdrawn.
+ */
+async function fixtureVersion(
+  note = FIXTURE_NOTE,
+  packs: PriceBookContent['packs'] = [smokePack(false)]
+): Promise<string> {
   return runAsSystem('smoke:top-up price book fixture', async () => {
     const found = await prisma.priceBookVersion.findFirst({
-      where: { status: 'PUBLISHED', note: FIXTURE_NOTE },
+      where: { status: 'PUBLISHED', note },
       select: { id: true },
     });
     if (found) return found.id;
@@ -214,22 +240,7 @@ async function fixtureVersion(): Promise<string> {
       microsPerUsd: { unit: 100_000_000n },
       tiers: [{ key: 'standard', label: 'Standard', markupBps: 2_000 }],
       defaultTier: 'standard',
-      packs: [
-        {
-          key: PACK,
-          label: 'Smoke top-up £10',
-          priceLookupKey: 'smoke_top_up_fixture_10',
-          expiresAfterDays: null,
-          prices: {
-            gbp: {
-              micros: PACK_MICROS,
-              priceMinor: PRICE_MINOR,
-              taxInclusive: false,
-              taxAt: 'purchase',
-            },
-          },
-        },
-      ],
+      packs,
     };
     const last = await prisma.priceBookVersion.aggregate({ _max: { number: true } });
     const now = new Date();
@@ -239,7 +250,7 @@ async function fixtureVersion(): Promise<string> {
         number: (last._max.number ?? 0) + 1,
         effectiveFrom: now,
         publishedAt: now,
-        note: FIXTURE_NOTE,
+        note,
         content: serializePriceBookContent(content),
       },
       select: { id: true },
@@ -268,6 +279,23 @@ async function makeOrg(label: string, versionId: string, ownerId: string): Promi
     })
   );
   return org.id;
+}
+
+let pins = 0;
+/** Pin the org to another version from now: a later term than any before it. */
+async function pin(orgId: string, versionId: string): Promise<void> {
+  pins += 1;
+  await runAsOrg(orgId, () =>
+    prisma.orgPricingTerm.create({
+      data: {
+        orgId,
+        kind: 'VERSION_PIN',
+        versionId,
+        effectiveFrom: new Date(Date.now() - 30_000 + pins * 1_000),
+        reason: 'smoke:top-up',
+      },
+    })
+  );
 }
 
 async function state(orgId: string) {
@@ -301,8 +329,8 @@ function debit(orgId: string, amountMicros: bigint) {
   });
 }
 
-async function optIn(orgId: string, userId: string, maximumMinor: bigint) {
-  const settings = { thresholdMicros: THRESHOLD, packKey: PACK, monthlyMaximumMinor: maximumMinor };
+async function optIn(orgId: string, userId: string, maximumMinor: bigint, packKey = PACK) {
+  const settings = { thresholdMicros: THRESHOLD, packKey, monthlyMaximumMinor: maximumMinor };
   const terms = await topUpTerms(orgId, settings, 'en');
   return {
     terms,
@@ -513,6 +541,95 @@ async function main(): Promise<void> {
         s.account?.topUpDueAt === null,
       `balance ${fmt(s.balance)}, below any threshold: not marked, never charged`
     );
+
+    // ─── t-1241: a price that starts adding tax, and a pack withdrawn ────────
+    console.log('\nA price that starts adding tax (t-1241)');
+    const inclusiveId = await fixtureVersion(`${FIXTURE_NOTE}: including tax (t-1241)`, [
+      smokePack(true),
+    ]);
+    const withdrawnId = await fixtureVersion(`${FIXTURE_NOTE}: pack withdrawn (t-1241)`, [
+      { ...smokePack(false), key: `${PACK}_other`, label: 'Smoke other pack' },
+    ]);
+    nextCharge = 'paid';
+    const orgC = await makeOrg('c', inclusiveId, owner.id);
+    orgIds.push(orgC);
+    await optIn(orgC, owner.id, 10_000n);
+    // The stand-in provider adds £2.00 tax to every payment, so this purchase
+    // of a price that includes tax logs a paid amount unlike the price: the
+    // provider's arithmetic, not what this section shows.
+    await startPackCheckout(orgC, PACK);
+    const cBought = checkouts.at(-1);
+    if (!cBought) throw new Error('smoke: no checkout was made');
+    const cPaid = payment(cBought);
+    payments.set(cPaid.ref, cPaid);
+    await deliver(cPaid.ref, orgC);
+    s = await state(orgC);
+    check(
+      s.consents.length === 1 &&
+        s.consents[0].priceBookVersionId === inclusiveId &&
+        s.consents[0].priceMinor === PRICE_MINOR &&
+        (await topUpView(orgC)).state === 'on',
+      'agreed to £10.00 including tax, card saved (state on)'
+    );
+    // The list now sells the same pack at £10.00 plus tax.
+    await pin(orgC, versionId);
+    const chargesBefore = charges.length;
+    await debit(orgC, 8_000_000n);
+    const taxed = await Promise.all([balanceTopUpsFor(orgC), balanceTopUpsFor(orgC)]);
+    s = await state(orgC);
+    const taxView = await topUpView(orgC);
+    check(
+      taxed[0].charged + taxed[1].charged === 0 &&
+        charges.length === chargesBefore &&
+        s.topUps.length === 0 &&
+        s.account?.topUpPriceRoseAt !== null &&
+        taxView.state === 'price_rose' &&
+        taxView.priceRise?.cause === 'tax' &&
+        taxView.priceRise.currentMinor === PRICE_MINOR,
+      `£10.00 including tax became £10.00 plus tax: nothing charged, paused once (state price_rose, cause ${taxView.priceRise?.cause ?? '-'})`
+    );
+    await optIn(orgC, owner.id, 10_000n);
+    s = await state(orgC);
+    check(
+      s.account?.topUpPriceRoseAt === null && s.consents.at(-1)?.priceBookVersionId === versionId,
+      'agreeing to the terms at £10.00 plus tax lifts the pause'
+    );
+
+    console.log('\nA pack withdrawn from the price list (t-1241)');
+    await pin(orgC, withdrawnId);
+    const gone = [
+      await balanceTopUpsFor(orgC),
+      await balanceTopUpsFor(orgC),
+      await balanceTopUpsFor(orgC),
+    ];
+    s = await state(orgC);
+    const goneView = await topUpView(orgC);
+    const pausedAt = s.account?.topUpPriceRoseAt ?? null;
+    check(
+      gone.every((r) => r.charged === 0) &&
+        charges.length === chargesBefore &&
+        s.topUps.length === 0 &&
+        pausedAt !== null &&
+        goneView.state === 'price_rose' &&
+        goneView.priceRise?.cause === 'withdrawn',
+      `three ticks: nothing charged, no payment written, paused (state price_rose, cause ${goneView.priceRise?.cause ?? '-'})`
+    );
+    await balanceTopUpsFor(orgC);
+    s = await state(orgC);
+    check(
+      s.account?.topUpPriceRoseAt?.getTime() === pausedAt?.getTime(),
+      'paused once: a later tick leaves the pause as it was'
+    );
+    const other = await optIn(orgC, owner.id, 10_000n, `${PACK}_other`);
+    s = await state(orgC);
+    check(
+      !other.set.cardNeeded &&
+        s.account?.topUpPriceRoseAt === null &&
+        s.account.topUpPackKey === `${PACK}_other` &&
+        (await topUpView(orgC)).state === 'on',
+      'choosing another pack and agreeing to its terms resumes top-up (state on)'
+    );
+    check(s.sum === s.balance, `balance equals the sum of entries (${fmt(s.sum)})`);
   } finally {
     await cleanUp(orgIds, owner.id);
   }

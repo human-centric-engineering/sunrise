@@ -649,6 +649,7 @@ describe('PrepaidTopUpSection: paused because the price rose (t-1229)', () => {
     currency: 'gbp',
     agreedMinor: '1000',
     currentMinor: '1250',
+    cause: 'price' as const,
   };
   const short = (iso: string) =>
     new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(
@@ -721,6 +722,104 @@ describe('PrepaidTopUpSection: paused because the price rose (t-1229)', () => {
   });
 });
 
+describe('PrepaidTopUpSection: paused because the pack is not sold, or the price now adds tax (t-1241)', () => {
+  const BASE = {
+    pausedAt: '2026-12-06T08:00:00.000Z',
+    currency: 'gbp',
+    agreedMinor: '1000',
+  };
+  const short = (iso: string) =>
+    new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(
+      new Date(iso)
+    );
+
+  it('says the pack is no longer sold, and offers choosing another, to a viewer who may buy', () => {
+    renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: null, cause: 'withdrawn' },
+      }),
+      { buyHref: '#buy' }
+    );
+    expect(screen.getByText('Paused: the pack is not sold')).toBeInTheDocument();
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent(
+      `The Starter pack is no longer sold, so since ${short(BASE.pausedAt)} no top-up has been charged. Choose another pack and agree to its terms to start again.`
+    );
+    expect(screen.getByRole('button', { name: 'Choose another pack' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Read the new terms' })).not.toBeInTheDocument();
+  });
+
+  it('reads the same to a viewer who may not buy, with nothing to press', () => {
+    renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: null, cause: 'withdrawn' },
+        mayChange: false,
+      })
+    );
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent('The Starter pack is no longer sold, so since');
+    expect(state).toHaveTextContent(
+      'It starts again once another pack is chosen and its terms are agreed to.'
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says the pack has no price in the currency agreed, not a new price', () => {
+    const { unmount } = renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: null, cause: 'no_price' },
+      })
+    );
+    expect(screen.getByText('Paused: the pack is not sold')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      `The Starter pack has no price in GBP, the currency agreed to, so since ${short(BASE.pausedAt)} no top-up has been charged. Choose another pack and agree to its terms to start again.`
+    );
+    expect(state.textContent).not.toMatch(/costs/);
+    unmount();
+    renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: null, cause: 'no_price' },
+        mayChange: false,
+      })
+    );
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent(
+      'has no price in GBP, the currency agreed to'
+    );
+  });
+
+  it('says the price now adds tax where the price agreed included it, at the same amount', () => {
+    const { unmount } = renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: '1000', cause: 'tax' },
+      })
+    );
+    expect(screen.getByText('Paused: the price now adds tax')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      `The Starter pack now costs £10.00 plus tax, where the £10.00 agreed to included tax, so since ${short(BASE.pausedAt)} no top-up has been charged. Read the terms at the new price and agree to them to start again.`
+    );
+    // Not the "back at or below the price agreed" wording an equal amount would get.
+    expect(state.textContent).not.toMatch(/rose above/);
+    expect(screen.getByRole('button', { name: 'Read the new terms' })).toBeInTheDocument();
+    unmount();
+    renderSection(
+      makeTopUpOn({
+        state: 'price_rose',
+        priceRise: { ...BASE, currentMinor: '1000', cause: 'tax' },
+        mayChange: false,
+      })
+    );
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent(
+      'It starts again once the new price is agreed to.'
+    );
+  });
+});
+
 describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale (review round 3)', () => {
   it('starts the form on a pack that is on sale, and fetches its terms', async () => {
     const user = userEvent.setup();
@@ -732,6 +831,7 @@ describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale
         currency: 'gbp',
         agreedMinor: '1000',
         currentMinor: null,
+        cause: 'price',
       },
     });
     renderSection({ ...view, settings: { ...view.settings, packKey: 'withdrawn' } });

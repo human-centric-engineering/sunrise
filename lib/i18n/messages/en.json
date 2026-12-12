@@ -1667,6 +1667,8 @@
             "card_needed": "Waiting for a card",
             "paused": "Paused",
             "price_rose": "Paused: the price rose",
+            "price_tax": "Paused: the price now adds tax",
+            "pack_gone": "Paused: the pack is not sold",
             "at_maximum": "Monthly maximum reached"
           },
           "state": {
@@ -1685,6 +1687,13 @@
             "priceRoseGoneViewer": "The {pack} pack is no longer on sale at the {agreed} agreed to, so since {date} no top-up has been charged. It starts again once new terms are agreed to.",
             "priceRoseBack": "The {pack} pack’s price rose above the {agreed} agreed to, so since {date} no top-up has been charged. It now costs {current}. Read the terms at this price and agree to them to start again.",
             "priceRoseBackViewer": "The {pack} pack’s price rose above the {agreed} agreed to, so since {date} no top-up has been charged. It now costs {current}. Top-up starts again once the terms are agreed to again.",
+            "priceTax": "The {pack} pack now costs {current} plus tax, where the {agreed} agreed to included tax, so since {date} no top-up has been charged. Read the terms at the new price and agree to them to start again.",
+            "priceTaxViewer": "The {pack} pack now costs {current} plus tax, where the {agreed} agreed to included tax, so since {date} no top-up has been charged. It starts again once the new price is agreed to.",
+            "packWithdrawn": "The {pack} pack is no longer sold, so since {date} no top-up has been charged. Choose another pack and agree to its terms to start again.",
+            "packWithdrawnViewer": "The {pack} pack is no longer sold, so since {date} no top-up has been charged. It starts again once another pack is chosen and its terms are agreed to.",
+            "packNoPrice": "The {pack} pack has no price in {currency}, the currency agreed to, so since {date} no top-up has been charged. Choose another pack and agree to its terms to start again.",
+            "packNoPriceViewer": "The {pack} pack has no price in {currency}, the currency agreed to, so since {date} no top-up has been charged. It starts again once another pack is chosen and its terms are agreed to.",
+            "choosePack": "Choose another pack",
             "agreeAgain": "Read the new terms",
             "atMaximum": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st. Raise the maximum to allow more.",
             "atMaximumViewer": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st.",
@@ -2273,13 +2282,13 @@
       "fineprint": "You are receiving this because you are an owner of {org}, or may make purchases for it."
     },
     "topUpStopped": {
-      "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} price_rise {automatic top-up is paused because the price rose} other {automatic top-up is paused}}",
-      "preview": "{reason, select, monthly_maximum {This month’s top-ups reached their maximum} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to} other {A top-up could not be charged}}",
-      "heading": "{reason, select, monthly_maximum {This month’s maximum is reached} price_rise {Automatic top-up is paused: the price rose} other {Automatic top-up is paused}}",
-      "why": "{reason, select, declined {The {pack} pack could not be charged to the saved card: the payment was declined. The balance has not changed, and the charge will not be tried again.} no_payment_method {The {pack} pack could not be charged: no saved card was found. The balance has not changed.} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to for automatic top-up, so it was not bought. Nothing was charged and the balance has not changed.} other {This month’s top-ups have reached the maximum of {maximum}, so the {pack} pack was not bought. Top-up starts again next month.}}",
-      "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} price_rise {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
+      "subject": "{org}: {reason, select, monthly_maximum {automatic top-up reached this month’s maximum} price_rise {automatic top-up is paused because the price rose} price_tax {automatic top-up is paused because the price now adds tax} pack_withdrawn {automatic top-up is paused because its pack is no longer sold} pack_no_price {automatic top-up is paused because its pack has no price} other {automatic top-up is paused}}",
+      "preview": "{reason, select, monthly_maximum {This month’s top-ups reached their maximum} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to} price_tax {The {pack} pack now costs {newPrice} plus tax; the {agreedPrice} agreed to included tax} pack_withdrawn {The {pack} pack is no longer sold} pack_no_price {The {pack} pack has no price in {currency}} other {A top-up could not be charged}}",
+      "heading": "{reason, select, monthly_maximum {This month’s maximum is reached} price_rise {Automatic top-up is paused: the price rose} price_tax {Automatic top-up is paused: the price now adds tax} pack_withdrawn {Automatic top-up is paused: the pack is no longer sold} pack_no_price {Automatic top-up is paused: the pack has no price} other {Automatic top-up is paused}}",
+      "why": "{reason, select, declined {The {pack} pack could not be charged to the saved card: the payment was declined. The balance has not changed, and the charge will not be tried again.} no_payment_method {The {pack} pack could not be charged: no saved card was found. The balance has not changed.} price_rise {The {pack} pack now costs {newPrice}, more than the {agreedPrice} agreed to for automatic top-up, so it was not bought. Nothing was charged and the balance has not changed.} price_tax {The {pack} pack now costs {newPrice} plus tax, where the {agreedPrice} agreed to for automatic top-up included tax, so it was not bought. Nothing was charged and the balance has not changed.} pack_withdrawn {The {pack} pack chosen for automatic top-up is no longer sold, so it was not bought. Nothing was charged and the balance has not changed.} pack_no_price {The {pack} pack chosen for automatic top-up has no price in {currency}, the currency agreed to, so it was not bought. Nothing was charged and the balance has not changed.} other {This month’s top-ups have reached the maximum of {maximum}, so the {pack} pack was not bought. Top-up starts again next month.}}",
+      "next": "{reason, select, monthly_maximum {To top up before then, buy a pack on the billing page, or raise the maximum.} price_rise {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} price_tax {Automatic top-up stays paused until the terms at the new price are agreed to on the billing page. Buying a pack does not resume it.} pack_withdrawn {Automatic top-up stays paused until another pack is chosen and its terms are agreed to on the billing page. Buying a pack does not resume it.} pack_no_price {Automatic top-up stays paused until another pack is chosen and its terms are agreed to on the billing page. Buying a pack does not resume it.} other {Automatic top-up is paused until a pack is bought on the billing page, which saves the card again and resumes it.}}",
       "limits": "Until the balance is topped up, new work may be refused when it runs low.",
-      "button": "{reason, select, monthly_maximum {Open billing} price_rise {Open billing} other {Buy a pack}}",
+      "button": "{reason, select, monthly_maximum {Open billing} price_rise {Open billing} price_tax {Open billing} pack_withdrawn {Open billing} pack_no_price {Open billing} other {Buy a pack}}",
       "fineprint": "You are receiving this because you are an owner of {org}, or may make purchases for it."
     }
   },
