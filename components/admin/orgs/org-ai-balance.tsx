@@ -12,7 +12,7 @@
  * provider after the balance was reduced for it is a line above the lots,
  * with staff's two ways to resolve it (t-1232). AI charges that failed and
  * wait to be charged are a list above that, under every way to charge, each
- * with staff's write-off (t-1233).
+ * with staff's write-off (t-1233) and a try-now (t-1237).
  *
  * Under postpaid there is no balance: the card reads "AI use this period",
  * and there are no acts and no lots. Every movement is the same.
@@ -211,6 +211,9 @@ export function OrgAiBalance({ orgId, balance, topUp, charges, group, links }: O
         charges={balance.waitingCharges}
         total={balance.waitingChargesTotal}
         mayChange={balance.mayChange}
+        way={balance.way}
+        measure={measure}
+        notRetried={balance.waitingNotRetried}
       />
 
       {prepaid && (

@@ -56,6 +56,7 @@ function balance(overrides: Partial<StaffBalanceJson> = {}): StaffBalanceJson {
     lots: [],
     waitingCharges: [],
     waitingChargesTotal: 0,
+    waitingNotRetried: null,
     entries: [],
     nextCursor: null,
     ...overrides,
@@ -848,6 +849,7 @@ describe('OrgAiBalance: AI charges waiting (t-1233)', () => {
     firstFailedAt: '2026-12-09T09:31:00.000Z',
     lastFailedAt: '2026-12-10T09:31:00.000Z',
     lastError: 'P2034',
+    costRowMissing: false,
   };
 
   it('lists them from the balance it was given, under a prepaid way', () => {

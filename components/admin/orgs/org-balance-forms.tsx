@@ -13,7 +13,7 @@
  */
 
 import { useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { z } from 'zod';
 
@@ -627,6 +627,167 @@ export function WriteOffChargesDialog({ orgId, costLogIds, all }: WriteOffCharge
         help={t('help.writeOffReason')}
       />
     </StaffDialog>
+  );
+}
+
+// ─── Trying waiting AI charges again (t-1237) ──────────────────────────────
+
+/** What the retry route answers for each charge, checked before it is shown. */
+const retriedSchema = z.object({
+  retried: z.array(
+    z.discriminatedUnion('outcome', [
+      z.object({
+        costLogId: z.string(),
+        outcome: z.literal('charged'),
+        amountMicros: z.string().regex(/^-?\d+$/),
+      }),
+      z.object({ costLogId: z.string(), outcome: z.literal('already_charged') }),
+      z.object({ costLogId: z.string(), outcome: z.literal('not_charged') }),
+      z.object({ costLogId: z.string(), outcome: z.literal('failed'), code: z.string() }),
+    ])
+  ),
+});
+type Retried = z.infer<typeof retriedSchema>['retried'];
+
+export interface RetryChargesProps {
+  orgId: string;
+  /** The waiting charges to try, as the page listed them, with what each call was. */
+  charges: ReadonlyArray<{ costLogId: string; what: string }>;
+  /** Whether this tries every charge listed that can be tried, rather than one. */
+  all: boolean;
+  /** How the app charges: the confirmation says what a late charge does under it. */
+  way: 'prepaid_unit' | 'prepaid_money' | 'postpaid';
+  measure: BalanceMeasure;
+}
+
+/**
+ * Try one waiting AI charge now, or every one listed that can be tried, and
+ * say what happened to each: charged (and for how much), already charged, or
+ * failed again with its code. The results stay in the dialog until staff
+ * close it, then the page is read again, so a charge that went through
+ * leaves the list. The route refuses, trying none, when any of them stopped
+ * waiting since the page was loaded or its cost row is gone.
+ */
+export function RetryChargesDialog({ orgId, charges, all, way, measure }: RetryChargesProps) {
+  const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const locale = useLocale();
+  const router = useRouter();
+  const [results, setResults] = useState<Retried | null>(null);
+  // Read when the dialog closes: a retry that ran changed the page.
+  const ran = useRef(false);
+  const reset = () => {
+    setResults(null);
+    if (ran.current) {
+      ran.current = false;
+      router.refresh();
+    }
+  };
+  const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
+    t('retry.failed'),
+    reset
+  );
+  const whatOf = new Map(charges.map((charge) => [charge.costLogId, charge.what]));
+  const count = charges.length;
+
+  const submit = async () => {
+    save.clear();
+    setPending(true);
+    try {
+      const answer = await apiClient.post<unknown>(API.ADMIN.orgBalanceWaitingChargesRetry(orgId), {
+        body: { costLogIds: charges.map((charge) => charge.costLogId) },
+      });
+      ran.current = true;
+      const parsed = retriedSchema.safeParse(answer);
+      setResults(parsed.success ? parsed.data.retried : []);
+    } catch (error) {
+      save.report(error);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const line = (item: Retried[number]): string => {
+    const what = whatOf.get(item.costLogId) ?? item.costLogId;
+    switch (item.outcome) {
+      case 'charged':
+        return t('retry.outcome.charged', {
+          what,
+          amount: balanceAmount(locale, item.amountMicros, measure),
+        });
+      case 'failed':
+        return t('retry.outcome.failed', { what, code: item.code });
+      default:
+        return t(`retry.outcome.${item.outcome}`, { what });
+    }
+  };
+
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        {all ? t('retry.all', { count }) : t('retry.one')}
+      </Button>
+      <Dialog open={open} onOpenChange={dialog.onOpenChange}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{all ? t('retry.allTitle', { count }) : t('retry.oneTitle')}</DialogTitle>
+            <DialogDescription>
+              {way === 'postpaid' ? t('retry.descriptionPostpaid') : t('retry.descriptionPrepaid')}
+            </DialogDescription>
+          </DialogHeader>
+          {results === null ? (
+            <form
+              method="post"
+              noValidate
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
+              <DialogFooter className="flex-col items-stretch gap-2 sm:flex-col">
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    {...dialog.cancelProps}
+                    onClick={() => dialog.onOpenChange(false)}
+                  >
+                    {t('cancel')}
+                  </Button>
+                  <Button type="submit" {...dialog.actionProps({ disabled: pending })}>
+                    {pending ? t('retry.trying') : t('retry.submit')}
+                  </Button>
+                </div>
+                <SaveError failure={save.failure} />
+              </DialogFooter>
+            </form>
+          ) : (
+            <div className="space-y-4">
+              <div role="status" className="min-w-0 space-y-2" data-testid="retry-results">
+                <p className="flex items-center gap-1 text-sm font-medium">
+                  {t('retry.results')}
+                  <FieldHelp title={t('retry.results')}>
+                    <p>{t('help.retryOutcomes')}</p>
+                  </FieldHelp>
+                </p>
+                <ul className="space-y-1 text-sm">
+                  {results.map((item) => (
+                    <li key={item.costLogId} className="min-w-0 break-words">
+                      {line(item)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <DialogFooter>
+                <Button type="button" onClick={() => dialog.onOpenChange(false)}>
+                  {t('retry.close')}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

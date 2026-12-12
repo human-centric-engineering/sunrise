@@ -2950,10 +2950,15 @@
           },
           "waiting": {
             "heading": "{count, plural, one {# AI charge waiting} other {# AI charges waiting}}",
-            "explain": "Charging these calls failed. The charge sweep tries them again on each run, however old they are, until they go through. Nothing is dropped unless you write it off.",
+            "explain": "Charging these calls failed. Try now charges one at once and tells you what happened; Write off drops it for good. Otherwise the charge sweep tries each again on every run, however old it is, until it goes through.",
             "more": "Showing the {shown} waiting longest of {total}.",
             "line": "{what}, used {when}. First failed {since}; last error {error}.",
-            "readOnly": "Write them off from the install organisation."
+            "readOnly": "Try them now or write them off from the install organisation.",
+            "notRetried": {
+              "exempt": "This organisation is exempt from charging, so Sunrise will not try these again by itself. They were made while it was charged and stay owed until you try them now or write them off.",
+              "suspended": "This organisation is suspended, so Sunrise will not try these again by itself. They stay owed until you try them now or write them off."
+            },
+            "costRowMissing": "The call's record has been deleted, so this charge cannot be tried again. It can only be written off."
           },
           "movements": {
             "heading": "Every movement",
@@ -3022,7 +3027,8 @@
             "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds.",
             "giveBackAmount": "Filled with the share the refund took. If part of the pack had expired unused, or the app keeps refunds to the pack's own credits, the refund took less: check its movements before saving.",
             "settleReason": "How the customer was paid instead. Recorded with your name in the audit log.",
-            "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry."
+            "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry.",
+            "retryOutcomes": "Charged: the call is now in the ledger. Already charged: the sweep charged it first. Nothing to charge: the call needs no charge. Failed again: it stays waiting with the new error, and the sweep keeps trying it unless the organisation is exempt or suspended."
           },
           "grant": {
             "trigger": "Grant {unit}",
@@ -3064,6 +3070,25 @@
             "description": "The call is not charged, and it is never tried again. The ledger records an entry of zero marked written off, with your reason.",
             "submit": "Write off",
             "failed": "The charges could not be written off"
+          },
+          "retry": {
+            "one": "Try now",
+            "all": "Try all {count} now",
+            "oneTitle": "Try this charge now",
+            "allTitle": "Try {count} waiting charges now",
+            "descriptionPrepaid": "Each call is charged at once, at the price in force when it was made, whatever the organisation's status now. A charge may take the balance below zero, as any late charge can.",
+            "descriptionPostpaid": "Each call is charged at once, at the price in force when it was made, whatever the organisation's status now. It is billed in the period it is written in, as a late charge.",
+            "submit": "Try now",
+            "trying": "Trying…",
+            "failed": "The charges could not be tried",
+            "results": "What happened",
+            "close": "Done",
+            "outcome": {
+              "charged": "{what}: charged {amount}.",
+              "already_charged": "{what}: already charged.",
+              "not_charged": "{what}: nothing to charge.",
+              "failed": "{what}: failed again, error {code}. It is still waiting."
+            }
           },
           "offline": {
             "trigger": "Record an offline purchase",

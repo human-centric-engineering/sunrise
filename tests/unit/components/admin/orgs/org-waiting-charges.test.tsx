@@ -4,8 +4,9 @@
  * OrgWaitingCharges (§144 t-1233): an org's AI charges that failed and wait
  * to be charged or written off, on the staff org page. One line per waiting
  * charge naming what it was, when, how long it has failed and the last
- * error's code; staff write one off, or every one listed, with a reason;
- * nothing shows while none waits.
+ * error's code; staff write one off, or every one listed, with a reason, or
+ * try one or all now and are told what happened to each (t-1237); nothing
+ * shows while none waits.
  *
  * @see components/admin/orgs/org-waiting-charges.tsx
  */
@@ -50,13 +51,32 @@ function waiting(id: string, overrides: Partial<Waiting> = {}): Waiting {
     firstFailedAt: '2026-12-09T09:31:00.000Z',
     lastFailedAt: '2026-12-10T09:31:00.000Z',
     lastError: 'P2034',
+    costRowMissing: false,
     ...overrides,
   };
 }
 
-function renderWaiting(charges: Waiting[], { total = charges.length, mayChange = true } = {}) {
+const CREDITS = { unit: { singular: 'credit', plural: 'credits' }, currency: 'gbp' };
+
+function renderWaiting(
+  charges: Waiting[],
+  {
+    total = charges.length,
+    mayChange = true,
+    way = 'prepaid_unit',
+    notRetried = null as StaffBalanceJson['waitingNotRetried'],
+  } = {}
+) {
   return render(
-    <OrgWaitingCharges orgId={ORG} charges={charges} total={total} mayChange={mayChange} />
+    <OrgWaitingCharges
+      orgId={ORG}
+      charges={charges}
+      total={total}
+      mayChange={mayChange}
+      way={way}
+      measure={CREDITS}
+      notRetried={notRetried}
+    />
   );
 }
 
@@ -103,7 +123,9 @@ describe('OrgWaitingCharges', () => {
     renderWaiting([waiting('cost-1'), waiting('cost-2')], { mayChange: false });
 
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByText('Write them off from the install organisation.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Try them now or write them off from the install organisation.')
+    ).toBeInTheDocument();
   });
 
   it('writes one off with the reason given, then refreshes the page', async () => {
@@ -187,5 +209,160 @@ describe('OrgWaitingCharges', () => {
     const text = within(screen.getByTestId('org-waiting-charge')).getByText(/x{300}/);
     expect(text).toHaveClass('min-w-0', 'break-words');
     expect(screen.getByTestId('org-waiting-charges')).toHaveClass('min-w-0');
+  });
+});
+
+describe('OrgWaitingCharges: trying a charge now (t-1237)', () => {
+  it('says what each action does, and nothing about the sweep stopping for an active, charged org', () => {
+    renderWaiting([waiting('cost-1')]);
+    expect(
+      screen.getByText(
+        'Charging these calls failed. Try now charges one at once and tells you what happened; Write off drops it for good. Otherwise the charge sweep tries each again on every run, however old it is, until it goes through.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('org-waiting-not-retried')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'exempt',
+      'This organisation is exempt from charging, so Sunrise will not try these again by itself.',
+    ],
+    ['suspended', 'This organisation is suspended, so Sunrise will not try these again by itself.'],
+  ] as const)('says Sunrise will not retry them by itself for an org that is %s', (state, text) => {
+    renderWaiting([waiting('cost-1')], { notRetried: state });
+    expect(screen.getByTestId('org-waiting-not-retried')).toHaveTextContent(text);
+  });
+
+  it('tries one now, then lists what happened to it, in the org’s unit, and refreshes when closed', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      retried: [{ costLogId: 'cost-2', outcome: 'charged', amountMicros: '3900000' }],
+    });
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1'), waiting('cost-2', { activityKey: 'report_draft' })]);
+
+    const line = screen.getAllByTestId('org-waiting-charge')[1];
+    await user.click(within(line).getByRole('button', { name: 'Try now' }));
+    expect(within(dialog()).getByRole('heading', { name: 'Try this charge now' })).toBeVisible();
+    // Before staff press it: a late charge may take the balance below zero.
+    expect(dialog()).toHaveTextContent('A charge may take the balance below zero');
+    await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
+
+    expect(apiClient.post).toHaveBeenCalledWith(`${BASE}/balance/waiting-charges/retry`, {
+      body: { costLogIds: ['cost-2'] },
+    });
+    expect(await within(dialog()).findByTestId('retry-results')).toHaveTextContent(
+      'report_draft: charged 3.9 credits.'
+    );
+    expect(mockRefresh).not.toHaveBeenCalled();
+    await user.click(within(dialog()).getByRole('button', { name: 'Done' }));
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries every one that can be tried, and words each outcome, a failure with its code', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      retried: [
+        { costLogId: 'cost-1', outcome: 'already_charged' },
+        { costLogId: 'cost-2', outcome: 'failed', code: 'P2034' },
+        { costLogId: 'cost-4', outcome: 'not_charged' },
+      ],
+    });
+    const user = userEvent.setup();
+    renderWaiting([
+      waiting('cost-1'),
+      waiting('cost-2', { operation: 'embedding' }),
+      waiting('cost-3', { costRowMissing: true }),
+      waiting('cost-4'),
+    ]);
+
+    await user.click(screen.getByRole('button', { name: 'Try all 3 now' }));
+    expect(
+      within(dialog()).getByRole('heading', { name: 'Try 3 waiting charges now' })
+    ).toBeVisible();
+    await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
+
+    // The one whose cost row is gone is not sent.
+    expect(apiClient.post).toHaveBeenCalledWith(`${BASE}/balance/waiting-charges/retry`, {
+      body: { costLogIds: ['cost-1', 'cost-2', 'cost-4'] },
+    });
+    const results = await within(dialog()).findByTestId('retry-results');
+    expect(results).toHaveTextContent('chat: already charged.');
+    expect(results).toHaveTextContent('embedding: failed again, error P2034. It is still waiting.');
+    expect(results).toHaveTextContent('chat: nothing to charge.');
+  });
+
+  it('says under postpaid that a retried charge is billed late, not that it reaches the balance', async () => {
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1')], { way: 'postpaid' });
+    await user.click(screen.getByRole('button', { name: 'Try now' }));
+    expect(dialog()).toHaveTextContent('It is billed in the period it is written in');
+    expect(dialog()).not.toHaveTextContent('below zero');
+  });
+
+  it('offers only the write-off for a charge whose cost row is gone, and says why on its line', () => {
+    renderWaiting([waiting('cost-1', { costRowMissing: true }), waiting('cost-2')]);
+    const [gone, kept] = screen.getAllByTestId('org-waiting-charge');
+    expect(gone).toHaveTextContent(
+      "The call's record has been deleted, so this charge cannot be tried again. It can only be written off."
+    );
+    expect(within(gone).queryByRole('button', { name: 'Try now' })).not.toBeInTheDocument();
+    expect(within(gone).getByRole('button', { name: 'Write off' })).toBeInTheDocument();
+    expect(within(kept).getByRole('button', { name: 'Try now' })).toBeInTheDocument();
+    // With one left that can be tried, no try-all.
+    expect(screen.queryByRole('button', { name: /Try all/ })).not.toBeInTheDocument();
+  });
+
+  it('shows a refused retry beside the button, keeps the dialog open and refreshes nothing', async () => {
+    vi.mocked(apiClient.post).mockRejectedValue(
+      new APIClientError('A charge is no longer waiting; reload it', 'VALIDATION_ERROR', 400)
+    );
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1')]);
+
+    await user.click(screen.getByRole('button', { name: 'Try now' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
+
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent(
+      'A charge is no longer waiting; reload it'
+    );
+    expect(screen.queryByTestId('retry-results')).not.toBeInTheDocument();
+    await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  it('closes without a request or a refresh when cancelled', async () => {
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1')]);
+    await user.click(screen.getByRole('button', { name: 'Try now' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  it('lists nothing when the answer is not one it can read, and still refreshes on close', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ unexpected: true });
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1')]);
+    await user.click(screen.getByRole('button', { name: 'Try now' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
+    const results = await within(dialog()).findByTestId('retry-results');
+    expect(within(results).queryAllByRole('listitem')).toHaveLength(0);
+    await user.click(within(dialog()).getByRole('button', { name: 'Done' }));
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains the outcomes in a help popover', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      retried: [{ costLogId: 'cost-1', outcome: 'already_charged' }],
+    });
+    const user = userEvent.setup();
+    renderWaiting([waiting('cost-1')]);
+    await user.click(screen.getByRole('button', { name: 'Try now' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'Try now' }));
+    await within(dialog()).findByTestId('retry-results');
+    await user.click(within(dialog()).getByRole('button', { name: 'More information' }));
+    expect(
+      await screen.findByText(/Already charged: the sweep charged it first/)
+    ).toBeInTheDocument();
   });
 });
