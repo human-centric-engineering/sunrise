@@ -1466,11 +1466,14 @@ interface RefundFacts {
 - **Every removal is cut to `removableMicros`**, whatever the rule says:
   credits that expired are never removed again (t-1231), and credits
   already removed for the payment are never removed twice. This is the one
-  thing Sunrise enforces over a rule.
-- **A rule that throws, or answers anything but the three,** leaves the
-  record for a person and logs an error. A rule may be async; it runs inside
-  the webhook's transaction under the account row, so it must not call the
-  provider or wait on anything slow.
+  thing Sunrise enforces over a rule. A refund that failed and waits for staff
+  counts as nothing removed until it is settled, so a refund made again in
+  its place can remove the credits; staff then give the first one's back.
+- **A rule that throws, answers anything but the three, or takes more than
+  five seconds** (`RULE_TIMEOUT_MS`) leaves the record for a person and logs
+  an error. A rule may be async; it runs inside the webhook's transaction
+  under the account row, so it must not call the provider or wait on
+  anything slow. A blank reason is no reason, and "remove 0" is "keep".
 - **It is part of `setAiCharging()`**, snapshotted and rolled back with the
   rest of `initAppBilling()`. `defaultRefundDecision` is exported, so a rule
   can decide some cases and fall through to Sunrise's default for the rest.
