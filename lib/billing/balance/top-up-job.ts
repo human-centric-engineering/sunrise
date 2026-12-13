@@ -59,8 +59,10 @@ import { packTaxInstruction } from '@/lib/billing/balance/packs';
 import { reconcilePayment } from '@/lib/billing/balance/payments';
 import {
   chargesWithoutCustomer,
+  agreedPack,
   consentTaxInclusive,
   monthTopUpsMinor,
+  packCurrency,
   packGone,
   priceRise,
   TOP_UP_IN_FLIGHT,
@@ -406,7 +408,10 @@ async function reserve(
     // terms lifts it) and those told are emailed once. The conditional write
     // pauses once: a later tick finds it paused and does nothing, with no
     // error each tick.
-    const gone = packGone(pricing.version, account.topUpPackKey, consent.currency);
+    // Looked for in the consent's currency under `pause`, and in the one
+    // charged under `charge` (review round 1).
+    const goneIn = packCurrency(charging, account, consent);
+    const gone = packGone(pricing.version, account.topUpPackKey, goneIn);
     const pack = pricing.version.content.packs.find((p) => p.key === account.topUpPackKey);
     if (gone || !pack) {
       const paused = await tx.orgBillingAccount.updateMany({
@@ -424,8 +429,9 @@ async function reserve(
         payment: null,
         tellGone: {
           reason: gone === 'no_price' ? 'pack_no_price' : 'pack_withdrawn',
-          packLabel: pack?.label ?? account.topUpPackKey,
-          currency: consent.currency,
+          // Named as the consent's version named it when the list no longer does.
+          packLabel: pack?.label ?? (await agreedPack(consent)).label ?? account.topUpPackKey,
+          currency: goneIn,
           once: `pack:${consent.id}:${pricing.version.id}`,
         },
       };
@@ -875,7 +881,13 @@ async function recipients(orgId: string): Promise<{ org: string; recipients: Rec
   ]);
   if (!org) return null;
   if (!members.some((member) => member.role === ORG_OWNER_ROLE)) {
-    logger.warn('billing: an org’s top-up has no owner to tell', { orgId });
+    // Owners whose erasure is requested are left out above (t-1241), so say so.
+    logger.warn(
+      'billing: an org’s top-up has no owner to tell (owners awaiting erasure are left out)',
+      {
+        orgId,
+      }
+    );
   }
   const told = new Set(
     buyersToTell(

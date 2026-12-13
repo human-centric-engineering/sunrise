@@ -1538,8 +1538,8 @@ describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s c
     expect(emails.map((e) => e.to)).toEqual(['one@acme.test', 'two@acme.test']);
     expect(emails[0].react.props).toMatchObject({
       reason: 'pack_withdrawn',
-      // The pack's own key: the list in force no longer names it.
-      packLabel: 'starter',
+      // Named as the consent's version named it: the list in force does not (review round 1).
+      packLabel: 'Starter',
       billingUrl: 'https://app.test/admin/billing',
     });
     expect(emails[0].idempotencyKey).toBe(
@@ -1580,6 +1580,29 @@ describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s c
     });
     expect(props).not.toHaveProperty('newPrice');
     expect(mockLogger.error).not.toHaveBeenCalled();
+  });
+
+  it('under charge, looks for the price in the currency charged: on sale there, it is charged (review round 1)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    // Agreed in USD; the account's currency was fixed to GBP since; the pack lists GBP only.
+    st.consent = { ...(st.consent ?? { id: 'c', priceMinor: 1000n }), currency: 'usd' };
+    st.txAccount.currency = 'gbp';
+    listNow([PACK]);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('under charge, names the currency charged when the pack has no price in it', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    st.txAccount.currency = 'eur';
+    listNow([PACK]);
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(
+      (mockSendEmail.mock.calls[0][0] as { react: { props: Record<string, unknown> } }).react.props
+    ).toMatchObject({ reason: 'pack_no_price', currencyCode: 'EUR' });
   });
 
   it('emails nobody when another tick paused it first, under the lock', async () => {

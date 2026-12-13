@@ -1604,7 +1604,8 @@ next section says. A card removed at the provider is found by the charge
    - stops if the balance is back above the threshold;
    - under any rule, stops if the pack has left the price list in force
      for the org, or is listed with no price in the consent's currency
-     (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and
+     (under `charge`, the currency it would be charged in: the account's,
+     else the consent's) (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and
      those told get `emails/top-up-stopped.tsx` (`pack_withdrawn`, or
      `pack_no_price`, which says there is no price rather than a new one)
      once per consent and price list version. Nothing can be charged, so an

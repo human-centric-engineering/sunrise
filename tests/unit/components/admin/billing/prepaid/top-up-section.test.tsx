@@ -650,6 +650,7 @@ describe('PrepaidTopUpSection: paused because the price rose (t-1229)', () => {
     agreedMinor: '1000',
     currentMinor: '1250',
     cause: 'price' as const,
+    packLabel: 'Starter',
   };
   const short = (iso: string) =>
     new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(
@@ -727,6 +728,7 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
     pausedAt: '2026-12-06T08:00:00.000Z',
     currency: 'gbp',
     agreedMinor: '1000',
+    packLabel: 'Starter',
   };
   const short = (iso: string) =>
     new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(
@@ -747,6 +749,17 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
     );
     expect(screen.getByRole('button', { name: 'Choose another pack' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Read the new terms' })).not.toBeInTheDocument();
+  });
+
+  it('names a pack no longer on sale as the server names it, not by its key (review round 1)', () => {
+    const view = makeTopUpOn({
+      state: 'price_rose',
+      priceRise: { ...BASE, currentMinor: null, cause: 'withdrawn', packLabel: 'Old pack' },
+    });
+    renderSection({ ...view, settings: { ...view.settings, packKey: 'old_pack_key' } });
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent('The Old pack pack is no longer sold');
+    expect(state.textContent).not.toContain('old_pack_key');
   });
 
   it('reads the same to a viewer who may not buy, with nothing to press', () => {
@@ -832,6 +845,7 @@ describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale
         agreedMinor: '1000',
         currentMinor: null,
         cause: 'price',
+        packLabel: 'Starter',
       },
     });
     renderSection({ ...view, settings: { ...view.settings, packKey: 'withdrawn' } });

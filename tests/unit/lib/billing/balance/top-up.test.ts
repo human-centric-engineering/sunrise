@@ -1270,6 +1270,7 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
       agreedMinor: 800n,
       currentMinor: 1000n,
       cause: 'price',
+      packLabel: 'Starter',
     });
     // The consent is shown as agreed, without the columns the view reads it by.
     expect(view.consent).toEqual({
@@ -1343,7 +1344,19 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
       agreedMinor: 800n,
       currentMinor: null,
       cause: 'withdrawn',
+      // Neither the list nor the consent's version names it: its key.
+      packLabel: 'gone',
     });
+  });
+
+  it('under charge, looks for the price in the currency charged: on sale there, it is not paused (review round 1)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    // Agreed in GBP; the account's currency was fixed to USD since; the pack lists USD.
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: 'usd' });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('on');
+    expect(view.priceRise).toBeNull();
   });
 
   it.each([

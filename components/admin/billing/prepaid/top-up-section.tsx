@@ -550,12 +550,6 @@ interface StateBoxProps {
   onAgreeAgain?: () => void;
 }
 
-/**
- * What the page says for the state the server reports: one box at a time. A
- * viewer the server says may not buy (`view.mayChange` false) reads each
- * state without being told to buy, raise or agree to anything, and without
- * the owner named (t-1228).
- */
 /** The badge beside the heading: a price-rise pause says why (t-1241). */
 function tagOf(
   state: Exclude<TopUpJson['state'], 'off'>,
@@ -567,6 +561,12 @@ function tagOf(
   return 'price_rose';
 }
 
+/**
+ * What the page says for the state the server reports: one box at a time. A
+ * viewer the server says may not buy (`view.mayChange` false) reads each
+ * state without being told to buy, raise or agree to anything, and without
+ * the owner named (t-1228).
+ */
 function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: StateBoxProps) {
   const t = useTranslations('admin.billing.prepaid.topUp.state');
   const locale = useLocale();
@@ -624,7 +624,8 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       const rise = view.priceRise;
       const inConsent = (minor: string) => moneyAmount(locale, minor, rise?.currency ?? null);
       const values = {
-        pack: pack?.label ?? view.settings.packKey ?? '',
+        // The server's name for it: a pack no longer on sale is not in `packs`.
+        pack: rise?.packLabel ?? pack?.label ?? view.settings.packKey ?? '',
         agreed: rise ? inConsent(rise.agreedMinor) : '—',
         current: rise?.currentMinor ? inConsent(rise.currentMinor) : '—',
         date: rise ? date(rise.pausedAt) : '—',
