@@ -30,6 +30,7 @@ const mockDb = vi.hoisted(() => ({
   billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
   billingLot: { findMany: vi.fn(), deleteMany: vi.fn() },
   billingPayment: { findMany: vi.fn(), deleteMany: vi.fn() },
+  billingPaymentReversal: { findMany: vi.fn(), deleteMany: vi.fn() },
   topUpConsent: { findMany: vi.fn(), deleteMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockDb }));
@@ -93,6 +94,8 @@ beforeEach(() => {
   mockDb.billingLot.deleteMany.mockResolvedValue({ count: 0 });
   mockDb.billingPayment.findMany.mockResolvedValue([]);
   mockDb.billingPayment.deleteMany.mockResolvedValue({ count: 0 });
+  mockDb.billingPaymentReversal.findMany.mockResolvedValue([]);
+  mockDb.billingPaymentReversal.deleteMany.mockResolvedValue({ count: 0 });
   mockDb.topUpConsent.findMany.mockResolvedValue([]);
   mockDb.topUpConsent.deleteMany.mockResolvedValue({ count: 0 });
 });
@@ -188,6 +191,7 @@ describe('a failed billing init', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
 

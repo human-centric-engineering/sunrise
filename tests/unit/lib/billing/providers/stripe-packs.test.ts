@@ -474,16 +474,45 @@ describe('fetchPayment', () => {
     calls.paymentIntentsRetrieve.mockResolvedValue(intent({ latest_charge: charge(540) }));
     calls.refundsList.mockResolvedValue({
       data: [
-        { amount: 540, status: 'succeeded' },
-        { amount: 270, status: 'failed' },
-        { amount: 108, status: 'canceled' },
+        {
+          id: 're_1',
+          amount: 540,
+          status: 'succeeded',
+          reason: 'requested_by_customer',
+          metadata: { sunrise_note: 'goodwill' },
+        },
+        { id: 're_2', amount: 270, status: 'failed', reason: null, metadata: {} },
+        { id: 're_3', amount: 108, status: 'canceled', reason: '', metadata: { sunrise_note: '' } },
       ],
     });
 
     const payment = await fetchPayment('pi_1');
 
     expect(calls.refundsList).toHaveBeenCalledWith({ payment_intent: 'pi_1', limit: 100 });
-    expect(payment).toMatchObject({ refundedMinor: 450n, refundFailedMinor: 315n });
+    expect(payment?.refundedMinor).toBe(450n);
+    // Each refund one by one, before tax, with its reason and the note a refund button left (t-1239).
+    expect(payment?.refunds).toEqual([
+      {
+        ref: 're_1',
+        amountMinor: 450n,
+        status: 'standing',
+        reason: 'requested_by_customer',
+        note: 'goodwill',
+      },
+      { ref: 're_2', amountMinor: 225n, status: 'failed', reason: null, note: null },
+      { ref: 're_3', amountMinor: 90n, status: 'failed', reason: null, note: null },
+    ]);
+  });
+
+  it('lists no single refunds when Stripe names none by id, so the running total is read (t-1239)', async () => {
+    calls.sessionsList.mockResolvedValue({ data: [session({ invoice: 'in_1' })] });
+    calls.paymentIntentsRetrieve.mockResolvedValue(intent({ latest_charge: charge(540) }));
+    calls.refundsList.mockResolvedValue({ data: [{ amount: 540, status: 'succeeded' }] });
+
+    const payment = await fetchPayment('pi_1');
+
+    expect(payment?.refundedMinor).toBe(450n);
+    expect(payment).not.toHaveProperty('refunds');
   });
 
   it('counts a refund before tax from the expanded charge', async () => {

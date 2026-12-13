@@ -175,6 +175,8 @@ export interface FinancialRecordPruneResult {
   entriesDeleted: number;
   lotsDeleted: number;
   paymentsDeleted: number;
+  /** Detached records of refunds and lost disputes (t-1239). */
+  reversalsDeleted: number;
   /** Detached top-up consents (t-1236). */
   consentsDeleted: number;
 }
@@ -183,14 +185,18 @@ const NONE_DELETED: FinancialRecordPruneResult = {
   entriesDeleted: 0,
   lotsDeleted: 0,
   paymentsDeleted: 0,
+  reversalsDeleted: 0,
   consentsDeleted: 0,
 };
 
 /**
- * Delete detached lots, entries, payments and top-up consents (an erased
- * org's) older than the app's retention period (t-1230), a batch at a time. A system job: a
+ * Delete detached lots, entries, payments, records of refunds and lost
+ * disputes, and top-up consents (an erased org's) older than the app's
+ * retention period (t-1230), a batch at a time. A system job: a
  * detached row is no org's, so no org's scope can see it. An entry is deleted
- * with the entry reversing it, and a lot only once no entry names it. At rest
+ * with the entry reversing it, a lot only once no entry names it, and a
+ * payment only once no record names it (a record is aged from when it was
+ * learned of, t-1239). At rest
  * (the app does not charge) it makes no query, as every job here does, so a
  * declared period applies while the app charges: an app that
  * stops charging keeps its detached records until it charges again (review
@@ -251,13 +257,30 @@ export async function pruneDetachedFinancialRecords(
       },
     },
   });
+  // A refund's or lost dispute's record is kept for the period from when it
+  // was learned of (t-1239), so a payment goes only once no record names it.
+  const reversals = await prisma.billingPaymentReversal.deleteMany({
+    where: {
+      id: {
+        in: (
+          await prisma.billingPaymentReversal.findMany({
+            where: { orgId: null, learnedAt: { lt: cutoff } },
+            select: { id: true },
+            take: RETENTION_BATCH,
+          })
+        ).map((record) => record.id),
+      },
+      // Detached still: an id found above is never a live org's.
+      orgId: null,
+    },
+  });
   // A payment's lot names it with SetNull, so the order does not matter (t-1217).
   const payments = await prisma.billingPayment.deleteMany({
     where: {
       id: {
         in: (
           await prisma.billingPayment.findMany({
-            where: old,
+            where: { ...old, reversals: { none: {} } },
             select: { id: true },
             take: RETENTION_BATCH,
           })
@@ -287,6 +310,7 @@ export async function pruneDetachedFinancialRecords(
     entriesDeleted: deletedEntries.count,
     lotsDeleted: lots.count,
     paymentsDeleted: payments.count,
+    reversalsDeleted: reversals.count,
     consentsDeleted: consents.count,
   };
   logger.info('billing: detached financial records past retention deleted', {

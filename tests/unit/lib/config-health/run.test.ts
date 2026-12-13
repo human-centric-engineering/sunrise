@@ -139,6 +139,7 @@ describe('runConfigHealthChecks', () => {
       'ai_charging_missing_tier',
       'ai_charging_unrated_model',
       'ai_charging_sweep_failing',
+      'ai_charging_refund_undecided',
       'ai_charging_refund_failed',
       'db_pooler',
     ]);
@@ -163,6 +164,7 @@ describe('runConfigHealthChecks', () => {
       'ai_charging_missing_tier',
       'ai_charging_unrated_model',
       'ai_charging_sweep_failing',
+      'ai_charging_refund_undecided',
       'ai_charging_refund_failed',
       'db_pooler',
       'CRON_SECRET',

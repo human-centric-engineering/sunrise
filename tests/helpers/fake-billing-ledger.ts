@@ -27,8 +27,37 @@ export interface FakeLot {
   periodStart: Date | null;
   reference: string | null;
   reason: string | null;
+  /** A pack's payment (t-1217): unique, as the migration makes it. */
+  paymentId: string | null;
   orgId: string | null;
   createdAt: Date;
+}
+
+/** A refund's or lost dispute's record (t-1239). */
+export interface FakeReversal {
+  id: string;
+  kind: string;
+  key: string;
+  providerRef: string | null;
+  amountMinor: bigint;
+  currency: string;
+  reason: string | null;
+  note: string | null;
+  learnedAt: Date;
+  decidedAt: Date | null;
+  decidedBy: string | null;
+  decisionReason: string | null;
+  requestedMicros: bigint | null;
+  removedMicros: bigint | null;
+  reach: string | null;
+  movementId: string | null;
+  failedAt: Date | null;
+  failureSettledAt: Date | null;
+  givenBackMicros: bigint | null;
+  paymentId: string;
+  orgId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface FakeEntry {
@@ -155,6 +184,8 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
   const lots: FakeLot[] = [];
   const entries: FakeEntry[] = [];
   const failed: FakeFailedCharge[] = [];
+  const reversals: FakeReversal[] = [];
+  const audits: Record<string, unknown>[] = [];
   let seq = 0;
   let clock = 0;
   const nextId = (prefix: string) => `${prefix}${(++seq).toString().padStart(6, '0')}`;
@@ -182,6 +213,15 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     // Hoisted below: a function declaration's object, filled before first use.
     get failedAiCharge() {
       return failedAiCharge;
+    },
+    get billingPaymentReversal() {
+      return billingPaymentReversal;
+    },
+    aiAdminAuditLog: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        audits.push(data);
+        return { id: nextId('audit'), ...data };
+      },
     },
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
@@ -266,8 +306,16 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
         lots
           .filter((lot) => matches(lot as unknown as Record<string, unknown>, where))
           .map((lot) => pick(lot as unknown as Record<string, unknown>, select)),
-      findUnique: async ({ where, select }: { where: { id: string }; select?: unknown }) => {
-        const lot = lots.find((l) => l.id === where.id);
+      findUnique: async ({
+        where,
+        select,
+      }: {
+        where: { id?: string; paymentId?: string };
+        select?: unknown;
+      }) => {
+        const lot = lots.find((l) =>
+          where.id !== undefined ? l.id === where.id : l.paymentId === where.paymentId
+        );
         return lot ? pick(lot as unknown as Record<string, unknown>, select) : null;
       },
       findFirst: async ({ where, select }: { where?: Where; select?: unknown }) => {
@@ -287,6 +335,9 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
         ) {
           throw uniqueViolation('(orgId, planKey, periodStart)');
         }
+        if (data.paymentId != null && lots.some((l) => l.paymentId === data.paymentId)) {
+          throw uniqueViolation('paymentId');
+        }
         const lot: FakeLot = {
           id: nextId('lot'),
           kind: data.kind ?? 'GRANT',
@@ -300,6 +351,7 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
           periodStart: data.periodStart ?? null,
           reference: data.reference ?? null,
           reason: data.reason ?? null,
+          paymentId: data.paymentId ?? null,
           orgId: data.orgId ?? null,
           createdAt: created(),
         };
@@ -398,6 +450,22 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
           .filter((e) => matches(e as unknown as Record<string, unknown>, where))
           .sort((a, b) => a.part - b.part)
           .map((e) => entryView(e, select)),
+      /** By lot and kind, summing amounts: what a pack's credits read (t-1239). */
+      groupBy: async ({ where }: { by: string[]; where?: Where }) => {
+        const sums = new Map<string, { lotId: string | null; kind: string; sum: bigint }>();
+        for (const e of entries) {
+          if (!matches(e as unknown as Record<string, unknown>, where)) continue;
+          const key = `${e.lotId ?? ''}|${e.kind}`;
+          const known = sums.get(key) ?? { lotId: e.lotId, kind: e.kind, sum: 0n };
+          known.sum += e.amountMicros;
+          sums.set(key, known);
+        }
+        return [...sums.values()].map(({ lotId, kind, sum }) => ({
+          lotId,
+          kind,
+          _sum: { amountMicros: sum },
+        }));
+      },
     },
   };
 
@@ -488,6 +556,94 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     },
   };
 
+  const billingPaymentReversal = {
+    findMany: async ({
+      where,
+      select,
+      orderBy,
+      take,
+    }: {
+      where?: Where;
+      select?: unknown;
+      orderBy?: unknown;
+      take?: number;
+    }) =>
+      ordered(
+        reversals.filter((row) => matches(row as unknown as Record<string, unknown>, where)),
+        orderBy
+      )
+        .slice(0, take ?? reversals.length)
+        .map((row) => pick(row as unknown as Record<string, unknown>, select)),
+    findFirst: async ({ where, select }: { where?: Where; select?: unknown }) => {
+      const row = reversals.find((r) => matches(r as unknown as Record<string, unknown>, where));
+      return row ? pick(row as unknown as Record<string, unknown>, select) : null;
+    },
+    create: async ({ data, select }: { data: Partial<FakeReversal>; select?: unknown }) => {
+      if (reversals.some((r) => r.paymentId === data.paymentId && r.key === data.key)) {
+        throw uniqueViolation('(paymentId, key)');
+      }
+      const at = created();
+      const row: FakeReversal = {
+        id: nextId('rev'),
+        kind: data.kind ?? 'REFUND',
+        key: data.key ?? '',
+        providerRef: data.providerRef ?? null,
+        amountMinor: data.amountMinor ?? 0n,
+        currency: data.currency ?? 'gbp',
+        reason: data.reason ?? null,
+        note: data.note ?? null,
+        learnedAt: data.learnedAt ?? at,
+        decidedAt: null,
+        decidedBy: null,
+        decisionReason: null,
+        requestedMicros: null,
+        removedMicros: null,
+        reach: null,
+        movementId: null,
+        failedAt: null,
+        failureSettledAt: null,
+        givenBackMicros: null,
+        paymentId: data.paymentId ?? '',
+        orgId: data.orgId ?? null,
+        createdAt: at,
+        updatedAt: at,
+      };
+      reversals.push(row);
+      return pick(row as unknown as Record<string, unknown>, select);
+    },
+    update: async ({ where, data }: { where: { id: string }; data: Partial<FakeReversal> }) => {
+      const row = reversals.find((r) => r.id === where.id);
+      if (!row) throw new Error('fake ledger: no reversal');
+      Object.assign(row, data);
+      return { ...row };
+    },
+    updateMany: async ({ where, data }: { where: Where; data: Partial<FakeReversal> }) => {
+      let count = 0;
+      for (const row of reversals) {
+        if (matches(row as unknown as Record<string, unknown>, where)) {
+          Object.assign(row, data);
+          count += 1;
+        }
+      }
+      return { count };
+    },
+    /** By payment, summing what decisions removed and gave back. */
+    groupBy: async ({ where }: { by: string[]; where?: Where }) => {
+      const sums = new Map<string, { removed: bigint; back: bigint }>();
+      for (const row of reversals) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        const known = sums.get(row.paymentId) ?? { removed: 0n, back: 0n };
+        known.removed += row.removedMicros ?? 0n;
+        known.back += row.givenBackMicros ?? 0n;
+        sums.set(row.paymentId, known);
+      }
+      return [...sums.entries()].map(([paymentId, { removed, back }]) => ({
+        paymentId,
+        _sum: { removedMicros: removed, givenBackMicros: back },
+      }));
+    },
+  };
+
   const client = {
     ...tx,
     $transaction: async <T>(fn: (client: typeof tx) => Promise<T>): Promise<T> => fn(tx),
@@ -509,7 +665,7 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     };
   }
 
-  return { client, tx, accounts, lots, entries, failed, orgs, invariants };
+  return { client, tx, accounts, lots, entries, failed, reversals, audits, orgs, invariants };
 }
 
 export type FakeLedgerDb = ReturnType<typeof createFakeLedgerDb>;

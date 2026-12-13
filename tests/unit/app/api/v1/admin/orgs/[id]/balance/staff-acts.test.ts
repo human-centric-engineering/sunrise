@@ -1,9 +1,8 @@
 /**
  * Unit Tests: POST /api/v1/admin/orgs/[id]/balance/{grants,adjustments,offline-purchases,
- * refund-failures,waiting-charges,waiting-charges/retry} and
- * lib/billing/balance/staff-route.ts (§144 t-1216; the failed-refund
- * resolution, t-1232; writing off waiting AI charges, t-1233; trying them
- * again, t-1237)
+ * waiting-charges,waiting-charges/retry} and lib/billing/balance/staff-route.ts
+ * (§144 t-1216; writing off waiting AI charges, t-1233; trying them again,
+ * t-1237). Refund decisions have their own route and test (t-1239).
  *
  * Real `withAdminAuth`, `staffBalanceRoute`, `balanceErrorResponse`,
  * `toWire` and the request schemas; the three `lib/billing/balance/staff`
@@ -62,7 +61,6 @@ const mockActs = vi.hoisted(() => ({
   grantBalance: vi.fn(),
   adjustBalance: vi.fn(),
   recordOfflinePurchase: vi.fn(),
-  settleRefundFailure: vi.fn(),
   writeOffWaitingCharges: vi.fn(),
   retryWaitingCharges: vi.fn(),
 }));
@@ -74,7 +72,6 @@ vi.mock('@/lib/billing/balance/staff', async (importOriginal) => ({
 import { POST as GRANT } from '@/app/api/v1/admin/orgs/[id]/balance/grants/route';
 import { POST as ADJUST } from '@/app/api/v1/admin/orgs/[id]/balance/adjustments/route';
 import { POST as OFFLINE } from '@/app/api/v1/admin/orgs/[id]/balance/offline-purchases/route';
-import { POST as SETTLE } from '@/app/api/v1/admin/orgs/[id]/balance/refund-failures/route';
 import { POST as WRITE_OFF } from '@/app/api/v1/admin/orgs/[id]/balance/waiting-charges/route';
 import { POST as RETRY } from '@/app/api/v1/admin/orgs/[id]/balance/waiting-charges/retry/route';
 import { BalanceError, type BalanceErrorCode } from '@/lib/billing/balance/debit';
@@ -169,14 +166,6 @@ const ROUTES = [
     body: OFFLINE_BODY,
     act: mockActs.recordOfflinePurchase,
     action: 'org.balance.offline_purchase',
-  },
-  {
-    name: 'refund-failures',
-    handler: SETTLE,
-    path: 'refund-failures',
-    body: { paymentId: 'pay_1', refundFailureMicros: '4000000', reason: 'Paid by bank transfer' },
-    act: mockActs.settleRefundFailure,
-    action: 'org.balance.refund_failure_settled',
   },
   {
     name: 'waiting-charges',
@@ -445,127 +434,6 @@ describe('POST …/balance/adjustments', () => {
 
     expect(res.status).toBe(400);
     expect(mockActs.adjustBalance).not.toHaveBeenCalled();
-    expect(mockLogAdminAction).not.toHaveBeenCalled();
-  });
-});
-
-describe('a pack’s failed refund resolved (t-1232)', () => {
-  const CLEARED = { ...RESULT, refundFailure: { paymentId: 'pay_1', micros: 4_000_000n } };
-
-  it('an adjustment naming the payment passes it to the act and audits it with what was cleared', async () => {
-    mockActs.adjustBalance.mockResolvedValue(CLEARED);
-
-    const res = await call(ADJUST, 'adjustments', {
-      amountMicros: '4000000',
-      reason: 'Refund pi_1 failed: credits given back',
-      refundFailurePaymentId: 'pay_1',
-      refundFailureMicros: '4000000',
-    });
-
-    expect(res.status).toBe(201);
-    expect(mockActs.adjustBalance).toHaveBeenCalledWith(OTHER, {
-      amountMicros: 4_000_000n,
-      reason: 'Refund pi_1 failed: credits given back',
-      refundFailurePaymentId: 'pay_1',
-      refundFailureMicros: 4_000_000n,
-    });
-    expect(mockLogAdminAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: USER_ID,
-        action: 'org.balance.adjust',
-        entityId: OTHER,
-        metadata: expect.objectContaining({
-          amountMicros: '4000000',
-          reason: 'Refund pi_1 failed: credits given back',
-          refundFailurePaymentId: 'pay_1',
-          refundFailureMicros: '4000000',
-          refundFailure: { paymentId: 'pay_1', micros: '4000000' },
-        }),
-      })
-    );
-  });
-
-  it('settling another way passes the payment and reason, and audits who, why and what was cleared', async () => {
-    mockActs.settleRefundFailure.mockResolvedValue({
-      lotId: null,
-      entryIds: [],
-      balanceAfterMicros: 6_000_000n,
-      refundFailure: { paymentId: 'pay_1', micros: 4_000_000n },
-    });
-
-    const res = await call(SETTLE, 'refund-failures', {
-      paymentId: ' pay_1 ',
-      refundFailureMicros: '4000000',
-      reason: ' Paid by bank transfer ',
-    });
-    const out = await json(res);
-
-    expect(res.status).toBe(201);
-    expect(mockActs.settleRefundFailure).toHaveBeenCalledWith(OTHER, {
-      paymentId: 'pay_1',
-      refundFailureMicros: 4_000_000n,
-      reason: 'Paid by bank transfer',
-    });
-    expect(out.data).toEqual({
-      lotId: null,
-      entryIds: [],
-      balanceAfterMicros: '6000000',
-      refundFailure: { paymentId: 'pay_1', micros: '4000000' },
-    });
-    expect(mockLogAdminAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: USER_ID,
-        action: 'org.balance.refund_failure_settled',
-        metadata: expect.objectContaining({
-          paymentId: 'pay_1',
-          reason: 'Paid by bank transfer',
-        }),
-      })
-    );
-  });
-
-  it('answers 404 when the payment carries no mark, and audits nothing', async () => {
-    mockActs.settleRefundFailure.mockRejectedValue(
-      new BalanceError('NOT_FOUND', 'That payment has no failed refund to resolve')
-    );
-
-    const res = await call(SETTLE, 'refund-failures', {
-      paymentId: 'pay_1',
-      refundFailureMicros: '1',
-      reason: 'r',
-    });
-
-    expect(res.status).toBe(404);
-    expect(mockLogAdminAction).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['no reason', { paymentId: 'pay_1', refundFailureMicros: '1' }],
-    ['a blank reason', { paymentId: 'pay_1', refundFailureMicros: '1', reason: '   ' }],
-    ['no payment', { refundFailureMicros: '1', reason: 'r' }],
-    ['no mark', { paymentId: 'pay_1', reason: 'r' }],
-    [
-      'an unknown field',
-      { paymentId: 'pay_1', refundFailureMicros: '1', reason: 'r', amountMicros: '5' },
-    ],
-  ])('refuses settling with %s, with 400, and calls nothing', async (_name, body) => {
-    const res = await call(SETTLE, 'refund-failures', body);
-
-    expect(res.status).toBe(400);
-    expect(mockActs.settleRefundFailure).not.toHaveBeenCalled();
-  });
-
-  it('refuses a user who is not a platform admin, calling nothing', async () => {
-    mockGetSession.mockResolvedValue(session('USER'));
-
-    const res = await call(SETTLE, 'refund-failures', {
-      paymentId: 'pay_1',
-      refundFailureMicros: '1',
-      reason: 'r',
-    });
-
-    expect(res.status).toBe(403);
-    expect(mockActs.settleRefundFailure).not.toHaveBeenCalled();
     expect(mockLogAdminAction).not.toHaveBeenCalled();
   });
 });

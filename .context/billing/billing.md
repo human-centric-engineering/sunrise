@@ -100,7 +100,9 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
      `payment_intent.payment_failed`, `charge.refunded`,
      `charge.dispute.created` and `charge.dispute.closed`; and
      `charge.refund.updated` and `refund.failed`, so a refund that later
-     fails or is cancelled is told to staff (prepaid-balances.md, t-1232).
+     fails or is cancelled marks its record (prepaid-balances.md, t-1232,
+     t-1239). A refund made with `metadata.sunrise_note` passes that note
+     to the app's refund rule.
      Automatic
      top-up ([prepaid-balances.md](./prepaid-balances.md#automatic-top-up))
      needs no others: its invoice's payment raises the same
@@ -561,9 +563,11 @@ the payment's reference. They take the same steps with the payment in
 place of the subscription: the org is found by the customer, else by the
 org id in the payment's metadata (a dispute names no customer); under the
 lock the payment is fetched, and `reconcilePayment` takes the org's
-account row and brings the payment, its one lot, its refunds and its
-dispute up to the provider's state
-([prepaid-balances.md](./prepaid-balances.md#buying-a-pack)). One for a
+account row and brings the payment and its one lot up to the provider's
+state, keeping a record of each refund and a lost dispute for the app's
+rule or staff to decide what it does to credits
+([prepaid-balances.md](./prepaid-balances.md#refunds-and-disputes),
+t-1239). One for a
 payment the platform did not start (a subscription's invoice) is recorded
 `no_payment` and changes nothing.
 
@@ -1350,8 +1354,9 @@ second read of the provider:
   `total_taxes[].amount`, `amountMinor` its `total_excluding_tax`, and
   `invoiceRef` the invoice's id.
 - **A refund is counted before tax too.** Stripe's refunded amount on a
-  charge includes the tax refunded, and §144 takes back the share of a lot
-  that `refundedMinor` is of `amountMinor`. So the adapter gives
+  charge includes the tax refunded, and §144 keeps each refund's amount
+  before tax beside `amountMinor` (each single refund's, in
+  `ProviderPayment.refunds`, the same way). So the adapter gives
   `refundedMinor` as the refunded amount × `amountMinor` ÷
   (`amountMinor` + `taxMinor`), rounded half up: a £9.00 pack with £1.80
   tax, refunded in full (£10.80), is 900 of 900 and not 1,080 of 900.

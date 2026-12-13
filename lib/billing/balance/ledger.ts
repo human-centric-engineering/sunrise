@@ -292,15 +292,17 @@ export class LockedLedger {
    * Debit `amountMicros` (zero or more) from the lots in draw order: one entry
    * per lot drawn, numbered from 0, and one with no lot for what no lot held.
    * `firstFields` go on part 0 only (an idempotency key); `fields` on every part.
+   * `movement` joins the entries to ones already written (a refund's removal
+   * from its pack, then from other lots, t-1239); left out, a new one.
    */
   async draw(
     kind: BillingEntryKind,
     amountMicros: bigint,
     fields: EntryFields,
-    firstFields: EntryFields = {}
+    firstFields: EntryFields = {},
+    movement: Movement = new Movement()
   ): Promise<WrittenEntry[]> {
     const parts = planDraw(await this.drawableLots(), amountMicros);
-    const movement = new Movement();
     const written: WrittenEntry[] = [];
     for (const [index, part] of parts.entries()) {
       if (part.lotId !== null) {

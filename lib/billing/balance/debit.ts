@@ -24,7 +24,13 @@ import { AccountOrgMissingError, Movement, withAccountLock } from '@/lib/billing
 import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 
 /** Why a balance operation was refused before it touched anything. */
-export type BalanceErrorCode = 'NOT_PREPAID' | 'INVALID' | 'NOT_FOUND' | 'ORG_NOT_FOUND';
+export type BalanceErrorCode =
+  | 'NOT_PREPAID'
+  | 'INVALID'
+  | 'NOT_FOUND'
+  | 'ORG_NOT_FOUND'
+  /** A refund's credits already decided (t-1239): a decision is applied once. */
+  | 'ALREADY_DECIDED';
 
 export class BalanceError extends Error {
   constructor(

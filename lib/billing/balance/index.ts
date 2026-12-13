@@ -23,4 +23,22 @@ export {
   type RefundDebitResult,
 } from '@/lib/billing/balance/debit';
 export { isAdmittedWork, withAdmittedWork } from '@/lib/billing/balance/gate';
+export {
+  decideRefund,
+  settleFailedRefund,
+  type DecideRefundInput,
+  type FailedRefundSettled,
+  type RefundActor,
+  type RefundDecided,
+  type SettleFailedRefundInput,
+} from '@/lib/billing/balance/refund-decisions';
+export {
+  defaultRefundDecision,
+  REMOVAL_REACHES,
+  type RefundDecision,
+  type RefundDecisionRule,
+  type RefundFacts,
+  type RefundKind,
+  type RemovalReach,
+} from '@/lib/billing/balance/refund-rule';
 export { mayStartWork, type StartWorkAnswer } from '@/lib/billing/balance/start';

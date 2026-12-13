@@ -356,34 +356,19 @@ export interface AdjustFormProps {
   measure: BalanceMeasure;
   /** The balance now, in micros, which a correction down may not pass. */
   balanceMicros: string;
-  /**
-   * Give back the credits a pack's failed refund took (t-1232): the form
-   * opens filled with the amount and a reason naming the payment, adds to
-   * the balance, and the save clears the payment's mark.
-   */
-  refundFailure?: { paymentId: string; amountMicros: string };
 }
 
-export function AdjustBalanceDialog({
-  orgId,
-  measure,
-  balanceMicros,
-  refundFailure,
-}: AdjustFormProps) {
+export function AdjustBalanceDialog({ orgId, measure, balanceMicros }: AdjustFormProps) {
   const t = useTranslations('englishOnly.staff.orgAi.forms');
   const locale = useLocale();
   const router = useRouter();
-  const initialAmount = refundFailure ? microsDecimal(refundFailure.amountMicros) : '';
-  const initialReason = refundFailure
-    ? t('refundFailure.giveBackReason', { payment: refundFailure.paymentId })
-    : '';
   const [direction, setDirection] = useState<'up' | 'down'>('up');
-  const [amount, setAmount] = useState(initialAmount);
-  const [reason, setReason] = useState(initialReason);
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
   const reset = () => {
     setDirection('up');
-    setAmount(initialAmount);
-    setReason(initialReason);
+    setAmount('');
+    setReason('');
   };
   const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
     t('adjust.failed'),
@@ -410,12 +395,6 @@ export function AdjustBalanceDialog({
         body: {
           amountMicros: (direction === 'down' ? -micros : micros).toString(),
           reason: reason.trim(),
-          ...(refundFailure
-            ? {
-                refundFailurePaymentId: refundFailure.paymentId,
-                refundFailureMicros: refundFailure.amountMicros,
-              }
-            : {}),
         },
       });
       setOpen(false);
@@ -431,16 +410,9 @@ export function AdjustBalanceDialog({
   const current = balanceAmount(locale, balanceMicros, measure);
   return (
     <StaffDialog
-      trigger={refundFailure ? t('refundFailure.giveBack') : t('adjust.trigger')}
-      title={refundFailure ? t('refundFailure.giveBackTitle') : t('adjust.title')}
-      description={
-        refundFailure
-          ? t('refundFailure.giveBackDescription', {
-              amount: balanceAmount(locale, refundFailure.amountMicros, measure),
-              balance: current,
-            })
-          : t('adjust.current', { balance: current })
-      }
+      trigger={t('adjust.trigger')}
+      title={t('adjust.title')}
+      description={t('adjust.current', { balance: current })}
       submitLabel={direction === 'down' ? t('adjust.submitDown') : t('adjust.submitUp')}
       pending={pending}
       open={open}
@@ -449,8 +421,7 @@ export function AdjustBalanceDialog({
       failure={save.failure}
       dialog={dialog}
     >
-      {/* Giving a failed refund's credits back only ever adds (t-1232). */}
-      <fieldset className="space-y-1.5" hidden={refundFailure !== undefined}>
+      <fieldset className="space-y-1.5">
         <legend className="text-sm font-medium">
           {t('adjust.direction')}{' '}
           <FieldHelp title={t('adjust.direction')}>
@@ -482,7 +453,7 @@ export function AdjustBalanceDialog({
         <Label htmlFor="adjust-amount">
           {t('amountIn', { unit: unitsLabel(measure) })}{' '}
           <FieldHelp title={t('amountIn', { unit: unitsLabel(measure) })}>
-            <p>{refundFailure ? t('help.giveBackAmount') : t('help.adjustAmount')}</p>
+            <p>{t('help.adjustAmount')}</p>
           </FieldHelp>
         </Label>
         <Input
@@ -498,40 +469,99 @@ export function AdjustBalanceDialog({
   );
 }
 
-// ─── A failed refund settled another way (t-1232) ───────────────────────────
+// ─── Deciding a refund's credits (t-1239) ───────────────────────────────────
 
-export interface SettleRefundFailureProps {
+/**
+ * Which of a refund record's acts a dialog makes: remove the pack's unused
+ * credits, remove another amount, or leave the balance alone; or, for a
+ * refund that failed after credits were removed for it, give them back or
+ * leave the balance alone.
+ */
+export type RefundDecisionMode = 'unused' | 'other' | 'keep' | 'give_back' | 'keep_failed';
+
+export interface RefundDecisionProps {
   orgId: string;
-  paymentId: string;
-  /** The mark's micros as this page shows it, so a mark changed since is refused. */
-  markMicros: string;
+  recordId: string;
+  mode: RefundDecisionMode;
+  measure: BalanceMeasure;
+  /**
+   * The amount the act is about, in micros: the unused credits (`unused`),
+   * the most that can be removed (`other`), or what was removed for a failed
+   * refund (`give_back`). Unused for the two that leave the balance alone.
+   */
+  amountMicros: string;
+  /** The balance now, in micros, shown when giving credits back. */
+  balanceMicros: string;
 }
 
-/** Mark a pack's failed refund settled another way: a reason, and the mark clears. */
-export function SettleRefundFailureDialog({
+/**
+ * One act on a refund record, as a dialog with a reason (and, for another
+ * amount or a give-back, the amount). Posts to the refund decisions route,
+ * which applies it once: a record decided meanwhile is refused (409) and
+ * the page is read again after any save.
+ */
+export function RefundDecisionDialog({
   orgId,
-  paymentId,
-  markMicros,
-}: SettleRefundFailureProps) {
+  recordId,
+  mode,
+  measure,
+  amountMicros,
+  balanceMicros,
+}: RefundDecisionProps) {
   const t = useTranslations('englishOnly.staff.orgAi.forms');
+  const locale = useLocale();
   const router = useRouter();
-  const [reason, setReason] = useState('');
-  const reset = () => setReason('');
+  const initialAmount = mode === 'give_back' ? microsDecimal(amountMicros) : '';
+  const initialReason =
+    mode === 'give_back' ? t('refund.giveBackReason', { record: recordId }) : '';
+  const [amount, setAmount] = useState(initialAmount);
+  const [reason, setReason] = useState(initialReason);
+  const reset = () => {
+    setAmount(initialAmount);
+    setReason(initialReason);
+  };
   const { open, setOpen, pending, setPending, save, dialog } = useStaffDialog(
-    t('refundFailure.settleFailed'),
+    t('refund.failed'),
     reset
   );
-  const fieldId = `settle-reason-${paymentId}`;
+  const typesAmount = mode === 'other' || mode === 'give_back';
+  const amountId = `refund-amount-${mode}-${recordId}`;
+  const reasonId = `refund-reason-${mode}-${recordId}`;
+  const limit = toBigInt(amountMicros);
+  const shown = balanceAmount(locale, amountMicros, measure);
 
   const submit = async () => {
     save.clear();
     const check = problemList();
-    if (!reasonSchema.safeParse(reason).success) check.add(fieldId, t('invalidReason'));
+    const micros = typesAmount ? parseScaled(amount, 6) : null;
+    if (typesAmount) {
+      if (micros === null || micros < 0n || (mode === 'other' && micros === 0n)) {
+        check.add(amountId, t('invalidAmount'));
+      } else if (micros > limit) {
+        check.add(
+          amountId,
+          mode === 'other'
+            ? t('refund.tooMuch', { amount: shown })
+            : t('refund.tooMuchBack', { amount: shown })
+        );
+      }
+    }
+    if (!reasonSchema.safeParse(reason).success) check.add(reasonId, t('invalidReason'));
     if (save.block(check.problems)) return;
+    const body =
+      mode === 'unused'
+        ? { decision: 'remove', amountMicros, reach: 'pack' }
+        : mode === 'other'
+          ? { decision: 'remove', amountMicros: String(micros), reach: 'balance' }
+          : mode === 'give_back'
+            ? { decision: 'settle_failure', giveBackMicros: String(micros) }
+            : mode === 'keep_failed'
+              ? { decision: 'settle_failure', giveBackMicros: '0' }
+              : { decision: 'keep' };
     setPending(true);
     try {
-      await apiClient.post(API.ADMIN.orgBalanceRefundFailures(orgId), {
-        body: { paymentId, refundFailureMicros: markMicros, reason: reason.trim() },
+      await apiClient.post(API.ADMIN.orgBalanceRefundDecisions(orgId), {
+        body: { recordId, ...body, reason: reason.trim() },
       });
       setOpen(false);
       reset();
@@ -543,12 +573,52 @@ export function SettleRefundFailureDialog({
     }
   };
 
+  const copy: Record<
+    RefundDecisionMode,
+    { trigger: string; title: string; description: string; submit: string }
+  > = {
+    unused: {
+      trigger: t('refund.removeUnused'),
+      title: t('refund.removeUnusedTitle'),
+      description: t('refund.removeUnusedDescription', { amount: shown }),
+      submit: t('refund.submitRemove'),
+    },
+    other: {
+      trigger: t('refund.removeOther'),
+      title: t('refund.removeOtherTitle'),
+      description: t('refund.removeOtherDescription', { amount: shown }),
+      submit: t('refund.submitRemove'),
+    },
+    keep: {
+      trigger: t('refund.keep'),
+      title: t('refund.keepTitle'),
+      description: t('refund.keepDescription'),
+      submit: t('refund.submitKeep'),
+    },
+    give_back: {
+      trigger: t('refund.giveBack'),
+      title: t('refund.giveBackTitle'),
+      description: t('refund.giveBackDescription', {
+        amount: shown,
+        balance: balanceAmount(locale, balanceMicros, measure),
+      }),
+      submit: t('refund.submitGiveBack'),
+    },
+    keep_failed: {
+      trigger: t('refund.keepFailed'),
+      title: t('refund.keepFailedTitle'),
+      description: t('refund.keepFailedDescription'),
+      submit: t('refund.submitKeep'),
+    },
+  };
+  const words = copy[mode];
+
   return (
     <StaffDialog
-      trigger={t('refundFailure.settle')}
-      title={t('refundFailure.settleTitle')}
-      description={t('refundFailure.settleDescription')}
-      submitLabel={t('refundFailure.settleSubmit')}
+      trigger={words.trigger}
+      title={words.title}
+      description={words.description}
+      submitLabel={words.submit}
       pending={pending}
       open={open}
       onOpenChange={(next) => (next ? setOpen(true) : dialog.onOpenChange(false))}
@@ -556,7 +626,29 @@ export function SettleRefundFailureDialog({
       failure={save.failure}
       dialog={dialog}
     >
-      <ReasonField id={fieldId} value={reason} onChange={setReason} help={t('help.settleReason')} />
+      {typesAmount && (
+        <div className="space-y-1.5">
+          <Label htmlFor={amountId}>
+            {t('amountIn', { unit: unitsLabel(measure) })}{' '}
+            <FieldHelp title={t('amountIn', { unit: unitsLabel(measure) })}>
+              <p>{mode === 'give_back' ? t('help.giveBackAmount') : t('help.refundAmount')}</p>
+            </FieldHelp>
+          </Label>
+          <Input
+            id={amountId}
+            name={amountId}
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        </div>
+      )}
+      <ReasonField
+        id={reasonId}
+        value={reason}
+        onChange={setReason}
+        help={t('help.refundReason')}
+      />
     </StaffDialog>
   );
 }

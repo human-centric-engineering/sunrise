@@ -40,6 +40,7 @@ Each section describes the design whether or not its task has merged.
 | Never charging use made while exempt or before charging was on        | t-1235 | **Built** |
 | Staff trying a waiting AI charge again from the org page              | t-1237 | **Built** |
 | Deleting an erased org's top-up consents with its other records       | t-1236 | **Built** |
+| A refund has no fixed effect on credits: a record, one rule, staff    | t-1239 | **Built** |
 | Credits only: the two other ways removed ([Not built](#not-built))    | t-1238 | **Built** |
 | Charging use made while billing setup was broken, once it is fixed    | t-1240 | **Built** |
 | Top-up pauses on a withdrawn pack or a price that starts adding tax   | t-1241 | **Built** |
@@ -178,6 +179,20 @@ screens only. No migration changed what the database holds. Calls recorded
 on t-1238: `way` stays, optional, so a later way is a new value and not a
 breaking change; the subscription's currency stays, because packs read it.
 
+**What t-1239 changed.** A refund has no fixed effect on credits (owner
+ruling, 12 Dec 2026): `BillingPaymentReversal` (migration
+`20261213110000_refund_decisions`, which also drops `BillingPayment`'s
+share and failed-refund columns), the rule `refundDecision` on
+`setAiCharging()` with `defaultRefundDecision`, the action `decideRefund()`
+and `settleFailedRefund()` exported from `@/lib/billing/balance`, the route
+`…/balance/refund-decisions`, the staff list (`OrgRefundDecisions`), the
+config-health check `ai_charging_refund_undecided`, and Stripe's single
+refunds (`ProviderPayment.refunds`). It replaces t-1217's refund rule and
+the refund share, t-1231's ordering of a partial refund's share (credits
+that expired are still never removed again), and t-1232's mark and its
+second way out ([Refunds and disputes](#refunds-and-disputes)). Calls
+recorded on t-1239.
+
 **What t-1222 built.** `GET /api/v1/admin/billing/ledger/export`
 (`lib/billing/balance/ledger-export.ts`), streamed through the billing
 exports' CSV writer (`lib/billing/balance/csv.ts`), and the guide
@@ -208,10 +223,8 @@ row commits before the provider is called, so a page handed out always has
 its row (review round 2; the spec's three steps are under the lock, the
 provider call is not); a paid amount that differs from the price, or a currency
 other than the one sold, is logged and the lot still made; the lot expires
-the pack's days from when the webhook first sees it paid; under `lot_only`
-the payment's `refundedMicros` holds the share the refunds account for,
-not what was taken, so a later refund or dispute never takes the part
-given away; the org buys in its account's currency, else its
+the pack's days from when the webhook first sees it paid; (a call on the
+refund share here was replaced by t-1239's records); the org buys in its account's currency, else its
 subscription's, else the app's first; a pack checkout saves no card
 (t-1218's, with consent); `oneOffCheckout` is declared on the provider's
 registration as `tax` is; Stripe's payment is read from its Checkout
@@ -291,7 +304,8 @@ left open, the call is recorded on t-1219.
 | Price lists are rows platform staff publish from an admin page, not constants in code                                                                                                         | 2026-12-06 |
 | A prepaid balance and §110's monthly spend limit both apply; work stops at whichever is reached first                                                                                         | 2026-12-06 |
 | A model with no token rate is charged at vendor cost plus a fallback markup; with no fallback set the call is refused                                                                         | 2026-12-06 |
-| A lost dispute on value already spent takes the balance negative, and new work stops                                                                                                          | 2026-12-06 |
+| A lost dispute on value already spent takes the balance negative, and new work stops (a default an app can replace since 12 Dec)                                                              | 2026-12-06 |
+| A refund has no fixed effect on credits: Sunrise keeps a record, the app's rule decides, staff by default                                                                                     | 2026-12-12 |
 | Reporting by financial period is deferred; until then staff export the ledger as a CSV                                                                                                        | 2026-12-06 |
 
 ## What the tree has, and has not
@@ -354,7 +368,7 @@ setAiCharging({
   rule: 'cost_plus_markup', // or 'per_native_token', or the key of a rule the app registers
   reserveMicros: 0n, // new work is refused below this; see The reserve check
   ownKeyFee: false, // whether calls on the org's own key (§137) are charged a fee
-  refundRule: 'claw_back', // or 'lot_only'; see Refunds and disputes
+  refundDecision: defaultRefundDecision, // what a refund or lost dispute does to credits; see Refunds and disputes
   topUpMaximumIncludesTax: true, // see Automatic top-up
   exempt: ({ orgId }) => orgId === INSTALL_ORG_ID, // orgs never charged; this is the default
 });
@@ -517,7 +531,6 @@ the pricing function. Everything after is integer arithmetic on `BigInt`.
 | A charge   | Computed exactly as a fraction, rounded half up to a whole micro, once per call   |
 | A purchase | No rounding: a pack is a whole number of micros for a whole number of minor units |
 
-| A refund's share | Rounded half up to a whole micro; a payment's last refund takes what is left |
 | Showing a balance | Rounded down for display only; the stored figure is never rounded |
 
 So a call's rounding error is at most half a micro, and it does not build up.
@@ -771,16 +784,17 @@ version need no org scope.
 
 All in `prisma/schema/platform.prisma`. None is under a reserved tier.
 
-| Model                | One per                        | Holds                                                                                                                                                                                                                                    |
-| -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PriceBookVersion`   | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
-| `OrgPricingTerm`     | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
-| `OrgBillingAccount`  | Org                            | Currency, `balanceMicros`, `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`, `topUpMaximumNotifiedAt`                          |
-| `BillingLot`         | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
-| `BillingLedgerEntry` | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
-| `BillingPayment`     | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, micros reversed, dispute state, whether a top-up, whether its checkout saved the card                                                 |
-| `TopUpConsent`       | Agreement to automatic charges | Who agreed, when, the terms shown and their locale, the settings agreed to, the price list version, when it ended                                                                                                                        |
-| `FailedAiCharge`     | Cost row whose charge failed   | The cost row, its operation and activity, own key or not, when the call was made, when charging it first and last failed, the last error's class or code (t-1233)                                                                        |
+| Model                    | One per                        | Holds                                                                                                                                                                                                                                    |
+| ------------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PriceBookVersion`       | Version                        | Number, status, `effectiveFrom`, `content`, note, `publishedAt`, `publishedById`                                                                                                                                                         |
+| `OrgPricingTerm`         | Change to an org's terms       | Kind, value, `effectiveFrom`, reason                                                                                                                                                                                                     |
+| `OrgBillingAccount`      | Org                            | Currency, `balanceMicros`, `chargedThrough` (the sweep's watermark), `chargeSweepFailingSince`, top-up settings (on, threshold, pack, monthly maximum), `topUpDueAt`, `topUpPausedAt`, `topUpMaximumNotifiedAt`                          |
+| `BillingLot`             | Purchase, allowance or grant   | Kind, `amountMicros`, `remainingMicros`, `moneyValueMinor`, currency, `expiresAt`, version, and what it came from (payment, plan and period, or reference)                                                                               |
+| `BillingLedgerEntry`     | Movement                       | Kind, signed `amountMicros`, `balanceAfterMicros`, the lot, `costLogId` and `part` or the activity and its `idempotencyKey`, the entry it reverses, the pricing it used (with `notCharged` and `lateVersion`), `occurredAt`, `createdAt` |
+| `BillingPayment`         | One-off payment                | Provider, payment and invoice references, pack, version, `status`, amounts paid, tax and refunded, dispute state, whether a top-up, whether its checkout saved the card                                                                  |
+| `BillingPaymentReversal` | Refund or lost dispute         | Kind, the money, when learned of, the provider's reference, reason and note, and the credits decision: when, by whom, what was removed; a failed refund and how staff settled it (t-1239)                                                |
+| `TopUpConsent`           | Agreement to automatic charges | Who agreed, when, the terms shown and their locale, the settings agreed to, the price list version, when it ended                                                                                                                        |
+| `FailedAiCharge`         | Cost row whose charge failed   | The cost row, its operation and activity, own key or not, when the call was made, when charging it first and last failed, the last error's class or code (t-1233)                                                                        |
 
 **The account row is made on first need, never by hand.** Every writer and
 the gate's read first run `INSERT … ON CONFLICT ("orgId") DO NOTHING` for the
@@ -1337,7 +1351,7 @@ interface ProviderPayment {
   amountMinor: bigint; // paid, before tax
   taxMinor: bigint;
   refundedMinor: bigint; // of amountMinor: before tax, see billing.md; refunds that stand
-  refundFailedMinor?: bigint; // t-1232: refunds failed or cancelled at the provider, before tax
+  refunds?: readonly ProviderRefund[]; // t-1239: one by one, when the adapter can list them
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
 }
@@ -1434,94 +1448,256 @@ finds a paid, refunded payment and applies both.
 
 ## Refunds and disputes
 
-Refunds are made at the provider, by the operator. The platform reacts; it
-has no refund button in this feature.
+Refunds are made at the provider, by the operator. Sunrise hears what was
+refunded and never why: goodwill, a pack bought by mistake and a price
+correction look the same. So **a refund has no fixed effect on credits**
+(owner ruling, 12 Dec 2026: "there should not be a direct deterministic
+relationship between a refund and removing credits. They're two different
+actions"). Sunrise supplies a record, one rule and one action, with
+defaults an app can replace (t-1239). It has no refund button.
 
-- **A refund** takes back the share of the lot the refund is of the payment:
-  `lot.amountMicros × refundedMinor ÷ amountMinor`, less what earlier
-  refunds of the same payment took. It is a `REFUND` entry against that lot.
-- **When the lot has less left than that**, the app's `refundRule` decides:
-  - `claw_back` (the default): the rest is drawn from the org's other lots
-    in debit order, and past them the balance goes negative.
-  - `lot_only`: only what the lot has left is taken, and the app has given
-    the rest away.
-- **A dispute opened** changes nothing: most are answered.
-- **A dispute lost** takes back the lot's amount less what refunds of the
-  same payment have already taken, as `DISPUTE` entries, always by `claw_back` whatever the app's rule (owner ruling): the
-  money is gone. A balance left negative stops new work, as any does.
-- **A dispute won** changes nothing.
-- So a dispute lost on a payment already fully refunded takes nothing
-  more, and one lost after half was refunded takes the other half.
-- **A refund's share rounds half up** to a micro, and the last refund of a
-  payment takes whatever is left of the lot's amount, so the shares of a
-  fully refunded payment sum to the lot exactly.
-- **Credits that expired unused count as already taken back** (owner
-  ruling, t-1231). The part of a lot that lapsed (its `EXPIRY` entries) is
-  not taken again: a refund's share, and a lost dispute's, take nothing for
-  it, from the lot or from any other, under either `refundRule`. The spent
-  part is taken as above, by the app's rule for a refund and always by
-  `claw_back` for a lost dispute.
-  - **A share falls on the spent part first** and on the lapsed part last
-    (t-1231's call). The lapsed part still open is
-    `min(lapsed, lot − share accounted for so far)`, and a share takes what
-    it does not cover, so partial refunds take exactly what one full refund
-    takes, with the same rounding.
-  - **A refund before the lot lapses is as it was**: nothing had lapsed, so
-    it took its share from the lot. What then lapses is what was left, and
-    a later refund takes nothing for it.
-  - **Worked example.** An org buys 500 credits and lets them lapse unused
-    (an `EXPIRY` of 500), then buys another 500. The first pack is refunded
-    in full as goodwill: the refund takes nothing, and the balance stays
-    at 500. Had it spent 200 of the first pack before the rest lapsed, the
-    refund would take those 200 from the second pack under `claw_back` (and
-    nothing under `lot_only`, the first lot having nothing left), leaving
-    300; refunded in two halves, the first half takes the 200 and the
-    second nothing.
+### The record
 
-**A refund that fails at the provider** (owner ruling, t-1232). The
-operator refunds; later the refund fails or is cancelled (a closed card or
-account) and the money returns to the operator. The org then has neither
-its money nor the credits the refund took. **Nothing is given back by
-itself**: the operator usually pays the customer another way, which the
-platform cannot see, so staff decide.
+Each refund Sunrise learns of, and each lost dispute, is a
+`BillingPaymentReversal` row tied to its payment, made by
+`reconcilePayment` under the account row (`syncReversals`,
+`lib/billing/balance/refund-decisions.ts`):
 
-- **Hearing of it.** The adapter maps the provider's refund-failure events
-  to `payment_changed` (Stripe: `charge.refund.updated`, `refund.failed`),
-  and `fetchPayment` counts in `refundedMinor` only the refunds that stand,
-  and in `refundFailedMinor` those that failed or were cancelled.
-- **The mark.** The refunds' share never shrinks, so what it holds past
-  the share of the refunds that stand (less what staff settled another
-  way) was taken for refunds that did not reach the customer. Reconcile
-  records that on the `BillingPayment` (`refundFailedMicros`, the
-  provider's `refundFailedMinor`, `refundFailedAt`), idempotent on the
-  provider's state: **no ledger entry and no balance change.** A refund
-  already failed when the platform first fetched it took nothing, so it is
-  not marked. A retry that succeeds clears the mark by itself and takes
-  nothing more; a lost dispute accounts for the lot and clears it too.
-- **Where staff see it.** Config health's `ai_charging_refund_failed`
-  (warning, presence only) while any mark is unresolved; on the staff org
-  page, in the AI balance, a line per marked payment naming the pack, the
-  amount and the date. The org sees nothing new.
-- **What staff do.** Give the credits back: the adjustment form, filled
-  with the mark's credits and a reason naming the payment, posting
-  `refundFailurePaymentId` with the mark's micros as seen to
-  `…/balance/adjustments`; the share leaves
-  `refundedMicros`, so a retry that later succeeds takes it again. Or mark
-  it settled another way, with a reason (`POST …/balance/refund-failures`):
-  the share is counted in `otherRefundMicros` and stays taken, and a later
-  refund that stands at the provider is taken on top of it, never past the
-  lot. Either
-  clears the mark in the same transaction, audited with who and why;
-  platform staff from the install org only, as every balance act. The
-  filled amount is the refund's share: when part of the pack had lapsed
-  (above) or `lot_only` gave part away, the refund took less, and staff
-  check the movements before saving.
+| Column                                            | Holds                                                                                                           |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `kind`                                            | `REFUND` or `DISPUTE`                                                                                           |
+| `amountMinor`, `currency`                         | The money, before tax. A lost dispute's is what was paid less what was refunded                                 |
+| `learnedAt`                                       | When Sunrise learned of it                                                                                      |
+| `providerRef`, `reason`, `note`                   | The provider's refund reference, its reason code and any note it carried, when it gave them                     |
+| `decidedAt`, `decidedBy`, `decisionReason`        | Null until decided; then when, by whom (`STAFF`, `APP`, the app's `RULE`) and why                               |
+| `requestedMicros`, `removedMicros`, `reach`       | What the decision asked to remove, what the ledger took (zero for "remove nothing"), and how far it could reach |
+| `movementId`                                      | The ledger movement of its `REFUND` or `DISPUTE` entries                                                        |
+| `failedAt`, `failureSettledAt`, `givenBackMicros` | A refund the provider later reports failed or cancelled; when staff settled it, and what they gave back         |
 
-`BillingPayment` holds the lot's share the refunds account for
-(`refundedMicros`) and the share a lost dispute accounts for
-(`disputeMicros`), including any part that lapsed and so took nothing, so
-the two still sum to the lot and each is applied once however the events
-arrive.
+- **One record per refund.** An adapter that lists single refunds
+  (`ProviderPayment.refunds`, optional) gives one record each, matched by
+  its reference (`key` `refund:<ref>`). One that reports only the running
+  total (`refundedMinor`) gives one record per rise (`total:<n>`). A lost
+  dispute is one record (`dispute`). `(paymentId, key)` is unique, so a
+  replayed or reordered event makes no second record, and the rule is asked
+  only when a record is made.
+- **Only a paid payment's.** A payment with no lot has nothing to decide,
+  so a refund reported before it is paid makes a record once it is.
+- **A refund that fails** at the provider marks its record (`failedAt`).
+  Listed refunds say which; a running total that falls marks the
+  standing record that fits the fall (exactly, else the newest that fit
+  within it, else the newest), and what stands short of the total is a new record, in the same
+  report too. A listed refund that a running-total record made
+  earlier already stands for makes no second record. A refund already failed when Sunrise first fetched
+  it reached nobody and makes no record.
+- **A dispute opened, or won,** changes nothing and makes no record: most
+  are answered.
+- **`BillingPayment` keeps** `refundedMinor` (the provider's total, which
+  the status and the screens read), `dispute` and `disputeAppliedAt` (now:
+  when the lost dispute's record was made). Its share columns
+  (`refundedMicros`, `disputeMicros`), the failed-refund mark
+  (`refundFailedMicros`, `refundFailedMinor`, `refundFailedAt`) and
+  `otherRefundMicros` were dropped by t-1239's migration: the record holds
+  what they held, one row per event.
+
+### The rule
+
+On each new record, the app's `refundDecision` (on `setAiCharging()`) is
+given the facts and answers:
+
+```ts
+setAiCharging({
+  // …
+  refundDecision: (facts: RefundFacts) =>
+    | { action: 'remove'; micros: bigint; reach: 'pack' | 'balance' | 'below_zero'; reason?: string }
+    | { action: 'keep'; reason?: string } // remove nothing
+    | { action: 'ask' }, // leave it for a person
+});
+
+interface RefundFacts {
+  recordId: string; orgId: string; paymentId: string; packKey: string;
+  kind: 'refund' | 'dispute';
+  currency: string;
+  paidMinor: bigint;     // what was paid for the pack, before tax
+  refundedMinor: bigint; // refunded so far, this one included
+  amountMinor: bigint;   // this refund, or the lost dispute
+  reason: string | null; // the provider's reason code
+  note: string | null;   // a free-text note the refund carried
+  credits: {
+    packMicros: bigint; unusedMicros: bigint; usedMicros: bigint; expiredMicros: bigint;
+    removedMicros: bigint;   // what earlier decisions for this payment removed, less any given back
+    removableMicros: bigint; // the pack less what expired and what was already removed
+  };
+}
+```
+
+- **How far "remove" reaches is the rule's to say.** `pack`: only what is
+  left of the pack. `balance`: then the org's other credits in debit order,
+  never below zero. `below_zero`: past them, leaving a shortfall that the
+  next credits settle first, and a balance below zero stops new work, as
+  any does.
+- **Every removal is cut to `removableMicros`**, whatever the rule says:
+  credits that expired are never removed again (t-1231), and credits
+  already removed for the payment are never removed twice. This is the one
+  thing Sunrise enforces over a rule. A refund that failed still counts what it
+  removed until staff give it back, so a lost dispute or a refund made again
+  in its place never removes the same credits twice: staff give the failed
+  refund's credits back first, then decide the new one.
+- **A rule that throws, answers anything but the three, or runs past five
+  seconds** (`RULE_TIMEOUT_MS`, one limit across every record one reconcile
+  asks about) leaves the record for a person and logs
+  an error. A rule may be async; it runs inside the webhook's transaction
+  under the account row, so it must not call the provider or wait on
+  anything slow. A blank reason is no reason, and "remove 0" is "keep".
+- **It is part of `setAiCharging()`**, snapshotted and rolled back with the
+  rest of `initAppBilling()`. `defaultRefundDecision` is exported, so a rule
+  can decide some cases and fall through to Sunrise's default for the rest.
+
+### The action
+
+`decideRefund(orgId, recordId, { decision, reason, actor })`, exported from
+`@/lib/billing/balance` for an app's own code and used by Sunrise's route
+and page, applies a decision once: remove N (cut as above, reaching as far
+as the decision says) or nothing (`keep`). In one transaction under the
+account row it writes the `REFUND` or `DISPUTE` ledger entries (one
+movement, from the pack first), the decision on the record, and an admin
+audit row (`org.balance.refund_decided`: who, why, what was asked and what
+was removed). **Deciding twice is refused** (`ALREADY_DECIDED`, 409
+`already_decided` from the route), by whoever decided first, the rule
+included. The actor is staff (`{ kind: 'staff', userId }`) or the app's
+own code (`{ kind: 'app', name, userId? }`); the rule's decisions are
+recorded as `RULE` with no user.
+
+`settleFailedRefund(orgId, recordId, { giveBackMicros, reason, actor })`
+settles a refund that failed after credits were removed for it: give back
+up to what was removed (an `ADJUSTMENT` lot with no money value), or zero
+to leave the balance alone. Once; audited as
+`org.balance.refund_failure_settled`.
+
+The route is `POST /api/v1/admin/orgs/[id]/balance/refund-decisions`
+([endpoints](../api/org-endpoints.md#an-orgs-balance-for-platform-staff)),
+platform admin only, from the install org.
+
+### Sunrise's defaults
+
+Each is what `defaultRefundDecision` answers, and each is replaced by the
+app's rule:
+
+- **A refund is left for a person.** It changes no credits and waits,
+  undecided, on the staff org page. Sunrise cannot tell goodwill from a
+  refund of an unused pack, and a default may promise only what Sunrise's
+  own code enforces: the record, the list and config health, not an email.
+- **A lost dispute removes the pack's credits less what was already removed
+  for the payment, and may take the balance below zero** (the 6 Dec ruling,
+  now a default): the money is gone. Cut, as every removal is, to what did
+  not expire.
+
+### Where staff see it
+
+On the staff org page, in the AI balance, one line per undecided record:
+"£20.00 of the £40.00 starter pack was refunded on 12 Dec. 300 of its 500
+credits are unused." with the provider's reason and note when it gave
+them, at most what can be removed, and three acts: **remove the unused
+credits** (`pack`), **remove another amount** (`balance`, never below
+zero), **leave the balance alone**. A lost dispute the app's rule left for
+a person shows the same way. Below them, each refund that failed after
+credits were removed for it, with the amount removed: **give the credits
+back** (filled with that amount) or **leave the balance alone**. The list
+comes in the staff balance read (`refundRecords`), so the page makes no new
+request. Every word is in the message catalogue
+(`englishOnly.staff.orgAi.balance.refunds`, `…forms.refund`), so an app
+can reword it.
+
+Config health warns staff with `ai_charging_refund_undecided` while any
+record has waited undecided more than a day, and with
+`ai_charging_refund_failed` while any failed refund that removed credits is
+unsettled (both warnings, presence only). The org sees nothing new: its
+balance moves only when a decision removes credits.
+
+**No event is emitted** when a record is made or decided. The billing
+mechanisms that exist do not fit (the gate cache's balance listener; the
+event hooks, which deliver to the org's own admins' webhooks; the warn
+overage's notice handler), and the rule already runs on every new record.
+An app that wants to act on a decision decides through its own code.
+
+**Known limit.** While a refund is undecided the org can spend the pack's
+credits; nothing holds them. What it spends is used, so a later "remove
+the unused credits" finds less.
+
+### Five apps, five rules
+
+**1. A goodwill refund leaves the credits alone.** Staff refund £20 of a
+£40 pack at the provider as a goodwill gesture. With no rule, the record
+waits; staff choose "Leave the balance alone" with the reason "goodwill".
+An app that always marks goodwill refunds can decide it itself:
+
+```ts
+refundDecision: (facts) =>
+  facts.note === 'goodwill' ? { action: 'keep', reason: 'goodwill' } : defaultRefundDecision(facts),
+```
+
+**2. A refund of an unused pack removes it.** An org buys a pack by
+mistake and is refunded in full before using any of it:
+
+```ts
+refundDecision: (facts) =>
+  facts.kind === 'refund' && facts.credits.usedMicros === 0n
+    ? { action: 'remove', micros: facts.credits.unusedMicros, reach: 'pack', reason: 'unused pack refunded' }
+    : defaultRefundDecision(facts),
+```
+
+**3. A refund made at the provider with nobody on the staff page.** An
+operator refunds from Stripe's dashboard and never opens Sunrise. An app
+decides what it can and leaves the rest:
+
+```ts
+refundDecision: (facts) => {
+  if (facts.kind === 'dispute') return defaultRefundDecision(facts);
+  const share = (facts.credits.packMicros * facts.amountMinor) / facts.paidMinor;
+  if (facts.refundedMinor >= facts.paidMinor && facts.credits.usedMicros === 0n) {
+    return { action: 'remove', micros: facts.credits.unusedMicros, reach: 'pack' };
+  }
+  if (share <= facts.credits.unusedMicros) return { action: 'remove', micros: share, reach: 'pack' };
+  return { action: 'ask' }; // spent past the refund's share: a person decides
+},
+```
+
+What it leaves waits on the staff page, and config health warns after a
+day.
+
+**4. A lost dispute.** By default it removes the pack's credits less what
+was removed before, below zero. An app that treats disputes as fraud and
+stops the org at once keeps that; one that absorbs them answers `keep`; one
+that takes only what is left of the pack answers `reach: 'pack'`:
+
+```ts
+refundDecision: (facts) =>
+  facts.kind === 'dispute'
+    ? { action: 'remove', micros: facts.credits.removableMicros, reach: 'pack', reason: 'dispute: pack only' }
+    : { action: 'ask' },
+```
+
+**5. A fork's own refund button.** A fork builds a "Refund" button that
+asks staff why, then calls the provider's refund API itself with the
+reason in the refund's metadata (Stripe: `metadata.sunrise_note`, which
+the adapter passes as `note`). The webhook makes the record, and the rule
+reads the note:
+
+```ts
+// The fork's button
+await stripe.refunds.create({ payment_intent: ref, amount, metadata: { sunrise_note: 'unused' } });
+
+// Its rule
+refundDecision: (facts) => {
+  if (facts.note === 'unused') return { action: 'remove', micros: facts.credits.removableMicros, reach: 'balance' };
+  if (facts.note === 'goodwill') return { action: 'keep', reason: 'goodwill' };
+  return defaultRefundDecision(facts);
+},
+```
+
+A fork that would rather decide after the fact calls
+`decideRefund(orgId, recordId, { decision, reason, actor: { kind: 'app', name: 'refund-button', userId } })`
+from its own code, once the record exists.
 
 ## Automatic top-up
 
@@ -1881,13 +2057,14 @@ published prices.
   each consent they gave whole (the text, the settings, the org), since it
   is their own act.
 - **Financial records are kept, not deleted.** `BillingLedgerEntry`,
-  `BillingLot`, `BillingPayment` and `TopUpConsent` are `onDelete: SetNull`
+  `BillingLot`, `BillingPayment`, `BillingPaymentReversal` (t-1239) and
+  `TopUpConsent` are `onDelete: SetNull`
   on the org, as `AiCostLog` is: erasing an org detaches them. The org
   manifest has no word for that today (`SourceDisposition` is `export` or
   `attribution`, and it describes the export only): t-1216 lists each model
   there for export and states the retention in the row's reason, and whether
   the manifest needs a third disposition is a call for that task to record.
-  **Each of the four tables is added to `BACKFILL_EXEMPTIONS`
+  **Each of these tables is added to `BACKFILL_EXEMPTIONS`
   (`lib/tenancy/isolation.ts`) with `null`**, as `ai_cost_log` is: without
   it, `db:tenancy:enable` would hand an erased org's records to the install
   org. They hold no person's details:
@@ -1902,8 +2079,9 @@ published prices.
   adjustment's `reason` and an offline purchase's `reference` are kept as
   the accounting record they are.
 - **Kept for the retention period, then deleted.** A detached ledger entry,
-  lot, payment or top-up consent is deleted once it is older than the app's
-  period
+  lot, payment, refund record or top-up consent is deleted once it is older
+  than the app's period (a refund record by when it was learned of, and a
+  payment only once no record names it, t-1239)
   (t-1230): `setFinancialRecordRetention({ years })` in `initAppBilling()`
   (`lib/billing/retention.ts`), whole years from 1 to 100, its own
   registration rather than part of `setAiCharging()`. With none declared it
@@ -2036,7 +2214,7 @@ Each is recorded on t-1214 for the owner to change.
 | A registered rule that throws falls back to cost plus markup                                | Refuse the call, or charge nothing                               |
 | Own-key calls are held to the balance only when the app charges an own-key fee              | Always, or never                                                 |
 | A dispute that is opened changes nothing until it is lost                                   | Freeze the lot while it is open                                  |
-| A partial refund's share falls on the spent part before the lapsed part (t-1231)            | The lapsed part first, or pro rata (each needs a stored figure)  |
+| A refund removes nothing by itself: the app's rule or staff decide (t-1239)                 | A fixed share of the lot (t-1217's refund rule, removed)         |
 | A refund that fails at the provider is not given back by itself: staff decide (t-1232)      | Restore the credits automatically                                |
 | A charge that failed is kept and retried until it is charged or staff write it off (t-1233) | Leave it once it is past the sweep's day                         |
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |

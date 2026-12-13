@@ -70,18 +70,34 @@ export interface ProviderPayment {
    * Of `amountMinor`: refunded so far, before tax. An adapter whose refunds
    * include tax scales them (`billing.md`, "What a payment record keeps").
    * A refund the provider reports failed or cancelled is not counted
-   * (§144 t-1232): it is in {@link refundFailedMinor}.
+   * (§144 t-1232): a fall in it marks Sunrise's latest records failed, and
+   * {@link refunds}, when given, says which one.
    */
   refundedMinor: bigint;
   /**
-   * Of `amountMinor`: refunds the provider reports failed or cancelled,
-   * before tax, in total (§144 t-1232). Optional, so an adapter written
-   * before it still compiles; left out, the platform still notices a refund
-   * that no longer stands, from `refundedMinor` falling, and names no amount.
+   * The payment's refunds one by one (§144 t-1239), when the adapter can
+   * list them: Sunrise keeps a record per refund, matched by `ref`, with its
+   * reason and note. Optional, so an adapter written before it still
+   * compiles; left out, Sunrise keeps one record per rise in
+   * {@link refundedMinor}, with no reason or note.
    */
-  refundFailedMinor?: bigint;
+  refunds?: readonly ProviderRefund[];
   dispute: 'none' | 'open' | 'lost' | 'won';
   invoiceRef: string | null;
+}
+
+/** One refund of a payment, as {@link ProviderPayment.refunds} lists it (§144 t-1239). */
+export interface ProviderRefund {
+  /** The provider's own reference for the refund. */
+  ref: string;
+  /** Of the payment's `amountMinor`: before tax, as `refundedMinor` is. */
+  amountMinor: bigint;
+  /** `standing`: made, pending or succeeded. `failed`: failed or cancelled, so it never reached the customer. */
+  status: 'standing' | 'failed';
+  /** The provider's reason code, when it gave one. */
+  reason: string | null;
+  /** A free-text note it carried (Stripe: the refund's `sunrise_note` metadata), when it had one. */
+  note: string | null;
 }
 
 /** What {@link BillingProvider.createPackCheckout} is given (§144 t-1217). */

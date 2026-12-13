@@ -7,10 +7,10 @@
  * acts (grant, adjust, record an offline purchase); where the balance came
  * from (one row per addition, a refunded or disputed purchase tagged); and
  * every movement, with what it cost the platform and the markup, filtered by
- * kind, paged, and downloadable as CSV. Refunds and disputes have no screen
- * of their own: they are rows here. A pack's refund that failed at the
- * provider after the balance was reduced for it is a line above the lots,
- * with staff's two ways to resolve it (t-1232). AI charges that failed and
+ * kind, paged, and downloadable as CSV. Refunds and lost disputes waiting for
+ * a decision on credits, and refunds that failed after credits were removed
+ * for them, are lines above the lots, each with staff's acts (t-1239). AI
+ * charges that failed and
  * wait to be charged are a list above that, each with staff's write-off
  * (t-1233) and a try-now (t-1237).
  *
@@ -31,7 +31,7 @@ import {
   GrantCreditsDialog,
   OfflinePurchaseDialog,
 } from '@/components/admin/orgs/org-balance-forms';
-import { OrgRefundFailures } from '@/components/admin/orgs/org-refund-failures';
+import { OrgRefundDecisions } from '@/components/admin/orgs/org-refund-decisions';
 import { OrgWaitingCharges } from '@/components/admin/orgs/org-waiting-charges';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -179,9 +179,9 @@ export function OrgAiBalance({ orgId, balance, topUp, group, links }: OrgAiBalan
         notRetried={balance.waitingNotRetried}
       />
 
-      <OrgRefundFailures
+      <OrgRefundDecisions
         orgId={orgId}
-        lots={balance.lots}
+        records={balance.refundRecords}
         measure={measure}
         balanceMicros={balanceMicros}
         mayChange={balance.mayChange}

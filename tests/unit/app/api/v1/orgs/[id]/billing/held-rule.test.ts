@@ -157,7 +157,6 @@ function charging(display: AiChargingDisplay, overrides: Partial<AiCharging> = {
     rule: 'cost_plus_markup',
     reserveMicros: 500n,
     ownKeyFee: false,
-    refundRule: 'claw_back',
     topUpMaximumIncludesTax: true,
     exempt: () => false,
     display,

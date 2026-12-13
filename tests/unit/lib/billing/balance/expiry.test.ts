@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     },
     billingLedgerEntry: { findMany: vi.fn(), deleteMany: vi.fn() },
     billingPayment: { findMany: vi.fn(), deleteMany: vi.fn() },
+    billingPaymentReversal: { findMany: vi.fn(), deleteMany: vi.fn() },
     topUpConsent: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
   withAccountLock: vi.fn(),
@@ -84,7 +85,6 @@ function chargingFor(): AiCharging {
     rule: 'cost_plus_markup',
     reserveMicros: 0n,
     ownKeyFee: false,
-    refundRule: 'claw_back',
     topUpMaximumIncludesTax: true,
     exempt: () => false,
   };
@@ -144,6 +144,8 @@ beforeEach(() => {
   mocks.db.billingLot.findMany.mockResolvedValue([]);
   mocks.db.billingPayment.findMany.mockResolvedValue([]);
   mocks.db.billingPayment.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.db.billingPaymentReversal.findMany.mockResolvedValue([]);
+  mocks.db.billingPaymentReversal.deleteMany.mockResolvedValue({ count: 0 });
   mocks.db.billingLot.deleteMany.mockResolvedValue({ count: 0 });
   mocks.db.billingLedgerEntry.findMany.mockResolvedValue([]);
   mocks.db.billingLedgerEntry.deleteMany.mockResolvedValue({ count: 0 });
@@ -510,6 +512,7 @@ describe('pruneDetachedFinancialRecords', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
 
@@ -576,6 +579,7 @@ describe('pruneDetachedFinancialRecords', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
     expect(mocks.db.billingLedgerEntry.deleteMany).not.toHaveBeenCalled();
@@ -597,6 +601,7 @@ describe('pruneDetachedFinancialRecords', () => {
       entriesDeleted: 1,
       lotsDeleted: 2,
       paymentsDeleted: 0,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
     // A lot becomes deletable only once its entries have gone.
@@ -632,10 +637,32 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
     await pruneDetachedFinancialRecords(NOW);
 
     expect(mocks.db.billingPayment.findMany).toHaveBeenCalledWith({
-      where: { orgId: null, createdAt: { lt: CUTOFF } },
+      where: { orgId: null, createdAt: { lt: CUTOFF }, reversals: { none: {} } },
       select: { id: true },
       take: RETENTION_BATCH,
     });
+  });
+
+  it('deletes detached refund records past the period, aged from when each was learned of (t-1239)', async () => {
+    mocks.aiCharging.mockReturnValue(chargingFor());
+    mocks.db.billingPaymentReversal.findMany.mockResolvedValue([{ id: 'rev-a' }]);
+    mocks.db.billingPaymentReversal.deleteMany.mockResolvedValue({ count: 1 });
+
+    const result = await pruneDetachedFinancialRecords(NOW);
+
+    expect(mocks.db.billingPaymentReversal.findMany).toHaveBeenCalledWith({
+      where: { orgId: null, learnedAt: { lt: CUTOFF } },
+      select: { id: true },
+      take: RETENTION_BATCH,
+    });
+    expect(mocks.db.billingPaymentReversal.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['rev-a'] }, orgId: null },
+    });
+    expect(result.reversalsDeleted).toBe(1);
+    // Records go before payments, so a payment whose records went this run can go next run.
+    expect(mocks.db.billingPaymentReversal.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.db.billingPayment.findMany.mock.invocationCallOrder[0]
+    );
   });
 
   it('deletes exactly the payments it found and counts them', async () => {
@@ -652,6 +679,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 2,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
   });
@@ -669,6 +697,7 @@ describe('pruneDetachedFinancialRecords: payments (§144 t-1217)', () => {
       entriesDeleted: 4,
       lotsDeleted: 5,
       paymentsDeleted: 6,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
   });
@@ -746,6 +775,7 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
         entriesDeleted: 4,
         lotsDeleted: 5,
         paymentsDeleted: 6,
+        reversalsDeleted: 0,
         consentsDeleted: 7,
       }
     );
@@ -775,6 +805,7 @@ describe('pruneDetachedFinancialRecords: the app’s period (§144 t-1230)', () 
       entriesDeleted: 0,
       lotsDeleted: 0,
       paymentsDeleted: 0,
+      reversalsDeleted: 0,
       consentsDeleted: 0,
     });
 
