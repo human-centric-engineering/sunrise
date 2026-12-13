@@ -39,9 +39,12 @@ vi.mock('@/lib/billing/balance/ledger', () => ({ lockAccount: mockLockAccount })
 
 const mockResolveOrgPricing = vi.hoisted(() => vi.fn());
 const mockPriceBookVersionAt = vi.hoisted(() => vi.fn());
+// The version a consent was agreed from (t-1241): whether its price included tax.
+const mockPublishedVersion = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/price-book', () => ({
   resolveOrgPricing: mockResolveOrgPricing,
   priceBookVersionAt: mockPriceBookVersionAt,
+  publishedPriceBookVersion: mockPublishedVersion,
 }));
 
 const mockLock = vi.hoisted(() => vi.fn());
@@ -74,6 +77,8 @@ import {
   endTopUp,
   estimatedTaxMinor,
   monthChargedMinor,
+  packGone,
+  priceRise,
   setTopUp,
   stopTopUpForErasure,
   termsDigest,
@@ -144,6 +149,7 @@ beforeEach(() => {
     topUpMaximumIncludesTax: true,
   };
   setPricing();
+  mockPublishedVersion.mockResolvedValue(null);
   mockOrgCurrency.mockResolvedValue('usd');
   mockLock.mockResolvedValue(true);
   mockLockAccount.mockResolvedValue({ id: 'acct_1' });
@@ -1263,6 +1269,8 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
       currency: 'usd',
       agreedMinor: 800n,
       currentMinor: 1000n,
+      cause: 'price',
+      packLabel: 'Starter',
     });
     // The consent is shown as agreed, without the columns the view reads it by.
     expect(view.consent).toEqual({
@@ -1283,7 +1291,7 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     expect((await topUpView(ORG, NOW)).state).toBe('price_rose');
   });
 
-  it('has no price now when the pack is no longer on sale in the consent’s currency', async () => {
+  it('has no price now, and says why, when the pack has no price in the consent’s currency (t-1241)', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
     const view = await topUpView(ORG, NOW);
@@ -1291,6 +1299,7 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
       currency: 'gbp',
       agreedMinor: 800n,
       currentMinor: null,
+      cause: 'no_price',
     });
   });
 
@@ -1299,7 +1308,7 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'eur' });
     const view = await topUpView(ORG, NOW);
     // EUR has a price in the list, but the org is billed in USD: not the price the job would charge.
-    expect(view.priceRise).toMatchObject({ currency: 'eur', currentMinor: null });
+    expect(view.priceRise).toMatchObject({ currency: 'eur', currentMinor: null, cause: 'price' });
   });
 
   it('prices the account’s currency when it has one, else the consent’s, as the job does (review round 3)', async () => {
@@ -1323,6 +1332,68 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     expect(view.priceRise).toBeNull();
   });
 
+  it('is paused under charge too when the pack has left the price list, saying withdrawn (t-1241)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, topUpPackKey: 'gone' });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, packKey: 'gone' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('price_rose');
+    expect(view.priceRise).toEqual({
+      pausedAt: ROSE_AT,
+      currency: 'usd',
+      agreedMinor: 800n,
+      currentMinor: null,
+      cause: 'withdrawn',
+      // Neither the list nor the consent's version names it: its key.
+      packLabel: 'gone',
+    });
+  });
+
+  it('under charge, looks for the price in the currency charged: on sale there, it is not paused (review round 1)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    // Agreed in GBP; the account's currency was fixed to USD since; the pack lists USD.
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: 'usd' });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('on');
+    expect(view.priceRise).toBeNull();
+  });
+
+  it.each([
+    ['including tax becoming plus tax at the same price: tax', true, 800n, false, 'tax'],
+    ['including tax becoming plus tax at a higher price: tax', true, 1000n, false, 'tax'],
+    ['plus tax at a higher price: a price rise', false, 1000n, false, 'price'],
+    ['no tax answer from the consent’s version: amounts alone', null, 1000n, false, 'price'],
+  ] as const)(
+    'says why it paused: %s (t-1241)',
+    async (_label, agreedInclusive, nowMinor, nowInclusive, cause) => {
+      setPricing({ usd: { ...USD, priceMinor: nowMinor, taxInclusive: nowInclusive } });
+      mockPublishedVersion.mockResolvedValue(
+        agreedInclusive === null
+          ? null
+          : {
+              id: 'ver_0',
+              content: {
+                packs: [
+                  {
+                    key: 'starter',
+                    prices: { usd: { ...USD, priceMinor: 800n, taxInclusive: agreedInclusive } },
+                  },
+                ],
+              },
+            }
+      );
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+      mockPrisma.topUpConsent.findFirst.mockResolvedValue({
+        ...CONSENT,
+        priceBookVersionId: 'ver_0',
+      });
+      const view = await topUpView(ORG, NOW);
+      expect(view.priceRise).toMatchObject({ currentMinor: nowMinor, cause });
+      if (agreedInclusive !== null) expect(mockPublishedVersion).toHaveBeenCalledWith('ver_0');
+    }
+  );
+
   it('has no price rise in any other state', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
       ...ACCOUNT,
@@ -1332,5 +1403,37 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     const view = await topUpView(ORG, NOW);
     expect(view.state).toBe('on');
     expect(view.priceRise).toBeNull();
+  });
+});
+
+describe('the pack’s price against the consent’s (t-1241)', () => {
+  const at = (priceMinor: bigint, taxInclusive: boolean) => ({ priceMinor, taxInclusive });
+
+  it.each([
+    ['including tax → plus tax, same amount', true, at(1000n, false), 'tax'],
+    ['including tax → plus tax, higher amount', true, at(1100n, false), 'tax'],
+    ['including tax → plus tax, lower amount', true, at(900n, false), null],
+    ['plus tax → including tax, same amount', false, at(1000n, true), null],
+    ['plus tax → including tax, lower amount', false, at(900n, true), null],
+    ['plus tax → including tax, higher amount', false, at(1100n, true), 'price'],
+    ['no switch, higher amount', false, at(1100n, false), 'price'],
+    ['no switch, same amount', true, at(1000n, true), null],
+    ['tax unknown, same amount plus tax', null, at(1000n, false), null],
+    ['tax unknown, higher amount', null, at(1001n, false), 'price'],
+  ] as const)('%s', (_label, agreedInclusive, now, want) => {
+    expect(priceRise({ priceMinor: 1000n, taxInclusive: agreedInclusive }, now)).toBe(want);
+  });
+
+  it('says a pack has left the list, is listed with no price in the currency, or is on sale', () => {
+    const version = {
+      id: 'v',
+      number: 1,
+      effectiveFrom: NOW,
+      content: { packs: [{ key: 'starter', prices: { usd: USD } }] },
+    } as unknown as Parameters<typeof packGone>[0];
+    expect(packGone(version, 'gone', 'usd')).toBe('withdrawn');
+    expect(packGone(version, 'starter', 'gbp')).toBe('no_price');
+    expect(packGone(version, 'starter', 'usd')).toBeNull();
+    expect(packGone(null, 'starter', 'usd')).toBe('withdrawn');
   });
 });

@@ -75,6 +75,48 @@ describe('TopUpStoppedEmail', () => {
     expect(out).not.toContain('declined');
   });
 
+  it('says the price now adds tax where the price agreed included it, with both prices (t-1241)', async () => {
+    const out = await render(
+      <TopUpStoppedEmail {...base} reason="price_tax" agreedPrice="£10.00" newPrice="£10.00" />
+    );
+
+    expect(out).toContain('Automatic top-up is paused: the price now adds tax');
+    expect(out).toContain(
+      'The Standard pack now costs £10.00 plus tax, where the £10.00 agreed to for automatic top-up included tax, so it was not bought.'
+    );
+    expect(out).toContain('until the terms at the new price are agreed to on the billing page');
+    expect(out).toContain('Open billing');
+    expect(out).not.toContain('more than');
+    expect(out).not.toContain('Buy a pack');
+  });
+
+  it('says the pack is no longer sold and asks for another to be chosen (t-1241)', async () => {
+    const out = await html('pack_withdrawn');
+
+    expect(out).toContain('Automatic top-up is paused: the pack is no longer sold');
+    expect(out).toContain(
+      'The Standard pack chosen for automatic top-up is no longer sold, so it was not bought.'
+    );
+    expect(out).toContain('until another pack is chosen and its terms are agreed to');
+    expect(out).toContain('Buying a pack does not resume it.');
+    expect(out).toContain('Open billing');
+    expect(out).not.toContain('Buy a pack');
+    expect(out).not.toContain('costs');
+  });
+
+  it('says the pack has no price in the currency agreed, not a new price (t-1241)', async () => {
+    const out = await render(
+      <TopUpStoppedEmail {...base} reason="pack_no_price" currencyCode="GBP" />
+    );
+
+    expect(out).toContain('Automatic top-up is paused: the pack has no price');
+    expect(out).toContain(
+      'The Standard pack chosen for automatic top-up has no price in GBP, so it was not bought.'
+    );
+    expect(out).toContain('until another pack is chosen and its terms are agreed to');
+    expect(out).not.toContain('costs');
+  });
+
   it('names the org, the pack, and warns that new work may be refused', async () => {
     const out = await html('declined');
 

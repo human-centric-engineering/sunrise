@@ -29,6 +29,13 @@
  *     as if the inline charge had died, up to the minute before the exemption
  *     ends and with the watermark two days behind, are charged by nothing
  *     when it ends; the first call after it is charged once.
+ *   • **Use made while billing setup was broken** (t-1240): rows written
+ *     not known, three days old, are never charged by the sweep; the settle
+ *     job decides an exempt org's not chargeable with no entry, and a charged
+ *     org's chargeable, charged once by two racing runs at the hand-computed
+ *     5.2 credits, through the real partial index and account row; a row
+ *     from before the install's first billing account is decided not
+ *     chargeable.
  *   • **Staff try a waiting charge of an exempt org** (t-1237): the sweep
  *     leaves it while the org is exempt; staff's retry charges it once, at
  *     the hand-computed 3.9 credits, and removes its record; a second retry
@@ -68,6 +75,7 @@ import {
   retryWaitingCharges,
   writeOffWaitingCharges,
 } from '@/lib/billing/balance/staff';
+import { settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
 import { mayStartWork } from '@/lib/billing/balance/start';
 import { aiCharging } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
@@ -213,7 +221,12 @@ const exempted = new Set<string>();
  * `chargeable` is what logCost would have marked it (t-1235): by default a
  * call made while the org was charged.
  */
-async function strayCostRow(orgId: string, totalCostUsd: number, ageMs: number, chargeable = true) {
+async function strayCostRow(
+  orgId: string,
+  totalCostUsd: number,
+  ageMs: number,
+  chargeable: boolean | null = true
+) {
   return runAsOrg(orgId, () =>
     prisma.aiCostLog.create({
       data: {
@@ -353,7 +366,7 @@ async function main(): Promise<void> {
     // exempt: one from 23 hours ago (inside the day's look-back) and one from
     // the minute before the exemption ends.
     const markedExempt = chargeableAtCall(id);
-    check(!markedExempt, 'chargeableAtCall says no while the org is exempt');
+    check(markedExempt === false, 'chargeableAtCall says no while the org is exempt');
     const earlier = await strayCostRow(id, 0.04, 23 * 60 * 60 * 1000, markedExempt);
     const lastMinute = await strayCostRow(id, 0.04, 2 * 60 * 1000, markedExempt);
     costRowIds.push(earlier.id, lastMinute.id);
@@ -376,7 +389,7 @@ async function main(): Promise<void> {
       'the sweep visits nothing while exempt'
     );
     exempted.delete(id);
-    check(chargeableAtCall(id), 'the exemption ends: a call now can be charged');
+    check(chargeableAtCall(id) === true, 'the exemption ends: a call now can be charged');
     const afterExempt = await runAsOrg(id, () =>
       logCost({
         model: 'claude-haiku-4-5',
@@ -411,6 +424,95 @@ async function main(): Promise<void> {
       );
     }
     checkInvariants(await ledgerState(id), 'after the exemption');
+
+    console.log(
+      '\nUse made while billing setup was broken is decided and charged after the fix (t-1240)'
+    );
+    // Rows as a process whose billing init failed writes them: not known.
+    // Three days old, past the sweep's day, and the watermark two days back.
+    const unknownExempt = await strayCostRow(id, 0.04, 3 * DAY_MS, null);
+    const unknownOwed = await strayCostRow(id, 0.04, 3 * DAY_MS - 60_000, null);
+    costRowIds.push(unknownExempt.id, unknownOwed.id);
+    check(unknownOwed.chargeable === null, 'the row is stored as not known');
+    const sweptPast = await runAsOrg(id, () => aiChargeSweep());
+    check(
+      sweptPast.charged === 0 && (await entriesFor(id, unknownOwed.id)).length === 0,
+      'the sweep never charges a not-known row'
+    );
+    // The install has charged since its first billing account opened (this
+    // org's, backdated three and a half days, or an older one on this
+    // database); a row from a day before that is never charged.
+    await runAsOrg(id, () =>
+      prisma.orgBillingAccount.update({
+        where: { orgId: id },
+        data: { createdAt: new Date(Date.now() - 3.5 * DAY_MS) },
+      })
+    );
+    const firstAccount = await runAsSystem('smoke:credits first account', () =>
+      prisma.orgBillingAccount.aggregate({ _min: { createdAt: true } })
+    );
+    const chargingSince = firstAccount._min.createdAt ?? new Date();
+    const unknownBefore = await strayCostRow(
+      id,
+      0.04,
+      Date.now() - chargingSince.getTime() + DAY_MS,
+      null
+    );
+    costRowIds.push(unknownBefore.id);
+    // The org is exempt when the healthy process first decides the oldest.
+    exempted.add(id);
+    const settleAll = () => runAsSystem('smoke:credits settle', () => settleUnknownCharges());
+    const settledExempt = await settleAll();
+    check(
+      settledExempt.exempt >= 1,
+      `an exempt org’s not-known rows are decided (${settledExempt.exempt})`
+    );
+    const exemptNow = await runAsOrg(id, () =>
+      prisma.aiCostLog.findUniqueOrThrow({ where: { id: unknownExempt.id } })
+    );
+    check(exemptNow.chargeable === false, 'and stored as not chargeable');
+    check((await entriesFor(id, unknownExempt.id)).length === 0, 'with no entry');
+    exempted.delete(id);
+    // The run decided both rows, the org being exempt then. Put the second
+    // back to not known, as if written after, and decide it as a charged org.
+    await runAsOrg(id, () =>
+      prisma.aiCostLog.updateMany({
+        where: { id: { in: [unknownOwed.id, unknownBefore.id] } },
+        data: { chargeable: null },
+      })
+    );
+    const [settleA, settleB] = await Promise.all([settleAll(), settleAll()]);
+    const unknownEntries = await entriesFor(id, unknownOwed.id);
+    check(
+      settleA.charged + settleB.charged === 1,
+      `two racing runs charge it once (${settleA.charged} + ${settleB.charged})`
+    );
+    check(
+      unknownEntries.length === 1 && unknownEntries[0].amountMicros === -5_200_000n,
+      `at the hand-computed 5.2 credits ($0.04 plus 30%): ${unknownEntries[0]?.amountMicros}`
+    );
+    check(
+      unknownEntries[0]?.occurredAt.getTime() === unknownOwed.createdAt.getTime(),
+      'dated when the call was made, three days back'
+    );
+    const owedNow = await runAsOrg(id, () =>
+      prisma.aiCostLog.findUniqueOrThrow({ where: { id: unknownOwed.id } })
+    );
+    check(owedNow.chargeable === true, 'and stored as chargeable');
+    const beforeNow = await runAsOrg(id, () =>
+      prisma.aiCostLog.findUniqueOrThrow({ where: { id: unknownBefore.id } })
+    );
+    check(
+      beforeNow.chargeable === false && (await entriesFor(id, unknownBefore.id)).length === 0,
+      'a not-known row from before the install first charged is never charged'
+    );
+    const settleAgain = await settleAll();
+    check(
+      (await entriesFor(id, unknownOwed.id)).length === 1 &&
+        (await entriesFor(id, unknownExempt.id)).length === 0,
+      `a later run charges neither again (${settleAgain.charged} charged)`
+    );
+    checkInvariants(await ledgerState(id), 'after settling not-known use');
 
     console.log('\nA failed charge is kept, retried past the day, and charged once (t-1233)');
     const failing = await strayCostRow(id, 0.03, 2 * 60 * 1000);
@@ -717,7 +819,8 @@ async function main(): Promise<void> {
         where: { orgId: null, costLogId: { in: costRowIds }, part: 0 },
       })
     );
-    check(kept === 8, `the org's usage entries outlive it, detached (${kept})`);
+    // Nine: the eight before t-1240, and the not-known row it charged.
+    check(kept === 9, `the org's usage entries outlive it, detached (${kept})`);
     const audit = await runAsSystem('smoke:credits audit row', () =>
       prisma.aiAdminAuditLog.findFirst({
         where: { action: 'org.erase', entityId: id },

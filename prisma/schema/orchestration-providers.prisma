@@ -29,7 +29,12 @@ model AiCostLog {
   // holds for a call whose inline charge never ran. Only a chargeable row is
   // ever charged, whatever the org's state later; false on every row written
   // before it existed, so use from before charging was on is never charged.
-  chargeable          Boolean  @default(false)
+  // Null is not known (t-1240): the call was made in a process whose billing
+  // init had failed, so the app's exempt rule could not be asked. A healthy
+  // process's `aiChargeSettle` job decides it later by the app's rule then,
+  // once, and charges it if chargeable. Found through the partial index
+  // `ai_cost_log_chargeable_unknown` (raw SQL in the migration, probe A22).
+  chargeable          Boolean? @default(false)
   operation           String // "chat", "tool_call", "embedding", "evaluation"
   metadata            Json?
   // OTEL trace correlation — set when an active tracer span exists at the

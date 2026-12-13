@@ -60,7 +60,8 @@ beforeEach(() => {
 });
 
 describe('logCost decides whether the call can be charged when it is made (t-1235)', () => {
-  it.each([true, false])(
+  // null is not known: the process's billing init failed (t-1240).
+  it.each([true, false, null])(
     'stores chargeableAtCall’s answer (%s) for the call’s org in the row’s own insert',
     async (answer) => {
       vi.mocked(chargeableAtCall).mockReturnValue(answer);

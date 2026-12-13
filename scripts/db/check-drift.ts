@@ -294,6 +294,19 @@ const DRIFT_OBJECTS: DriftObject[] = [
     ),
   },
   {
+    // The settle job's read of not-known cost rows (§144 t-1240): partial on
+    // `chargeable IS NULL`, so it is empty while no billing init has failed
+    // and the job's read with none is a probe of an empty index. Dropped,
+    // the job still works, but each tick scans the cost log for null rows.
+    name: 'A22 ai_cost_log_chargeable_unknown',
+    kind: 'partial index',
+    table: 'ai_cost_log',
+    probe: indexExists(
+      'ai_cost_log_chargeable_unknown',
+      'WHERE ((chargeable IS NULL) AND ("orgId" IS NOT NULL))'
+    ),
+  },
+  {
     name: "Postgres 'english' tsearch configuration",
     kind: 'pg_ts_config row',
     table: '—',

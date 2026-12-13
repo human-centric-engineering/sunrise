@@ -59,7 +59,12 @@ import { packTaxInstruction } from '@/lib/billing/balance/packs';
 import { reconcilePayment } from '@/lib/billing/balance/payments';
 import {
   chargesWithoutCustomer,
+  agreedPack,
+  consentTaxInclusive,
   monthTopUpsMinor,
+  packCurrency,
+  packGone,
+  priceRise,
   TOP_UP_IN_FLIGHT,
   utcMonthOf,
   wouldPassMaximum,
@@ -310,12 +315,20 @@ type Reserved =
       payment: null;
       /** The maximum stopped it and the recipients are to be told (once a month). */
       tellMaximum?: { packLabel: string; maximumMinor: bigint; currency: string; month: Date };
-      /** The price rose above the consent's and paused top-up: tell them, once (t-1229). */
+      /** The price rose above the consent's and paused top-up: tell them, once (t-1229, t-1241). */
       tellPriceRise?: {
+        reason: 'price_rise' | 'price_tax';
         packLabel: string;
         currency: string;
         agreedMinor: bigint;
         currentMinor: bigint;
+        once: string;
+      };
+      /** The pack left the price list, or has no price in the consent's currency: paused, tell them once (t-1241). */
+      tellGone?: {
+        reason: 'pack_withdrawn' | 'pack_no_price';
+        packLabel: string;
+        currency: string;
         once: string;
       };
     };
@@ -355,7 +368,13 @@ async function reserve(
     });
     const consent = await tx.topUpConsent.findFirst({
       where: { orgId, endedAt: null },
-      select: { id: true, currency: true, priceMinor: true },
+      select: {
+        id: true,
+        currency: true,
+        priceMinor: true,
+        packKey: true,
+        priceBookVersionId: true,
+      },
     });
     // No charge without consent: an account on with no open consent is
     // never charged (it cannot be made so through the API).
@@ -376,34 +395,72 @@ async function reserve(
       await tx.orgBillingAccount.update({ where: { orgId }, data: { topUpDueAt: null } });
       return none;
     }
-    const pack = pricing?.version.content.packs.find((p) => p.key === account.topUpPackKey);
-    const currency = account.currency ?? consent.currency;
-    const price = pack?.prices[currency];
-    if (!pricing || !pack || !price) {
-      logger.error('billing: the top-up pack is not on sale in the org’s currency; none charged', {
+    if (!pricing) {
+      logger.error('billing: no price list is published for a top-up; none charged', {
         orgId,
         packKey: account.topUpPackKey,
-        currency,
       });
       return none;
     }
+    // A pack withdrawn from the price list in force, or still listed with no
+    // price in the consent's currency (t-1241): nothing can be charged under
+    // any rule, so top-up pauses as for a price rise (only agreeing to new
+    // terms lifts it) and those told are emailed once. The conditional write
+    // pauses once: a later tick finds it paused and does nothing, with no
+    // error each tick.
+    // Looked for in the consent's currency under `pause`, and in the one
+    // charged under `charge` (review round 1).
+    const goneIn = packCurrency(charging, account, consent);
+    const gone = packGone(pricing.version, account.topUpPackKey, goneIn);
+    const pack = pricing.version.content.packs.find((p) => p.key === account.topUpPackKey);
+    if (gone || !pack) {
+      const paused = await tx.orgBillingAccount.updateMany({
+        where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
+        data: { topUpPriceRoseAt: now, topUpDueAt: null },
+      });
+      if (paused.count === 0) return none;
+      logger.info('billing: the top-up pack is no longer sold in the consent’s currency; paused', {
+        orgId,
+        packKey: account.topUpPackKey,
+        consentId: consent.id,
+        why: gone ?? 'withdrawn',
+      });
+      return {
+        payment: null,
+        tellGone: {
+          reason: gone === 'no_price' ? 'pack_no_price' : 'pack_withdrawn',
+          // Named as the consent's version named it when the list no longer does.
+          packLabel: pack?.label ?? (await agreedPack(consent)).label ?? account.topUpPackKey,
+          currency: goneIn,
+          once: `pack:${consent.id}:${pricing.version.id}`,
+        },
+      };
+    }
+    const currency = account.currency ?? consent.currency;
     // Step 3 (t-1229): a price above the one agreed is not charged under
-    // `pause`. Compared in the consent's currency and before tax: the list's
-    // price against the price the consent recorded, as shown when agreed.
-    // A charge in a currency other than the consent's (an account whose
-    // currency was fixed after it was agreed), or a pack with no price in the
-    // consent's currency, cannot be shown not to have risen, so it is not
-    // charged either (review round 1). Under the lock, so racing ticks pause
-    // once, and the conditional write tells them once.
+    // `pause`. Compared in the consent's currency, the list's price against
+    // the price the consent recorded, as shown when agreed, with no tax
+    // estimated; a price that stopped including tax at the same or a higher
+    // amount is a rise too (t-1241). A charge in a currency other than the
+    // consent's (an account whose currency was fixed after it was agreed)
+    // cannot be shown not to have risen, so it is not charged either, and
+    // paused with no email (review round 1). Under the lock, so racing ticks
+    // pause once, and the conditional write tells them once.
     if (topUpPriceRiseOf(charging) === 'pause') {
-      const agreed = currency === consent.currency ? price : undefined;
-      if (!agreed || agreed.priceMinor > consent.priceMinor) {
+      const listed = currency === consent.currency ? pack.prices[consent.currency] : undefined;
+      const rise = listed
+        ? priceRise(
+            { priceMinor: consent.priceMinor, taxInclusive: await consentTaxInclusive(consent) },
+            listed
+          )
+        : null;
+      if (!listed || rise) {
         const paused = await tx.orgBillingAccount.updateMany({
           where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
           data: { topUpPriceRoseAt: now, topUpDueAt: null },
         });
-        if (paused.count > 0 && !agreed) {
-          logger.warn('billing: the top-up pack has no price in the consent’s currency; paused', {
+        if (paused.count > 0 && !listed) {
+          logger.warn('billing: the top-up is in a currency other than the consent’s; paused', {
             orgId,
             packKey: pack.key,
             consentId: consent.id,
@@ -411,23 +468,34 @@ async function reserve(
             currency,
           });
         }
-        if (paused.count === 0 || !agreed) return none;
+        if (paused.count === 0 || !listed) return none;
         logger.info('billing: the top-up pack’s price rose above the price agreed; paused', {
           orgId,
           packKey: pack.key,
           consentId: consent.id,
+          why: rise,
         });
         return {
           payment: null,
           tellPriceRise: {
+            reason: rise === 'tax' ? 'price_tax' : 'price_rise',
             packLabel: pack.label,
             currency: consent.currency,
             agreedMinor: consent.priceMinor,
-            currentMinor: agreed.priceMinor,
+            currentMinor: listed.priceMinor,
             once: `price:${consent.id}:${pricing.version.id}`,
           },
         };
       }
+    }
+    const price = pack.prices[currency];
+    if (!price) {
+      logger.error('billing: the top-up pack is not on sale in the org’s currency; none charged', {
+        orgId,
+        packKey: account.topUpPackKey,
+        currency,
+      });
+      return none;
     }
     // A tax the provider cannot honour charges nothing, and writes no
     // payment: config health's billing_tax_unsupported says why (review round 1).
@@ -536,9 +604,20 @@ async function chargeNew(
       await sendQuietly(() =>
         emailStopped(
           orgId,
-          'price_rise',
+          rose.reason,
           { packLabel: rose.packLabel, maximumMinor: 0n, currency: rose.currency, prices: rose },
           rose.once
+        )
+      );
+    }
+    const gone = reserved.tellGone;
+    if (gone) {
+      await sendQuietly(() =>
+        emailStopped(
+          orgId,
+          gone.reason,
+          { packLabel: gone.packLabel, maximumMinor: 0n, currency: gone.currency },
+          gone.once
         )
       );
     }
@@ -771,13 +850,17 @@ interface Recipient {
   where: Awaited<ReturnType<typeof emailLocaleForUser>>;
 }
 
+/** Members whose account erasure has not been requested (t-1241). */
+const NOT_ERASING = { erasureRequestedAt: null } as const;
+
 /**
  * The org's name and everyone told of its top-ups (t-1234): the one list
  * every top-up email is sent to. The members the app's who-may-buy answer
  * admits, asked per member with no session (`buyersToTell()`), and always
  * the org's OWNERs. With no answer set, or a billing init that failed, the
- * OWNERs alone, read exactly as before t-1234. One member query; an address
- * is used once, however many members share it.
+ * OWNERs alone. Either way a member whose account erasure is requested is
+ * left out (t-1241). One member query; an address is used once, however many
+ * members share it.
  */
 async function recipients(orgId: string): Promise<{ org: string; recipients: Recipient[] } | null> {
   const ownersOnly = whoMayBuyRule() === 'owner';
@@ -785,15 +868,26 @@ async function recipients(orgId: string): Promise<{ org: string; recipients: Rec
   const [org, members] = await Promise.all([
     // `Org` and `OrgMembership` are system models: no tenant scope is needed.
     prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }),
+    // A member whose account erasure is requested is told nothing (t-1241):
+    // the erasure is under way, and the address is about to go.
     ownersOnly
       ? prisma.orgMembership
-          .findMany({ where: { orgId, role: ORG_OWNER_ROLE }, select: { user } })
+          .findMany({ where: { orgId, role: ORG_OWNER_ROLE, user: NOT_ERASING }, select: { user } })
           .then((rows) => rows.map((row) => ({ role: ORG_OWNER_ROLE, user: row.user })))
-      : prisma.orgMembership.findMany({ where: { orgId }, select: { role: true, user } }),
+      : prisma.orgMembership.findMany({
+          where: { orgId, user: NOT_ERASING },
+          select: { role: true, user },
+        }),
   ]);
   if (!org) return null;
   if (!members.some((member) => member.role === ORG_OWNER_ROLE)) {
-    logger.warn('billing: an org’s top-up has no owner to tell', { orgId });
+    // Owners whose erasure is requested are left out above (t-1241), so say so.
+    logger.warn(
+      'billing: an org’s top-up has no owner to tell (owners awaiting erasure are left out)',
+      {
+        orgId,
+      }
+    );
   }
   const told = new Set(
     buyersToTell(
@@ -880,9 +974,12 @@ async function emailStopped(
               newPrice: moneyIn(owner.where.locale, detail.prices.currentMinor, detail.currency),
             }
           : {}),
-        // A pack bought resumes a decline's pause, never a price rise's (t-1229).
+        // For the pack's code where a price is missing (t-1241).
+        currencyCode: detail.currency.toUpperCase(),
+        // A pack bought resumes a decline's pause, never a price rise's or a
+        // withdrawn pack's: those need new terms (t-1229, t-1241).
         billingUrl: billingUrl(
-          reason === 'monthly_maximum' || reason === 'price_rise' ? '' : '?topUp=paused'
+          reason === 'declined' || reason === 'no_payment_method' ? '?topUp=paused' : ''
         ),
         ...owner.where,
       }),

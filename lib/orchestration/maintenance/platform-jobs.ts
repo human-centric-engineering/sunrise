@@ -62,6 +62,7 @@ import { applyWaitingFreeSignupPlans } from '@/lib/billing/signup-plan';
 import { runUsageReports } from '@/lib/billing/usage-report';
 import { runUsageNotices } from '@/lib/billing/usage-notices';
 import { aiChargeSweep } from '@/lib/billing/balance/charge';
+import { settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
 import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
 import { balanceTopUps } from '@/lib/billing/balance/top-up-job';
 
@@ -161,6 +162,7 @@ function job<T, R = undefined>(spec: {
  * | `balanceExpiry`           | 1 hour   | per-org | lapses lots past their date; makes a period's plan allowance once  |
  * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after the app's period   |
  * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
+ * | `aiChargeSettle`          | every    | system  | decides and charges AI use made while billing setup was broken      |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -415,6 +417,24 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // A top-up waiting on its provider is not work; one charged, asked
     // again, fetched or failed is.
     foundWork: (r) => r.charged + r.askedAgain + r.fetched + r.failed > 0,
+  }),
+  job({
+    name: 'aiChargeSettle',
+    // §144 t-1240: once, not once per org. It reads the cost rows written
+    // while a process's billing init had failed (chargeability not known)
+    // through their partial index, and acts as each org it decides for. At
+    // rest (no AI charging) it makes no query; with none, one read of an
+    // empty index for the whole install. Every tick, so a long fault's rows
+    // drain at its batch a tick.
+    scope: {
+      system:
+        'aiChargeSettle: decide and charge AI use made while billing setup was broken (t-1240)',
+    },
+    intervalMs: 0,
+    run: () => settleUnknownCharges(),
+    // A failed charge is decided too (recorded and marked), and a batch of
+    // them may have more behind it (review round 3).
+    foundWork: (r) => r.exempt + r.charged + r.settled + r.failed > 0,
   }),
 ];
 

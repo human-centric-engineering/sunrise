@@ -179,7 +179,13 @@ const st = {
   txAccount: {} as Record<string, unknown>,
   inFlight: null as PaymentRow | null,
   openInLock: null as { id: string } | null,
-  consent: null as { id: string; currency: string; priceMinor: bigint } | null,
+  consent: null as {
+    id: string;
+    currency: string;
+    priceMinor: bigint;
+    packKey?: string;
+    priceBookVersionId?: string;
+  } | null,
   monthRows: [] as unknown[],
   lastPaid: null as { amountMinor: bigint; taxMinor: bigint | null } | null,
   subscription: null as Record<string, unknown> | null,
@@ -207,7 +213,13 @@ function reset(): void {
   };
   st.inFlight = null;
   st.openInLock = null;
-  st.consent = { id: 'consent_1', currency: 'gbp', priceMinor: 1000n };
+  st.consent = {
+    id: 'consent_1',
+    currency: 'gbp',
+    priceMinor: 1000n,
+    packKey: 'starter',
+    priceBookVersionId: 'ver_1',
+  };
   st.monthRows = [];
   st.lastPaid = null;
   st.subscription = { provider: 'stripe', customerRef: 'cus_1', subscriptionRef: 'sub_1' };
@@ -336,15 +348,21 @@ describe('balanceTopUps: at rest and not opted in', () => {
     const result = await balanceTopUps(NOW);
     expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
       where: { orgId: ORG, endedAt: null },
-      select: { id: true, currency: true, priceMinor: true },
+      select: {
+        id: true,
+        currency: true,
+        priceMinor: true,
+        packKey: true,
+        priceBookVersionId: true,
+      },
     });
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(result.charged).toBe(0);
   });
 
-  it('never charges an account whose pack is not on sale in its currency', async () => {
-    st.txAccount.topUpPackKey = 'ghost';
+  it('never charges, and logs, when no price list is published at all', async () => {
+    mockResolvePricing.mockResolvedValue(null);
     await balanceTopUps(NOW);
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
@@ -759,7 +777,7 @@ describe('balanceTopUps: recording the five answers', () => {
       },
     });
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
-      where: { orgId: ORG, role: 'OWNER' },
+      where: { orgId: ORG, role: 'OWNER', user: { erasureRequestedAt: null } },
       select: { user: { select: { id: true, email: true } } },
     });
   });
@@ -1258,14 +1276,18 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     expect(st.txAccount.topUpPriceRoseAt).toBeNull();
   });
 
-  it('pauses with no email when the pack has no price in the consent’s currency', async () => {
+  it('pauses, and now emails (t-1241), when the pack has no price in the consent’s currency', async () => {
     st.txAccount.currency = 'eur';
     listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 900n } });
-    st.consent = { id: 'consent_1', currency: 'usd', priceMinor: 1000n };
+    st.consent = { id: 'consent_1', currency: 'usd', priceMinor: 1000n, packKey: 'starter' };
     const result = await balanceTopUps(NOW);
     expect(result.charged).toBe(0);
     expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
-    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
+    expect(
+      (mockSendEmail.mock.calls[0][0] as { react: { props: { reason: string } } }).react.props
+        .reason
+    ).toBe('pack_no_price');
   });
 
   it('pauses, and logs, when the account’s currency is not the consent’s, even if the consent’s price held (review round 1)', async () => {
@@ -1278,7 +1300,7 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
     expect(mockLogger.warn).toHaveBeenCalledWith(
-      'billing: the top-up pack has no price in the consent’s currency; paused',
+      'billing: the top-up is in a currency other than the consent’s; paused',
       {
         orgId: ORG,
         packKey: 'starter',
@@ -1357,7 +1379,7 @@ describe('balanceTopUps: who is told (t-1234)', () => {
     await balanceTopUps(NOW);
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
-      where: { orgId: ORG, role: 'OWNER' },
+      where: { orgId: ORG, role: 'OWNER', user: { erasureRequestedAt: null } },
       select: { user: { select: { id: true, email: true } } },
     });
     expect(sentTo()).toEqual(['one@acme.test', 'two@acme.test']);
@@ -1371,7 +1393,7 @@ describe('balanceTopUps: who is told (t-1234)', () => {
 
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledWith({
-      where: { orgId: ORG },
+      where: { orgId: ORG, user: { erasureRequestedAt: null } },
       select: { role: true, user: { select: { id: true, email: true } } },
     });
     expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
@@ -1458,5 +1480,294 @@ describe('balanceTopUps: who is told (t-1234)', () => {
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test', 'two@acme.test']);
     expect(mockPrisma.orgMembership.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── t-1241: a withdrawn pack, a price that starts adding tax, erasure ─────
+
+describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s currency (t-1241)', () => {
+  /** The account as the database holds it: the pause written once, as the conditional update does. */
+  function pauseOnce(): void {
+    mockPrisma.orgBillingAccount.updateMany.mockImplementation(
+      async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (!('topUpPriceRoseAt' in args.data)) return { count: 1 };
+        if (st.txAccount.topUpPriceRoseAt !== null) return { count: 0 };
+        st.txAccount.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        st.account.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        return { count: 1 };
+      }
+    );
+  }
+
+  /** The price list in force now: `packs` replaces the consent's version's. */
+  function listNow(packs: unknown[]): void {
+    const version = { id: 'ver_2', content: { packs } };
+    mockResolvePricing.mockResolvedValue({ version });
+    mockPublishedVersion.mockImplementation(async (id: string) =>
+      id === 'ver_1' ? VERSION : version
+    );
+  }
+
+  function stoppedEmails() {
+    return mockSendEmail.mock.calls.map(
+      (c) =>
+        c[0] as {
+          to: string;
+          idempotencyKey: string;
+          react: { props: Record<string, unknown> };
+        }
+    );
+  }
+
+  beforeEach(() => {
+    pauseOnce();
+  });
+
+  it('pauses once and emails everyone told once, with no charge and no error on later ticks', async () => {
+    listNow([{ ...PACK, key: 'bigger', label: 'Bigger' }]);
+    const results = [await balanceTopUps(NOW), await balanceTopUps(NOW), await balanceTopUps(NOW)];
+
+    expect(results.map((r) => r.charged)).toEqual([0, 0, 0]);
+    expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    // Its own reason's column: a declined card's pause is not touched.
+    expect(st.txAccount.topUpPausedAt).toBeNull();
+    expect(mockLogger.error).not.toHaveBeenCalled();
+    const emails = stoppedEmails();
+    expect(emails.map((e) => e.to)).toEqual(['one@acme.test', 'two@acme.test']);
+    expect(emails[0].react.props).toMatchObject({
+      reason: 'pack_withdrawn',
+      // Named as the consent's version named it: the list in force does not (review round 1).
+      packLabel: 'Starter',
+      billingUrl: 'https://app.test/admin/billing',
+    });
+    expect(emails[0].idempotencyKey).toBe(
+      `top-up-stopped:${ORG}:pack_withdrawn:pack:consent_1:ver_2:u1`
+    );
+  });
+
+  it('pauses and emails under an app whose rule for a rise is charge: there is nothing to charge', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    listNow([]);
+    await balanceTopUps(NOW);
+    await balanceTopUps(NOW);
+
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(stoppedEmails().map((e) => e.react.props.reason)).toEqual([
+      'pack_withdrawn',
+      'pack_withdrawn',
+    ]);
+    // Two recipients, once each: the second tick found it paused and told nobody.
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+  });
+
+  it('says there is no price, not a new one, for a pack still listed without the consent’s currency', async () => {
+    listNow([{ ...PACK, prices: { usd: { ...GBP_PRICE, priceMinor: 1300n } } }]);
+    st.txAccount.currency = null;
+    const result = await balanceTopUps(NOW);
+
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    const props = stoppedEmails()[0].react.props;
+    expect(props).toMatchObject({
+      reason: 'pack_no_price',
+      packLabel: 'Starter',
+      currencyCode: 'GBP',
+    });
+    expect(props).not.toHaveProperty('newPrice');
+    expect(mockLogger.error).not.toHaveBeenCalled();
+  });
+
+  it('under charge, looks for the price in the currency charged: on sale there, it is charged (review round 1)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    // Agreed in USD; the account's currency was fixed to GBP since; the pack lists GBP only.
+    st.consent = { ...(st.consent ?? { id: 'c', priceMinor: 1000n }), currency: 'usd' };
+    st.txAccount.currency = 'gbp';
+    listNow([PACK]);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('under charge, names the currency charged when the pack has no price in it', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    st.txAccount.currency = 'eur';
+    listNow([PACK]);
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(
+      (mockSendEmail.mock.calls[0][0] as { react: { props: Record<string, unknown> } }).react.props
+    ).toMatchObject({ reason: 'pack_no_price', currencyCode: 'EUR' });
+  });
+
+  it('emails nobody when another tick paused it first, under the lock', async () => {
+    listNow([]);
+    st.txAccount.topUpPriceRoseAt = new Date('2026-12-14T00:00:00.000Z');
+    await balanceTopUps(NOW);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+});
+
+describe('balanceTopUps: a price that starts adding tax (t-1241)', () => {
+  function pauseOnce(): void {
+    mockPrisma.orgBillingAccount.updateMany.mockImplementation(
+      async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (!('topUpPriceRoseAt' in args.data)) return { count: 1 };
+        if (st.txAccount.topUpPriceRoseAt !== null) return { count: 0 };
+        st.txAccount.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        return { count: 1 };
+      }
+    );
+  }
+
+  /** The consent agreed 1000 (£10.00) from ver_1 with `agreedInclusive`; the list now is `now`. */
+  function prices(
+    agreedInclusive: boolean | null,
+    now: { priceMinor: bigint; taxInclusive: boolean }
+  ) {
+    const agreedVersion = {
+      id: 'ver_1',
+      content: {
+        packs:
+          agreedInclusive === null
+            ? []
+            : [{ ...PACK, prices: { gbp: { ...GBP_PRICE, taxInclusive: agreedInclusive } } }],
+      },
+    };
+    const current = {
+      id: 'ver_2',
+      content: { packs: [{ ...PACK, prices: { gbp: { ...GBP_PRICE, ...now } } }] },
+    };
+    mockResolvePricing.mockResolvedValue({ version: current });
+    mockPublishedVersion.mockImplementation(async (id: string) =>
+      id === 'ver_1' ? agreedVersion : current
+    );
+  }
+
+  beforeEach(() => {
+    pauseOnce();
+  });
+
+  it.each([
+    ['the same amount', 1000n],
+    ['a higher amount', 1200n],
+  ])('pauses and tells them when £10 including tax becomes %s plus tax', async (_l, priceMinor) => {
+    prices(true, { priceMinor, taxInclusive: false });
+    const result = await balanceTopUps(NOW);
+
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    const props = (mockSendEmail.mock.calls[0][0] as { react: { props: Record<string, unknown> } })
+      .react.props;
+    expect(props).toMatchObject({ reason: 'price_tax', agreedPrice: '£10.00' });
+    expect(props.newPrice).toBe(priceMinor === 1000n ? '£10.00' : '£12.00');
+  });
+
+  it('charges a lower amount plus tax: listed prices are compared, no tax is estimated', async () => {
+    prices(true, { priceMinor: 900n, taxInclusive: false });
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ expectedMinor: 900n, taxInclusive: false }),
+      })
+    );
+  });
+
+  it.each([
+    ['the same amount', 1000n],
+    ['a lower amount', 900n],
+  ])('charges £10 plus tax becoming %s including tax: it costs no more', async (_l, priceMinor) => {
+    prices(false, { priceMinor, taxInclusive: true });
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('pauses £10 plus tax becoming a higher amount including tax as a price rise, not a tax switch', async () => {
+    prices(false, { priceMinor: 1100n, taxInclusive: true });
+    await balanceTopUps(NOW);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(
+      (mockSendEmail.mock.calls[0][0] as { react: { props: { reason: string } } }).react.props
+        .reason
+    ).toBe('price_rise');
+  });
+
+  it('charges a price that stays including tax at the same amount', async () => {
+    prices(true, { priceMinor: 1000n, taxInclusive: true });
+    expect((await balanceTopUps(NOW)).charged).toBe(1);
+  });
+
+  it('compares amounts alone when the consent’s version does not hold its price (never guesses tax)', async () => {
+    prices(null, { priceMinor: 1000n, taxInclusive: false });
+    expect((await balanceTopUps(NOW)).charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('under charge, charges the switch at the price in force', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    prices(true, { priceMinor: 1000n, taxInclusive: false });
+    expect((await balanceTopUps(NOW)).charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+});
+
+describe('balanceTopUps: a member awaiting erasure is told nothing (t-1241)', () => {
+  const ROWS = [
+    { role: 'OWNER', user: { id: 'u1', email: 'one@acme.test', erasureRequestedAt: null } },
+    {
+      role: 'OWNER',
+      user: { id: 'u2', email: 'two@acme.test', erasureRequestedAt: new Date('2026-12-14') },
+    },
+    { role: 'ADMIN', user: { id: 'u3', email: 'admin@acme.test', erasureRequestedAt: null } },
+    {
+      role: 'ADMIN',
+      user: { id: 'u5', email: 'gone@acme.test', erasureRequestedAt: new Date('2026-12-14') },
+    },
+  ];
+
+  /** The members as the database answers the job's query: its filter applied. */
+  function members(): void {
+    mockPrisma.orgMembership.findMany.mockImplementation(
+      async (args: { where: { role?: string; user?: { erasureRequestedAt?: null } } }) =>
+        ROWS.filter(
+          (row) =>
+            (!args.where.role || row.role === args.where.role) &&
+            (args.where.user?.erasureRequestedAt !== null || row.user.erasureRequestedAt === null)
+        ).map((row) => ({ role: row.role, user: { id: row.user.id, email: row.user.email } }))
+    );
+  }
+
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('leaves an OWNER whose erasure is requested out of the OWNERs-only list', async () => {
+    members();
+    chargeForPack.mockResolvedValue({ status: 'declined', paymentRef: 'pi_9', reason: 'x' });
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test']);
+  });
+
+  it('leaves them out of an app’s wider list too, while the other buyers are told', async () => {
+    billingBuyerSlot().answer = (buyer) => ownerMayBuy(buyer) || buyer.orgRole === 'ADMIN';
+    members();
+    chargeForPack.mockResolvedValue({
+      status: 'needs_customer',
+      paymentRef: 'pi_9',
+      actionUrl: 'https://bank.test/confirm',
+    });
+    await balanceTopUps(NOW);
+    expect(sentTo()).toEqual(['one@acme.test', 'admin@acme.test']);
   });
 });
