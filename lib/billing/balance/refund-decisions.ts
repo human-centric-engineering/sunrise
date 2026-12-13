@@ -156,17 +156,41 @@ export async function packCreditsOf(
     })
   ).flatMap((lot) => (lot.paymentId === null ? [] : [{ ...lot, paymentId: lot.paymentId }]));
   if (lots.length === 0) return out;
-  const moved = await client.billingLedgerEntry.groupBy({
+  const lapses = await client.billingLedgerEntry.groupBy({
     by: ['lotId', 'kind'],
-    where: {
-      lotId: { in: lots.map((lot) => lot.id) },
-      kind: { in: ['EXPIRY', 'REFUND', 'DISPUTE'] },
-    },
+    where: { lotId: { in: lots.map((lot) => lot.id) }, kind: 'EXPIRY' },
     _sum: { amountMicros: true },
   });
+  // What this payment's own decisions took from its lot (review round 1): a
+  // removal for another payment that drew from this lot is use, not removal.
+  const movements = await client.billingPaymentReversal.findMany({
+    where: { paymentId: { in: [...paymentIds] }, movementId: { not: null } },
+    select: { paymentId: true, movementId: true },
+  });
+  const paymentOfMovement = new Map(
+    movements.flatMap((row) => (row.movementId === null ? [] : [[row.movementId, row.paymentId]]))
+  );
+  const takenRows =
+    paymentOfMovement.size === 0
+      ? []
+      : await client.billingLedgerEntry.findMany({
+          where: {
+            lotId: { in: lots.map((lot) => lot.id) },
+            kind: { in: ['REFUND', 'DISPUTE'] },
+            movementId: { in: [...paymentOfMovement.keys()] },
+          },
+          select: { lotId: true, movementId: true, amountMicros: true },
+        });
+  // A refund that failed and waits for staff counts as nothing removed until
+  // it is settled (review round 1): its credits are either given back or,
+  // left alone, counted then.
   const removed = await client.billingPaymentReversal.groupBy({
     by: ['paymentId'],
-    where: { paymentId: { in: [...paymentIds] }, decidedAt: { not: null } },
+    where: {
+      paymentId: { in: [...paymentIds] },
+      decidedAt: { not: null },
+      OR: [{ failedAt: null }, { failureSettledAt: { not: null } }],
+    },
     _sum: { removedMicros: true, givenBackMicros: true },
   });
   const removedOf = new Map(
@@ -178,11 +202,13 @@ export async function packCreditsOf(
   for (const lot of lots) {
     let lapsed = 0n;
     let taken = 0n;
-    for (const row of moved) {
-      if (row.lotId !== lot.id) continue;
-      const sum = -(row._sum.amountMicros ?? 0n);
-      if (row.kind === 'EXPIRY') lapsed += sum;
-      else taken += sum;
+    for (const row of lapses) {
+      if (row.lotId === lot.id) lapsed -= row._sum.amountMicros ?? 0n;
+    }
+    for (const row of takenRows) {
+      if (row.lotId === lot.id && paymentOfMovement.get(row.movementId) === lot.paymentId) {
+        taken -= row.amountMicros;
+      }
     }
     // A lot past its date that no writer has lapsed yet has nothing left to spend.
     const unused =
@@ -594,11 +620,32 @@ export function planReversals(
   return { create, fail };
 }
 
-/** Ask the app's rule, leaving it for a person when it throws or answers something else. */
+/**
+ * How long the app's rule may take before the record is left for a person.
+ * It runs inside the webhook's transaction under the account row, whose
+ * timeout would otherwise roll back the whole reconcile, a paid pack's lot
+ * included (review round 1).
+ */
+export const RULE_TIMEOUT_MS = 5_000;
+
+class RuleTimeout extends Error {
+  constructor() {
+    super(`the rule did not answer within ${RULE_TIMEOUT_MS} ms`);
+  }
+}
+
+/** Ask the app's rule, leaving it for a person when it throws, takes too long or answers something else. */
 async function askRule(facts: RefundFacts): Promise<RefundDecision> {
   const rule = refundDecisionOf(aiCharging());
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const answer = checkDecision(await rule(facts));
+    const answered = await Promise.race([
+      Promise.resolve().then(() => rule(facts)),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new RuleTimeout()), RULE_TIMEOUT_MS);
+      }),
+    ]);
+    const answer = checkDecision(answered);
     if (answer !== null) return answer;
     logger.error(
       'billing: the app’s refund rule answered something other than remove, keep or ask; left for a person',
@@ -613,6 +660,8 @@ async function askRule(facts: RefundFacts): Promise<RefundDecision> {
       recordId: facts.recordId,
       error: error instanceof Error ? error.message : String(error),
     });
+  } finally {
+    clearTimeout(timer);
   }
   return { action: 'ask' };
 }

@@ -849,6 +849,64 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
     ]);
   });
 
+  it('a refund that failed waiting for staff does not hold back a later refund’s removal (review round 1)', async () => {
+    const row = await paid();
+    const first = { ref: 're_a', amountMinor: 1000n, reason: null, note: null };
+    rule({ action: 'remove', micros: LOT, reach: 'pack' });
+    await reconcile(
+      provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
+    );
+    expect(balance()).toBe(0n);
+    mockAiCharging.mockReturnValue({});
+    // It fails, and the operator refunds again: a new refund at the provider.
+    await reconcile(
+      provider(row, {
+        refundedMinor: 1000n,
+        refunds: [
+          { ...first, status: 'failed' },
+          { ref: 're_b', amountMinor: 1000n, status: 'standing', reason: null, note: null },
+        ],
+      })
+    );
+    const fn = rule({ action: 'ask' });
+    const second = recordsOf(row).find((r) => r.key === 'refund:re_b');
+    expect(second?.decidedAt).toBeNull();
+    // Staff give the first back: the second may then remove the pack again, once.
+    await settleFailedRefund(ORG, recordsOf(row)[0].id, {
+      giveBackMicros: LOT,
+      reason: 'failed refund',
+      actor: STAFF,
+    });
+    // What was given back is a lot of its own, so it is reached past the pack.
+    const decided = await decideRefund(ORG, second?.id ?? '', {
+      decision: { action: 'remove', micros: LOT, reach: 'balance' },
+      reason: 'the second refund',
+      actor: STAFF,
+    });
+    expect(decided.removedMicros).toBe(LOT);
+    expect(balance()).toBe(0n);
+    expect(fn).not.toHaveBeenCalled();
+    expectInvariants();
+  });
+
+  it('leaves it for a person when the rule takes too long (review round 1)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const row = await paid();
+      rule(new Promise(() => undefined));
+      const done = reconcile(provider(row, { refundedMinor: 1000n }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await done;
+      expect(recordsOf(row)[0].decidedAt).toBeNull();
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('refund rule threw'),
+        expect.objectContaining({ error: expect.stringContaining('did not answer') })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a refund that failed before it was decided cannot be decided', async () => {
     const row = await paid();
     await reconcile(provider(row, { refundedMinor: 300n }));

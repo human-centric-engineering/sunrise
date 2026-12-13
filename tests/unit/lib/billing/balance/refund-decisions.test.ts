@@ -13,12 +13,13 @@ const db = vi.hoisted(() => ({
   reversalGroupBy: vi.fn(),
   lotFindMany: vi.fn(),
   entryGroupBy: vi.fn(),
+  entryFindMany: vi.fn(),
 }));
 vi.mock('@/lib/db/client', () => ({
   prisma: {
     billingPaymentReversal: { findMany: db.reversalFindMany, groupBy: db.reversalGroupBy },
     billingLot: { findMany: db.lotFindMany },
-    billingLedgerEntry: { groupBy: db.entryGroupBy },
+    billingLedgerEntry: { groupBy: db.entryGroupBy, findMany: db.entryFindMany },
   },
 }));
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   db.reversalGroupBy.mockResolvedValue([]);
   db.entryGroupBy.mockResolvedValue([]);
   db.lotFindMany.mockResolvedValue([]);
+  db.entryFindMany.mockResolvedValue([]);
 });
 
 function held(key: string, amountMinor: bigint, failed = false) {
@@ -189,7 +191,7 @@ describe('packCreditsOf', () => {
     expect(db.entryGroupBy).not.toHaveBeenCalled();
   });
 
-  it('works out used, unused, expired, removed and removable from four reads', async () => {
+  it('works out used, unused, expired, removed and removable', async () => {
     db.lotFindMany.mockResolvedValue([
       {
         id: 'lot_1',
@@ -202,8 +204,11 @@ describe('packCreditsOf', () => {
     ]);
     db.entryGroupBy.mockResolvedValue([
       { lotId: 'lot_1', kind: 'EXPIRY', _sum: { amountMicros: -50n * M } },
-      { lotId: 'lot_1', kind: 'REFUND', _sum: { amountMicros: -150n * M } },
-      { lotId: 'lot_other', kind: 'REFUND', _sum: { amountMicros: -9n * M } },
+    ]);
+    // The movements this payment's own decisions wrote, and those entries on its lot.
+    db.reversalFindMany.mockResolvedValue([{ paymentId: 'pay_1', movementId: 'mv_1' }]);
+    db.entryFindMany.mockResolvedValue([
+      { lotId: 'lot_1', movementId: 'mv_1', amountMicros: -150n * M },
     ]);
     db.reversalGroupBy.mockResolvedValue([
       { paymentId: 'pay_1', _sum: { removedMicros: 200n * M, givenBackMicros: 20n * M } },
@@ -217,6 +222,37 @@ describe('packCreditsOf', () => {
       removedMicros: 180n * M,
       removableMicros: 270n * M,
     });
+    expect(db.entryFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ movementId: { in: ['mv_1'] } }),
+      })
+    );
+    // A failed refund waiting for staff is not counted as removed until settled.
+    expect(db.reversalGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ failedAt: null }, { failureSettledAt: { not: null } }],
+        }),
+      })
+    );
+  });
+
+  it('counts an entry another payment’s removal drew from this lot as used, not removed', async () => {
+    db.lotFindMany.mockResolvedValue([
+      {
+        id: 'lot_b',
+        amountMicros: 100n * M,
+        remainingMicros: 0n,
+        expiresAt: null,
+        paymentId: 'pay_b',
+      },
+    ]);
+    db.reversalFindMany.mockResolvedValue([{ paymentId: 'pay_a', movementId: 'mv_a' }]);
+    db.entryFindMany.mockResolvedValue([
+      { lotId: 'lot_b', movementId: 'mv_a', amountMicros: -100n * M },
+    ]);
+    const credits = (await packCreditsOf(client, ['pay_b'], NOW)).get('pay_b');
+    expect(credits).toMatchObject({ usedMicros: 100n * M, removedMicros: 0n });
   });
 
   it('counts what is left of a lot past its date, not yet lapsed, as expired and not unused', async () => {

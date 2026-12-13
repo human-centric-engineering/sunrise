@@ -77,9 +77,16 @@ describe('checkDecision', () => {
       { action: 'remove', micros: 3n, reach: 'pack' },
       { action: 'remove', micros: 3n, reach: 'pack' },
     ],
+    // Removing nothing is keeping, as staff and decideRefund() name it.
     [
       { action: 'remove', micros: 0n, reach: 'balance', reason: 'r' },
-      { action: 'remove', micros: 0n, reach: 'balance', reason: 'r' },
+      { action: 'keep', reason: 'r' },
+    ],
+    // A blank reason is no reason; one with spaces around it is trimmed.
+    [{ action: 'keep', reason: '   ' }, { action: 'keep' }],
+    [
+      { action: 'remove', micros: 2n, reach: 'pack', reason: ' unused ' },
+      { action: 'remove', micros: 2n, reach: 'pack', reason: 'unused' },
     ],
   ])('keeps a well-formed answer (case %#)', (answer, expected) => {
     expect(checkDecision(answer)).toEqual(expected);

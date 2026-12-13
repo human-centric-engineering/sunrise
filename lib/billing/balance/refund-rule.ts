@@ -113,24 +113,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function checkDecision(answer: unknown): RefundDecision | null {
   if (!isRecord(answer)) return null;
-  const reason = answer.reason;
-  if (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_DECISION_REASON)) {
+  const raw = answer.reason;
+  if (raw !== undefined && (typeof raw !== 'string' || raw.length > MAX_DECISION_REASON)) {
     return null;
   }
+  // A blank reason is no reason: the record names the rule instead (review round 1).
+  const reason = typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : undefined;
+  const why = reason === undefined ? {} : { reason };
   if (answer.action === 'ask') return { action: 'ask' };
-  if (answer.action === 'keep') {
-    return typeof reason === 'string' ? { action: 'keep', reason } : { action: 'keep' };
-  }
+  if (answer.action === 'keep') return { action: 'keep', ...why };
   if (answer.action === 'remove') {
     const { micros, reach } = answer;
     if (typeof micros !== 'bigint' || micros < 0n) return null;
     if (!isRemovalReach(reach)) return null;
-    return {
-      action: 'remove',
-      micros,
-      reach,
-      ...(typeof reason === 'string' ? { reason } : {}),
-    };
+    // Removing nothing is keeping, as staff and decideRefund() name it.
+    if (micros === 0n) return { action: 'keep', ...why };
+    return { action: 'remove', micros, reach, ...why };
   }
   return null;
 }

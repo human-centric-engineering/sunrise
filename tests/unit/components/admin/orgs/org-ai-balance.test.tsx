@@ -464,8 +464,8 @@ describe('OrgAiBalance: where the balance came from', () => {
     });
 
     const kinds = rowsUnder('Where the balance came from').map((r) => r[1]);
-    expect(kinds[0]).toContain(`Refunded, taken back ${short('2026-11-20T12:00:00.000Z')}`);
-    expect(kinds[1]).toContain(`Refunded, taken back ${short('2026-11-21T12:00:00.000Z')}`);
+    expect(kinds[0]).toContain(`Refunded ${short('2026-11-20T12:00:00.000Z')}`);
+    expect(kinds[1]).toContain(`Refunded ${short('2026-11-21T12:00:00.000Z')}`);
     expect(kinds[2]).not.toContain('Refunded');
     expect(kinds[2]).not.toContain('Dispute');
   });
@@ -505,7 +505,7 @@ describe('OrgAiBalance: where the balance came from', () => {
     const kinds = rowsUnder('Where the balance came from').map((r) => r[1]);
     expect(kinds[0]).toContain(`Disputed ${short('2026-11-22T12:00:00.000Z')}`);
     expect(kinds[1]).toContain(`Dispute won ${short('2026-11-23T12:00:00.000Z')}`);
-    expect(kinds[2]).toContain(`Dispute lost, taken back ${short('2026-11-24T12:00:00.000Z')}`);
+    expect(kinds[2]).toContain(`Dispute lost ${short('2026-11-24T12:00:00.000Z')}`);
   });
 });
 
