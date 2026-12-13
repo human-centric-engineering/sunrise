@@ -11,7 +11,9 @@
  *
  * - **an exempt org's rows become not chargeable**, in one statement per org
  *   that matches only rows still not known;
- * - **every other org's rows become chargeable and are charged**, each in
+ * - **every other org's rows become chargeable and are charged**, if the
+ *   install had a billing account (so charged for AI) when the call was made,
+ *   else not chargeable; each in
  *   one transaction under the account row the charge takes
  *   ({@link settleUnknownCostRow}), so a row is decided once and charged at
  *   most once, whatever its age.
@@ -21,7 +23,8 @@
  * the job makes no query and the rows are left as they are, never charged.
  *
  * **What a tick costs.** One read: the oldest {@link SETTLE_BATCH} rows that
- * are not known and have an org, through the partial index
+ * are not known and have an org (and, only when there are some, one
+ * aggregate for when the install's first billing account opened), through the partial index
  * `ai_cost_log_chargeable_unknown` (`createdAt`, `id`, only those rows). With
  * none, that is a probe of an empty index, once per tick for the whole
  * install, not per org. With many, the tick decides at most
@@ -84,6 +87,11 @@ export async function settleUnknownCharges(now: Date = new Date()): Promise<Sett
     take: SETTLE_BATCH,
   });
   if (rows.length === 0) return EMPTY;
+  // When the app first charged, as far as the database can say: the install's
+  // first billing account (accounts are opened only while it charges). Read
+  // once, only when there are rows, under the job's system scope.
+  const first = await prisma.orgBillingAccount.aggregate({ _min: { createdAt: true } });
+  const chargingSince = first._min.createdAt;
 
   const byOrg = new Map<string, AiCostLog[]>();
   for (const row of rows) {
@@ -109,7 +117,7 @@ export async function settleUnknownCharges(now: Date = new Date()): Promise<Sett
     for (const row of orgRows) {
       let outcome: ChargeOutcome;
       try {
-        outcome = await settleUnknownCostRow(row);
+        outcome = await settleUnknownCostRow(row, chargingSince);
       } catch (error) {
         logger.error(
           'billing: a cost row made while billing setup was broken could not be charged; the sweep retries it',
@@ -119,36 +127,46 @@ export async function settleUnknownCharges(now: Date = new Date()): Promise<Sett
             error: error instanceof Error ? error.message : String(error),
           }
         );
-        await settleAsFailed(row, failureCodeOf(error), now);
+        await settleAsFailed(row, failureCodeOf(error), now, chargingSince);
         result.failed += 1;
         continue;
       }
       // The price book applies to every org: nothing more can be charged now.
       if (outcome === 'no_price_book') return { ...result, waiting: true };
       if (outcome === 'charged') result.charged += 1;
-      else if (outcome !== 'off') result.settled += 1;
+      // Decided, with nothing to charge. `off` and `no_org` decided nothing:
+      // not counted, so a row left as it was is not reported as work (round 2).
+      else if (outcome === 'not_charged' || outcome === 'already_charged') result.settled += 1;
     }
   }
   return result;
 }
 
 /**
- * A not-known row of a charged org whose charge failed: recorded first as a
+ * A not-known row of a charged org whose charge failed. A row from before
+ * charging was on is decided not chargeable, as it would have been had the
+ * charge gone through (review round 2). Any other is recorded first as a
  * waiting charge (the sweep retries one whatever its age, and treats it as
  * owed, {@link owedRow}), then marked chargeable so this job does not decide
  * it again. If the mark fails the row is still not known and the next tick
  * comes back to it; its charge cannot run twice (part 0 is unique). If the
  * record fails too, the row stays not known and is decided again next tick.
  */
-async function settleAsFailed(row: AiCostLog, code: string, now: Date): Promise<void> {
+async function settleAsFailed(
+  row: AiCostLog,
+  code: string,
+  now: Date,
+  chargingSince: Date | null
+): Promise<void> {
   const orgId = row.orgId;
   if (orgId === null) return;
-  if (!(await recordChargeFailure(owedRow(row), code, now))) return;
+  const owed = chargingSince !== null && chargingSince.getTime() <= row.createdAt.getTime();
+  if (owed && !(await recordChargeFailure(owedRow(row), code, now))) return;
   try {
     await runAsOrg(orgId, () =>
       prisma.aiCostLog.updateMany({
         where: { id: row.id, chargeable: null },
-        data: { chargeable: true },
+        data: { chargeable: owed },
       })
     );
   } catch (error) {

@@ -291,11 +291,12 @@ export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcom
  * one nothing to set, and it charges nothing (`not_charged`). So a row is
  * decided once and charged at most once, whatever its age.
  *
- * **Only use made while the org was charged.** The row is set chargeable only
- * when the org's billing account existed at the call; else it is set not
- * chargeable and charged nothing. Accounts are opened only while the app
- * charges, so this keeps a fault from a deploy that did not charge for AI from
- * being charged by a later one that does (review round 1).
+ * **Only use made while the app charged.** The row is set chargeable only
+ * when `chargingSince`, the install's first billing account's opening (the
+ * caller reads it once per run), is at or before the call; else it is set
+ * not chargeable and charged nothing. Accounts are opened only while the app
+ * charges, so a fault from a deploy that never charged for AI is not charged
+ * by a later one that does (review rounds 1 and 2).
  *
  * Priced before the lock, as {@link chargeCostRow} is. A local call, or one on
  * the org's own key with no own-key fee, is set chargeable and charged nothing,
@@ -303,27 +304,26 @@ export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcom
  * `no_price_book` and leaves the row not known: the rows wait, as the sweep's
  * do. Throws on a database or pricing failure, leaving the row as it was.
  */
-export async function settleUnknownCostRow(row: AiCostLog): Promise<ChargeOutcome> {
+export async function settleUnknownCostRow(
+  row: AiCostLog,
+  chargingSince: Date | null
+): Promise<ChargeOutcome> {
   const charging = aiCharging();
   if (!charging) return 'off';
   const orgId = row.orgId;
   if (orgId === null) return 'no_org';
+  // Charging was on when the call was made only if some billing account
+  // existed then: an account is opened only while the app charges (the
+  // sweep opens one for every org it charges, every tick). A row from before
+  // the install's first, written while the app did not charge, is never
+  // charged when a later deploy turns charging on (review rounds 1 and 2).
+  const owed = chargingSince !== null && chargingSince.getTime() <= row.createdAt.getTime();
 
-  const charge = neverCharged(charging, row) ? null : await priceOwedRow(orgId, row);
+  const charge = !owed || neverCharged(charging, row) ? null : await priceOwedRow(orgId, row);
   if (charge === 'no_price_book' || charge === 'off') return charge;
 
   try {
     return await withAccountLock(orgId, async (ledger) => {
-      // Charging was on for the org when the call was made only if its
-      // account already existed: an account is opened only while the app
-      // charges (by the sweep, every tick, for every org it charges). A row
-      // from before that, written while the app did not charge, is never
-      // charged when a later deploy turns charging on (review round 1).
-      const account = await ledger.tx.orgBillingAccount.findUnique({
-        where: { orgId },
-        select: { createdAt: true },
-      });
-      const owed = account !== null && account.createdAt.getTime() <= row.createdAt.getTime();
       const decided = await ledger.tx.aiCostLog.updateMany({
         where: { id: row.id, chargeable: null },
         data: { chargeable: owed },

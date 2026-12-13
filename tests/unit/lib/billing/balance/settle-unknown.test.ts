@@ -216,6 +216,16 @@ beforeEach(() => {
     },
   };
   Object.assign(state.db.client, { aiCostLog: { findMany, updateMany } });
+  // When the install's first account opened: the job's one extra read.
+  Object.assign(state.db.client.orgBillingAccount, {
+    aggregate: vi.fn(async () => {
+      const opened = [...db().accounts.values()]
+        .map((account) => account.createdAt)
+        .filter((at): at is Date => at !== undefined)
+        .sort((a, b) => a.getTime() - b.getTime());
+      return { _min: { createdAt: opened[0] ?? null } };
+    }),
+  });
   Object.assign(state.db.tx, { aiCostLog: inTx });
 });
 
@@ -331,7 +341,7 @@ describe('settleUnknownCharges: the healthy process decides by the app’s rule 
     expect(rowById(row.id).chargeable).toBe(false);
   });
 
-  it('never charges use from before the org’s account existed: charging was not on then (review round 1)', async () => {
+  it('never charges use from before the install first charged: no account was open then (review rounds 1, 2)', async () => {
     // A fault in a deploy that did not charge for AI; a later deploy turned it on.
     const before = unknownRow({ createdAt: new Date(ACCOUNT_OPENED.getTime() - DAY_MS) });
     const after = unknownRow({ createdAt: new Date(ACCOUNT_OPENED.getTime() + DAY_MS) });
@@ -343,14 +353,43 @@ describe('settleUnknownCharges: the healthy process decides by the app’s rule 
     expect(entriesFor(after.id)).toHaveLength(1);
   });
 
-  it('never charges an org that had no account at all: it opens one now, after the call', async () => {
-    // Made a day before now; the account the charge opens is dated now.
-    const row = unknownRow({ orgId: 'org_new', createdAt: new Date(Date.now() - DAY_MS) });
+  it('charges a new org with no account of its own, when the install already charged (review round 2)', async () => {
+    // Created while every process was broken: no sweep opened its account.
     db().orgs.add('org_new');
+    const row = unknownRow({ orgId: 'org_new' });
+    const result = await settleUnknownCharges(NOW);
+    expect(result).toMatchObject({ charged: 1 });
+    expect(rowById(row.id).chargeable).toBe(true);
+    expect(entriesFor(row.id)).toHaveLength(1);
+  });
+
+  it('charges nothing, deciding every row not chargeable, when no account was ever opened', async () => {
+    db().accounts.clear();
+    const row = unknownRow();
     const result = await settleUnknownCharges(NOW);
     expect(result).toMatchObject({ charged: 0, settled: 1 });
     expect(rowById(row.id).chargeable).toBe(false);
-    expect(entriesFor(row.id)).toHaveLength(0);
+    expect(resolveOrgPricing).not.toHaveBeenCalled();
+  });
+
+  it('decides a failed charge from before the install charged not chargeable, recording nothing (review round 2)', async () => {
+    vi.mocked(resolveOrgPricing).mockImplementation(() => Promise.reject(new TypeError('bug')));
+    // Pricing is skipped for it, so make the lock fail instead.
+    state.beforeDecide = () => {
+      throw new Error('db down');
+    };
+    const row = unknownRow({ createdAt: new Date(ACCOUNT_OPENED.getTime() - DAY_MS) });
+    const result = await settleUnknownCharges(NOW);
+    expect(result.failed).toBe(1);
+    expect(db().failed).toHaveLength(0);
+    expect(rowById(row.id).chargeable).toBe(false);
+  });
+
+  it('counts a row whose org is gone as nothing decided (review round 2)', async () => {
+    const row = unknownRow({ orgId: 'org_gone' });
+    const result = await settleUnknownCharges(NOW);
+    expect(result).toEqual({ exempt: 0, charged: 0, settled: 0, failed: 0, waiting: false });
+    expect(rowById(row.id).chargeable).toBeNull();
   });
 
   it('charges the org when the app’s exempt() throws, as everywhere else', async () => {
@@ -487,18 +526,18 @@ describe('settleUnknownCharges: the healthy process decides by the app’s rule 
 describe('settleUnknownCostRow', () => {
   it('does nothing while the app does not charge', async () => {
     state.charging = null;
-    expect(await settleUnknownCostRow(unknownRow())).toBe('off');
+    expect(await settleUnknownCostRow(unknownRow(), ACCOUNT_OPENED)).toBe('off');
   });
 
   it('does nothing for a row with no org', async () => {
-    expect(await settleUnknownCostRow(unknownRow({ orgId: null }))).toBe('no_org');
+    expect(await settleUnknownCostRow(unknownRow({ orgId: null }), ACCOUNT_OPENED)).toBe('no_org');
   });
 
   it('answers already charged, and writes no second entry, when part 0 exists', async () => {
     const row = unknownRow();
-    expect(await settleUnknownCostRow(row)).toBe('charged');
+    expect(await settleUnknownCostRow(row, ACCOUNT_OPENED)).toBe('charged');
     rowById(row.id).chargeable = null;
-    expect(await settleUnknownCostRow(row)).toBe('already_charged');
+    expect(await settleUnknownCostRow(row, ACCOUNT_OPENED)).toBe('already_charged');
     expect(entriesFor(row.id)).toHaveLength(1);
     expect(rowById(row.id).chargeable).toBe(true);
   });
@@ -508,12 +547,12 @@ describe('settleUnknownCostRow', () => {
     state.beforeDecide = () => {
       throw new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' });
     };
-    expect(await settleUnknownCostRow(row)).toBe('already_charged');
+    expect(await settleUnknownCostRow(row, ACCOUNT_OPENED)).toBe('already_charged');
   });
 
   it('answers no org when the org is gone by the time the account is opened', async () => {
     const row = unknownRow({ orgId: 'org_gone' });
-    expect(await settleUnknownCostRow(row)).toBe('no_org');
+    expect(await settleUnknownCostRow(row, ACCOUNT_OPENED)).toBe('no_org');
     expect(entriesFor(row.id)).toHaveLength(0);
   });
 
@@ -522,7 +561,7 @@ describe('settleUnknownCostRow', () => {
     state.beforeDecide = () => {
       throw new Error('db down');
     };
-    await expect(settleUnknownCostRow(row)).rejects.toThrow('db down');
+    await expect(settleUnknownCostRow(row, ACCOUNT_OPENED)).rejects.toThrow('db down');
     expect(rowById(row.id).chargeable).toBeNull();
   });
 });

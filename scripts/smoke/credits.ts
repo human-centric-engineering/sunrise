@@ -34,7 +34,8 @@
  *     job decides an exempt org's not chargeable with no entry, and a charged
  *     org's chargeable, charged once by two racing runs at the hand-computed
  *     5.2 credits, through the real partial index and account row; a row
- *     from before the org's account opened is decided not chargeable.
+ *     from before the install's first billing account is decided not
+ *     chargeable.
  *   • **Staff try a waiting charge of an exempt org** (t-1237): the sweep
  *     leaves it while the org is exempt; staff's retry charges it once, at
  *     the hand-computed 3.9 credits, and removes its record; a second retry
@@ -438,15 +439,25 @@ async function main(): Promise<void> {
       sweptPast.charged === 0 && (await entriesFor(id, unknownOwed.id)).length === 0,
       'the sweep never charges a not-known row'
     );
-    // The org has been charged since its account opened three and a half days
-    // ago; a row from four days ago, before that, is never charged.
+    // The install has charged since its first billing account opened (this
+    // org's, backdated three and a half days, or an older one on this
+    // database); a row from a day before that is never charged.
     await runAsOrg(id, () =>
       prisma.orgBillingAccount.update({
         where: { orgId: id },
         data: { createdAt: new Date(Date.now() - 3.5 * DAY_MS) },
       })
     );
-    const unknownBefore = await strayCostRow(id, 0.04, 4 * DAY_MS, null);
+    const firstAccount = await runAsSystem('smoke:credits first account', () =>
+      prisma.orgBillingAccount.aggregate({ _min: { createdAt: true } })
+    );
+    const chargingSince = firstAccount._min.createdAt ?? new Date();
+    const unknownBefore = await strayCostRow(
+      id,
+      0.04,
+      Date.now() - chargingSince.getTime() + DAY_MS,
+      null
+    );
     costRowIds.push(unknownBefore.id);
     // The org is exempt when the healthy process first decides the oldest.
     exempted.add(id);
@@ -493,7 +504,7 @@ async function main(): Promise<void> {
     );
     check(
       beforeNow.chargeable === false && (await entriesFor(id, unknownBefore.id)).length === 0,
-      'a not-known row from before the org’s account opened is never charged'
+      'a not-known row from before the install first charged is never charged'
     );
     const settleAgain = await settleAll();
     check(
