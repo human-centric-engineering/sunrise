@@ -426,10 +426,8 @@ describe('runDuePlatformJobs — foundWork', () => {
     expect(foundWork).toBe(false);
   });
 
-  it('is false for a not-known settle run whose only charges failed, or that waits on a price book (t-1240)', async () => {
-    // A failed charge is recorded for the sweep's retries; counting it would
-    // keep the idle gate open on a row this job no longer reads.
-    mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3, waiting: true });
+  it('is false for a not-known settle run that waits on a price book (t-1240)', async () => {
+    mockSettle.mockResolvedValue({ ...SETTLE_IDLE, waiting: true });
 
     const { foundWork } = await runDuePlatformJobs(T0);
 
@@ -545,6 +543,11 @@ describe('runDuePlatformJobs — foundWork', () => {
     [
       'aiChargeSettle — settled with no entry',
       () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, settled: 1 }),
+    ],
+    [
+      // Failed charges were decided too, and a batch may have more behind it (review round 3).
+      'aiChargeSettle — failed',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3 }),
     ],
     [
       'waitlistRetention',

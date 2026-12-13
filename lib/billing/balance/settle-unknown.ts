@@ -104,14 +104,26 @@ export async function settleUnknownCharges(now: Date = new Date()): Promise<Sett
   const result: SettleUnknownResult = { ...EMPTY };
   for (const [orgId, orgRows] of byOrg) {
     if (isExemptOrg(charging, orgId)) {
-      const { count } = await runAsOrg(orgId, () =>
-        prisma.aiCostLog.updateMany({
-          // Only rows still not known: a row another process decided stays.
-          where: { orgId, chargeable: null, id: { in: orgRows.map((row) => row.id) } },
-          data: { chargeable: false },
-        })
-      );
-      result.exempt += count;
+      try {
+        const { count } = await runAsOrg(orgId, () =>
+          prisma.aiCostLog.updateMany({
+            // Only rows still not known: a row another process decided stays.
+            where: { orgId, chargeable: null, id: { in: orgRows.map((row) => row.id) } },
+            data: { chargeable: false },
+          })
+        );
+        result.exempt += count;
+      } catch (error) {
+        // One org's failure does not stop the others (review round 3).
+        logger.error(
+          'billing: an exempt org’s not-known AI use could not be decided; tried next tick',
+          {
+            orgId,
+            error: error instanceof Error ? error.message : String(error),
+          }
+        );
+        result.failed += orgRows.length;
+      }
       continue;
     }
     for (const row of orgRows) {

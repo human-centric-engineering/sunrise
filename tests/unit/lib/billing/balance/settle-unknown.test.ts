@@ -385,6 +385,21 @@ describe('settleUnknownCharges: the healthy process decides by the app’s rule 
     expect(rowById(row.id).chargeable).toBe(false);
   });
 
+  it('goes on to the next org when one exempt org’s update fails (review round 3)', async () => {
+    // The exempt org's row is the older, so it is decided first.
+    const exempt = unknownRow({ orgId: EXEMPT, createdAt: new Date(NOW.getTime() - 2 * DAY_MS) });
+    const charged = unknownRow();
+    updateMany.mockRejectedValueOnce(new Error('lock timeout'));
+    const result = await settleUnknownCharges(NOW);
+    expect(result).toMatchObject({ exempt: 0, failed: 1, charged: 1 });
+    expect(rowById(exempt.id).chargeable).toBeNull();
+    expect(entriesFor(charged.id)).toHaveLength(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('exempt org'),
+      expect.objectContaining({ orgId: EXEMPT, error: 'lock timeout' })
+    );
+  });
+
   it('counts a row whose org is gone as nothing decided (review round 2)', async () => {
     const row = unknownRow({ orgId: 'org_gone' });
     const result = await settleUnknownCharges(NOW);

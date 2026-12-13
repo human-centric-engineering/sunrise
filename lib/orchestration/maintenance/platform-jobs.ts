@@ -432,7 +432,9 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     },
     intervalMs: 0,
     run: () => settleUnknownCharges(),
-    foundWork: (r) => r.exempt + r.charged + r.settled > 0,
+    // A failed charge is decided too (recorded and marked), and a batch of
+    // them may have more behind it (review round 3).
+    foundWork: (r) => r.exempt + r.charged + r.settled + r.failed > 0,
   }),
 ];
 
