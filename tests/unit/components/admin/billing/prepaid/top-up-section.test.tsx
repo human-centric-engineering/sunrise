@@ -760,6 +760,8 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
     const state = screen.getByTestId('top-up-state');
     expect(state).toHaveTextContent('The Old pack pack is no longer sold');
     expect(state.textContent).not.toContain('old_pack_key');
+    // And the settings summary beside it (review round 2).
+    expect(screen.getByTestId('prepaid-top-up').textContent).not.toContain('old_pack_key');
   });
 
   it('reads the same to a viewer who may not buy, with nothing to press', () => {
@@ -788,7 +790,7 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
     expect(screen.getByText('Paused: the pack is not sold')).toBeInTheDocument();
     const state = screen.getByTestId('top-up-state');
     expect(state).toHaveTextContent(
-      `The Starter pack has no price in GBP, the currency agreed to, so since ${short(BASE.pausedAt)} no top-up has been charged. Choose another pack and agree to its terms to start again.`
+      `The Starter pack has no price in GBP, so since ${short(BASE.pausedAt)} no top-up has been charged. Choose another pack and agree to its terms to start again.`
     );
     expect(state.textContent).not.toMatch(/costs/);
     unmount();
@@ -799,9 +801,7 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
         mayChange: false,
       })
     );
-    expect(screen.getByTestId('top-up-state')).toHaveTextContent(
-      'has no price in GBP, the currency agreed to'
-    );
+    expect(screen.getByTestId('top-up-state')).toHaveTextContent('has no price in GBP');
   });
 
   it('says the price now adds tax where the price agreed included it, at the same amount', () => {

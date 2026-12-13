@@ -350,7 +350,8 @@ export function PrepaidTopUpSection({
                         price: money(pack.priceMinor),
                         tax: pack.taxInclusive ? t('includingTax') : t('plusTax'),
                       })
-                    : (view.settings.packKey ?? '—')}
+                    : // A pack no longer on sale: the server's name for it (round 2).
+                      (view.priceRise?.packLabel ?? view.settings.packKey ?? '—')}
                 </dd>
               </div>
               <div>

@@ -111,7 +111,7 @@ describe('TopUpStoppedEmail', () => {
 
     expect(out).toContain('Automatic top-up is paused: the pack has no price');
     expect(out).toContain(
-      'The Standard pack chosen for automatic top-up has no price in GBP, the currency agreed to, so it was not bought.'
+      'The Standard pack chosen for automatic top-up has no price in GBP, so it was not bought.'
     );
     expect(out).toContain('until another pack is chosen and its terms are agreed to');
     expect(out).not.toContain('costs');
