@@ -161,6 +161,13 @@ describe('planReversals', () => {
     expect(plan).toEqual({ create: [], fail: ['rev_total:1'] });
   });
 
+  it('a fall and a rise in one report: the record that fits fails, and what stands short is a new record (review round 3)', () => {
+    // total:1 (300) failed and a new refund of 200 was made before the next report.
+    const plan = planReversals([held('total:1', 300n)], { ...PAID, refundedMinor: 200n });
+    expect(plan.fail).toEqual(['rev_total:1']);
+    expect(plan.create).toEqual([expect.objectContaining({ key: 'total:2', amountMinor: 200n })]);
+  });
+
   it('a fall no record fits exactly marks the newest that fit within it, then the newest', () => {
     expect(
       planReversals([held('total:1', 100n), held('total:2', 300n), held('total:3', 200n)], {
@@ -169,7 +176,7 @@ describe('planReversals', () => {
       }).fail
     ).toEqual(['rev_total:3', 'rev_total:1', 'rev_total:2']);
     expect(planReversals([held('total:1', 400n)], { ...PAID, refundedMinor: 100n })).toEqual({
-      create: [],
+      create: [expect.objectContaining({ key: 'total:2', amountMinor: 100n })],
       fail: ['rev_total:1'],
     });
   });

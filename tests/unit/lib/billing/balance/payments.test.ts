@@ -40,7 +40,7 @@ vi.mock('@/lib/billing/price-book', () => ({ publishedPriceBookVersion: mockVers
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
 
-import { BalanceError } from '@/lib/billing/balance/debit';
+import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { nextStatus, reconcilePayment } from '@/lib/billing/balance/payments';
 import { decideRefund, settleFailedRefund } from '@/lib/billing/balance/refund-decisions';
 import type { RefundFacts } from '@/lib/billing/balance/refund-rule';
@@ -1105,6 +1105,26 @@ describe('decideRefund and settleFailedRefund (§144 t-1239)', () => {
     }).catch((error: unknown) => error);
     expect(twice).toMatchObject({ code: 'NOT_FOUND' });
     expectInvariants();
+  });
+
+  it('refuses a give-back past the most a balance may hold (review round 3)', async () => {
+    const record = await undecided();
+    await decideRefund(ORG, record.id, {
+      decision: { action: 'remove', micros: 5n * M, reach: 'pack' },
+      reason: 'share',
+      actor: STAFF,
+    });
+    await reconcile(provider(rows[0], { refundedMinor: 0n }));
+    const account = db.accounts.get(ORG);
+    if (!account) throw new Error('no account');
+    account.balanceMicros = MAX_BALANCE_MICROS;
+    const refused = await settleFailedRefund(ORG, record.id, {
+      giveBackMicros: 5n * M,
+      reason: 'back',
+      actor: STAFF,
+    }).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'INVALID' });
+    expect(record.failureSettledAt).toBeNull();
   });
 
   it('leaves the balance alone for a failed refund when given back nothing', async () => {

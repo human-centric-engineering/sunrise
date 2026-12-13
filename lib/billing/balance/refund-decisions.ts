@@ -38,7 +38,7 @@ import type {
   Prisma,
 } from '@prisma/client';
 
-import { BalanceError } from '@/lib/billing/balance/debit';
+import { BalanceError, MAX_BALANCE_MICROS } from '@/lib/billing/balance/debit';
 import { prepaidCharging } from '@/lib/billing/balance/gate';
 import {
   AccountOrgMissingError,
@@ -457,6 +457,12 @@ export async function settleFailedRefund(
         `giveBackMicros: at most what was removed for it (${record.removedMicros.toString()} micros)`
       );
     }
+    if (ledger.balanceMicros + input.giveBackMicros > MAX_BALANCE_MICROS) {
+      throw new BalanceError(
+        'INVALID',
+        `giveBackMicros: the balance may hold at most ${MAX_BALANCE_MICROS.toString()} micros`
+      );
+    }
     let lotId: string | null = null;
     const entryIds: string[] = [];
     if (input.giveBackMicros > 0n) {
@@ -619,9 +625,10 @@ export function planReversals(
         if (!fail.includes(record.id)) markFailed(record);
       }
     }
-    // A rise in the same pass as a fall waits for the next report, so a
-    // failure never also reads as a new refund.
-    if (refundedMinor > standing && fail.length === 0) {
+    // What stands short of the total is a new refund, in the same report as
+    // a fall too (review round 3): waiting for another report could leave it
+    // unrecorded.
+    if (refundedMinor > standing) {
       const made = refunds.filter((record) => record.key.startsWith('total:')).length;
       create.push({
         kind: 'REFUND',

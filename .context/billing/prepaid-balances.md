@@ -1415,8 +1415,8 @@ Each refund Sunrise learns of, and each lost dispute, is a
 - **A refund that fails** at the provider marks its record (`failedAt`).
   Listed refunds say which; a running total that falls marks the
   standing record that fits the fall (exactly, else the newest that fit
-  within it, else the newest), and a rise is a new record, though not in the
-  same report as a fall. A listed refund that a running-total record made
+  within it, else the newest), and what stands short of the total is a new record, in the same
+  report too. A listed refund that a running-total record made
   earlier already stands for makes no second record. A refund already failed when Sunrise first fetched
   it reached nobody and makes no record.
 - **A dispute opened, or won,** changes nothing and makes no record: most
