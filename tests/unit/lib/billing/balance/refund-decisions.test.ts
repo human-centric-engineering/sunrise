@@ -153,6 +153,39 @@ describe('planReversals', () => {
     ).toEqual([]);
   });
 
+  it('a fall marks the record that fits it, not simply the newest, and makes no record in the same pass', () => {
+    const plan = planReversals([held('total:1', 200n), held('total:2', 300n)], {
+      ...PAID,
+      refundedMinor: 300n,
+    });
+    expect(plan).toEqual({ create: [], fail: ['rev_total:1'] });
+  });
+
+  it('a fall no record fits exactly marks the newest that fit within it, then the newest', () => {
+    expect(
+      planReversals([held('total:1', 100n), held('total:2', 300n), held('total:3', 200n)], {
+        ...PAID,
+        refundedMinor: 150n,
+      }).fail
+    ).toEqual(['rev_total:3', 'rev_total:1', 'rev_total:2']);
+    expect(planReversals([held('total:1', 400n)], { ...PAID, refundedMinor: 100n })).toEqual({
+      create: [],
+      fail: ['rev_total:1'],
+    });
+  });
+
+  it('a listed refund a running-total record already stands for makes no second record', () => {
+    const plan = planReversals([held('total:1', 500n)], {
+      ...PAID,
+      refundedMinor: 700n,
+      refunds: [
+        { ref: 're_1', amountMinor: 500n, status: 'standing', reason: null, note: null },
+        { ref: 're_2', amountMinor: 200n, status: 'standing', reason: null, note: null },
+      ],
+    });
+    expect(plan.create.map((r) => r.key)).toEqual(['refund:re_2']);
+  });
+
   it('a lost dispute: one record of what was paid less what was refunded, once', () => {
     expect(
       planReversals([held('total:1', 400n)], { ...PAID, refundedMinor: 400n, dispute: 'lost' })
@@ -225,14 +258,6 @@ describe('packCreditsOf', () => {
     expect(db.entryFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ movementId: { in: ['mv_1'] } }),
-      })
-    );
-    // A failed refund waiting for staff is not counted as removed until settled.
-    expect(db.reversalGroupBy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          OR: [{ failedAt: null }, { failureSettledAt: { not: null } }],
-        }),
       })
     );
   });

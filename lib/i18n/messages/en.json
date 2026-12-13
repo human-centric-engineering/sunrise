@@ -3012,7 +3012,7 @@
             "adjustAmount": "In the balance’s own unit. Taking away can never take more than the balance holds.",
             "giveBackAmount": "Filled with what was removed for the refund. You can give back less; never more.",
             "refundReason": "Why, as the audit log and the refund’s record will show it with your name.",
-            "refundAmount": "How many credits to remove. Credits that expired, or were already removed for this payment, are never removed again: a larger amount is cut to what can be removed when you save.",
+            "refundAmount": "How many credits to remove, at most what is shown. Credits that expired, or were already removed for this payment, are never removed again; if less can be removed by the time you save, less is removed.",
             "writeOffReason": "Why it will not be charged. Recorded with your name in the audit log, and in the ledger's CSV beside the entry.",
             "retryOutcomes": "Charged: the call is now in the ledger. Already charged: the sweep charged it first. Written off meanwhile: someone wrote it off before it was tried, so nothing was taken. Nothing to charge: the call needs no charge. Failed again: it stays waiting, and the sweep keeps trying it unless the organisation is exempt or suspended."
           },
@@ -3043,7 +3043,7 @@
             "removeUnusedDescription": "Removes {amount} from what is left of the pack. Nothing is taken from the organisation’s other credits.",
             "removeOther": "Remove another amount",
             "removeOtherTitle": "Remove another amount of credits",
-            "removeOtherDescription": "Taken from the pack’s unused credits first, then from the organisation’s other credits, never below zero. At most {amount}; a larger amount is cut to what can be removed when you save.",
+            "removeOtherDescription": "Taken from the pack’s unused credits first, then from the organisation’s other credits, never below zero. At most {amount}.",
             "keep": "Leave the balance alone",
             "keepTitle": "Leave the balance alone",
             "keepDescription": "No credits are removed for this refund. It is recorded as decided, with your reason.",

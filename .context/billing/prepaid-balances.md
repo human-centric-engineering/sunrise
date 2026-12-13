@@ -1414,8 +1414,10 @@ Each refund Sunrise learns of, and each lost dispute, is a
   so a refund reported before it is paid makes a record once it is.
 - **A refund that fails** at the provider marks its record (`failedAt`).
   Listed refunds say which; a running total that falls marks the newest
-  standing records until what stands is no more than the total, and a later
-  rise is a new record. A refund already failed when Sunrise first fetched
+  standing record that fits the fall (exactly, else the newest that fit
+  within it, else the newest), and a rise is a new record, though not in the
+  same report as a fall. A listed refund that a running-total record made
+  earlier already stands for makes no second record. A refund already failed when Sunrise first fetched
   it reached nobody and makes no record.
 - **A dispute opened, or won,** changes nothing and makes no record: most
   are answered.
@@ -1466,11 +1468,13 @@ interface RefundFacts {
 - **Every removal is cut to `removableMicros`**, whatever the rule says:
   credits that expired are never removed again (t-1231), and credits
   already removed for the payment are never removed twice. This is the one
-  thing Sunrise enforces over a rule. A refund that failed and waits for staff
-  counts as nothing removed until it is settled, so a refund made again in
-  its place can remove the credits; staff then give the first one's back.
-- **A rule that throws, answers anything but the three, or takes more than
-  five seconds** (`RULE_TIMEOUT_MS`) leaves the record for a person and logs
+  thing Sunrise enforces over a rule. A refund that failed still counts what it
+  removed until staff give it back, so a lost dispute or a refund made again
+  in its place never removes the same credits twice: staff give the failed
+  refund's credits back first, then decide the new one.
+- **A rule that throws, answers anything but the three, or runs past five
+  seconds** (`RULE_TIMEOUT_MS`, one limit across every record one reconcile
+  asks about) leaves the record for a person and logs
   an error. A rule may be async; it runs inside the webhook's transaction
   under the account row, so it must not call the provider or wait on
   anything slow. A blank reason is no reason, and "remove 0" is "keep".

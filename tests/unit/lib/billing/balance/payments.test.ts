@@ -849,7 +849,7 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
     ]);
   });
 
-  it('a refund that failed waiting for staff does not hold back a later refund’s removal (review round 1)', async () => {
+  it('a failed refund waiting for staff still counts what it removed: nothing is removed twice (review round 2)', async () => {
     const row = await paid();
     const first = { ref: 're_a', amountMinor: 1000n, reason: null, note: null };
     rule({ action: 'remove', micros: LOT, reach: 'pack' });
@@ -857,37 +857,47 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
       provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
     );
     expect(balance()).toBe(0n);
-    const fn = rule({ action: 'ask' });
-    // It fails, and the operator refunds again: a new refund at the provider.
+    // It fails; the customer disputes and loses. The default removes only
+    // what was not removed already: nothing.
+    mockAiCharging.mockReturnValue({});
     await reconcile(
       provider(row, {
-        refundedMinor: 1000n,
-        refunds: [
-          { ...first, status: 'failed' },
-          { ref: 're_b', amountMinor: 1000n, status: 'standing', reason: null, note: null },
-        ],
+        refundedMinor: 0n,
+        refunds: [{ ...first, status: 'failed' }],
+        dispute: 'lost',
       })
     );
-    // The failed refund's removal, waiting for staff, does not hold the second back.
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn.mock.calls[0][0].credits).toMatchObject({ removedMicros: 0n, removableMicros: LOT });
-    const second = recordsOf(row).find((r) => r.key === 'refund:re_b');
-    expect(second?.decidedAt).toBeNull();
-    // Staff give the first back: the second may then remove the pack again, once.
+    const dispute = recordsOf(row).find((r) => r.kind === 'DISPUTE');
+    expect(dispute).toMatchObject({ decidedBy: 'RULE', removedMicros: 0n });
+    expect(balance()).toBe(0n);
+    // Staff give the failed refund's credits back; then they can be removed again, once.
     await settleFailedRefund(ORG, recordsOf(row)[0].id, {
       giveBackMicros: LOT,
       reason: 'failed refund',
       actor: STAFF,
     });
-    // What was given back is a lot of its own, so it is reached past the pack.
-    const decided = await decideRefund(ORG, second?.id ?? '', {
-      decision: { action: 'remove', micros: LOT, reach: 'balance' },
-      reason: 'the second refund',
-      actor: STAFF,
-    });
-    expect(decided.removedMicros).toBe(LOT);
-    expect(balance()).toBe(0n);
+    expect(balance()).toBe(LOT);
     expectInvariants();
+  });
+
+  it('gives a slow rule one time limit across every record of a reconcile (review round 2)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const row = await paid();
+      const fn = rule(new Promise(() => undefined));
+      const done = reconcile(provider(row, { refundedMinor: 500n, dispute: 'lost' }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await done;
+      // The refund used the whole limit; the dispute was not asked at all.
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(recordsOf(row).every((r) => r.decidedAt === null)).toBe(true);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('no time was left'),
+        expect.anything()
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves it for a person when the rule takes too long (review round 1)', async () => {

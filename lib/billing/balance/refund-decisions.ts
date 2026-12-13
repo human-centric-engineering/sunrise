@@ -181,16 +181,12 @@ export async function packCreditsOf(
           },
           select: { lotId: true, movementId: true, amountMicros: true },
         });
-  // A refund that failed and waits for staff counts as nothing removed until
-  // it is settled (review round 1): its credits are either given back or,
-  // left alone, counted then.
+  // A refund that failed still counts what it removed until staff give it
+  // back (review round 2): counting it as nothing would let a later refund or
+  // a lost dispute remove the same credits again.
   const removed = await client.billingPaymentReversal.groupBy({
     by: ['paymentId'],
-    where: {
-      paymentId: { in: [...paymentIds] },
-      decidedAt: { not: null },
-      OR: [{ failedAt: null }, { failureSettledAt: { not: null } }],
-    },
+    where: { paymentId: { in: [...paymentIds] }, decidedAt: { not: null } },
     _sum: { removedMicros: true, givenBackMicros: true },
   });
   const removedOf = new Map(
@@ -559,11 +555,23 @@ export function planReversals(
   const refundedMinor =
     payment.refundedMinor < payment.amountMinor ? payment.refundedMinor : payment.amountMinor;
   if (payment.refunds !== undefined) {
+    // Records an earlier sync made from the running total, before the
+    // provider listed its refunds, already stand for that much refunded: a
+    // listed refund they cover makes no second record (review round 2).
+    let covered = held
+      .filter((record) => record.key.startsWith('total:') && record.failedAt === null)
+      .reduce((sum, record) => sum + record.amountMinor, 0n);
     for (const refund of payment.refunds) {
       const key = `refund:${refund.ref}`;
       const record = byKey.get(key);
       if (record === undefined) {
-        if (refund.status === 'standing' && refund.amountMinor > 0n) {
+        if (
+          refund.status === 'standing' &&
+          refund.amountMinor > 0n &&
+          covered >= refund.amountMinor
+        ) {
+          covered -= refund.amountMinor;
+        } else if (refund.status === 'standing' && refund.amountMinor > 0n) {
           create.push({
             kind: 'REFUND',
             key,
@@ -588,18 +596,36 @@ export function planReversals(
     const refunds = held.filter((record) => record.kind === 'REFUND');
     const standingRecords = refunds.filter((record) => record.failedAt === null);
     let standing = standingRecords.reduce((sum, record) => sum + record.amountMinor, 0n);
-    // Newest first: a refund that failed is most likely the latest one made.
-    for (const record of [...standingRecords].reverse()) {
-      if (standing <= refundedMinor) break;
-      if (!record.key.startsWith('total:')) continue;
+    const totals = [...standingRecords].reverse().filter((r) => r.key.startsWith('total:'));
+    const markFailed = (record: (typeof totals)[number]) => {
       fail.push(record.id);
       standing -= record.amountMinor;
+    };
+    if (standing > refundedMinor) {
+      // The record that fits the fall exactly, else the newest that fit
+      // within it, else the newest (review round 2): a refund that failed is
+      // most likely the one whose amount went.
+      const drop = standing - refundedMinor;
+      const exact = totals.find((record) => record.amountMinor === drop);
+      if (exact) markFailed(exact);
+      for (const record of totals) {
+        if (standing <= refundedMinor) break;
+        if (!fail.includes(record.id) && record.amountMinor <= standing - refundedMinor) {
+          markFailed(record);
+        }
+      }
+      for (const record of totals) {
+        if (standing <= refundedMinor) break;
+        if (!fail.includes(record.id)) markFailed(record);
+      }
     }
-    if (refundedMinor > standing) {
-      const totals = refunds.filter((record) => record.key.startsWith('total:')).length;
+    // A rise in the same pass as a fall waits for the next report, so a
+    // failure never also reads as a new refund.
+    if (refundedMinor > standing && fail.length === 0) {
+      const made = refunds.filter((record) => record.key.startsWith('total:')).length;
       create.push({
         kind: 'REFUND',
-        key: `total:${totals + 1}`,
+        key: `total:${made + 1}`,
         providerRef: null,
         amountMinor: refundedMinor - standing,
         reason: null,
@@ -621,7 +647,8 @@ export function planReversals(
 }
 
 /**
- * How long the app's rule may take before the record is left for a person.
+ * How long the app's rule may take, over every record one reconcile asks
+ * about, before the rest are left for a person.
  * It runs inside the webhook's transaction under the account row, whose
  * timeout would otherwise roll back the whole reconcile, a paid pack's lot
  * included (review round 1).
@@ -630,19 +657,27 @@ export const RULE_TIMEOUT_MS = 5_000;
 
 class RuleTimeout extends Error {
   constructor() {
-    super(`the rule did not answer within ${RULE_TIMEOUT_MS} ms`);
+    super('the rule did not answer in the time left');
   }
 }
 
 /** Ask the app's rule, leaving it for a person when it throws, takes too long or answers something else. */
-async function askRule(facts: RefundFacts): Promise<RefundDecision> {
+async function askRule(facts: RefundFacts, deadline: number): Promise<RefundDecision> {
   const rule = refundDecisionOf(aiCharging());
+  const left = deadline - Date.now();
+  if (left <= 0) {
+    logger.error('billing: no time was left to ask the app’s refund rule; left for a person', {
+      orgId: facts.orgId,
+      recordId: facts.recordId,
+    });
+    return { action: 'ask' };
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const answered = await Promise.race([
       Promise.resolve().then(() => rule(facts)),
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new RuleTimeout()), RULE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new RuleTimeout()), left);
       }),
     ]);
     const answer = checkDecision(answered);
@@ -689,6 +724,9 @@ export async function syncReversals(
     select: RECORD_SELECT,
   });
   const plan = planReversals(held, provider);
+  // One time limit for every record this sync asks about, so several slow
+  // answers cannot add up past the transaction's own timeout (review round 2).
+  const deadline = Date.now() + RULE_TIMEOUT_MS;
   const result: ReversalsSynced = { created: 0, failed: 0, decided: 0, removedMicros: 0n };
   for (const id of plan.fail) {
     const record = held.find((row) => row.id === id);
@@ -725,20 +763,23 @@ export async function syncReversals(
     }
     const credits = (await packCreditsOf(tx, [payment.id], ledger.now)).get(payment.id);
     if (credits === undefined) continue;
-    const decision = await askRule({
-      recordId: record.id,
-      orgId: payment.orgId,
-      paymentId: payment.id,
-      packKey: payment.packKey,
-      kind: next.kind === 'REFUND' ? 'refund' : 'dispute',
-      currency: payment.currency,
-      paidMinor: provider.amountMinor,
-      refundedMinor,
-      amountMinor: next.amountMinor,
-      reason: next.reason,
-      note: next.note,
-      credits,
-    });
+    const decision = await askRule(
+      {
+        recordId: record.id,
+        orgId: payment.orgId,
+        paymentId: payment.id,
+        packKey: payment.packKey,
+        kind: next.kind === 'REFUND' ? 'refund' : 'dispute',
+        currency: payment.currency,
+        paidMinor: provider.amountMinor,
+        refundedMinor,
+        amountMinor: next.amountMinor,
+        reason: next.reason,
+        note: next.note,
+        credits,
+      },
+      deadline
+    );
     if (decision.action === 'ask') {
       logger.info('billing: a refund or lost dispute waits for a person to decide its credits', {
         orgId: payment.orgId,
