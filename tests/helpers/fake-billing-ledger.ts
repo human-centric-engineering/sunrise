@@ -67,6 +67,8 @@ export interface FakeAccount {
   chargedThrough: Date;
   /** When the charge sweep began failing for the org (t-1224); null while it is not. */
   chargeSweepFailingSince: Date | null;
+  /** When the account was opened (t-1240 reads it); absent on accounts a test builds by hand. */
+  createdAt?: Date;
 }
 
 /** A failed AI charge waiting to be charged or written off (t-1233). */
@@ -184,11 +186,12 @@ export function createFakeLedgerDb(options: { orgs?: string[] } = {}) {
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
       if (sql.includes('INSERT INTO "org_billing_account"')) {
-        const [id, orgId, chargedThrough] = values as [string, string, Date];
+        const [id, orgId, chargedThrough, createdAt] = values as [string, string, Date, Date];
         if (!accounts.has(orgId)) {
           accounts.set(orgId, {
             id,
             orgId,
+            createdAt,
             currency: null,
             balanceMicros: 0n,
             chargedThrough,

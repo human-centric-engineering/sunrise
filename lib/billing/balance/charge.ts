@@ -291,6 +291,12 @@ export async function chargeCostRowQuietly(row: AiCostLog): Promise<ChargeOutcom
  * one nothing to set, and it charges nothing (`not_charged`). So a row is
  * decided once and charged at most once, whatever its age.
  *
+ * **Only use made while the org was charged.** The row is set chargeable only
+ * when the org's billing account existed at the call; else it is set not
+ * chargeable and charged nothing. Accounts are opened only while the app
+ * charges, so this keeps a fault from a deploy that did not charge for AI from
+ * being charged by a later one that does (review round 1).
+ *
  * Priced before the lock, as {@link chargeCostRow} is. A local call, or one on
  * the org's own key with no own-key fee, is set chargeable and charged nothing,
  * as such a row always is. With no price book published it answers
@@ -308,12 +314,22 @@ export async function settleUnknownCostRow(row: AiCostLog): Promise<ChargeOutcom
 
   try {
     return await withAccountLock(orgId, async (ledger) => {
+      // Charging was on for the org when the call was made only if its
+      // account already existed: an account is opened only while the app
+      // charges (by the sweep, every tick, for every org it charges). A row
+      // from before that, written while the app did not charge, is never
+      // charged when a later deploy turns charging on (review round 1).
+      const account = await ledger.tx.orgBillingAccount.findUnique({
+        where: { orgId },
+        select: { createdAt: true },
+      });
+      const owed = account !== null && account.createdAt.getTime() <= row.createdAt.getTime();
       const decided = await ledger.tx.aiCostLog.updateMany({
         where: { id: row.id, chargeable: null },
-        data: { chargeable: true },
+        data: { chargeable: owed },
       });
       // Decided by another process, or by the job as exempt: nothing here.
-      if (decided.count === 0) return 'not_charged';
+      if (decided.count === 0 || !owed) return 'not_charged';
       if (charge === null) return 'not_charged';
       const done = await ledger.tx.billingLedgerEntry.findUnique({
         where: { costLogId_part: { costLogId: row.id, part: 0 } },

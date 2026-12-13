@@ -983,8 +983,14 @@ decides it, by the app's rule then:
   init failed, it makes no query and the rows are left, never charged.
 - **An exempt org's rows become not chargeable**, by one statement per org
   that matches only rows still not known; no account is opened for it.
-- **Every other org's rows become chargeable and are charged**, each in one
-  transaction under the account row the charge takes: the row is set
+- **Every other org's rows become chargeable and are charged**, if the
+  org's billing account already existed when the call was made, each in one
+  transaction under the account row the charge takes. An account is opened
+  only while the app charges (the sweep opens one for every org it charges,
+  each tick), so a row from before it was written while the app did not
+  charge: it becomes not chargeable, and a deploy that turns charging on
+  never charges a fault from before (review round 1). Within that
+  transaction: the row is set
   chargeable by a statement that matches only while it is still null, then
   charged as any row, priced and dated as of the call. Two processes, or a
   process deciding the org exempt meanwhile, leave the second nothing to set,
@@ -996,8 +1002,11 @@ decides it, by the app's rule then:
   (t-1233), which the sweep retries whatever its age, and the row is set
   chargeable so it is not decided again.
 
-**The known limit:** an org whose exemption began or ended during the fault
-is judged by its status when the healthy process decides, not at the call.
+**The known limits:** an org whose exemption began or ended during the
+fault is judged by its status when the healthy process decides, not at the
+call; and an org with no account when the call was made (one created while
+every process was broken, before any sweep reached it) is never charged for
+that use.
 Nothing staff look at counts not-known rows: once the fault is fixed they
 are decided within a tick or two, and while it lasts the rows are the
 fault's effect, not a thing staff can act on. The fault itself is logged as

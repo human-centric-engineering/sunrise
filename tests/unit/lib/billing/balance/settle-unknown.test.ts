@@ -57,6 +57,7 @@ vi.mock('@/lib/logging', () => ({
 }));
 
 import { chargeableAtCall, settleUnknownCostRow } from '@/lib/billing/balance/charge';
+import { withAccountLock } from '@/lib/billing/balance/ledger';
 import { SETTLE_BATCH, settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
 import { resolveOrgPricing } from '@/lib/billing/price-book';
 import { AiPricingError } from '@/lib/billing/pricing-rules';
@@ -66,6 +67,8 @@ const CHARGED = 'org_charged';
 const EXEMPT = 'org_exempt';
 const NOW = new Date('2026-12-13T12:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** When the charged org's account was opened: charging was on from then. */
+const ACCOUNT_OPENED = new Date('2026-11-01T00:00:00Z');
 /** cost plus 30%, a credit a US cent: $0.0421 → 5.473 credits. */
 const PRICE_MICROS = 5_473_000n;
 
@@ -216,6 +219,11 @@ beforeEach(() => {
   Object.assign(state.db.tx, { aiCostLog: inTx });
 });
 
+/** The charged org's account, opened while the app charged, before any row here. */
+beforeEach(async () => {
+  await withAccountLock(CHARGED, () => Promise.resolve(null), ACCOUNT_OPENED);
+});
+
 describe('chargeableAtCall: not known while billing setup is broken (t-1240)', () => {
   it('answers null, not known, in a process whose billing init failed', () => {
     state.initFailed = true;
@@ -321,6 +329,28 @@ describe('settleUnknownCharges: the healthy process decides by the app’s rule 
     expect(result).toMatchObject({ charged: 0, settled: 1 });
     expect(entriesFor(row.id)).toHaveLength(0);
     expect(rowById(row.id).chargeable).toBe(false);
+  });
+
+  it('never charges use from before the org’s account existed: charging was not on then (review round 1)', async () => {
+    // A fault in a deploy that did not charge for AI; a later deploy turned it on.
+    const before = unknownRow({ createdAt: new Date(ACCOUNT_OPENED.getTime() - DAY_MS) });
+    const after = unknownRow({ createdAt: new Date(ACCOUNT_OPENED.getTime() + DAY_MS) });
+    const result = await settleUnknownCharges(NOW);
+    expect(result).toMatchObject({ charged: 1, settled: 1 });
+    expect(rowById(before.id).chargeable).toBe(false);
+    expect(entriesFor(before.id)).toHaveLength(0);
+    expect(rowById(after.id).chargeable).toBe(true);
+    expect(entriesFor(after.id)).toHaveLength(1);
+  });
+
+  it('never charges an org that had no account at all: it opens one now, after the call', async () => {
+    // Made a day before now; the account the charge opens is dated now.
+    const row = unknownRow({ orgId: 'org_new', createdAt: new Date(Date.now() - DAY_MS) });
+    db().orgs.add('org_new');
+    const result = await settleUnknownCharges(NOW);
+    expect(result).toMatchObject({ charged: 0, settled: 1 });
+    expect(rowById(row.id).chargeable).toBe(false);
+    expect(entriesFor(row.id)).toHaveLength(0);
   });
 
   it('charges the org when the app’s exempt() throws, as everywhere else', async () => {
