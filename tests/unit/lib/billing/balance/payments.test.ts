@@ -857,7 +857,7 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
       provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
     );
     expect(balance()).toBe(0n);
-    mockAiCharging.mockReturnValue({});
+    const fn = rule({ action: 'ask' });
     // It fails, and the operator refunds again: a new refund at the provider.
     await reconcile(
       provider(row, {
@@ -868,7 +868,9 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
         ],
       })
     );
-    const fn = rule({ action: 'ask' });
+    // The failed refund's removal, waiting for staff, does not hold the second back.
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn.mock.calls[0][0].credits).toMatchObject({ removedMicros: 0n, removableMicros: LOT });
     const second = recordsOf(row).find((r) => r.key === 'refund:re_b');
     expect(second?.decidedAt).toBeNull();
     // Staff give the first back: the second may then remove the pack again, once.
@@ -885,7 +887,6 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
     });
     expect(decided.removedMicros).toBe(LOT);
     expect(balance()).toBe(0n);
-    expect(fn).not.toHaveBeenCalled();
     expectInvariants();
   });
 
