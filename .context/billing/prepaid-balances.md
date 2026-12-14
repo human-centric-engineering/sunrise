@@ -1546,7 +1546,9 @@ interface RefundFacts {
   thing Sunrise enforces over a rule. A refund that failed still counts what it
   removed until staff give it back, so a lost dispute or a refund made again
   in its place never removes the same credits twice: staff give the failed
-  refund's credits back first, then decide the new one.
+  refund's credits back first, then decide the new one. While such a failed
+  refund waits to be settled, a new record for the payment is left for a
+  person and the rule is not asked (t-1243).
 - **A rule that throws, answers anything but the three, or runs past five
   seconds** (`RULE_TIMEOUT_MS`, one limit across every record one reconcile
   asks about) leaves the record for a person and logs

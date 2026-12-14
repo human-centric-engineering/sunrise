@@ -750,6 +750,16 @@ export async function syncReversals(
   }
   const refundedMinor =
     provider.refundedMinor < provider.amountMinor ? provider.refundedMinor : provider.amountMinor;
+  // A refund that failed after credits were removed for it still counts them
+  // until staff settle it, so a rule asked now would decide against credits
+  // that may be given back. While one waits, a new record is left for a
+  // person: staff give back first, then decide it (t-1243's call).
+  const unsettledFailure = held.some(
+    (record) =>
+      (record.failedAt !== null || plan.fail.includes(record.id)) &&
+      record.failureSettledAt === null &&
+      (record.removedMicros ?? 0n) > 0n
+  );
   for (const next of plan.create) {
     const record = await tx.billingPaymentReversal.create({
       data: {
@@ -767,6 +777,18 @@ export async function syncReversals(
         where: { id: payment.id },
         data: { disputeAppliedAt: ledger.now },
       });
+    }
+    if (unsettledFailure) {
+      logger.info(
+        'billing: a new refund or lost dispute waits for a person: a failed refund is unsettled',
+        {
+          orgId: payment.orgId,
+          paymentId: payment.id,
+          recordId: record.id,
+          kind: next.kind,
+        }
+      );
+      continue;
     }
     const credits = (await packCreditsOf(tx, [payment.id], ledger.now)).get(payment.id);
     if (credits === undefined) continue;
