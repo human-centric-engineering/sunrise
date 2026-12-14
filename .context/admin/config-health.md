@@ -81,12 +81,15 @@ payment provider is told too. An app that registers nothing never fails, so
 never sees it. Its words are read from the catalogue when the report is
 built (`englishOnly.configHealth.billingSetupFailed`), so an app rewords them
 with `overridePlatformMessages('en', …)`. It reports presence only: what the
-init threw is in the server log, under `billing: initAppBilling threw`, and
-never in the report.
+init threw is in the server log, on a line beginning `billing: initAppBilling`,
+and never in the report.
 
-**One fault, one item.** `billing_provider` stands aside when the provider
-is off only because the setup failed (`billingProviderState()` reason
-`registration_failed`, an app-registered provider rolled back with it), and
+**One fault, one item.** `billing_provider` stands aside while the setup has
+failed and the provider named is not Stripe and not registered
+(`billingProviderState()` reason `registration_failed`): the registry was
+rolled back, so it cannot tell a provider the setup registered from a key it
+never would, and a `BILLING_PROVIDER` naming the wrong key shows once the
+setup is fixed. And
 `billing_fallback_plan` stands aside while the setup failed, since the
 fallback it named was rolled back too. A provider off for a reason of its
 own (Stripe chosen with its keys missing) is still listed beside it.

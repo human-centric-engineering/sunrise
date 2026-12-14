@@ -135,7 +135,7 @@ describe('billing_setup_failed', () => {
     expect(item?.description).toContain('no plan applies');
     expect(item?.description).toContain('nothing is charged for AI use');
     expect(item?.description).toContain('unless the organisation is exempt by then');
-    expect(item?.remediation).toContain('billing: initAppBilling threw');
+    expect(item?.remediation).toContain('"billing: initAppBilling"');
   });
 
   it("takes an app's reworded catalogue entry, read when the report is built", async () => {
@@ -156,7 +156,7 @@ describe('billing_setup_failed', () => {
     expect(item?.label).toBe('Payments setup failed');
     expect(item?.description).toBe('Teams are not charged until it is fixed.');
     // A key the app left alone keeps Sunrise's words.
-    expect(item?.remediation).toContain('billing: initAppBilling threw');
+    expect(item?.remediation).toContain('"billing: initAppBilling"');
   });
 
   it('carries nothing of what the setup threw, nor the environment', async () => {

@@ -2297,7 +2297,7 @@
       "billingSetupFailed": {
         "label": "Billing setup failed",
         "description": "The app's billing setup (initAppBilling() in lib/app/billing.ts) failed in this server process and was rolled back, whatever BILLING_PROVIDER says. Until a fixed version is deployed, no plan applies, no payment provider the app registers is on, and nothing is charged for AI use. AI use made meanwhile is held, not charged: once a fixed version runs, it is charged if that version charges for AI use and this install was already charging before the fault, unless the organisation is exempt by then.",
-        "remediation": "Read the server log for the line that begins \"billing: initAppBilling threw\": it names the error. Fix lib/app/billing.ts and deploy. This clears in a server process whose billing setup succeeds."
+        "remediation": "Read the server log for the line that begins \"billing: initAppBilling\": it says what went wrong. Fix lib/app/billing.ts and deploy. This clears in a server process whose billing setup succeeds."
       }
     },
     "api": {

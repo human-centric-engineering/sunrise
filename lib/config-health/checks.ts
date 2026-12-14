@@ -64,12 +64,6 @@ function inUseIn(state: 'retiring' | 'retired', uses: RetiringModelsInUse): bool
 }
 
 /**
- * Substrings that mark a `DATABASE_URL` as going through a pooler: Neon's
- * `-pooler` host, Supabase's `.pooler.` host (session mode on 5432 as well as
- * transaction mode on 6543), PgBouncer's flag in either spelling, and Prisma
- * Accelerate / Prisma Postgres, which pool on their side.
- */
-/**
  * The billing-setup check's words, from the catalogue
  * (`englishOnly.configHealth.billingSetupFailed`), so an app can reword them
  * with `overridePlatformMessages('en', …)`. Read when the report is built.
@@ -78,6 +72,12 @@ function billingSetupWords(key: 'label' | 'description' | 'remediation'): string
   return englishOnlyTranslator('englishOnly.configHealth.billingSetupFailed')(key);
 }
 
+/**
+ * Substrings that mark a `DATABASE_URL` as going through a pooler: Neon's
+ * `-pooler` host, Supabase's `.pooler.` host (session mode on 5432 as well as
+ * transaction mode on 6543), PgBouncer's flag in either spelling, and Prisma
+ * Accelerate / Prisma Postgres, which pool on their side.
+ */
 const POOLER_MARKERS = [
   '-pooler',
   '.pooler.',
@@ -247,7 +247,7 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     get remediation(): string {
       return billingSetupWords('remediation');
     },
-    docsPath: '.context/billing/billing.md',
+    docsPath: '.context/admin/config-health.md',
     detect: (): boolean => !billingPlansFailed(),
   },
   // Billing (§139 t-1094). Each applies only once BILLING_PROVIDER is set, so
@@ -256,8 +256,11 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     key: 'billing_provider',
     label: 'Payment provider',
     severity: 'critical',
-    // A provider off only because the app's setup failed is billing_setup_failed's
-    // to report (t-1242): one fault, one item.
+    // While the app's setup has failed, a provider that is not Stripe and not
+    // registered is billing_setup_failed's to report (t-1242): one fault, one
+    // item. The rolled-back registry cannot say which key the setup would have
+    // registered, so a BILLING_PROVIDER naming a key it never registers is
+    // shown once the setup is fixed.
     applicable: (): boolean => {
       if (!isMultiTenant() || !env.BILLING_PROVIDER) return false;
       const state = billingProviderState();
