@@ -23,34 +23,39 @@ the per-admin export sub-cap noted below.
 
 ## Who may call what
 
-| Route                                        | Guard           | Admitted                                                                                                                                               |
-| -------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/orgs`                           | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                      |
-| `POST /api/v1/orgs/switch`                   | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                              |
-| `GET /api/v1/orgs/[id]`                      | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                         |
-| `GET/POST /api/v1/orgs/[id]/members`         | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people). |
-| `PATCH/DELETE …/members/[userId]`            | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                     |
-| `PUT …/members/[userId]/tiers`               | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                   |
-| `PUT /api/v1/orgs/[id]/locale`               | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                             |
-| `GET /api/v1/orgs/[id]/audit-log`            | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                         |
-| `POST /api/v1/orgs/[id]/invitations`         | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                          |
-| `GET /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                  |
-| `DELETE …/invitations/[email]`               | `withAuth`      | As above. Withdrawing an `OWNER` invitation needs an OWNER (or platform admin). Browser session only.                                                  |
-| `POST /api/v1/invitations/accept`            | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                              |
-| `POST /api/v1/invitations/decline`           | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                      |
-| `GET/POST /api/v1/admin/orgs`                | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`   | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET /api/v1/admin/orgs/[id]/export`         | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                    |
-| `GET/PUT /api/v1/admin/orgs/[id]/providers`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PUT /api/v1/admin/orgs/[id]/privacy`    | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH/DELETE …/orgs/[id]/entitlements`  | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH …/orgs/[id]/meters`               | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET/PATCH …/orgs/[id]/plan`                 | `withAdminAuth` | Platform admins.                                                                                                                                       |
-| `GET /api/v1/orgs/[id]/billing`              | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal.             |
-| `POST /api/v1/orgs/[id]/billing/checkout`    | `withAuth`      | The org's **OWNER** while acting in it. Browser session only; not a support session, a platform admin, or the install org.                             |
-| `POST /api/v1/orgs/[id]/billing/portal`      | `withAuth`      | As above.                                                                                                                                              |
-| `POST /api/v1/orgs/[id]/billing/signup-plan` | `withAuth`      | As above.                                                                                                                                              |
-| `POST /api/v1/billing/webhook/[provider]`    | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                           |
+| Route                                         | Guard           | Admitted                                                                                                                                                                                                    |
+| --------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/orgs`                            | `withAuth`      | Any signed-in user (their own memberships). Does **not** enter the session's org.                                                                                                                           |
+| `POST /api/v1/orgs/switch`                    | `withAuth`      | Any member of the target org, browser session only. Does **not** enter the session's org.                                                                                                                   |
+| `GET /api/v1/orgs/[id]`                       | `withAuth`      | Any member of that org (keyed on the caller's own membership).                                                                                                                                              |
+| `GET/POST /api/v1/orgs/[id]/members`          | `withAuth`      | The org's OWNER/ADMIN **while acting in it**, or a platform admin — the policy's org arm. Browser session only (`GET` included: the roster is people).                                                      |
+| `PATCH/DELETE …/members/[userId]`             | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                                                                          |
+| `PUT …/members/[userId]/tiers`                | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                                                                        |
+| `PUT /api/v1/orgs/[id]/locale`                | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                                                                                  |
+| `GET /api/v1/orgs/[id]/audit-log`             | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                                                                              |
+| `POST /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                                                                               |
+| `GET /api/v1/orgs/[id]/invitations`           | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                                                                       |
+| `DELETE …/invitations/[email]`                | `withAuth`      | As above. Withdrawing an `OWNER` invitation needs an OWNER (or platform admin). Browser session only.                                                                                                       |
+| `POST /api/v1/invitations/accept`             | `withAuth`      | A session signed in as the invited, verified address; browser session only. Per-IP accept-invite sub-cap.                                                                                                   |
+| `POST /api/v1/invitations/decline`            | none            | Whoever holds the invitation token. Per-IP accept-invite sub-cap.                                                                                                                                           |
+| `GET/POST /api/v1/admin/orgs`                 | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/PATCH/DELETE /api/v1/admin/orgs/[id]`    | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET /api/v1/admin/orgs/[id]/export`          | `withAdminAuth` | Platform admins; per-admin sub-cap.                                                                                                                                                                         |
+| `GET/PUT /api/v1/admin/orgs/[id]/providers`   | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/PUT /api/v1/admin/orgs/[id]/privacy`     | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/PATCH/DELETE …/orgs/[id]/entitlements`   | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/PATCH …/orgs/[id]/meters`                | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/PATCH …/orgs/[id]/plan`                  | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET/POST …/orgs/[id]/pricing-terms`          | `withAdminAuth` | Platform admins.                                                                                                                                                                                            |
+| `GET …/orgs/[id]/balance`, `POST …/balance/*` | `withAdminAuth` | Platform admins; writes from the install org only.                                                                                                                                                          |
+| `GET /api/v1/orgs/[id]/billing/balance`       | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin.                                                                                                                                  |
+| `GET /api/v1/orgs/[id]/billing`               | `withAuth`      | The org's **OWNER** or **ADMIN** while acting in it, and a platform admin. `mayChange` says whether the caller may buy or open the portal; `whoMayBuy` (`'owner'` or `'app'`) says whose rule decides that. |
+| `POST /api/v1/orgs/[id]/billing/checkout`     | `withAuth`      | Whoever may buy for the org while acting in it: its **OWNER**, unless the app says otherwise with `setWhoMayBuy()`. Browser session only; not a support session, a platform admin, or the install org.      |
+| `POST /api/v1/orgs/[id]/billing/portal`       | `withAuth`      | As above.                                                                                                                                                                                                   |
+| `POST …/billing/packs/checkout`               | `withAuth`      | As above.                                                                                                                                                                                                   |
+| `PUT`/`DELETE …/billing/top-up`               | `withAuth`      | As above. `GET` is the org's **OWNER** or **ADMIN** acting in it, and a platform admin; `mayChange` says who may set it.                                                                                    |
+| `POST /api/v1/orgs/[id]/billing/signup-plan`  | `withAuth`      | As above.                                                                                                                                                                                                   |
+| `POST /api/v1/billing/webhook/[provider]`     | none            | The payment provider: its signature over the raw body. IP-keyed section cap.                                                                                                                                |
 
 "While acting in it" is t-671's rule: the policy compares the org the guard
 _entered_ for the request — the session's active org, or the proxy's
@@ -795,6 +800,141 @@ do not apply on this install; `provider_managed` when a provider subscription
 that has not ended decides the org's plan; or, with no reason, another write
 to the org's settings landed at the same time, so assign the plan again).
 
+### An org's pricing terms for AI use
+
+```
+GET  /api/v1/admin/orgs/[id]/pricing-terms
+POST /api/v1/admin/orgs/[id]/pricing-terms
+```
+
+The org's dated pricing terms (§144 t-1215, [Prepaid balances](../billing/prepaid-balances.md#an-orgs-terms)).
+`GET` returns `{ orgId, terms, current, mayChange }`: every term, newest first
+(`{ id, kind, versionId, tierKey, bps, effectiveFrom, reason, createdAt }`),
+and what they resolve to now (`{ versionId, versionNumber, pinned,
+lateVersion, tierKey, missingTierKey, markupBps, markupOverridden,
+ownKeyFeeBps }`, or `null` while no version is published). `POST` adds one
+term, never editing an old one: `{ kind: 'version_pin', versionId | null }`,
+`{ kind: 'tier', tierKey | null }`, or `{ kind: 'markup_override' |
+'own_key_fee', bps | null }`, each with a `reason` and an optional
+`effectiveFrom` (now when left out; never before). A pin names a published
+version already in force by then; a tier must be in the version the org is on
+then. It answers `201 { term, current }` and writes an `org.pricing_term.add`
+audit row. At `multi` the write comes only from the install org or an unbound
+admin API key.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a value the
+term cannot take, naming the field) · `403 FORBIDDEN` (a write from a
+customer's org, `details.reason: shared_settings_install_org_only`) ·
+`404 NOT_FOUND` (no such org) · `409 CONFLICT` (`details.reason:
+ai_charging_off` until the app chooses a way to charge).
+
+### An org's prepaid balance, for staff
+
+```
+GET  /api/v1/admin/orgs/[id]/balance?limit=&cursor=
+POST /api/v1/admin/orgs/[id]/balance/grants
+POST /api/v1/admin/orgs/[id]/balance/adjustments
+POST /api/v1/admin/orgs/[id]/balance/offline-purchases
+POST /api/v1/admin/orgs/[id]/balance/refund-decisions
+POST /api/v1/admin/orgs/[id]/balance/waiting-charges
+POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry
+```
+
+The org's prepaid account (§144 t-1216, [Prepaid balances](../billing/prepaid-balances.md#grants-adjustments-and-offline-purchases)).
+Every amount is a decimal string of micros (a millionth of the balance's
+unit). `GET` returns `{ orgId, account, lots, entries, nextCursor, mayChange }`:
+the account (`currency`, `balanceMicros`, `chargedThrough`), every lot (a
+pack's with its payment), and a page of ledger entries newest first (`limit` 1–200, default 50; `cursor` an
+entry id), each with how it was priced. It also carries `waitingCharges`,
+the AI charges that failed and wait to be charged or written off (t-1233),
+longest waiting first and at most 100 (`{ costLogId, operation, activityKey,
+occurredAt, firstFailedAt, lastFailedAt, lastError, costRowMissing }`,
+`lastError` a class or code, never a message; `costRowMissing` true when its
+cost row has been pruned, so it can only be written off, t-1237),
+`waitingChargesTotal`, and `waitingNotRetried` (`exempt`, `suspended` or
+null: why the sweep does not retry them by itself, t-1237). And it carries
+`refundRecords` (t-1239): the refunds and lost disputes waiting on staff,
+oldest first and at most 100, each undecided record and each refund that
+failed after credits were removed for it and is not yet settled (`{ id,
+kind, amountMinor, currency, reason, note, learnedAt, failedAt,
+removedMicros, payment: { id, packKey, topUp, currency, amountMinor },
+credits: { packMicros, unusedMicros, usedMicros, expiredMicros,
+removedMicros, removableMicros } | null }`). The writes take a `reason`,
+bar the retry:
+
+- **grants**: `{ amountMicros, reason, expiresAt? }`, a lot with no money value;
+- **adjustments**: `{ amountMicros, reason }`, signed: up makes a lot, down
+  draws from lots in debit order and cannot pass the balance;
+- **refund-decisions** (t-1239,
+  [Refunds and disputes](../billing/prepaid-balances.md#refunds-and-disputes)):
+  one of `{ recordId, decision: "remove", amountMicros, reach, reason }`
+  (remove that many credits, cut to what is removable: never credits that
+  expired or were already removed for the payment; `reach` `pack`,
+  `balance` (never below zero) or `below_zero`), `{ recordId, decision:
+"keep", reason }` (remove nothing), or `{ recordId, decision:
+"settle_failure", giveBackMicros, reason }` (a refund that failed after
+  credits were removed for it: give back up to what was removed, `"0"` to
+  leave the balance alone). Applied once by `decideRefund()` or
+  `settleFailedRefund()`, which audit in the same transaction
+  (`org.balance.refund_decided`, `org.balance.refund_failure_settled`).
+  Answers `{ recordId, removedMicros | givenBackMicros, entryIds,
+balanceAfterMicros }`. `404` for a record not this org's (or, settling,
+  one with no failure waiting); `409 CONFLICT` with `details.reason:
+already_decided` once decided, by anyone, the app's rule included; `400`
+  for a refund that failed before it was decided;
+- **waiting-charges**: `{ costLogIds, reason }` (t-1233), 1 to 100 waiting
+  charges written off: each gets a USAGE entry of zero with `notCharged:
+written_off` and the reason, and is never retried. `400` when any is no
+  longer waiting, and none is written off. Answers `writtenOff` beside the
+  usual fields. Audited as `org.balance.charges_written_off`;
+- **waiting-charges/retry**: `{ costLogIds }` (t-1237), 1 to 100 waiting
+  charges tried at once, whatever the org's status now (an exempt or
+  suspended org's included: the use was made while it was charged). Answers
+  `retried` beside the usual fields, one per charge in the order named:
+  `{ costLogId, outcome }` with `outcome` `charged` (and `amountMicros`, what
+  it took), `already_charged` (the sweep charged it first), `written_off`
+  (staff wrote it off between the check and the charge), `not_charged`
+  (it needed no charge), or `failed` (and `code`, the error's class or code,
+  never its message; it keeps waiting with that as its last error). A charge
+  that goes through leaves the list. `400` when any is no longer waiting, or
+  its cost row is gone (`cost_row_missing`), and none is tried. A charge
+  may take the balance below zero. Audited as `org.balance.charges_retried`,
+  with the outcomes;
+- **offline-purchases**: `{ amountMicros, moneyValueMinor, currency, reference,
+reason?, expiresAt? }`; the currency must be the org's billing currency (an
+  account with none takes this one).
+
+Each answers `201 { lotId, entryIds, balanceAfterMicros }` and writes an audit
+row (`org.balance.grant`, `org.balance.adjust`, `org.balance.offline_purchase`).
+A new lot settles a negative balance first.
+
+**Error Responses**: `400 VALIDATION_ERROR` · `403 FORBIDDEN` (a write from a
+customer's org) · `404 NOT_FOUND` · `409 CONFLICT` (`details.reason:
+ai_charging_off` until the app charges for AI use).
+
+### An org's prepaid balance, for its own admins
+
+```
+GET /api/v1/orgs/[id]/billing/balance?limit=&cursor=
+```
+
+`{ unit, currency, balanceMicros, reserveMicros, lots, entries,
+nextCursor }`: the app's unit and its names, the org's currency, the balance
+and the reserve new work needs, the lots with something left (`kind`, `amountMicros`,
+`remainingMicros`, `expiresAt`), and a page of entries (`kind`,
+`amountMicros`, `balanceAfterMicros`, `label`, `reason`, `occurredAt`). The
+label is the app's activity key, else the call's operation, else the kind;
+`reason` is shown on an app's debit and its refund, and on a grant unless
+the app turns that off. Also (t-1219): `belowReserve`, `lowBalanceMicros`
+(null for never), `sections`, `worth` (`{ currency, unitValueMicros,
+amountMinor }`, left out entirely when the app turns it off), `packs` (on
+sale in the org's currency, with `expiresAfterDays`), each entry's `source`
+(the lot it made or drew from: `lotKind`, `planKey`, `periodStart`,
+`packKey`, `topUp`, `paidMinor`, `taxMinor`, `currency`), and `mayChange`.
+**It never carries vendor cost, a markup, a tier's rate or `microsPerUsd`,
+whatever the app's display settings.** Same errors as above, bar 403 for a
+write.
+
 ### An org's billing, for its own admins
 
 ```
@@ -886,6 +1026,77 @@ API key, a support session) · `404 ORG_NOT_FOUND` · `409 CONFLICT` with
 key); `already_subscribed` (the org has a live subscription: change plan in
 the portal); `no_customer` (portal only: the org has never been through a
 checkout); `install_org`.
+
+### Buy a prepaid pack
+
+```
+POST /api/v1/orgs/[id]/billing/packs/checkout   { "packKey": "pack_10" }
+```
+
+A hosted checkout for one pack of the org's price list, in the org's
+billing currency, paid once (§144 t-1217,
+[Buying a pack](../billing/prepaid-balances.md#buying-a-pack)). Answers
+`{ url, paymentId, currency, priceMinor }`, `priceMinor` a decimal string;
+the browser goes to `url`. The balance gains the pack's lot from the
+webhook once the provider says it is paid, never from this route. Each
+checkout started writes an `org.billing.pack_checkout` audit row.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed body, or a pack the
+org's price list does not hold, on `packKey`) · `403 FORBIDDEN` (as for
+checkout) · `404 NOT_FOUND` · `409 CONFLICT` with `details.reason` and a
+sentence: `billing_off`; `ai_charging_off`; `not_prepaid` (AI billed after
+the period); `provider_cannot` (the provider cannot take a one-off
+payment); `not_purchasable` (no price list, or no price in the org's
+currency); `price_missing`; `tax_unsupported`; `checkout_open` (a pack
+checkout of the org's opened in the last 35 minutes is unpaid; its page at
+the provider expires 31 minutes after it is made).
+
+### Automatic top-up
+
+```
+GET    /api/v1/orgs/[id]/billing/top-up[?thresholdMicros=&packKey=&monthlyMaximumMinor=]
+PUT    /api/v1/orgs/[id]/billing/top-up   { thresholdMicros, packKey, monthlyMaximumMinor, termsDigest }
+DELETE /api/v1/orgs/[id]/billing/top-up
+```
+
+Charging the org's saved card for a pack when its balance falls below a
+threshold (§144 t-1218,
+[Automatic top-up](../billing/prepaid-balances.md#automatic-top-up)).
+Amounts are decimal strings: the threshold in micros of the balance's unit,
+money in minor units of the org's currency. Each answers the view:
+
+| Field              | What                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `available`        | Whether top-up can be set here; when not, `unavailable: { reason, message }` (`billing_off`, `ai_charging_off`, `not_prepaid`, `provider_cannot`)   |
+| `state`            | `off`, `on`, `in_flight`, `needs_customer`, `card_needed`, `paused` or `at_maximum`                                                                 |
+| `settings`         | `enabled`, `thresholdMicros`, `packKey`, `monthlyMaximumMinor`, `maximumIncludesTax`, `pausedAt`, `dueAt`                                           |
+| `inFlight`         | The top-up the provider has not finished with: `paymentId`, `status` (`PENDING` or `NEEDS_CUSTOMER`), `createdAt`; else `null`                      |
+| `month`            | This UTC month: `from`, `to`, `chargedMinor` (what counts toward the maximum), `maximumMinor`                                                       |
+| `consent`          | The consent in force: `id`, `agreedAt`, `userId`, `text`, `locale`; else `null`                                                                     |
+| `packs`            | The packs on sale in the org's currency: `key`, `label`, `currency`, `priceMinor`, `taxInclusive`, `micros`                                         |
+| `terms`            | The text to agree to, for the query's settings (all three, or none for the settings in force): `text`, `locale`, `digest`, the pack and its price   |
+| `termsUnavailable` | When the settings in force no longer fit the price list (a pack withdrawn, a price above the maximum): `{ reason, message }`, and `terms` is `null` |
+| `mayChange`        | Whether this viewer may set top-up (t-1219): an ADMIN reads the view with `false`                                                                   |
+| `agreedBy`         | The name of whoever agreed to the consent in force; `null` when none, or their account is gone                                                      |
+
+`PUT` agrees to the terms whose `digest` `GET` gave for the same settings:
+it writes a `TopUpConsent` with that exact text and ends the earlier one,
+and answers `cardNeeded: true` when no card is saved for top-ups yet (top-up
+then waits, paused, until a pack bought through
+`POST …/billing/packs/checkout`, which saves the card while top-up is on, is
+paid). `DELETE` ends the consent at once; a charge already sent is not
+recalled. Each `PUT` and `DELETE` writes an `org.billing.top_up_settings`
+audit row; each charge the job makes, an `org.billing.top_up` row.
+
+**Error Responses**: `400 VALIDATION_ERROR` (a malformed query or body, a
+pack the org's price list does not hold on `packKey`, a negative threshold
+on `thresholdMicros`, a maximum below the pack's price on
+`monthlyMaximumMinor`) · `403 FORBIDDEN` (as for checkout) · `404 NOT_FOUND`
+· `409 CONFLICT` with `details.reason` and a sentence: `billing_off`;
+`ai_charging_off`; `not_prepaid`; `provider_cannot` (the provider cannot
+charge a saved card without the customer; `DELETE` is never refused for
+it); `not_purchasable`; `terms_changed` (the terms for these settings
+differ from those agreed to: a price changed; show them again).
 
 ### The plan chosen at signup
 

@@ -126,6 +126,16 @@ vi.mock('@/lib/orchestration/chat/input-guard', () => ({
   scanForInjection: vi.fn(() => ({ flagged: false, patterns: [] })),
 }));
 
+// The prepaid balance (§144 t-1216): off unless a test turns it on. The rest
+// of the module (admission) is real, so a test can ask whether a call ran as
+// admitted work.
+vi.mock('@/lib/billing/balance/gate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/gate')>()),
+  prepaidCharging: vi.fn(() => null),
+  balanceShortfall: vi.fn(async () => null),
+  unratedModel: vi.fn(async () => null),
+}));
+
 vi.mock('@/lib/orchestration/llm/cost-tracker', () => ({
   checkBudget: vi.fn(),
   calculateCost: vi.fn(() => ({
@@ -288,6 +298,8 @@ const { SpendCapExceededError, assertWithinSpendCaps } =
 const { ProviderCallRefusedError } = await import('@/lib/orchestration/llm/provider-eligibility');
 const { PrivacyRefusedError } = await import('@/lib/orchestration/llm/privacy-stage');
 const { getUserFacingError } = await import('@/lib/orchestration/chat/error-messages');
+const { prepaidCharging, balanceShortfall, isAdmittedWork, unratedModel, withAdmittedWork } =
+  await import('@/lib/billing/balance/gate');
 const {
   createPrivacyScope,
   currentPrivacyScope,
@@ -591,6 +603,164 @@ describe('StreamingChatHandler', () => {
       )
     );
     expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+  });
+
+  // 2c' — the prepaid balance (§144 t-1216) ----------------------------------
+  describe('the prepaid balance', () => {
+    const prepaid = { way: 'prepaid_unit', reserveMicros: 5_000_000n } as unknown as ReturnType<
+      typeof prepaidCharging
+    >;
+    afterEach(() => {
+      vi.mocked(prepaidCharging).mockImplementation(() => null);
+      vi.mocked(balanceShortfall).mockImplementation(async () => null);
+    });
+
+    it('refuses a new turn below the reserve with the balance code, before any call', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () => ({
+        balanceMicros: 1_000_000n,
+        reserveMicros: 5_000_000n,
+      }));
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: 'error', code: 'balance_too_low' });
+      expect((events[0] as { message: string }).message).toMatch(/balance is too low/);
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+      // Not the agent's budget: no budget_exceeded webhook names it.
+      expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+    });
+
+    it('sends no budget_exceeded webhook when the balance stops a turn past the agent cap', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () => ({
+        balanceMicros: 0n,
+        reserveMicros: 5_000_000n,
+      }));
+      // The agent's own cap is reached too, so the turn is asked before routing.
+      (checkBudget as ReturnType<typeof vi.fn>).mockResolvedValue({
+        withinBudget: false,
+        spent: 11,
+        limit: 10,
+        remaining: 0,
+        agentCapExceeded: true,
+      });
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events[0]).toMatchObject({ type: 'error', code: 'balance_too_low' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+    });
+
+    it('refuses a turn on a model the price list cannot price before anything is saved (t-1224)', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(unratedModel).mockImplementation(async (_orgId, model) =>
+        model === undefined ? null : { model, priceBookVersionId: 'cmversion0000000000000001' }
+      );
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: 'error', code: 'model_unrated' });
+      expect(
+        vi.mocked(unratedModel).mock.calls.some(([, model]) => model === makeAgent().model)
+      ).toBe(true);
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+      expect(prisma.aiMessage.create).not.toHaveBeenCalled();
+      expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
+      vi.mocked(unratedModel).mockImplementation(async () => null);
+    });
+
+    // Which limit is named when the monthly caps and the balance are both
+    // reached is the gate's order, pinned in spend-caps.test.ts.
+
+    it('runs a turn that passed its check as admitted work, which the balance never stops', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      const seen: boolean[] = [];
+      const provider = mockProvider([
+        [
+          { type: 'text', content: 'Hello' },
+          { type: 'done', usage: { inputTokens: 1, outputTokens: 1 } },
+        ],
+      ]);
+      const stream = provider.chatStream;
+      provider.chatStream = vi.fn(async function* (...args: unknown[]) {
+        seen.push(isAdmittedWork());
+        yield* stream(...(args as []));
+      });
+      (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+        provider,
+        usedSlug: 'anthropic',
+      });
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toContainEqual({ type: 'content', delta: 'Hello' });
+      expect(seen).toEqual([true]);
+      expect(isAdmittedWork()).toBe(false);
+    });
+
+    it('lets a turn on a local model go below the reserve, but not as admitted work', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () =>
+        isAdmittedWork() ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+      );
+      vi.mocked(isLocalProvider).mockImplementation(async () => true);
+      const seen: boolean[] = [];
+      const provider = {
+        ...mockProvider([
+          [
+            { type: 'text', content: 'Local' },
+            { type: 'done', usage: { inputTokens: 1, outputTokens: 1 } },
+          ],
+        ]),
+        isLocal: true,
+      };
+      const stream = provider.chatStream;
+      provider.chatStream = vi.fn(async function* (...args: unknown[]) {
+        seen.push(isAdmittedWork());
+        yield* stream(...(args as []));
+      });
+      (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+        provider,
+        usedSlug: 'ollama',
+      });
+
+      const events = await collect(streamChat(baseRequest));
+
+      expect(events).toContainEqual({ type: 'content', delta: 'Local' });
+      // A paid fallback or tool it reaches is still held to the balance.
+      expect(seen).toEqual([false]);
+    });
+
+    it('asks nothing of the balance at rest', async () => {
+      const events = await collect(streamChat(baseRequest));
+      expect(events.find((e) => (e as { type: string }).type === 'error')).toBeUndefined();
+      expect(balanceShortfall).not.toHaveBeenCalled();
+    });
+
+    it('belongs to the work it runs in when that work is already admitted', async () => {
+      vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+      vi.mocked(balanceShortfall).mockImplementation(async () =>
+        isAdmittedWork() ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+      );
+      const provider = mockProvider([
+        [
+          { type: 'text', content: 'Hi' },
+          { type: 'done', usage: { inputTokens: 1, outputTokens: 1 } },
+        ],
+      ]);
+      (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+        provider,
+        usedSlug: 'anthropic',
+      });
+
+      const events = await withAdmittedWork(() => collect(streamChat(baseRequest)));
+
+      expect(events).toContainEqual({ type: 'content', delta: 'Hi' });
+    });
   });
 
   // 2d — a reached cap stops paid calls, not a local one (§110 t-788) -------
@@ -1043,6 +1213,39 @@ describe('StreamingChatHandler', () => {
     expect(persistedErrorMarker()).toMatchObject({
       metadata: { error: true, errorCode: 'budget_exceeded' },
     });
+  });
+
+  it('ends the turn with model_unrated when the gate refuses a model with no price (t-1224)', async () => {
+    // Per native token with no fallback markup: the provider gate refuses the
+    // call before the vendor is reached. The reader is told why, in the
+    // registry's words, and no budget_exceeded webhook names it: it is not a budget.
+    const paid = {
+      ...mockProvider([]),
+      chatStream: vi.fn(async function* () {
+        yield* [];
+        throw new SpendCapExceededError('unrated', 'anthropic');
+      }),
+    };
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: paid,
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<{
+      type: string;
+      code?: string;
+      message?: string;
+    }>;
+
+    expect(events.at(-1)).toMatchObject({
+      type: 'error',
+      code: 'model_unrated',
+      message: expect.stringContaining('has no price set'),
+    });
+    expect(persistedErrorMarker()).toMatchObject({
+      metadata: { error: true, errorCode: 'model_unrated' },
+    });
+    expect(dispatchWebhookEvent).not.toHaveBeenCalledWith('budget_exceeded', expect.anything());
   });
 
   it('fails over to a local fallback when a cap refuses the paid primary, without tripping its breaker', async () => {

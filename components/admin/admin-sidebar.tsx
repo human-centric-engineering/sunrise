@@ -42,6 +42,7 @@ import {
   KeySquare,
   LifeBuoy,
   CreditCard,
+  Receipt,
   Hourglass,
   Lock,
   SlidersHorizontal,
@@ -177,6 +178,15 @@ export const coreNavSections: NavSection[] = [
         label: 'Organisations',
         icon: Building2,
         description: 'Organisations and their approved providers',
+      },
+      // Platform staff only (no tier). Shown only when the app charges for AI
+      // use (`aiCharging()`), as its routes answer `ai_charging_off` otherwise
+      // (§144 t-1223).
+      {
+        href: '/admin/billing/price-book',
+        label: 'Price list',
+        icon: Receipt,
+        description: 'Prices for AI use, published as versions',
       },
       {
         href: '/admin/subdomains',
@@ -823,6 +833,11 @@ interface AdminSidebarProps {
    * otherwise, as its page does not exist and its routes answer `billing_off`.
    */
   billingEnabled?: boolean;
+  /**
+   * The app charges for AI use (`aiCharging()`, §144 t-1223). The price list
+   * item is hidden otherwise, as its routes answer `ai_charging_off`.
+   */
+  aiChargingEnabled?: boolean;
 }
 
 /**
@@ -862,22 +877,26 @@ export function sectionsForMode(sections: NavSection[], multiTenant: boolean): N
  */
 const WAITLIST_ITEM = '/admin/waitlist';
 const BILLING_ITEM = '/admin/billing';
+const PRICE_LIST_ITEM = '/admin/billing/price-book';
 
 /**
- * The sections without the waitlist item when the app has no waitlist, and
- * without the billing item when billing is off.
+ * The sections without the waitlist item when the app has no waitlist,
+ * without the billing item when billing is off, and without the price list
+ * item when the app does not charge for AI use.
  */
 export function sectionsForCapabilities(
   sections: NavSection[],
   {
     waitlistEnabled,
     billingEnabled = false,
-  }: { waitlistEnabled: boolean; billingEnabled?: boolean }
+    aiChargingEnabled = false,
+  }: { waitlistEnabled: boolean; billingEnabled?: boolean; aiChargingEnabled?: boolean }
 ): NavSection[] {
-  if (waitlistEnabled && billingEnabled) return sections;
+  if (waitlistEnabled && billingEnabled && aiChargingEnabled) return sections;
   const off = new Set<string>();
   if (!waitlistEnabled) off.add(WAITLIST_ITEM);
   if (!billingEnabled) off.add(BILLING_ITEM);
+  if (!aiChargingEnabled) off.add(PRICE_LIST_ITEM);
   const kept = (items: NavItem[]) => items.filter((item) => !off.has(item.href));
   return sections.map((section) => ({
     ...section,
@@ -1242,6 +1261,7 @@ export function AdminSidebar({
   multiTenant = false,
   waitlistEnabled = false,
   billingEnabled = false,
+  aiChargingEnabled = false,
 }: AdminSidebarProps) {
   const t = useTranslations('admin.shell');
   const tNav = useTranslations('admin.nav');
@@ -1285,7 +1305,7 @@ export function AdminSidebar({
             sectionsForViewer(
               sectionsForCapabilities(
                 sectionsForMode([...coreNavSections, ...getRegisteredNavSections()], multiTenant),
-                { waitlistEnabled, billingEnabled }
+                { waitlistEnabled, billingEnabled, aiChargingEnabled }
               ),
               reach,
               orgTierPages,
@@ -1319,6 +1339,7 @@ export function AdminSidebar({
       multiTenant,
       waitlistEnabled,
       billingEnabled,
+      aiChargingEnabled,
       tNav,
       tEnglishNav,
     ]

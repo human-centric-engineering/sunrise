@@ -25,13 +25,23 @@
  * metadata. An event that names no org that exists is answered and dropped:
  * it cannot go in the ledger, which is org-owned.
  *
+ * A `payment_changed` event (a pack's payment, §144 t-1217) takes the same
+ * steps with the payment in place of the subscription: the org is found by
+ * the customer, else by the org id in the payment's metadata; under the lock
+ * the payment is fetched and {@link reconcilePayment} takes the org's account
+ * row and brings the payment, its lot, its refunds and its dispute up to the
+ * provider's state, in the same transaction as the ledger row.
+ *
  * @see .context/billing/billing.md#webhooks
  * @see .context/billing/billing.md#lapsed-subscriptions
+ * @see .context/billing/prepaid-balances.md#buying-a-pack
  */
 
 import { Prisma, type BillingSubscriptionStatus } from '@prisma/client';
 
 import { applyPlan, type PlanApplied } from '@/lib/billing/apply-plan';
+import { notifyBalanceMoved } from '@/lib/billing/balance/ledger';
+import { reconcilePayment, type PaymentReconciled } from '@/lib/billing/balance/payments';
 import { billingProvider } from '@/lib/billing/config';
 import { fallbackPlan, planOf, registeredPlans, type RegisteredPlan } from '@/lib/billing/plans';
 import {
@@ -58,7 +68,9 @@ export type LedgerOutcome =
   /** Recorded and deliberately not applied; a warning says why. */
   | 'not_applied'
   /** The event names no subscription, and the org has none. */
-  | 'no_subscription';
+  | 'no_subscription'
+  /** The event's payment is not one the platform started (§144 t-1217). */
+  | 'no_payment';
 
 export type WebhookResult =
   | { status: 'billing_off' }
@@ -101,6 +113,7 @@ type RecordRow = {
   periodStart: Date | null;
   periodEnd: Date | null;
   endedAt: Date | null;
+  currency: string | null;
 };
 
 const RECORD_SELECT = {
@@ -115,6 +128,7 @@ const RECORD_SELECT = {
   periodStart: true,
   periodEnd: true,
   endedAt: true,
+  currency: true,
 } as const;
 
 /** What one delivery changed, for the audit row written after the commit. */
@@ -126,6 +140,8 @@ interface Applied {
   writes: PlanApplied | null;
   /** Whether any write in the delivery changed the AI budget, so the cache is forgotten. */
   budgetChanged: boolean;
+  /** A `payment_changed` delivery: what reconciling the payment did (§144 t-1217). */
+  payment?: PaymentReconciled;
 }
 
 /**
@@ -185,7 +201,10 @@ export async function handleBillingWebhook(input: {
       });
       if (inserted.count === 0) return 'replay' as const;
 
-      const applied = await applyEvent(tx, provider, orgId, event);
+      const applied =
+        event.kind === 'payment_changed'
+          ? await applyPaymentEvent(tx, provider, orgId, event)
+          : await applyEvent(tx, provider, orgId, event);
       await tx.billingWebhookEvent.update({
         where: { provider_eventId: { provider: provider.key, eventId: event.id } },
         data: { outcome: applied.outcome },
@@ -202,6 +221,29 @@ export async function handleBillingWebhook(input: {
 
   // After the commit, so a re-read cannot cache the budget it replaced.
   if (result.budgetChanged) forgetOrgCap(orgId);
+  if (result.payment) {
+    notifyBalanceMoved(orgId, result.payment.movedMicros);
+    if (result.payment.outcome === 'applied') {
+      logAdminAction({
+        // The provider acted, not a person.
+        userId: null,
+        action: 'org.billing.payment',
+        entityType: 'org',
+        entityId: orgId,
+        actingOrgId: orgId,
+        metadata: {
+          provider: provider.key,
+          eventId: event.id,
+          eventType: event.providerType,
+          paymentId: result.payment.paymentId,
+          paymentRef: event.paymentRef ?? null,
+          status: result.payment.status,
+          lotId: result.payment.lotId,
+          reversedMicros: result.payment.reversedMicros.toString(),
+        },
+      });
+    }
+  }
   if (result.plan || result.status) {
     logAdminAction({
       // The provider acted, not a person.
@@ -251,9 +293,18 @@ async function findOrg(provider: BillingProvider, event: BillingEvent): Promise<
     );
     if (row) return row.orgId;
   }
-  if (event.subscriptionRef === null) return null;
-  const subscription = await provider.fetchSubscription(event.subscriptionRef);
-  const named = subscription?.orgId ?? null;
+  let named: string | null;
+  if (event.kind === 'payment_changed') {
+    // A dispute names no customer, and a pack bought by an org whose record
+    // is another provider's links none: the payment's metadata names it.
+    const paymentRef = event.paymentRef ?? null;
+    if (paymentRef === null || !provider.fetchPayment) return null;
+    named = (await provider.fetchPayment(paymentRef))?.orgId ?? null;
+  } else {
+    if (event.subscriptionRef === null) return null;
+    const subscription = await provider.fetchSubscription(event.subscriptionRef);
+    named = subscription?.orgId ?? null;
+  }
   if (named === null || !ORG_ID_SHAPE.test(named)) return null;
   // `Org` is a system model, so this read needs no tenant scope.
   const org = await prisma.org.findUnique({ where: { id: named }, select: { id: true } });
@@ -269,6 +320,41 @@ function warnNotApplied(why: string, fields: Record<string, unknown>): Applied {
     status: null,
     writes: null,
     budgetChanged: false,
+  };
+}
+
+/**
+ * A `payment_changed` event, inside the locked transaction after the ledger
+ * row is in: fetch the payment as the provider holds it now, then reconcile
+ * it under the org's account row (§144 t-1217).
+ */
+async function applyPaymentEvent(
+  tx: Prisma.TransactionClient,
+  provider: BillingProvider,
+  orgId: string,
+  event: BillingEvent
+): Promise<Applied> {
+  const paymentRef = event.paymentRef ?? null;
+  const fields = { provider: provider.key, orgId, eventId: event.id, paymentRef };
+  if (paymentRef === null || !provider.fetchPayment) {
+    return warnNotApplied('the provider cannot say what the payment is', fields);
+  }
+  // Inside the lock: what is applied is what the provider holds now.
+  const payment = await provider.fetchPayment(paymentRef);
+  if (!payment) return warnNotApplied('the provider has no such payment', fields);
+  const reconciled = await reconcilePayment(tx, {
+    orgId,
+    providerKey: provider.key,
+    payment,
+  });
+  return {
+    outcome: reconciled.outcome,
+    subscriptionRef: null,
+    plan: null,
+    status: null,
+    writes: null,
+    budgetChanged: false,
+    payment: reconciled,
   };
 }
 
@@ -547,6 +633,10 @@ async function writeSubscription(
     periodEnd: subscription.periodEnd,
     endedAt: subscription.endedAt,
     planKey: toPlan,
+    // The currency packs are sold in while the org's account has none
+    // (`orgCurrency()`, lib/billing/balance/packs.ts). Kept as the record had
+    // it when the adapter does not report one.
+    currency: subscription.currency?.toLowerCase() ?? record?.currency ?? null,
   };
   const recordMatches =
     record !== null &&
@@ -560,7 +650,8 @@ async function writeSubscription(
     record.periodStart?.getTime() === data.periodStart.getTime() &&
     record.periodEnd?.getTime() === data.periodEnd.getTime() &&
     (record.endedAt?.getTime() ?? null) === (data.endedAt?.getTime() ?? null) &&
-    record.planKey === data.planKey;
+    record.planKey === data.planKey &&
+    record.currency === data.currency;
   const settingsChanged = writes?.changed ?? false;
 
   await closePeriodIfOver(tx, provider, orgId, record, subscription);

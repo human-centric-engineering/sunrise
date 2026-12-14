@@ -31,6 +31,12 @@
 
 import { initAppBilling } from '@/lib/app/billing';
 import {
+  aiChargingSlot,
+  type AiCharging,
+  type RegisteredPricingRule,
+} from '@/lib/billing/ai-charging';
+import { billingBuyerSlot } from '@/lib/billing/buyers';
+import {
   checkMeteredItems,
   meteredItemLimits,
   usageNoticeHandlerSlot,
@@ -38,6 +44,11 @@ import {
   type MeteredItemDefinition,
 } from '@/lib/billing/overage';
 import { billingProviderRegistry } from '@/lib/billing/provider';
+import {
+  DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS,
+  financialRecordRetentionSlot,
+} from '@/lib/billing/retention';
+import { billingTaxSlot, type BillingTaxMode } from '@/lib/billing/tax';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
 import {
   entitlementSwitchesFailed,
@@ -311,26 +322,57 @@ const appInit = createAppInitGate({
   label: 'billing: initAppBilling',
   // Half an app's plans registered would let staff assign some and not
   // others, and a lapsed org could fall back to a plan that is not there.
-  subject: 'app billing plans and payment providers',
+  subject:
+    'app billing plans, payment providers, AI charging, the tax mode, who may buy and how long financial records are kept',
   init: initAppBilling,
   // The providers an app registers (t-1094) are in the snapshot too: one left
   // behind by an init that threw would be selectable by BILLING_PROVIDER while
   // the log said nothing registered.
   // So is the usage-notice handler (t-1097): one set by an init that threw
   // would take over the owners' emails while the log said nothing registered.
+  // So are the app's AI charging and the pricing rules (§144 t-1215):
+  // a way chosen by an init that threw would start charging every org while
+  // the log said nothing registered.
+  // So is the tax mode (t-1210): `provider` chosen by an init that threw
+  // would refuse every checkout through an adapter that cannot calculate tax,
+  // while the log said nothing registered.
+  // So is who may buy (t-1225): an answer set by an init that threw would
+  // decide who commits every org to paying while the log said nothing
+  // registered. Rolled back, the OWNER may buy, Sunrise's default.
+  // So is how long financial records are kept (t-1230): a period declared by
+  // an init that threw would decide what the retention job deletes while the
+  // log said nothing registered. Rolled back, it is Sunrise's seven years,
+  // and the job deletes nothing while the init has failed.
   snapshot: () => ({
     plans: new Map(plans),
     fallbackKey,
     providers: new Map(billingProviderRegistry()),
     noticeHandler: usageNoticeHandlerSlot().handler,
+    aiCharging: aiChargingSlot().charging,
+    pricingRules: new Map(aiChargingSlot().rules),
+    taxMode: billingTaxSlot().mode,
+    whoMayBuy: billingBuyerSlot().answer,
+    retentionYears: financialRecordRetentionSlot().years,
   }),
   restore: (before) => {
     restoreMap(plans, before.plans);
     fallbackKey = before.fallbackKey;
     restoreMap(billingProviderRegistry(), before.providers);
     usageNoticeHandlerSlot().handler = before.noticeHandler;
+    aiChargingSlot().charging = before.aiCharging;
+    restoreMap(aiChargingSlot().rules, before.pricingRules);
+    billingTaxSlot().mode = before.taxMode;
+    billingBuyerSlot().answer = before.whoMayBuy;
+    financialRecordRetentionSlot().years = before.retentionYears;
   },
 });
+
+// `assertMayChangeBilling()` reads who may buy through `lib/billing/buyers.ts`,
+// which runs this init first through the hook set here: the answer is read
+// in whichever realm asks first (`platform.seam-realm`).
+billingBuyerSlot().ensureInit = () => {
+  appInit.ensure();
+};
 
 /**
  * Run the app's billing init if it has not run, so the providers it
@@ -360,6 +402,52 @@ export function planOf(key: string): RegisteredPlan | undefined {
 export function appUsageNoticeHandler(): ReturnType<typeof usageNoticeHandlerSlot>['handler'] {
   appInit.ensure();
   return usageNoticeHandlerSlot().handler;
+}
+
+/**
+ * How the app charges for AI use (`setAiCharging()`, §144 t-1215), or `null`
+ * when it chose no way, which is the shipped state: then nothing prices,
+ * debits or refuses anything. Runs the app's init first. Also `null` when
+ * the init threw, since the gate rolled the choice back.
+ */
+export function aiCharging(): AiCharging | null {
+  appInit.ensure();
+  return aiChargingSlot().charging;
+}
+
+/**
+ * Whether the payment provider calculates tax at checkout (`setBillingTax()`,
+ * t-1210): `none`, the shipped state, under which every checkout sends what
+ * it sent before; or `provider`. Runs the app's init first. Also `none` when
+ * the init threw, since the gate rolled the choice back.
+ */
+export function billingTaxMode(): BillingTaxMode {
+  appInit.ensure();
+  return billingTaxSlot().mode;
+}
+
+/**
+ * How long an erased org's financial records are kept, in whole years
+ * (`setFinancialRecordRetention()`, t-1230): the app's period, else Sunrise's
+ * seven. Runs the app's init first. Also seven when the init threw, since the
+ * gate rolled the choice back: the retention job asks {@link billingPlansFailed}
+ * first and deletes nothing then.
+ */
+export function financialRecordRetentionYears(): number {
+  appInit.ensure();
+  return financialRecordRetentionSlot().years ?? DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS;
+}
+
+/** A pricing rule the app registered (`registerPricingRule()`), by key; `undefined` for none. */
+export function pricingRuleOf(key: string): RegisteredPricingRule | undefined {
+  appInit.ensure();
+  return aiChargingSlot().rules.get(key);
+}
+
+/** Every pricing rule the app registered, in registration order. Empty on vanilla Sunrise. */
+export function registeredPricingRules(): readonly RegisteredPricingRule[] {
+  appInit.ensure();
+  return [...aiChargingSlot().rules.values()];
 }
 
 /** The app's fallback plan, or `null` when it names none. */
@@ -392,5 +480,10 @@ export function __resetBillingPlansForTests(): void {
   fallbackKey = null;
   billingProviderRegistry().clear();
   usageNoticeHandlerSlot().handler = null;
+  aiChargingSlot().charging = null;
+  aiChargingSlot().rules.clear();
+  billingTaxSlot().mode = 'none';
+  billingBuyerSlot().answer = null;
+  financialRecordRetentionSlot().years = null;
   appInit.reset();
 }

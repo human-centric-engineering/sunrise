@@ -12,7 +12,7 @@
  * anything is read. Billing off answers `billing_off`, as the other billing
  * routes do.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
@@ -113,6 +113,7 @@ vi.mock('@/lib/billing/usage-notices', () => ({ loadPlanAllowances: allowances.l
 import { GET } from '@/app/api/v1/orgs/[id]/billing/route';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import { createMockAuthSession } from '@/tests/helpers/auth';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 
 const ORG = 'cmorg000000000000000other';
 const ELSEWHERE = 'cmorg00000000000000elsewh';
@@ -154,6 +155,7 @@ interface Answer {
     plans: Array<{ key: string; current: boolean }>;
     signupPlan: { key: string; label: string } | null;
     mayChange: boolean;
+    whoMayBuy: 'owner' | 'app';
     portalAvailable: boolean;
     customerElsewhere: boolean;
     installOrg: boolean;
@@ -465,6 +467,8 @@ describe('an ADMIN of the org', () => {
     const { data } = await json(res);
     expect(data?.plan?.key).toBe('pro');
     expect(data?.mayChange).toBe(false);
+    // Sunrise's rule decides, so the page may say only an owner can (t-1228).
+    expect(data?.whoMayBuy).toBe('owner');
   });
 });
 
@@ -528,4 +532,45 @@ it('answers 404 when the org is gone by the time its billing is read', async () 
 
   expect(res.status).toBe(404);
   expect(mockDb.orgBillingSubscription.findUnique).not.toHaveBeenCalled();
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('tells the ADMIN they may act on the billing they read', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    const res = await read();
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).data?.mayChange).toBe(true);
+  });
+
+  it('says the app’s rule decides, so the page names no owner (t-1228)', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+
+    expect((await json(await read())).data?.whoMayBuy).toBe('app');
+  });
+});
+
+describe('an app answer that admits no one by role (t-1228)', () => {
+  beforeEach(() => {
+    setWhoMayBuy(() => false);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('refuses even the OWNER, and says the rule is the app’s', async () => {
+    actingAs(ORG_OWNER_ROLE);
+
+    const { data } = await json(await read());
+    expect(data?.mayChange).toBe(false);
+    expect(data?.whoMayBuy).toBe('app');
+  });
 });

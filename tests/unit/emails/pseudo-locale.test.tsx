@@ -24,6 +24,8 @@ import EscalationNotification from '@/emails/escalation-notification';
 import EventNotification, { eventNotificationSubject } from '@/emails/event-notification';
 import InvitationEmail from '@/emails/invitation';
 import ResetPasswordEmail from '@/emails/reset-password';
+import TopUpNeedsYouEmail from '@/emails/top-up-needs-you';
+import TopUpStoppedEmail from '@/emails/top-up-stopped';
 import UsageNoticeEmail from '@/emails/usage-notice';
 import SubdomainPrimaryRemovedEmail from '@/emails/subdomain-primary-removed';
 import VerifyEmail from '@/emails/verify-email';
@@ -73,6 +75,23 @@ const TEMPLATES: Record<string, () => ReactElement> = {
       used: 8,
       allowance: 10,
       money: false,
+      billingUrl: V.url,
+      ...where,
+    }),
+  'top-up-needs-you': () =>
+    TopUpNeedsYouEmail({
+      orgName: V.org,
+      packLabel: V.other,
+      price: V.text,
+      actionUrl: V.url,
+      ...where,
+    }),
+  'top-up-stopped': () =>
+    TopUpStoppedEmail({
+      orgName: V.org,
+      reason: 'monthly_maximum',
+      packLabel: V.other,
+      maximum: V.text,
       billingUrl: V.url,
       ...where,
     }),
@@ -209,6 +228,8 @@ describe('every email subject under the pseudo-locale', () => {
         'invitation',
         'resetPassword',
         'subdomainPrimaryRemoved',
+        'topUpNeedsYou',
+        'topUpStopped',
         'usageNotice',
         'verifyEmail',
         'waitlistAlreadyOnList',
@@ -233,6 +254,9 @@ describe('every email subject under the pseudo-locale', () => {
       t('usageNotice.subject', { org: V.org, meter: V.other, threshold: 'near' }),
       t('usageNotice.subject', { org: V.org, meter: V.other, threshold: 'reached' }),
       t('escalationNotification.subject', { priority: V.other, reason: V.text }),
+      t('topUpNeedsYou.subject', { org: V.org }),
+      t('topUpStopped.subject', { org: V.org, reason: 'monthly_maximum' }),
+      t('topUpStopped.subject', { org: V.org, reason: 'declined' }),
       t('subdomainPrimaryRemoved.subject', { org: V.org, removed: V.other }),
       t('eventNotification.testSubject', { brand: V.org }),
       eventNotificationSubject('workflow_failed', { workflowName: V.name }, where),

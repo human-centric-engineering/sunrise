@@ -856,10 +856,14 @@ describe('sectionsForCapabilities', () => {
     },
   ];
 
-  it('returns the very array it was given when the app has a waitlist and billing is on', () => {
-    expect(sectionsForCapabilities(sections, { waitlistEnabled: true, billingEnabled: true })).toBe(
-      sections
-    );
+  it('returns the very array it was given when the app has a waitlist, billing is on and AI is charged', () => {
+    expect(
+      sectionsForCapabilities(sections, {
+        waitlistEnabled: true,
+        billingEnabled: true,
+        aiChargingEnabled: true,
+      })
+    ).toBe(sections);
   });
 
   // Options carries the org's language (§138 t-1074), so it is shown whether
@@ -867,7 +871,11 @@ describe('sectionsForCapabilities', () => {
   it('keeps /admin/org-options with or without a waitlist', () => {
     const withOptions = [{ title: 'M', items: [item('/admin/org-options'), item('/o')] }];
     expect(
-      sectionsForCapabilities(withOptions, { waitlistEnabled: true, billingEnabled: true })
+      sectionsForCapabilities(withOptions, {
+        waitlistEnabled: true,
+        billingEnabled: true,
+        aiChargingEnabled: true,
+      })
     ).toBe(withOptions);
     expect(sectionsForCapabilities(withOptions, { waitlistEnabled: false })).toEqual(withOptions);
   });
@@ -890,7 +898,11 @@ describe('sectionsForCapabilities', () => {
 
     const before = flat(coreNavSections).map((i) => i.href);
     const after = flat(
-      sectionsForCapabilities(coreNavSections, { waitlistEnabled: false, billingEnabled: true })
+      sectionsForCapabilities(coreNavSections, {
+        waitlistEnabled: false,
+        billingEnabled: true,
+        aiChargingEnabled: true,
+      })
     ).map((i) => i.href);
 
     expect(before).toContain('/admin/waitlist');
@@ -905,11 +917,57 @@ describe('sectionsForCapabilities', () => {
 
     const before = flat(coreNavSections).map((i) => i.href);
     const after = flat(
-      sectionsForCapabilities(coreNavSections, { waitlistEnabled: true, billingEnabled: false })
+      sectionsForCapabilities(coreNavSections, {
+        waitlistEnabled: true,
+        billingEnabled: false,
+        aiChargingEnabled: true,
+      })
     ).map((i) => i.href);
 
     expect(before).toContain('/admin/billing');
     expect(after).toEqual(before.filter((h) => h !== '/admin/billing'));
+  });
+
+  // §144 t-1223: with AI charging off the price list's routes answer
+  // `ai_charging_off`, so its nav item is not offered.
+  it('removes only the price list item from the real core sections when AI charging is off', async () => {
+    const { coreNavSections } = await import('@/components/admin/admin-sidebar');
+    const flat = (secs: typeof coreNavSections) =>
+      secs.flatMap((s) => [...(s.items ?? []), ...(s.subgroups?.flatMap((g) => g.items) ?? [])]);
+
+    const before = flat(coreNavSections).map((i) => i.href);
+    const after = flat(
+      sectionsForCapabilities(coreNavSections, {
+        waitlistEnabled: true,
+        billingEnabled: true,
+        aiChargingEnabled: false,
+      })
+    ).map((i) => i.href);
+
+    expect(before).toContain('/admin/billing/price-book');
+    expect(after).not.toContain('/admin/billing/price-book');
+    expect(after).toEqual(before.filter((h) => h !== '/admin/billing/price-book'));
+    // Billing itself stays: the price list is its own switch.
+    expect(after).toContain('/admin/billing');
+  });
+
+  it('keeps the price list item, and returns the same sections, when AI charging is on', async () => {
+    const { coreNavSections } = await import('@/components/admin/admin-sidebar');
+
+    const result = sectionsForCapabilities(coreNavSections, {
+      waitlistEnabled: true,
+      billingEnabled: true,
+      aiChargingEnabled: true,
+    });
+
+    expect(result).toBe(coreNavSections);
+  });
+
+  it('removes the price list item when aiChargingEnabled is left out', () => {
+    const withPrices = [{ title: 'M', items: [item('/admin/billing/price-book'), item('/o')] }];
+    expect(
+      sectionsForCapabilities(withPrices, { waitlistEnabled: true, billingEnabled: true })
+    ).toEqual([{ title: 'M', items: [item('/o')] }]);
   });
 
   it('removes the billing item when billingEnabled is left out', () => {
@@ -981,6 +1039,47 @@ describe('AdminSidebar — Billing (§139 t-1095)', () => {
     );
 
     expect(screen.queryByRole('link', { name: /Billing/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('AdminSidebar — Price list (§144 t-1223)', () => {
+  beforeEach(() => {
+    pathnameMock.mockReturnValue('/admin/overview');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(countsResponse(ZERO_COUNTS)));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __resetNavRegistryForTests();
+  });
+
+  it('shows platform staff a Price list link to /admin/billing/price-book when AI charging is on', () => {
+    render(<AdminSidebar reach="platform" aiChargingEnabled orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    expect(screen.getByRole('link', { name: /Price list/ })).toHaveAttribute(
+      'href',
+      '/admin/billing/price-book'
+    );
+  });
+
+  it('hides the Price list link when AI charging is off, the shipped state', () => {
+    render(<AdminSidebar reach="platform" orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    expect(screen.queryByRole('link', { name: /Price list/ })).not.toBeInTheDocument();
+  });
+
+  it('hides it from an org admin even when AI charging is on, as it is platform staff only', () => {
+    render(
+      <AdminSidebar
+        reach={ORG_REACH}
+        multiTenant
+        billingEnabled
+        aiChargingEnabled
+        orgTierPages={ORG_TIER_ADMIN_PAGES}
+      />
+    );
+
+    expect(screen.queryByRole('link', { name: /Price list/ })).not.toBeInTheDocument();
   });
 });
 

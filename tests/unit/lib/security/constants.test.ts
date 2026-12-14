@@ -178,6 +178,32 @@ describe('SECURITY_CONSTANTS.RATE_LIMIT.LIMITS — envInt env-var overrides', ()
     expect(SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.MCP).toBe(600);
   });
 
+  // ── The staff org page's read tier (t-1227) ──────────────────────────────
+
+  it('gives the org-page read tier 120 by default, apart from the admin tier', async () => {
+    delete process.env.RATE_LIMIT_ADMIN_ORG_READ;
+    process.env.RATE_LIMIT_ADMIN = '45';
+    vi.resetModules();
+
+    const { SECURITY_CONSTANTS } = await import('@/lib/security/constants');
+
+    // Raising the admin tier does not move the org-page tier, and its default holds.
+    expect(SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.ADMIN_ORG_READ).toBe(120);
+    expect(SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.ADMIN).toBe(45);
+  });
+
+  it('reads the org-page read tier from RATE_LIMIT_ADMIN_ORG_READ alone', async () => {
+    delete process.env.RATE_LIMIT_ADMIN;
+    process.env.RATE_LIMIT_ADMIN_ORG_READ = '300';
+    vi.resetModules();
+
+    const { SECURITY_CONSTANTS } = await import('@/lib/security/constants');
+
+    expect(SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.ADMIN_ORG_READ).toBe(300);
+    // Its override leaves the admin tier at 30.
+    expect(SECURITY_CONSTANTS.RATE_LIMIT.LIMITS.ADMIN).toBe(30);
+  });
+
   // ── Auth tier + per-flow caps are now env-tunable too (seam 13) ───────────
 
   it('keeps AUTH and the per-flow caps at their defaults when their env vars are unset', async () => {

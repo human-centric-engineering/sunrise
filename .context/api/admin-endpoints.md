@@ -424,6 +424,90 @@ DELETE /api/v1/admin/invitations/jane%40example.com
 
 **Note**: The email parameter must be URL-encoded when it contains special characters like `@`. It is trimmed and lowercased before the lookup, as every invitation's address is stored, so `Jane@Example.com` deletes the invitation for `jane@example.com`.
 
+## Price Book (AI charging)
+
+```
+GET    /api/v1/admin/billing/price-book
+POST   /api/v1/admin/billing/price-book
+GET    /api/v1/admin/billing/price-book/[id]
+PATCH  /api/v1/admin/billing/price-book/[id]
+DELETE /api/v1/admin/billing/price-book/[id]
+POST   /api/v1/admin/billing/price-book/[id]/publish
+```
+
+The price list AI use is charged by (§144 t-1215,
+[Prepaid balances](../billing/prepaid-balances.md#the-price-book)). Platform
+admins only; every route answers `409 CONFLICT` with `details.reason:
+ai_charging_off` until the app calls `setAiCharging()`.
+
+- **List** returns `{ versions, mayChange, charging }`: every version, the
+  draft first, then newest first, without content. Beside each version (§144
+  t-1223): `pinnedOrgs`, how many orgs a pin in force now holds on it (each
+  org's latest `version_pin` term at or before now; a future-dated pin is
+  not counted until it applies; 0 on the draft); `publishedByName`, null
+  once that account is removed; and, on the draft, `startedByName`, read
+  from the `billing.price_book.draft_create` audit row. `charging` is how
+  the app charges (`way`, the unit's names, `currencies`, `rule`,
+  `ownKeyFee`, and the plans it sells), so a page shows only the sections
+  that apply. A fixed number of queries, whatever the number of versions.
+- **Create** (`POST`, no body) starts the one draft as a copy of the latest
+  version's content (an empty price list when none exists): `201`. A second
+  draft is `409`, `details.reason: draft_exists`.
+- **Read** returns one version with its `content`, every amount a decimal
+  string (`"100000000"`): a JSON number loses precision past 2^53. On the
+  draft it also answers (§144 t-1223) `publishProblems`, what publishing
+  would refuse today, each naming its field (the shape, then the checks
+  publishing runs; the date is not known yet, so not checked), and
+  `modelsWithoutRate`: the models in use that the draft has no token rate
+  for, or `null` unless the app prices by published token rates. A model is
+  in use when an active agent in a charged org is set to it (not a
+  dynamic agent, not one on a local provider), or a charged org's call on
+  the platform's key used it in the last 30 days. Both are `null` on a
+  published version.
+- **Update** (`PATCH { content?, note? }`) replaces the draft's content
+  (checked for shape only, by `lib/validations/price-book.ts`) or note.
+- **Delete** removes the draft.
+- **Publish** (`POST { note, effectiveFrom? }`) checks the draft against the
+  app's registration (way, currencies, rule, plans, other versions' pack
+  lookup keys), gives it the next number and dates it: now when left out,
+  never before now, and after every published version's. `400
+VALIDATION_ERROR` names each field that does not fit.
+
+A published version cannot be updated or deleted: `409 CONFLICT`,
+`details.reason: not_a_draft`, and the database trigger refuses it whoever
+asks. Writes come only from the install org or an unbound admin API key at
+`multi` (`403`, `details.reason: shared_settings_install_org_only`), and each
+is audited: `billing.price_book.draft_create`, `…draft_update` (which fields
+changed), `…draft_delete`, `…publish` (number, date, note).
+
+The staff page over these routes is `/admin/billing/price-book`, "Price
+list" (§144 t-1223): it works out what differs between two versions from
+their content (`lib/billing/price-book-diff.ts`), so no route serves a diff.
+
+An org's own terms (its pin, tier and overrides) are
+[`/api/v1/admin/orgs/[id]/pricing-terms`](./org-endpoints.md#an-orgs-pricing-terms-for-ai-use).
+
+## Billing exports (AI charging)
+
+```
+GET    /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]
+```
+
+**The ledger** (§144 t-1222): every ledger entry whose
+`occurredAt` is in `[from, to)`, for every org (an erased org's included,
+its id and name blank) or the one `orgId` names, as a streamed CSV, one row
+per entry with the lot it drew from or made. `from` and `to` are a date
+(midnight UTC) or a date and time with its zone; a time with no zone is
+`400`. The columns and how an accountant reads amount owed, value used and
+value lapsed from them are in
+[Reading the ledger export](../billing/prepaid-balances.md#reading-the-ledger-export).
+
+Platform admins only; `409 CONFLICT`, `details.reason: ai_charging_off`
+until the app calls `setAiCharging()`. Each download is audited
+(`billing.ledger.export`: who, the range, all orgs or which) and has its own
+export sub-cap (`export:ledger:user:<id>`). A failure part-way breaks the
+download off rather than ending it short.
+
 ## Common Error Responses
 
 All admin endpoints return these errors for authentication/authorization failures:

@@ -16,6 +16,258 @@ release process.
 
 ## [Unreleased]
 
+### Added
+
+- **Config health flags a failed billing setup whatever `BILLING_PROVIDER` says** (§144 t-1242): new check `billing_setup_failed` (critical) while this process's `initAppBilling()` gate settled failed (`billingPlansFailed()`), so an app that charges for AI use with no payment provider is told too. Its words are new catalogue keys under `englishOnly.configHealth.billingSetupFailed` (`label`, `description`, `remediation`), rewordable with `overridePlatformMessages('en', …)`. For the same fault, `billing_provider` no longer applies when its reason is `registration_failed`, and `billing_fallback_plan` no longer applies while the setup failed, so admins see one item.
+- **Staff can try a waiting AI charge now, one or all, from the org page** (§144 t-1237): new route `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry` (`{ costLogIds }`, 1 to 100, platform staff from the install org, audited as `org.balance.charges_retried`; `retryWaitingCharges()`, `MAX_RETRY`, `COST_ROW_MISSING` and the `WaitingChargeRetry` type in `lib/billing/balance/staff.ts`). It charges each at once, whatever the org's status now (an exempt or suspended org's included), and answers `retried`: per charge `charged` with `amountMicros`, `already_charged`, `written_off`, `not_charged`, or `failed` with the error's `code`. Refused, trying none, when any named charge stopped waiting or its cost row is gone (`cost_row_missing`). `GET /api/v1/admin/orgs/[id]/balance` adds `costRowMissing` to each of `waitingCharges` and `waitingNotRetried` (`exempt`, `suspended` or null). New catalogue keys under `englishOnly.staff.orgAi.forms.retry` and `englishOnly.staff.orgAi.balance.waiting` (`notRetried`, `costRowMissing`); `explain` and `readOnly` reworded.
+- **How long an erased org's financial records are kept is the app's to set** (§144 t-1230): `setFinancialRecordRetention({ years })` from `initAppBilling()` (new `lib/billing/retention.ts`: `FinancialRecordRetentionDefinition`, `DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS` (7), `MAX_FINANCIAL_RECORD_RETENTION_YEARS` (100)), read with `financialRecordRetentionYears()` in `lib/billing/plans.ts`; whole years from 1 to 100, checked, and rolled back by the billing init gate. Not part of `setAiCharging()`: the records exist whichever way the app charges. With none declared the retention job keeps detached ledger entries, lots and payments for seven years, as before.
+- **A failed AI charge is kept until it is charged or written off** (§144 t-1233): new model `FailedAiCharge` (migration `20261211140000_failed_ai_charge`), one per cost row whose charge was tried and failed, Cascade on the org and in the org export (`billingWaitingCharges`). `aiChargeSweep` retries recorded rows whatever their age (what the new rows left of the run's 200, at least `SWEEP_RETRY_BATCH`, 50) and deletes the record once the charge goes through. New route `POST /api/v1/admin/orgs/[id]/balance/waiting-charges` (`{ costLogIds, reason }`, platform staff, audited as `org.balance.charges_written_off`, `writeOffWaitingCharges()` in `lib/billing/balance/staff.ts`) writes one off or several: a zero `USAGE` entry with `notCharged: 'written_off'`. `GET /api/v1/admin/orgs/[id]/balance` answers `waitingCharges` and `waitingChargesTotal`. The warning level is the app's: `waitingChargeAlertMinutes` beside the rest of `setAiCharging()` (whole minutes, 1 to 1440, default 60; `DEFAULT_WAITING_CHARGE_ALERT_MINUTES`, `MAX_WAITING_CHARGE_ALERT_MINUTES`, read with `waitingChargeAlertMsOf()`), checked, frozen and rolled back by the billing init gate. New catalogue keys under `englishOnly.staff.orgAi.balance.waiting` and `englishOnly.staff.orgAi.forms.writeOff`.
+- **A refund has no fixed effect on credits: a record, one rule the app sets, and staff by default** (§144 t-1239): new model `BillingPaymentReversal` (migration `20261213110000_refund_decisions`), one row per refund Sunrise learns of and per lost dispute, tied to its payment (unique per payment and key, so a replayed or reordered event makes no second), SetNull on the org, in the org export (`billingPaymentReversals`) and the retention prune (`reversalsDeleted`). `setAiCharging()` takes `refundDecision(facts)`, answering `{ action: 'remove', micros, reach: 'pack' | 'balance' | 'below_zero' }`, `{ action: 'keep' }` or `{ action: 'ask' }` (a rule that throws leaves it for a person); `defaultRefundDecision` (a refund waits for a person; a lost dispute removes the pack's credits less what was removed, below zero), `refundDecisionOf()` and the types are exported. Every removal is cut to the pack's credits less what expired and what was already removed; while a payment has a failed refund whose removed credits staff have not settled, a new record for it is left for a person and the rule is not asked. New action `decideRefund(orgId, recordId, { decision, reason, actor })`, applied once (`ALREADY_DECIDED`, a new `BalanceErrorCode`), and `settleFailedRefund()`, both exported from `@/lib/billing/balance`, writing the ledger entries and an admin audit row in one transaction (`org.balance.refund_decided`, `org.balance.refund_failure_settled`); route `POST /api/v1/admin/orgs/[id]/balance/refund-decisions`. The staff balance read answers `refundRecords`, listed on the staff org page with three acts. `ProviderPayment` gains the optional `refunds` (`ProviderRefund`: reference, amount, status, reason, note); the Stripe adapter lists them, with the note from a refund's `sunrise_note` metadata. New config-health check `ai_charging_refund_undecided` (warning, a record undecided over a day). `LockedLedger.draw()` takes an optional movement.
+- **Staff are told when a pack's refund fails at the payment provider** (§144 t-1232, reshaped by t-1239): `refundedMinor` counts only the refunds that stand; the Stripe adapter subscribes to `charge.refund.updated` and `refund.failed` (add both to the webhook endpoint) and lists a payment's refunds. A refund that fails after credits were removed for it marks its record (`BillingPaymentReversal.failedAt`), with no ledger entry and no balance change. Config-health check `ai_charging_refund_failed` (warning, presence only). Staff give the credits back or leave the balance alone through `POST /api/v1/admin/orgs/[id]/balance/refund-decisions` (`decision: 'settle_failure'`).
+- **What a price rise does to automatic top-up is the app's to choose** (§144 t-1229): `topUpPriceRise` beside the rest of `setAiCharging()` (`lib/billing/ai-charging.ts`, `TOP_UP_PRICE_RISE_RULES`, read with `topUpPriceRiseOf()`), checked, frozen and rolled back by the billing init gate: `'pause'` (the default) or `'charge'`. New column `OrgBillingAccount.topUpPriceRoseAt` (migration `20261211130000_top_up_price_rise`), new `TopUpState` `price_rose` and `TopUpView.priceRise` (when, the price agreed, the price now), and `price_rise` in `TopUpStoppedReason` with `agreedPrice` and `newPrice` on `TopUpStoppedEmail`. The terms' price paragraph is now one key per rule, `admin.billing.topUp.terms.priceRisePause` and `priceRiseCharge`; `priceChanges` is removed, so a fork that overrode it rewords the key for its rule instead (an override of the old key is dropped with a warning).
+- **The billing read says whose rule decides who may buy** (§144 t-1228): `GET /api/v1/orgs/[id]/billing` answers `whoMayBuy`, `'owner'` when the app set no answer and `'app'` when it set one with `setWhoMayBuy()`, read by `whoMayBuyRule()` in `lib/billing/buyers.ts`. The billing page names the owner to a viewer who may not buy only under `'owner'` (new catalogue key `admin.billing.mayNotBuy` and `admin.billing.status.pastDueHelpViewer` / `incompleteHelpBuyer` / `incompleteHelpViewer`); the balance card and top-up section never tell such a viewer to buy, turn on, raise or agree (`…Viewer` keys under `admin.billing.prepaid`). A fork that reworded `admin.billing.ownerOnly` for its own answer can reword `admin.billing.mayNotBuy` instead.
+- **A rate-limit tier for the staff org page's reads** (§144 t-1227): built-in tier `admin-org-read` (120/min per staff member, `RATE_LIMIT_ADMIN_ORG_READ`, `adminOrgReadLimiter`) in `RateLimitTier` and `RATE_LIMIT_TIERS`, and a policy rule ahead of the admin rule for `GET`/`HEAD` of `/api/v1/admin/orgs/[id]` and its `providers`, `privacy`, `entitlements`, `meters`, `plan`, `pricing-terms` and `balance`, and of `/api/v1/admin/subdomains` when narrowed to one org with `orgId`. Writes to them, and every other admin route, keep the `admin` tier at 30/min. A fork that indexes the policy table by position: the admin rule is now `RATE_LIMIT_POLICY[3]`.
+- **The staff price list page** (§144 t-1223): `/admin/billing/price-book`; `GET /api/v1/admin/billing/price-book` now also answers each version's `pinnedOrgs`, `publishedByName` and the draft's `startedByName`, and `charging`; `GET …/price-book/[id]` answers the draft's `publishProblems` and `modelsWithoutRate` (both `null` on a published version).
+- **Who may commit an org to paying is the app's to decide** (§144 t-1225):
+  `setWhoMayBuy((buyer) => boolean)` in `lib/billing/buyers.ts`, called from
+  `initAppBilling()`, answers for plan checkout, the portal, the signup plan,
+  pack checkout and automatic top-up's three routes, and for the billing
+  page's `mayChange`. With none set, the org's OWNER may, as before
+  (`ownerMayBuy`). `assertMayChangeBilling()` checks its four floors first,
+  which no answer lifts: a browser session, not a support session, acting in
+  the org, not the install org. An answer that throws or returns anything but
+  a boolean refuses; the billing init gate snapshots it. A refusal under an
+  app's answer reads "You may not change this organisation's billing". See
+  `.context/billing/billing.md#who-may-do-what`.
+  Its answer now also decides who is told of automatic top-up (t-1234):
+  every top-up email goes to the members it admits, asked per member with no
+  session by `buyersToTell()`, and always to the org's OWNERs; a member whose
+  answer throws or is not a boolean is left out and logged. With none set,
+  the OWNERs alone, as before. The two top-up emails no longer say the
+  reader is an owner (`emails.topUpNeedsYou` subject, preview and heading,
+  and both `fineprint` keys reworded), and the terms' `maximum` paragraph says who is told.
+- **Tax at checkout** (§145 t-1210): `setBillingTax({ mode })` in
+  `lib/billing/tax.ts`, called from `initAppBilling()`, chooses `none` (the
+  default: every checkout sends exactly what it sent before) or `provider`,
+  under which subscription checkout asks the payment provider to calculate
+  and collect tax and to collect a tax ID and the billing address. Read with
+  `billingTaxMode()` in `lib/billing/plans.ts`; held in the billing init
+  gate's snapshot, so an init that throws leaves `none`. Under `provider`,
+  a provider that cannot calculate tax starts no checkout: 409 with
+  `details.reason` `tax_unsupported`, while the webhook, usage reports and
+  portal keep running; config health shows `billing_tax_unsupported`. The
+  Stripe adapter maps the instruction to `automatic_tax`,
+  `tax_id_collection`, `billing_address_collection: 'required'` and
+  `customer_update`. See `.context/billing/billing.md#tax-at-checkout`.
+- **`BillingProvider.createCheckout`'s optional `tax` input**
+  (`TaxInstruction`: `calculate`, `collectTaxId`, `collectBillingAddress`;
+  t-1210). Left out, no tax, as before; an adapter a fork already has keeps
+  compiling.
+- **`BillingProvider.capabilities`** (`BillingCapabilities`, introduced
+  with the one field `tax`: `calculates`, `own`, or left out for none;
+  t-1210), and the same value as `tax` on `registerBillingProvider()`'s
+  registration, so config health reads it without building the adapter. A
+  built adapter whose `capabilities.tax` differs from its registration
+  fails to build. A fork's provider that declares nothing is unaffected
+  until its app chooses `provider` tax.
+- **Selling prepaid packs through any billing provider** (§144 t-1217):
+  `POST /api/v1/orgs/[id]/billing/packs/checkout` (`{ packKey }`, an org
+  OWNER acting in it) starts a hosted checkout for one pack of the org's
+  price list, in the org's billing currency, and answers `{ url, paymentId,
+  currency, priceMinor }`. One open pack checkout per org, until its page at
+  the provider expires (409 `checkout_open`, 35 minutes); a provider that cannot take a one-off payment is
+  409 `provider_cannot`, with a sentence, and config health shows
+  `billing_packs_unsupported`; a pack taxed when spent through a provider
+  whose tax is its `own` is 409 `tax_unsupported`, and
+  `billing_tax_unsupported` now covers it. The webhook's new
+  `payment_changed` event fetches the payment and adds exactly one lot per
+  paid payment, with its money value, tax and invoice reference, and keeps
+  a record of each refund and a lost dispute for the app's rule or staff to
+  decide (t-1239). `npm run smoke:packs` proves it on a real database.
+- **The `BillingPayment` model** (§144 t-1217, migration
+  `20261207120000_billing_payment`): one row per pack checkout, with the
+  pack, the version, the currency, the price expected, what was paid and
+  the tax, what was refunded, the dispute and the provider's payment and
+  invoice references. `BillingLot.paymentId` is unique: one lot per
+  payment. A financial record, SetNull on the org, in the org export
+  (`billingPayments`).
+- **The provider interface for one-off payments** (§144 t-1217), all
+  optional so an adapter a fork already has keeps compiling:
+  `BillingCapabilities.oneOffCheckout`, `.refundEvents` and
+  `.chargeWithoutCustomer`; `BillingProvider.createPackCheckout`
+  (`PackCheckoutInput`) and `fetchPayment` (`ProviderPayment`); the
+  `payment_changed` kind of `BillingEvent` and its `paymentRef`; and
+  `oneOffCheckout` on `registerBillingProvider()`'s registration, read by
+  config health without building the adapter (a built adapter that differs,
+  or that declares it without both methods, fails to build); and an
+  optional `{ only: 'subscription' }` on `expireOpenCheckouts`, which a
+  subscription checkout now passes: an adapter that sells packs must then
+  leave a pack's open page alone. The Stripe adapter implements them: a payment-mode
+  Checkout Session with an invoice, and seven more webhook events (see
+  `.context/billing/billing.md#setting-up-stripe`).
+- **Automatic top-up of a prepaid balance** (§144 t-1218):
+  `GET` / `PUT` / `DELETE /api/v1/orgs/[id]/billing/top-up` (an org OWNER
+  acting in it) read the settings, the state and the terms to agree to (in
+  the viewer's language, with a digest), turn top-up on or change its
+  threshold, pack and monthly maximum by agreeing to them, and turn it off.
+  A provider that cannot charge without the customer is 409
+  `provider_cannot`, and config health shows `billing_top_up_unsupported`;
+  terms that changed since they were shown are 409 `terms_changed`. With no
+  card saved, `PUT` answers `cardNeeded: true` and the pack checkout, which
+  now saves the card while top-up is on, resumes it once paid. A debit that
+  leaves the balance below the threshold marks the account; the new per-org
+  maintenance job `balanceTopUps` (every tick, appended to
+  `backgroundTasks`) charges it, never two in flight and never past the
+  monthly maximum, and the lot arrives by the webhook. A declined charge
+  pauses top-up and emails the owners (`emails/top-up-stopped.tsx`); a bank
+  wanting the cardholder emails them its link
+  (`emails/top-up-needs-you.tsx`). `npm run smoke:top-up` proves it on a
+  real database.
+- **The `TopUpConsent` model** (§144 t-1218, migration
+  `20261207130000_top_up_consent`): who agreed to automatic top-up, when,
+  the exact text and its locale, the settings and the price list version,
+  and when it ended. SetNull on the org and on the user; in the subject
+  export (`topUpConsents`) and the org export. `BillingPayment` gains
+  `savesPaymentMethod`, and `OrgBillingAccount` `topUpMaximumNotifiedAt`.
+- **`BillingProvider.chargeForPack`** (§144 t-1218, optional):
+  `ChargeForPackInput` and `ChargeForPackAnswer` (`paid`, `pending`,
+  `needs_customer` with an `actionUrl`, `declined`, `no_payment_method`),
+  idempotent on `purchaseId`; and `chargeWithoutCustomer` on
+  `registerBillingProvider()`'s registration, read by config health without
+  building the adapter (a built adapter that differs, or that declares the
+  capability without `chargeForPack` and `fetchPayment`, fails to build).
+  The Stripe adapter charges through an invoice paid off-session, so tax is
+  calculated (see `.context/billing/prepaid-balances.md#stripes-mapping`).
+- **`ProviderSubscription.currency`** (§144 t-1221): optional, lower-case
+  ISO 4217. The Stripe adapter fills it; the webhook stores it on
+  `OrgBillingSubscription.currency` (migration
+  `20261207110000_ai_charge_meter`), and an org whose billing account has no
+  currency yet buys packs in it when the app sells in it. A fork's adapter
+  that leaves it out still compiles.
+- **The prepaid ledger as a CSV** (§144 t-1222):
+  `GET /api/v1/admin/billing/ledger/export?from=&to=[&orgId=]`, platform
+  admin only and audited (`billing.ledger.export`), streams every ledger
+  entry in a UTC range, for every org or one, with the lot each drew from or
+  made (its amount, money value, currency, expiry and reference), how a call
+  was priced, and a `unit` column. Text cells are made safe for a
+  spreadsheet; amounts stay numbers. The spec's "Reading the ledger export"
+  shows how to read amount owed, value used and value lapsed from it.
+
+- **Charging for AI use: the seam** (§144 t-1215, t-1238). `setAiCharging()`
+  turns charging for AI use on, from `initAppBilling()` in
+  `lib/app/billing.ts`, in prepaid credits in the app's own unit (`unit`,
+  required; `way` optional, its one value `prepaid_unit`), with the
+  currencies packs may be sold in, the pricing rule and the exempt orgs; `registerPricingRule()`
+  adds a rule of the app's own. Both are in the billing init gate's snapshot,
+  so an init that throws leaves nothing chosen; read them with `aiCharging()`
+  and `pricingRuleOf()` (`lib/billing/plans.ts`). Not called, nothing changes.
+  The ships-empty test's `lib/app/billing.ts` row now also pins
+  `aiCharging()` to `null` and no pricing rule: a fork that charges pins its
+  own values there. See `.context/billing/prepaid-balances.md`.
+- **Pricing a cost row** (§144 t-1215): `priceAiCall({ orgId, at, cost })` in `lib/billing/pricing-rules.ts` answers what an AI cost row
+  is charged, in micros, under cost plus markup, per native token (with the
+  fallback markup and the refusal) or the app's rule, with integer arithmetic
+  only. `resolveOrgPricing(orgId, at)` in `lib/billing/price-book.ts` answers
+  an org's version, tier, markup and own-key fee rate at any date. Nothing is
+  debited yet (t-1216).
+- **Price book and pricing terms routes** (§144 t-1215), platform admin only:
+  `GET/POST /api/v1/admin/billing/price-book`,
+  `GET/PATCH/DELETE /api/v1/admin/billing/price-book/[id]`,
+  `POST /api/v1/admin/billing/price-book/[id]/publish`, and
+  `GET/POST /api/v1/admin/orgs/[id]/pricing-terms`. Each write is audited and
+  refused from a customer's org; every route answers `409 ai_charging_off`
+  until the app charges for AI use.
+- **Models `PriceBookVersion` and `OrgPricingTerm`** (§144 t-1215, migration
+  `20261207090000_price_book`). A version is install-wide (global config); a
+  database trigger refuses any change to a published one bar erasure clearing
+  `publishedById`, and a partial unique index allows one draft (drift probes
+  A15, A16). A term is org-owned and append-only. `PriceBookVersion` adds a
+  `User` back-relation (`priceBookVersionsPublished`) and `OrgPricingTerm` an
+  `Org` one (`pricingTerms`).
+- **An org's prepaid balance** (§144 t-1216). `debitBalance(orgId, { activity,
+  amountMicros, idempotencyKey, reason })` and `refundDebit(orgId, { entryId })`
+  in `lib/billing/balance` debit the balance for anything else an app sells,
+  idempotently, refused below the reserve; `mayStartWork(orgId)` answers
+  whether new paid work may start, naming the limit reached first (the global
+  or org monthly cap, then the balance); `withAdmittedWork(fn)` runs work that
+  passed its check, so the balance never stops it part way. AI use is charged
+  by the platform: `logCost` charges each cost row once, after it commits, and
+  the `aiChargeSweep` job catches one it missed. Nothing changes until the app
+  calls `setAiCharging()`.
+- **`LogCostParams.activity`** (§144 t-1216): an optional key an app names a
+  call by (`report_draft`), stored in the cost row's metadata and on the
+  ledger entry that charges it.
+- **Spend-cap code `balance_too_low`** (§144 t-1216): `SPEND_CAP_CODES.balance`,
+  the gate's fourth cap, after the global and org caps and before a chat
+  turn's hold. It refuses new work below the reserve; admitted work finishes.
+  In the user-facing error registry as "Balance Too Low".
+- **Spend-cap code `model_unrated`** (§144 t-1224): `SPEND_CAP_CODES.unrated`.
+  Under per native token with no fallback markup, a call on the platform's
+  key on a model the org's price list version has no rate for is refused
+  before the vendor call, inside admitted work too, after the monthly caps
+  and before the balance. `spendCapRefusal()` and `assertWithinSpendCaps()`
+  take an optional `model`, which the provider manager passes for every
+  gated method that names one; a call with none is not checked. Own-key and
+  local calls, a fallback markup and other rules are unaffected.
+  In the user-facing error registry as "Model Not Priced".
+- **Config-health check `ai_charging_sweep_failing`** (§144 t-1224, critical):
+  an org whose AI charge sweep has failed for 24 hours or more, read from
+  `OrgBillingAccount.chargeSweepFailingSince` (migration
+  `20261207140000_charge_sweep_failure`), set on the first failed run and
+  cleared by the next that succeeds; `failingChargeSweeps()` in
+  `lib/billing/balance/charge.ts` lists them by id and name. (Changed by
+  t-1233, under Changed below: the warning now comes at an hour.)
+- **Balance routes** (§144 t-1216): `GET /api/v1/admin/orgs/[id]/balance` and
+  `POST …/balance/grants`, `…/balance/adjustments` and
+  `…/balance/offline-purchases` (platform admin only, from the install org,
+  each audited); `GET /api/v1/orgs/[id]/billing/balance` (the org's OWNER and
+  ADMIN; never cost, markup or `microsPerUsd`). 409 `ai_charging_off` at rest.
+- **Models `OrgBillingAccount`, `BillingLot` and `BillingLedgerEntry`** (§144
+  t-1216, migration `20261207100000_billing_ledger`). The account cascades
+  with its org; lots and entries are financial records, `onDelete: SetNull`,
+  kept when the org is erased and listed in `BACKFILL_EXEMPTIONS`. A trigger
+  makes the ledger append-only (drift probe A17). `Org` gains
+  `billingAccount`, `billingLots` and `billingLedgerEntries`;
+  `PriceBookVersion` gains `billingLots` and `billingEntries`. Three
+  maintenance jobs are appended: `aiChargeSweep`, `balanceExpiry` and
+  `financialRecordRetention`.
+- **Prepaid balances on screen, and what an org is shown** (§144 t-1219).
+  `setAiCharging()` takes `display` (`AiChargingDisplayDefinition`:
+  `showWorth`, `showGrantReason`, `lowBalanceMicros`, `sections`), checked
+  and frozen; read with `displayOf()`; with none declared everything shows,
+  and "low" starts at twice the reserve. The four pieces of the org's
+  billing page are components a fork can place on a page of its own
+  (`PrepaidBalanceCard`, `PrepaidPacksSection`, `PrepaidTopUpSection` and
+  `PrepaidActivitySection`, in
+  `components/admin/billing/prepaid/`). `GET /api/v1/orgs/[id]/billing/balance`
+  adds `belowReserve`, `lowBalanceMicros`, `sections`, `worth` (left out
+  when turned off), `packs`, each entry's `source`, a grant's `reason` and
+  `mayChange`. `GET …/billing/top-up` adds `mayChange` and `agreedBy`, and
+  now answers the org's ADMIN read-only (`PUT` and `DELETE` stay owner-only);
+  its `terms` no longer carry `priceBookVersionId`. The staff
+  `GET /api/v1/admin/orgs/[id]/balance` takes `group=`, adds `worth`, the
+  reserve and each entry's `costUsd`. Neither balance read carries a `way`.
+
+### Removed
+
+- **`FINANCIAL_RECORD_RETENTION_YEARS`** (`lib/billing/balance/expiry.ts`, §144 t-1230): the period is the app's; read `financialRecordRetentionYears()` (`lib/billing/plans.ts`), seven years by default (`DEFAULT_FINANCIAL_RECORD_RETENTION_YEARS`).
+- **`SWEEP_FAILING_ALERT_MS`** (`lib/billing/balance/charge.ts`, §144 t-1233): the warning level is the app's `waitingChargeAlertMinutes`; read `waitingChargeAlertMsOf()` (`lib/billing/ai-charging.ts`), an hour by default.
+
+### Changed
+
+- **The financial-record retention job deletes nothing while the app's billing init has failed, and logs every run** (§144 t-1230). `pruneDetachedFinancialRecords()` stops and logs an error when `billingPlansFailed()`, rather than prune by a default that may be shorter than the app declared; each run logs `retentionYears`, the `cutoff` and how many entries, lots and payments it deleted. Its answer's type is now named `FinancialRecordPruneResult`.
+
+- **`ai_charging_sweep_failing` warns after an hour and stays until no charge waits** (§144 t-1233). It lists an org while a `FailedAiCharge` has waited the app's level (an hour by default; it was 24 hours), whatever the org's status or exemption, and no longer clears because a run had no new failure; or while the org's sweep runs have failed as a whole that long. `OrgBillingAccount.chargeSweepFailingSince` now means only the latter: set by a run that throws before it can try its rows, cleared by a run that completes, and no longer set by a row's own failure. `failingChargeSweeps()` keeps its name and answer shape.
+
+- **Automatic top-up no longer charges a pack whose price rose above the price agreed** (§144 t-1229). Under the default `topUpPriceRise: 'pause'`, the job compares the pack's price in the price list in force for the org, in the consent's currency and before tax, with the open `TopUpConsent.priceMinor`: higher charges nothing, writes no payment, pauses top-up (`topUpPriceRoseAt`) and emails, once, everyone told of top-ups (the OWNERs and whoever the app's who-may-buy answer admits, t-1234); only agreeing to the terms again resumes it, and a pack bought does not. Until now it charged whatever the pack cost. The default terms no longer promise notice before a new price applies, which nothing sent; an app whose own wording promises notice sends it itself. Declare `topUpPriceRise: 'charge'` to keep charging the price in force.
+- **Automatic top-up pauses when its pack is withdrawn or its price starts adding tax, and stops emailing members awaiting erasure** (§144 t-1241). A pack that has left the price list in force, or is listed with no price in the consent's currency (under `charge`, the currency charged), now pauses top-up once under any `topUpPriceRise` rule (`topUpPriceRoseAt`, lifted by agreeing to new terms; under `charge`, also by the pack going back on sale, charged at its price as that rule agreed) and emails everyone told, instead of logging an error every tick and telling nobody. Under `pause`, a price that switches from including tax to plus tax at the same or a higher listed amount is a rise; the consent's tax treatment is read from the published version it was agreed from (no migration). `TopUpStoppedReason` gains `price_tax`, `pack_withdrawn` and `pack_no_price`, and `TopUpStoppedEmail` an optional `currencyCode`; `TopUpView.priceRise` gains `cause` (`price`, `tax`, `withdrawn`, `no_price`) and `packLabel`, and its state is `price_rose` for a withdrawn pack whatever the rule. A member whose account erasure is requested is left out of both member queries behind top-up's emails. New catalogue keys under `admin.billing.prepaid.topUp` (`state.priceTax`, `state.packWithdrawn`, `state.packNoPrice` and their `…Viewer` forms, `state.choosePack`, `tag.price_tax`, `tag.pack_gone`) and new branches in `emails.topUpStopped`.
+
+### Fixed
+
+- **An erased org's top-up consents are deleted with its other financial records** (§144 t-1236). The `financialRecordRetention` job (`pruneDetachedFinancialRecords()`, `lib/billing/balance/expiry.ts`) also deletes detached `TopUpConsent` rows once the app's retention period has passed since each ended (since it was agreed, for one with no end); until now they were kept for good. A live org's consents are never touched, and a run after a failed billing init deletes none. `FinancialRecordPruneResult` gains `consentsDeleted`, and the run's log line carries it.
+- **AI use made while an org was exempt, or before the app turned charging on, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
+- **AI use made while a process's billing setup was broken is charged once it is fixed, unless the org is exempt** (§144 t-1240). Until now such calls were marked not chargeable and never charged. `AiCostLog.chargeable` is now nullable (migration `20261213120000_chargeable_unknown`, with the partial index `ai_cost_log_chargeable_unknown`): `chargeableAtCall()` answers `null`, not known, when billing init failed in the process or reading the app's charging threw (its return type is now `boolean | null`; an app that does not charge for AI use still gets `false`). A new system maintenance job `aiChargeSettle` (every tick, appended to `PLATFORM_JOBS`; `settleUnknownCharges()` in `lib/billing/balance/settle-unknown.ts`, `settleUnknownCostRow()` in `charge.ts`) decides those rows in a healthy process by the app's `exempt()` then, whatever their age, and charges the chargeable ones once.
+
 ## [0.24.0] — 2026-12-05
 
 > **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new

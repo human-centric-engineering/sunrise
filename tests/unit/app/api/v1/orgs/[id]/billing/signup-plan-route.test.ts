@@ -6,7 +6,7 @@
  * is mocked at `lib/billing/signup-plan.ts`, whose own tests cover it; here,
  * who may ask, and what each outcome answers and audits.
  */
-import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { DEFAULT_ORG_ROLE, ORG_ADMIN_ROLE, ORG_OWNER_ROLE } from '@/lib/tenancy/roles';
 
@@ -72,6 +72,7 @@ import { BillingCheckoutError } from '@/lib/billing/checkout';
 import { BillingPlanError } from '@/lib/billing/subscriptions';
 import { __resetAuthorizationPolicyForTests } from '@/lib/auth/authorization';
 import { createMockAuthSession } from '@/tests/helpers/auth';
+import { billingBuyerSlot, ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
 
 const ORG = 'cmorg000000000000000other';
 const ELSEWHERE = 'cmorg00000000000000elsewh';
@@ -298,5 +299,27 @@ describe('everyone else', () => {
 
     expect(res.status).toBe(403);
     expect(mockTakeUp).not.toHaveBeenCalled();
+  });
+});
+
+describe('an app answer that admits an ADMIN (t-1225)', () => {
+  beforeEach(() => {
+    setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+  });
+  afterEach(() => {
+    billingBuyerSlot().answer = null;
+  });
+
+  it('admits the ADMIN to take up the signup plan and to dismiss it', async () => {
+    actingAs(ORG_ADMIN_ROLE);
+    mockTakeUp.mockResolvedValue({ kind: 'checkout', planKey: 'pro', url: 'https://co.test/s' });
+    mockDismiss.mockResolvedValue('pro');
+
+    expect((await takeUp()).status).toBe(200);
+    expect(mockTakeUp).toHaveBeenCalledWith(ORG, expect.anything());
+    const dismissed = await dismiss();
+    expect(dismissed.status).toBe(200);
+    expect((await json(dismissed)).data).toEqual({ removed: 'pro' });
+    expect(mockDismiss).toHaveBeenCalledWith(ORG);
   });
 });

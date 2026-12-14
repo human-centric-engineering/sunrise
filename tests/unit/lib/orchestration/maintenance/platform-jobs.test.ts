@@ -50,6 +50,22 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 }));
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
 vi.mock('@/lib/waitlist/retention', () => ({ runWaitlistRetention: vi.fn() }));
+// The financial-record prune's result is what its foundWork reads (t-1217);
+// balanceExpiry stays real.
+const mockPruneFinancial = vi.hoisted(() => vi.fn());
+// The top-up job's result is what its foundWork reads (t-1218).
+const mockTopUps = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 })
+);
+vi.mock('@/lib/billing/balance/top-up-job', () => ({ balanceTopUps: mockTopUps }));
+// The not-known settle job's result is what its foundWork reads (t-1240).
+const SETTLE_IDLE = { exempt: 0, charged: 0, settled: 0, failed: 0, waiting: false };
+const mockSettle = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/settle-unknown', () => ({ settleUnknownCharges: mockSettle }));
+vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
+  pruneDetachedFinancialRecords: mockPruneFinancial,
+}));
 
 import { logger } from '@/lib/logging';
 import { runWaitlistRetention } from '@/lib/waitlist/retention';
@@ -130,6 +146,15 @@ function contextsSeenBy(task: (typeof ALL_TASKS)[number]): Array<string | null |
 
 /** Every task reporting "nothing found" — the idle deployment this feature targets. */
 function mockIdleTasks(): void {
+  mockPruneFinancial.mockResolvedValue({
+    entriesDeleted: 0,
+    lotsDeleted: 0,
+    paymentsDeleted: 0,
+    reversalsDeleted: 0,
+    consentsDeleted: 0,
+  });
+  mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
+  mockSettle.mockResolvedValue(SETTLE_IDLE);
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -197,10 +222,15 @@ describe('PLATFORM_JOB_NAMES', () => {
       'signupPlans',
       'usageReports',
       'usageNotices',
+      'aiChargeSweep',
+      'balanceExpiry',
+      'financialRecordRetention',
+      'balanceTopUps',
+      'aiChargeSettle',
     ]);
   });
 
-  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep and the usage-report and usage-notice jobs run as system (§108)', () => {
+  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep, the usage-report and usage-notice jobs, the financial-record prune and the not-known settle run as system (§108)', () => {
     // Every task that touches a tenant-owned table is per-org: under the
     // system scope nothing is stamped, and the reaper, recovery, the scheduler
     // and the evaluation worker all CREATE rows. The system tasks are the
@@ -211,7 +241,8 @@ describe('PLATFORM_JOB_NAMES', () => {
     // orgs a failed signup left, one DELETE over the org table (t-1062); and
     // the signup-plan sweep, one select of the few orgs waiting on one (t-1096);
     // and the usage-report and usage-notice jobs, which select the few
-    // records with something to do and act as each org (t-1097).
+    // records with something to do and act as each org (t-1097); and the
+    // prune of an erased org's financial records, which have no org (t-1216).
     const scopes = PLATFORM_JOBS.map((job) => [job.name, job.scope] as const);
 
     expect(scopes).toEqual([
@@ -232,6 +263,11 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['signupPlans', { system: expect.stringContaining('signupPlans') }],
       ['usageReports', { system: expect.stringContaining('usageReports') }],
       ['usageNotices', { system: expect.stringContaining('usageNotices') }],
+      ['aiChargeSweep', 'per-org'],
+      ['balanceExpiry', 'per-org'],
+      ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
+      ['balanceTopUps', 'per-org'],
+      ['aiChargeSettle', { system: expect.stringContaining('aiChargeSettle') }],
     ]);
   });
 
@@ -247,6 +283,9 @@ describe('PLATFORM_JOB_NAMES', () => {
       'hookRetries',
       'evaluationRuns',
       'pendingErasures',
+      'aiChargeSweep',
+      'balanceTopUps',
+      'aiChargeSettle',
     ]);
   });
 });
@@ -388,6 +427,14 @@ describe('runDuePlatformJobs — foundWork', () => {
     expect(foundWork).toBe(false);
   });
 
+  it('is false for a not-known settle run that waits on a price book (t-1240)', async () => {
+    mockSettle.mockResolvedValue({ ...SETTLE_IDLE, waiting: true });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
   it('is false for a backfill run of only refusals and failures that did not fill its batch (t-1016)', async () => {
     // Each now waits for its retry time, so nothing is behind them: counting
     // it would keep the idle gate open where nothing can ever be embedded.
@@ -450,6 +497,72 @@ describe('runDuePlatformJobs — foundWork', () => {
         vi
           .mocked(enforceRetentionPolicies)
           .mockResolvedValue({ ...RETENTION_IDLE, executionsDeleted: 3 }),
+    ],
+    [
+      // A run that deletes only detached payments still found work (t-1217).
+      'financialRecordRetention — payments only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 2,
+          reversalsDeleted: 0,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached refund records still found work (t-1239).
+      'financialRecordRetention — refund records only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          reversalsDeleted: 1,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached top-up consents still found work (t-1236).
+      'financialRecordRetention — consents only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          reversalsDeleted: 0,
+          consentsDeleted: 3,
+        }),
+    ],
+    [
+      // A top-up charged, asked again, fetched or failed is work (t-1218).
+      'balanceTopUps',
+      () =>
+        mockTopUps.mockResolvedValue({
+          charged: 1,
+          askedAgain: 0,
+          fetched: 0,
+          failed: 0,
+          atMaximum: 0,
+        }),
+    ],
+    [
+      // A row decided, exempt or charged, is work (t-1240).
+      'aiChargeSettle — exempt rows',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, exempt: 2 }),
+    ],
+    [
+      'aiChargeSettle — charged',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, charged: 1 }),
+    ],
+    [
+      'aiChargeSettle — settled with no entry',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, settled: 1 }),
+    ],
+    [
+      // Failed charges were decided too, and a batch may have more behind it (review round 3).
+      'aiChargeSettle — failed',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3 }),
     ],
     [
       'waitlistRetention',

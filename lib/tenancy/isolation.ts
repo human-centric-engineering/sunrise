@@ -131,10 +131,21 @@ export function planRlsSwitch(flags: readonly RlsFlags[], mode: TenancySwitch): 
  *     would hand an erased org's per-call usage to the install org's export.
  *     They stay `NULL` — visible to `runAsSystem` (platform billing), to no
  *     org — which is what "detached" means.
+ *   • `BillingLot` and `BillingLedgerEntry` (§144 t-1216) are financial
+ *     records kept the same way: SetNull on the org, so an erased org's lots
+ *     and ledger stay, detached, for the retention period. Bound to the
+ *     install org they would join its balance's history and its export.
+ *     `BillingPayment` (§144 t-1217), `TopUpConsent` (§144 t-1218) and
+ *     `BillingPaymentReversal` (§144 t-1239) are kept the same way.
  */
 export const BACKFILL_EXEMPTIONS: Readonly<Record<string, string | null>> = {
   ai_api_key: `NOT ('admin' = ANY("scopes"))`,
   ai_cost_log: null,
+  billing_lot: null,
+  billing_ledger_entry: null,
+  billing_payment: null,
+  billing_payment_reversal: null,
+  top_up_consent: null,
 };
 
 /**

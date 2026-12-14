@@ -148,6 +148,42 @@ function skipNonCredentialAuthRoutes(request: Request): boolean {
 }
 
 /**
+ * The reads the staff org page (`/admin/orgs/[id]`) makes of its own org: the
+ * org, and its providers, privacy, entitlements, meters, plan, pricing terms
+ * and balance (t-1227). Named one by one, so a section added under an org
+ * later (the org export, say) keeps the admin tier until it is listed here.
+ * The orgs list (`/api/v1/admin/orgs`) does not match: an id is required.
+ *
+ * The page also reads the org's subdomains from the staff list narrowed to
+ * it (`/api/v1/admin/subdomains?orgId=…`), so that path matches too, and
+ * {@link skipUnlessOrgPageRead} admits it only with an `orgId`: the whole
+ * list, and the sidebar's count of names held for review, keep the admin
+ * tier.
+ */
+const ADMIN_ORG_READ_PATTERN =
+  /^\/api\/v1\/admin\/(orgs\/[^/]+(\/(providers|privacy|entitlements|meters|plan|pricing-terms|balance))?|subdomains)\/?$/;
+
+/** The staff subdomain list, which is an org page read only when narrowed to one org. */
+const ADMIN_SUBDOMAINS_PATTERN = /^\/api\/v1\/admin\/subdomains\/?$/;
+
+/** A read, which the org page's tier admits; anything else keeps the admin tier. */
+function isReadMethod(method: string): boolean {
+  return method === 'GET' || method === 'HEAD';
+}
+
+/**
+ * Skip predicate for the org-page rule: `true` (fall through to the admin
+ * rule) for every write, and for the subdomain list unless it is narrowed to
+ * one org with `orgId`.
+ */
+function skipUnlessOrgPageRead(request: Request): boolean {
+  if (!isReadMethod(request.method)) return true;
+  const url = new URL(request.url);
+  if (!ADMIN_SUBDOMAINS_PATTERN.test(url.pathname)) return false;
+  return !url.searchParams.get('orgId');
+}
+
+/**
  * The `/api/v1/**` catch-all rule — the final fallback before requests escape
  * the policy. Exported as a named const so:
  *   1. `getEffectiveRateLimitPolicy` can identity-compare on the last element
@@ -196,6 +232,21 @@ export const RATE_LIMIT_POLICY: readonly RateLimitRule[] = [
     match: /^\/api\/v1\/admin\/orchestration\//,
     tier: 'orchestration',
     key: 'session-user',
+  },
+
+  // The staff org page's own reads (t-1227): `GET`/`HEAD` of one org and
+  // the seven sections `/admin/orgs/[id]` loads, and the subdomain list
+  // narrowed to one org. One load spends ten of them and every save on the
+  // page reloads it, so under the admin tier's 30/min a staff member lost
+  // the page after two loads and a save. A cap sized for a page (120/min)
+  // for these reads only. Every write to them skips this rule and falls
+  // through to the admin rule below, as do the org export, the whole
+  // subdomain list and every other admin route.
+  {
+    match: ADMIN_ORG_READ_PATTERN,
+    tier: 'admin-org-read',
+    key: 'session-user',
+    skip: skipUnlessOrgPageRead,
   },
 
   // Core admin endpoints — users, logs, feature flags, invitations, stats.

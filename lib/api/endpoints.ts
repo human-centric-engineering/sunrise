@@ -86,6 +86,12 @@ export const API = {
     billingSignupPlan: (id: string): string => `/api/v1/orgs/${id}/billing/signup-plan`,
     /** Open the payment provider's billing portal, as the org's owner (§139) */
     billingPortal: (id: string): string => `/api/v1/orgs/${id}/billing/portal`,
+    /** The org's prepaid balance, packs and activity (OWNER/ADMIN acting in the org, §144) */
+    billingBalance: (id: string): string => `/api/v1/orgs/${id}/billing/balance`,
+    /** Automatic top-up: read (GET), set (PUT, as the owner), turn off (DELETE) (§144) */
+    billingTopUp: (id: string): string => `/api/v1/orgs/${id}/billing/top-up`,
+    /** Start a checkout for a prepaid pack, as the org's owner (§144) */
+    billingPackCheckout: (id: string): string => `/api/v1/orgs/${id}/billing/packs/checkout`,
     /** The org's subdomains, its released names and its limit; claim (POST) (§140) */
     subdomains: (id: string): string => `/api/v1/orgs/${id}/subdomains`,
     /** One of the org's subdomains: make it primary (PATCH), release it (DELETE) */
@@ -124,6 +130,30 @@ export const API = {
     orgMeters: (id: string): string => `/api/v1/admin/orgs/${id}/meters`,
     /** An org's billing plan, assigned by hand (§139) */
     orgPlan: (id: string): string => `/api/v1/admin/orgs/${id}/plan`,
+    /** An org's pricing terms for AI use (§144) */
+    orgPricingTerms: (id: string): string => `/api/v1/admin/orgs/${id}/pricing-terms`,
+    /** An org's prepaid balance, its lots and every movement, for staff (§144) */
+    orgBalance: (id: string): string => `/api/v1/admin/orgs/${id}/balance`,
+    /** Grant an org balance, adjust it, or record an offline purchase (§144) */
+    orgBalanceGrants: (id: string): string => `/api/v1/admin/orgs/${id}/balance/grants`,
+    orgBalanceAdjustments: (id: string): string => `/api/v1/admin/orgs/${id}/balance/adjustments`,
+    orgBalanceRefundDecisions: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/refund-decisions`,
+    /** Write off an org's AI charges that failed and wait (§144 t-1233) */
+    orgBalanceWaitingCharges: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/waiting-charges`,
+    orgBalanceWaitingChargesRetry: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/waiting-charges/retry`,
+    orgBalanceOfflinePurchases: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/offline-purchases`,
+    /** The prepaid ledger as a CSV, for one org or every org (§144) */
+    BILLING_LEDGER_EXPORT: '/api/v1/admin/billing/ledger/export',
+    /** The price book's versions for AI charging: list, start the draft (POST) (§144) */
+    PRICE_BOOK: '/api/v1/admin/billing/price-book',
+    /** One price book version: read, edit or delete the draft */
+    priceBookVersion: (id: string): string => `/api/v1/admin/billing/price-book/${id}`,
+    /** Publish the price book draft */
+    priceBookPublish: (id: string): string => `/api/v1/admin/billing/price-book/${id}/publish`,
     /** Every org's subdomains in one status; the review queue by default (§140) */
     SUBDOMAINS: '/api/v1/admin/subdomains',
     /** Approve a name awaiting review */

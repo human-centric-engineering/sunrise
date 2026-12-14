@@ -29,6 +29,8 @@ table says what exists.
 | The billing page in the org-admin console                                     | t-1095 | **Built** |
 | Choosing a plan at signup                                                     | t-1096 | **Built** |
 | Usage reported each period; the overage rule                                  | t-1097 | **Built** |
+| Tax at checkout: this page's [section](#tax-at-checkout)                      | t-1209 | **Built** |
+| The tax mode, the instruction, the capability and Stripe's mapping            | t-1210 | **Built** |
 
 ## Who owns what
 
@@ -91,6 +93,20 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
      `customer.subscription.resumed`
    - `checkout.session.completed`
    - `invoice.payment_failed`
+   - if the app sells prepaid packs
+     ([prepaid-balances.md](./prepaid-balances.md#buying-a-pack)):
+     `checkout.session.async_payment_succeeded`,
+     `checkout.session.async_payment_failed`, `payment_intent.succeeded`,
+     `payment_intent.payment_failed`, `charge.refunded`,
+     `charge.dispute.created` and `charge.dispute.closed`; and
+     `charge.refund.updated` and `refund.failed`, so a refund that later
+     fails or is cancelled marks its record (prepaid-balances.md, t-1232,
+     t-1239). A refund made with `metadata.sunrise_note` passes that note
+     to the app's refund rule.
+     Automatic
+     top-up ([prepaid-balances.md](./prepaid-balances.md#automatic-top-up))
+     needs no others: its invoice's payment raises the same
+     `payment_intent.*` events
 
    Copy its signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`. Any
    API version works: the webhook reads only each event's id, type and
@@ -100,7 +116,11 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
 3. **The secret key** (`sk_test_…`, or a restricted key with read and write
    on customers, Checkout sessions, the customer portal, subscriptions and
    prices, read on customers' search, and write on meter events if a plan
-   has a soft cap) into `STRIPE_SECRET_KEY`.
+   has a soft cap) into `STRIPE_SECRET_KEY`. If the app sells prepaid packs,
+   a restricted key also needs read on payment intents, invoices, invoice
+   payments and disputes; for automatic top-up, write on invoices and
+   invoice items and read on payment methods as well (**not verified** on a
+   live account).
 4. **Failed payments** (Billing → Revenue recovery → Retries): choose to
    cancel the subscription, or mark it unpaid, once retries fail. Left as
    past due, the org keeps its plan for as long as Stripe keeps it there; the
@@ -120,9 +140,33 @@ In the Stripe Dashboard, in test mode first and then again in live mode:
    invoices finalise after), if a plan has a soft cap: several hours rather
    than the default hour, so a maintenance tick that stalls briefly does not
    miss the invoice. A report sent after it is logged.
-8. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
-   overview says if either key is missing, if the install is not at `multi`,
-   or if the app names no fallback plan.
+8. **Stripe Tax**, only when the app chose
+   `setBillingTax({ mode: 'provider' })` ([Tax at checkout](#tax-at-checkout)):
+   the tax settings (head office address, preset product tax code, default
+   tax behaviour), a registration for each country or state you are
+   registered in (with none, every checkout calculates zero and nothing
+   warns), each price's tax behaviour, the seller details invoices show, and
+   any exempt customers, as [Setting up Stripe Tax](#setting-up-stripe-tax)
+   lists. Do it before choosing `provider`.
+9. **A price for each pack**, only if the app sells credit packs: a
+   one-off price (not recurring) whose **lookup key** is the pack's
+   `priceLookupKey` in the price list, with an amount in **every currency
+   the pack lists** (`currency_options` on the price), each matching the
+   pack's `priceMinor` in that currency, and the tax behaviour matching
+   the price's `taxInclusive` (`inclusive` or `exclusive`). Each price list
+   version's packs need lookup keys of their own: a price is never edited.
+   **Keep a superseded version's pack prices active while any org is
+   pinned to that version**: a pinned org buys its version's packs, and a
+   checkout for an archived price is refused (`price_missing`). A paid amount that differs from the price list
+   is credited as the price list says and logged as an error.
+10. Set `BILLING_PROVIDER=stripe` and restart. Config health on the admin
+    overview says if either key is missing, if the install is not at `multi`,
+    if the app names no fallback plan, if the app chose `provider` tax
+    with a provider that cannot calculate it (`billing_tax_unsupported`),
+    or if the price list sells packs and the provider cannot take a one-off
+    payment (`billing_packs_unsupported`) or charge a saved card without the
+    customer, so automatic top-up cannot be turned on
+    (`billing_top_up_unsupported`).
 
 For local development, the Stripe CLI forwards test-mode events to your dev
 server and prints a signing secret for them:
@@ -363,8 +407,8 @@ it.
   merchant of record's overlay start from one, so card data never reaches the
   platform. This matters for VAT: a merchant of record (Paddle, or similar)
   sells to the org and handles UK and EU VAT itself, and only an adapter that
-  fits this interface lets an app choose one. Stripe Tax, if the operator uses
-  it, is a checkout setting in the Stripe adapter, not a platform concept.
+  fits this interface lets an app choose one. With Stripe, the app asks the
+  provider to calculate tax ([Tax at checkout](#tax-at-checkout)).
 - **`cancelSubscription` is the platform's, not an org admin's.** Erasure calls
   it, and so does a checkout replacing an `incomplete` or paused subscription. An org
   changes or cancels its own plan in the portal.
@@ -510,8 +554,22 @@ customer's.
 
 **Events Stripe should send:** `customer.subscription.created`, `.updated`,
 `.deleted`, `.paused` and `.resumed`, `checkout.session.completed` and
-`invoice.payment_failed` ([Setting up Stripe](#setting-up-stripe)). Any other
-type is answered `200` and ignored.
+`invoice.payment_failed`, and for prepaid packs the seven payment events
+([Setting up Stripe](#setting-up-stripe)). Any other type is answered `200`
+and ignored.
+
+**A payment's events** (§144 t-1217) are one kind, `payment_changed`, with
+the payment's reference. They take the same steps with the payment in
+place of the subscription: the org is found by the customer, else by the
+org id in the payment's metadata (a dispute names no customer); under the
+lock the payment is fetched, and `reconcilePayment` takes the org's
+account row and brings the payment and its one lot up to the provider's
+state, keeping a record of each refund and a lost dispute for the app's
+rule or staff to decide what it does to credits
+([prepaid-balances.md](./prepaid-balances.md#refunds-and-disputes),
+t-1239). One for a
+payment the platform did not start (a subscription's invoice) is recorded
+`no_payment` and changes nothing.
 
 **Ledger retention:** rows are kept at least 35 days. Nothing purges them
 yet, so today they are kept until the org is erased. Stripe retries for three
@@ -572,10 +630,12 @@ Decided at planning (2026-11-25):
   `/api/v1/orgs/[id]/billing/`, beside the org's other routes, and are asked
   of the authorization policy as the resource kind `org.billing`. Sunrise's
   policy admits the org's OWNER and ADMIN to that kind (the ADMIN may view
-  billing, t-1095); the routes then require the **OWNER, acting in the org,
-  in a browser session**. An ADMIN, a MEMBER, a platform admin, a support
-  session, an API key and the install org are refused. Staff put an org on a
-  plan by hand instead.
+  billing, t-1095); the routes then require a **browser session acting in
+  the org**, not a support session nor the install org, and then the
+  **OWNER**, or whoever the app's answer admits
+  ([Who may do what](#who-may-do-what)). By default an ADMIN, a MEMBER, a
+  platform admin, a support session, an API key and the install org are
+  refused. Staff put an org on a plan by hand instead.
 - **Both answer a URL** and the browser goes there. The provider sends the
   owner back to `/admin/billing` (`?checkout=success` or `?checkout=cancelled`),
   the org-admin console's billing page ([The billing page](#the-billing-page)).
@@ -1058,9 +1118,295 @@ registerPlan({
   purging old report and notice rows, which are kept until the org is
   erased.
 
+## Tax at checkout
+
+§145's design, built by t-1210 on §144's branch. **The provider does the
+tax; the platform switches it on.** The platform holds no rate, no
+registration and no seller details, and never works out an amount of tax.
+It was written from Stripe's documentation and the `stripe` package's types
+(23.1.0, API version `2026-10-28.endive`), without a Stripe account, so each
+point about Stripe's behaviour that only a live account can show is marked
+**not verified**.
+
+Why the provider: a payment provider with a tax product already knows the
+rate for each country, applies the EU reverse charge, checks tax IDs, puts
+tax on its invoices and keeps the records an accountant's software reads. A
+rate table in the platform would repeat that and be wrong the first time a
+rate changed.
+
+### The choice
+
+An app chooses a tax mode in code, in `initAppBilling()`:
+
+```ts
+import { setBillingTax } from '@/lib/billing/tax';
+
+setBillingTax({ mode: 'provider' });
+```
+
+| Mode       | What checkout does                                                                            |
+| ---------- | --------------------------------------------------------------------------------------------- |
+| `none`     | Sends exactly what it sends today. The default, and what a fork that sets nothing gets        |
+| `provider` | Asks the provider to calculate and collect tax, and to collect a tax ID and a billing address |
+
+- **In code, not a setting.** Whether an app charges tax is part of what it
+  sells and is decided once, with its accountant. A switch an operator could
+  flip in the admin would let one click stop tax being charged.
+- **No operator tax settings and no manual rate table.** Registrations,
+  seller details and exemptions are set up at the provider
+  ([below](#setting-up-stripe-tax)).
+- **Held in the billing init gate's snapshot**, as plans and the AI charging
+  choice are, so an `initAppBilling()` that throws after calling it leaves
+  the mode at `none` with everything else rolled back.
+- **It covers every checkout the platform starts**: a subscription today,
+  and a pack and a top-up once §144 sells them
+  ([`prepaid-balances.md`](./prepaid-balances.md#tax)). **Under `none` no
+  checkout passes an instruction**, whatever a pack's `taxAt` says: `taxAt`
+  is read only under `provider`.
+- **A failed init sells nothing untaxed.** If `initAppBilling()` throws
+  after choosing `provider`, the mode rolls back to `none`, and so does
+  everything a checkout needs: no plan is registered, so no subscription
+  checkout can start, and no way of charging for AI is chosen, so the pack
+  and top-up routes answer `ai_charging_off`. t-1217 and t-1218 each test
+  that their route refuses after a failed init.
+
+### The instruction and the capability
+
+Checkout passes the adapter a neutral instruction. No provider's word for
+tax crosses the interface.
+
+```ts
+interface TaxInstruction {
+  /** Calculate tax on this payment and collect it. */
+  calculate: boolean;
+  /** Ask a business customer for its tax ID (a VAT number). */
+  collectTaxId: boolean;
+  /** Ask for the billing address, and keep it on the customer. */
+  collectBillingAddress: boolean;
+}
+
+// BillingProvider.createCheckout's input gains:
+tax?: TaxInstruction; // left out: no tax, as before t-1210
+
+// BillingProvider gains `capabilities`, which t-1210 introduces with this
+// one field; t-1217 and t-1218 add §144's. A field left out: it cannot.
+interface BillingCapabilities {
+  tax?: 'calculates' | 'own'; // left out: 'none'
+}
+
+// and registerBillingProvider()'s registration gains the same value:
+tax?: 'calculates' | 'own'; // left out: 'none'
+```
+
+| Mode       | The instruction on a subscription checkout                             |
+| ---------- | ---------------------------------------------------------------------- |
+| `none`     | Left out                                                               |
+| `provider` | `{ calculate: true, collectTaxId: true, collectBillingAddress: true }` |
+
+- **Three fields, not one flag**, because they come apart. §144 sells packs
+  an accountant may rule are taxed when spent
+  ([the open question](#the-open-question-for-the-accountant)): under
+  `provider`, such a pack is sold with `calculate: false`, and the tax ID
+  and the address are still collected, because the invoice needs them.
+- **`tax` is optional on the input**, so an adapter a fork already has keeps
+  compiling (`platform.downstream`).
+- **What each capability means:**
+
+  | `tax`        | The adapter                                                       | Under `provider`                        |
+  | ------------ | ----------------------------------------------------------------- | --------------------------------------- |
+  | `calculates` | Honours the instruction. Stripe, and the smoke scripts' providers | The instruction is passed               |
+  | `own`        | Is a merchant of record: it sells to the org and tax is its own   | Nothing is passed, and nothing is wrong |
+  | `none`       | Cannot calculate tax. An adapter that declares nothing            | **No checkout starts**, with a reason   |
+
+- **A mode the adapter cannot honour starts no checkout; it does not sell
+  untaxed.** Every route that starts a payment (a subscription checkout,
+  and §144's pack checkout and top-up) answers 409 `tax_unsupported`, with
+  a sentence saying the app asked for provider-calculated tax and the
+  provider named in `BILLING_PROVIDER` does not offer it.
+  - **The rest of billing stays on.** The webhook, the usage reports, the
+    portal and erasure keep running for orgs that already pay. Turning
+    billing off whole was rejected: `billingProviderState()` also gates
+    those, so a fork that chose `provider` before its adapter declared the
+    capability would drop renewal and cancellation events and skip a
+    period's usage report.
+  - **Config health has its own check, `billing_tax_unsupported`**, shown
+    when billing is on, the mode is `provider` and the capability is
+    `none`. `billing_provider`'s text is about keys and stays as it is.
+  - **A pack taxed when spent cannot be sold through an `own` adapter**: a
+    merchant of record charges its own tax at purchase and takes no
+    instruction, so the accountant's tax on value used would be a second
+    charge. That pack's checkout answers the same 409, and
+    `billing_tax_unsupported` lists it.
+  - Why a refusal and not a throw from `setBillingTax()`: the mode and the
+    provider are registered by separate calls in either order, and the
+    provider is chosen by an environment variable the init does not read.
+  - Why the capability is on the registration as well as the adapter: the
+    adapter is built on first use, and config health must not load an SDK
+    to ask. For `stripe` the platform knows the answer. A built adapter
+    whose `capabilities.tax` differs from its registration fails to build,
+    as one whose `key` differs does.
+- **Under `none`, a `calculates` adapter is sent no instruction** and makes
+  today's call, byte for byte. t-1210's test pins the Stripe parameters for
+  it.
+
+### Stripe's mapping
+
+The Stripe adapter always creates the customer before the session and
+passes it, which decides two of the rows.
+
+| The instruction               | Checkout Session parameter               | Why                                                                                                           |
+| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `calculate: true`             | `automatic_tax: { enabled: true }`       | Stripe Tax works out the tax from the customer's address and the operator's registrations                     |
+| `collectTaxId: true`          | `tax_id_collection: { enabled: true }`   | Checkout asks a business for its tax ID and saves it on the customer                                          |
+| `collectBillingAddress: true` | `billing_address_collection: 'required'` | Left at `auto`, Checkout collects only the fields tax needs; an invoice to a business needs the whole address |
+| Any of the three              | `customer_update: { address: 'auto' }`   | With an existing customer, Stripe keeps what Checkout collected only when told to                             |
+| `collectTaxId: true`, as well | `customer_update.name: 'auto'`           | Tax ID collection needs it; sent only then, since it can replace the org's name at Stripe (below)             |
+| Left out, or all three false  | None of the four keys                    | Today's call                                                                                                  |
+
+- **`name: 'auto'` lets Checkout change the customer's name at Stripe**
+  (the org's name, set when the customer was made). **Not verified** which
+  field a business name entered at checkout lands in (the customer has a
+  separate `business_name`), nor whether a card payer's own name can
+  replace the org's. **What t-1210 found** (from the `stripe` package's
+  types, 23.1.0; no account): `customer_update.name: 'auto'` "saves the
+  name onto `customer.name`", and the session reports a `business_name`
+  and an `individual_name` apart from `name`, so the org's name at Stripe
+  can be replaced. **So the adapter sends `name: 'auto'` only with
+  `collectTaxId`**, which needs it, and `address: 'auto'` with any of the
+  three. Which entered name lands in `customer.name` is still to be seen
+  on a test account. The org's name in the platform is never changed.
+- **A subscription's renewals are taxed too.** A session in subscription
+  mode with automatic tax makes a subscription with automatic tax, so every
+  later invoice is calculated the same way. **Not verified** without an
+  account: `stripe-mock` was not in t-1210's environment, and it answers
+  fixtures rather than what a request asked for, so it could not show it
+  either. The package's types do say a `Subscription` carries its own
+  `automatic_tax`, which is where a test account shows it.
+- **A subscription made before the app chose `provider` is not changed.**
+  It keeps renewing without tax until the operator turns automatic tax on
+  for it in the Dashboard. The platform does not reach back.
+- **The customer portal** lets an org correct its address and tax ID if the
+  operator allows it in the portal's settings; nothing in the platform
+  stores either.
+- **A saved-card charge with no customer present** (§144's top-up) is not a
+  Checkout Session, and a bare PaymentIntent carries no automatic tax. So
+  t-1218 charges it **through an invoice**: `calculate: true` is
+  `automatic_tax: { enabled: true }` on the invoice, which Stripe Tax
+  calculates from the customer's saved address (collected at their pack
+  checkout) before the invoice is finalised and paid off-session.
+  `collectTaxId` and `collectBillingAddress` do not apply, since nobody is
+  present to be asked. The invoice records the tax, which `fetchPayment`
+  reads as for a pack ([What a payment record keeps](#what-a-payment-record-keeps)).
+  Under `none` the invoice has no `automatic_tax`. The instruction's shape
+  does not change ([`prepaid-balances.md`](./prepaid-balances.md#stripes-mapping)).
+  **Not verified** on a live account: a customer with no address saved
+  makes Stripe refuse to finalise an invoice with automatic tax, which the
+  platform reads as a charge with no answer, asked again each tick until
+  the top-up fails at 24 hours.
+
+### Setting up Stripe Tax
+
+In the Stripe Dashboard, in test mode and again in live mode, before
+choosing `provider`. [Setting up Stripe](#setting-up-stripe) step 8 points
+here.
+
+1. **Tax settings** (Settings → Tax): the head office address, the preset
+   product tax code (a software-as-a-service code, for most apps here) and
+   the default tax behaviour.
+2. **Registrations** (Tax → Registrations): one for each country or state
+   the operator is registered in. **Stripe charges tax only where there is
+   a registration**: with none, every checkout calculates zero and nothing
+   warns.
+3. **Each price's tax behaviour**: whether its amount includes tax
+   (`inclusive`) or tax is added (`exclusive`). It **cannot be changed**
+   once set on a price; a change is a new price with the same lookup key
+   moved to it. A price with none takes the default from step 1, and with
+   no default either, a checkout with automatic tax is refused.
+4. **Seller details** (the business details and the invoice template, in
+   Settings): the legal name, address and tax number that invoices show.
+5. **Exemptions**: a customer who is exempt, or always reverse-charged, is
+   marked on the customer in the Dashboard (tax status). The EU reverse
+   charge for a business with a valid tax ID in another member state is
+   applied by Stripe and needs no marking.
+6. **The restricted key**, if one is used: **not verified** which
+   permission automatic tax on a Checkout Session needs beyond those in
+   Setting up Stripe. t-1210 could not settle it: the `stripe` package's
+   types name no permissions, and only a restricted key on a real account
+   shows whether a session with `automatic_tax` is refused. Check it in
+   test mode before going live; the secret key needs nothing more.
+
+### What a payment record keeps
+
+So that reporting by period, when it is built, needs no migration and no
+second read of the provider:
+
+| Payment                  | What the platform keeps                                                            | From                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| A pack or a top-up       | Tax charged, the amount before tax, and the invoice reference, on `BillingPayment` | `ProviderPayment.taxMinor`, `amountMinor` and `invoiceRef` (§144, `fetchPayment`)   |
+| A subscription's invoice | Nothing                                                                            | The provider holds every subscription invoice; the billing page links to its portal |
+
+- **t-1210 adds no table.** `BillingPayment` arrives with packs (t-1217),
+  and the platform has no record of a subscription's payments to put tax
+  on: it stores the subscription, not its invoices
+  ([Not decided here](#not-decided-here)). t-1210 fixes the neutral fields'
+  meaning; t-1217 stores them.
+- **Stripe's mapping:** `taxMinor` is the sum of the invoice's
+  `total_taxes[].amount`, `amountMinor` its `total_excluding_tax`, and
+  `invoiceRef` the invoice's id.
+- **A refund is counted before tax too.** Stripe's refunded amount on a
+  charge includes the tax refunded, and §144 keeps each refund's amount
+  before tax beside `amountMinor` (each single refund's, in
+  `ProviderPayment.refunds`, the same way). So the adapter gives
+  `refundedMinor` as the refunded amount × `amountMinor` ÷
+  (`amountMinor` + `taxMinor`), rounded half up: a £9.00 pack with £1.80
+  tax, refunded in full (£10.80), is 900 of 900 and not 1,080 of 900.
+  t-1217 builds and tests it. Under an inclusive price the customer pays
+  `amountMinor + taxMinor` and the lot's money value is still `amountMinor`.
+- **Whole minor units, as `bigint`**, in the payment's currency, never
+  converted.
+
+### The open question for the accountant
+
+**Is a prepaid balance taxed when it is bought, or when it is spent?** In
+the UK and the EU a balance that can be spent on things taxed at different
+rates may count as a multi-purpose voucher, where tax is due when it is
+spent; one that can only buy a single thing at one rate is taxed when
+bought. Which applies depends on what the app lets the balance buy. It is
+recorded as open on §145 and on §144's spec task (t-1214), and must be answered before an app sells packs
+(t-1217).
+
+- **Stripe charges at purchase.** With `calculate: true` a pack's checkout
+  adds tax and its invoice shows it. That is the built default
+  (`taxAt: 'purchase'` on a pack).
+- **If the answer is "when spent"**, the app sets `taxAt: 'spend'` on the
+  pack, and:
+  - its checkout passes `calculate: false`, so the provider charges the
+    price and no tax, and its invoice shows none;
+  - tax is owed each period on the **value used**, which the accountant
+    works out from the ledger export
+    ([`prepaid-balances.md`](./prepaid-balances.md#reading-the-ledger-export));
+  - **the provider's tax reports do not include it**, so the return adds it
+    by hand, and the org has no tax invoice for what it used until
+    Financial period reporting can issue one.
+- A subscription is not a voucher and is taxed at each invoice either way.
+
+### What is deferred, and why
+
+To Financial period reporting (`f-financial-period-reporting`), until there
+are paying customers or an accountant asks:
+
+- operator tax settings and an org's billing details page in the platform;
+- financial years and closing a period;
+- a period report, and a tax line for balances taxed when spent.
+
+Before paying customers they protect nothing, and the provider already
+feeds the accounting software. What §144 keeps (the ledger, each lot's money
+value, each payment's tax and invoice reference) is the record that
+reporting will read.
+
 ## Who may do what
 
-Decided at planning:
+Decided at planning, as Sunrise's default:
 
 - **An org OWNER** can start a checkout and open the customer portal.
 - **An org ADMIN** can view billing, but cannot change it.
@@ -1069,6 +1415,63 @@ Decided at planning:
   refusals the entitlements route has (`mayChangeOrgCommercialSettings()`).
 - **The webhook** acts as no person. Its changes are audited with the provider
   as the actor.
+
+**Who may commit an org to paying is the app's to decide** (owner,
+9 December 2026; t-1225). Buying a plan, opening the portal, taking up or
+declining the signup plan, buying a pack, and reading, setting or turning off
+automatic top-up all ask `assertMayChangeBilling()` (`lib/billing/org-access.ts`),
+and the billing page's `mayChange` is the same answer. It checks four floors
+first, which no app answer lifts: a **browser session** (no API key), **not a
+support session**, **acting in the org**, and **not the install org**. Then it
+asks the app's answer, given once from `initAppBilling()`:
+
+```ts
+import { ownerMayBuy, setWhoMayBuy } from '@/lib/billing/buyers';
+import { ORG_ADMIN_ROLE } from '@/lib/tenancy/roles';
+
+export function initAppBilling(): void {
+  // An org's ADMIN may buy as well as its OWNER.
+  setWhoMayBuy((buyer) => ownerMayBuy(buyer) || buyer.orgRole === ORG_ADMIN_ROLE);
+}
+```
+
+- **With none set, the OWNER may**, exactly as before (`ownerMayBuy`).
+- **The answer chooses among those the authorization policy lets see the
+  org's billing.** Every route asks the policy about the resource kind
+  `org.billing` before the handler runs, and Sunrise's policy admits the org's
+  OWNER and ADMIN (and platform admins, whom the floors then refuse). To let
+  a MEMBER buy, the app's policy (`lib/app/authorization.ts`) must admit them
+  to `org.billing` as well, which also lets them see the billing page.
+- **The answer is synchronous** and is handed `{ userId, orgId, orgRole }`,
+  frozen. Only `true` admits. It runs on every billing request, so it reads
+  what it is handed or what it already holds; it does not query.
+- **It fails closed.** An answer that throws, returns a promise or anything
+  but a boolean refuses, and the server log says why.
+- **The billing init gate snapshots it**, so an init that throws after setting
+  one leaves the OWNER, with the rest of the init rolled back.
+- **The routes and pages never test a role themselves.** A page shows its buy
+  and top-up controls when the server says this viewer may use them.
+- **The page words a refusal as the routes do** (t-1228). The billing read
+  carries `whoMayBuy`: `'owner'` with no answer set, `'app'` with one. Under
+  `'owner'` a viewer who may not buy reads `admin.billing.ownerOnly` ("Only an owner
+  of this organisation can…"); under `'app'` they read `admin.billing.mayNotBuy`,
+  which names no one, and the failed-payment and first-payment notes drop
+  the owner too. The balance card and the top-up section read only
+  `mayChange`: a viewer who may not buy is never told to turn top-up on, buy
+  a pack, raise the maximum or agree, under either rule (the `…Viewer` keys).
+- **The answer also decides who is told of automatic top-up** (t-1234).
+  Its emails (the cardholder's link, a top-up stopped, the monthly maximum,
+  a price rise) go to every member the answer admits, **and always to the
+  org's OWNERs**, whatever it says. The job has no session, so it asks the
+  answer per member with who they are, the org and their role
+  (`buyersToTell()` in `lib/billing/buyers.ts`); the four floors are not
+  asked, because this decides who is told, never who may act. One query
+  reads the org's members and roles per email. An answer that throws or
+  returns anything but a boolean for a member leaves that member out, with
+  one log line, and the OWNERs are still sent; with none set, or a billing
+  init that failed, the OWNERs alone, exactly as before. A removed member has
+  no membership and is not sent; an address is sent once however many
+  members share it.
 
 ## Privacy
 
@@ -1141,9 +1544,19 @@ any task's done-when.
   the plan the org was on when it closed and does not design around it.
 - **Invoices in the console**: the portal shows them. The billing page links to
   it rather than listing invoices.
+- **Tax the platform works out itself**: rates, an operator's tax settings,
+  an org's billing details page, financial years and a period report are
+  Financial period reporting's (`f-financial-period-reporting`), deferred
+  ([Tax at checkout](#what-is-deferred-and-why)).
+- **Charging for AI use**: a markup, a price per token, a prepaid balance of
+  credits, one-off payments and saved-card charges are §144's, specified in
+  [`prepaid-balances.md`](./prepaid-balances.md). AI use is charged in
+  credits only: there is no money balance and no AI line on the
+  subscription invoice.
 
 ## Related
 
+- [`prepaid-balances.md`](./prepaid-balances.md): charging for AI use itself (§144): prepaid credits, pricing rules, the price book, packs and automatic top-up
 - [`../tenancy/entitlements.md`](../tenancy/entitlements.md): switches, meters and limits, which a plan writes
 - [`../architecture/multi-tenancy-design.md`](../architecture/multi-tenancy-design.md): principle 8
 - [`../admin/config-health.md`](../admin/config-health.md): where missing keys and a missing fallback plan are reported
