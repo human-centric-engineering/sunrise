@@ -1712,7 +1712,9 @@ a provider that cannot charge without the customer.
 
 **The settings**: a threshold (micros), a pack, and a maximum to be charged
 in a calendar month (UTC), in minor units. Whether the maximum counts tax is
-the app's `topUpMaximumIncludesTax`.
+the app's `topUpMaximumIncludesTax`; the job never counts it on a looser
+basis than the open consent agreed to, so a maximum agreed as including tax
+still counts tax after the app stops counting it (t-1243).
 
 ### Consent
 
