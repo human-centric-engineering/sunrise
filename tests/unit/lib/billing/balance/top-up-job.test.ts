@@ -185,6 +185,7 @@ const st = {
     priceMinor: bigint;
     packKey?: string;
     priceBookVersionId?: string;
+    maximumIncludesTax?: boolean;
   } | null,
   monthRows: [] as unknown[],
   lastPaid: null as { amountMinor: bigint; taxMinor: bigint | null } | null,
@@ -219,6 +220,7 @@ function reset(): void {
     priceMinor: 1000n,
     packKey: 'starter',
     priceBookVersionId: 'ver_1',
+    maximumIncludesTax: false,
   };
   st.monthRows = [];
   st.lastPaid = null;
@@ -354,6 +356,7 @@ describe('balanceTopUps: at rest and not opted in', () => {
         priceMinor: true,
         packKey: true,
         priceBookVersionId: true,
+        maximumIncludesTax: true,
       },
     });
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
@@ -517,6 +520,21 @@ describe('balanceTopUps: the monthly maximum', () => {
     expect(mockPrisma.billingPayment.create).toHaveBeenCalledTimes(1);
     expect(chargeForPack).toHaveBeenCalledTimes(1);
     expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('still counts tax when the owner agreed to a maximum including it and the app later left tax out (t-1243)', async () => {
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      topUpMaximumIncludesTax: false,
+    };
+    st.consent = { ...st.consent!, maximumIncludesTax: true };
+    const result = await balanceTopUps(NOW);
+    // £10 + £2 tax paid, a £10 pack with ~£2 tax next: past the £20 agreed.
+    expect(result.atMaximum).toBe(1);
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
   });
 
   it('stops at the maximum without tax when the sum alone passes it', async () => {

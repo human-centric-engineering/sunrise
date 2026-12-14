@@ -342,7 +342,6 @@ async function reserve(
   const none: Reserved = { payment: null };
   const charging = prepaidCharging();
   if (!charging) return none;
-  const includesTax = charging.topUpMaximumIncludesTax;
   const pricing = await resolveOrgPricing(orgId, now);
 
   return prisma.$transaction(async (tx): Promise<Reserved> => {
@@ -374,6 +373,7 @@ async function reserve(
         priceMinor: true,
         packKey: true,
         priceBookVersionId: true,
+        maximumIncludesTax: true,
       },
     });
     // No charge without consent: an account on with no open consent is
@@ -515,7 +515,10 @@ async function reserve(
       return none;
     }
 
-    // Step 4: the month's maximum, with tax as the app chose.
+    // Step 4: the month's maximum, with tax as the app chose, and never on a
+    // looser basis than the owner agreed to (t-1243): a maximum agreed as
+    // including tax still counts tax after the app stops counting it.
+    const includesTax = charging.topUpMaximumIncludesTax || consent.maximumIncludesTax;
     const month = await monthTopUpsMinor(tx, orgId, now, includesTax);
     const next = {
       expectedMinor: price.priceMinor,
