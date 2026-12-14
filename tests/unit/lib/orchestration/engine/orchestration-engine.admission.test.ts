@@ -201,6 +201,30 @@ describe('a workflow execution’s admission (§144 t-1216)', () => {
     expect(prisma.aiWorkflowExecution.create).not.toHaveBeenCalled();
   });
 
+  it('logs the refusal and tells it as a terminal event before throwing (t-1243)', async () => {
+    vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
+    vi.mocked(balanceShortfall).mockResolvedValue(SHORT);
+    const events: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const event of new OrchestrationEngine().execute(
+          { id: 'wf_test', definition },
+          {},
+          { userId: 'u1' }
+        )) {
+          events.push(event);
+        }
+      })()
+    ).rejects.toMatchObject({ cap: 'balance' });
+    expect(events).toEqual([
+      { type: 'workflow_failed', error: expect.stringContaining('prepaid balance') },
+    ]);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('refused before it started'),
+      expect.objectContaining({ cap: 'balance', code: 'balance_too_low' })
+    );
+  });
+
   it('refuses the first run of a pending row a schedule or trigger made, which did nothing yet', async () => {
     vi.mocked(prepaidCharging).mockImplementation(() => prepaid);
     vi.mocked(balanceShortfall).mockResolvedValue(SHORT);

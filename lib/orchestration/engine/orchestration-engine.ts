@@ -320,8 +320,23 @@ export class OrchestrationEngine {
 
     // §144 t-1216: this execution runs as admitted work, which the balance
     // never stops part way. A new one below the reserve never starts: the
-    // refusal is thrown here, before it does anything.
-    const admission = await this.admissionFor(options);
+    // refusal is thrown here, before it does anything. It is logged and told
+    // as a terminal event first (t-1243): a stream's sanitiser replaces the
+    // throw with a generic frame and expects the reason logged upstream.
+    let admission: WorkAdmission | null;
+    try {
+      admission = await this.admissionFor(options);
+    } catch (err) {
+      if (err instanceof SpendCapExceededError) {
+        baseLogger.warn('Workflow refused before it started: the spend gate refuses new work', {
+          cap: err.cap,
+          code: err.code,
+          resumeFromExecutionId: options.resumeFromExecutionId ?? null,
+        });
+        yield { type: 'workflow_failed', error: err.message };
+      }
+      throw err;
+    }
 
     // --------------------------------------------------------------
     // 1. Row creation / resume
