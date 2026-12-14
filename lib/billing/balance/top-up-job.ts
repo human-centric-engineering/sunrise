@@ -153,7 +153,6 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
       topUpDueAt: true,
       topUpThresholdMicros: true,
       topUpMaximumNotifiedAt: true,
-      balanceMicros: true,
     },
   });
   if (!account) return EMPTY;
@@ -186,9 +185,11 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
   // Marked by a debit, or below the threshold with no mark (a mark lost).
   // An unmarked account the monthly maximum already stopped this month waits
   // for the next debit's mark rather than reserving again every tick.
+  // Unmarked or not, the balance compared is the spendable one: a lot past
+  // its date that no writer has lapsed yet marks nothing, yet the gate
+  // already refuses on it (t-1243).
   if (account.topUpDueAt === null) {
     const notified = account.topUpMaximumNotifiedAt;
-    if (account.balanceMicros >= threshold) return result;
     if (notified !== null && notified.getTime() >= utcMonthOf(now).from.getTime()) return result;
   }
   if ((await readSpendableBalance(orgId, now)) >= threshold) {

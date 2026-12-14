@@ -200,7 +200,6 @@ function reset(): void {
     topUpDueAt: new Date('2026-12-15T11:00:00.000Z'),
     topUpThresholdMicros: 5_000_000n,
     topUpMaximumNotifiedAt: null,
-    balanceMicros: 1_000_000n,
   };
   st.txAccount = {
     currency: 'gbp',
@@ -258,7 +257,7 @@ beforeEach(() => {
   );
   mockPrisma.orgBillingAccount.findUnique.mockImplementation(
     async (args: { select: Record<string, boolean> }) =>
-      args.select.balanceMicros ? st.account : st.txAccount
+      args.select.topUpDueAt ? st.account : st.txAccount
   );
   mockPrisma.orgBillingAccount.update.mockResolvedValue({});
   mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
@@ -381,13 +380,23 @@ describe('balanceTopUps: at rest and not opted in', () => {
 });
 
 describe('balanceTopUps: the trigger read', () => {
-  it('does nothing when not marked and the balance is at the threshold', async () => {
+  it('does nothing when not marked and the spendable balance is at the threshold', async () => {
     st.account.topUpDueAt = null;
-    st.account.balanceMicros = 5_000_000n;
+    mockReadSpendable.mockResolvedValue(5_000_000n);
     await balanceTopUps(NOW);
-    expect(mockReadSpendable).not.toHaveBeenCalled();
-    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+    expect(mockReadSpendable).toHaveBeenCalledWith(ORG, NOW);
+    expect(mockLock).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('charges an unmarked account whose counter is above the threshold but whose lot has expired unlapsed (t-1243)', async () => {
+    // 500 credits on the counter, all in a lot past its date that no writer
+    // has lapsed: no debit marked the account, yet nothing is spendable.
+    st.account.topUpDueAt = null;
+    mockReadSpendable.mockResolvedValue(0n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
   });
 
   it('clears the mark and charges nothing when the spendable balance is back at the threshold', async () => {
@@ -404,7 +413,6 @@ describe('balanceTopUps: the trigger read', () => {
 
   it('charges an unmarked account whose balance is below the threshold', async () => {
     st.account.topUpDueAt = null;
-    st.account.balanceMicros = 4_999_999n;
     mockReadSpendable.mockResolvedValue(4_999_999n);
     const result = await balanceTopUps(NOW);
     expect(result.charged).toBe(1);
