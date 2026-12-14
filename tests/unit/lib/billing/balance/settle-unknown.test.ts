@@ -80,7 +80,6 @@ function charging(over: Partial<AiCharging> = {}): AiCharging {
     rule: 'cost_plus_markup',
     reserveMicros: 0n,
     ownKeyFee: false,
-    refundRule: 'claw_back',
     topUpMaximumIncludesTax: true,
     exempt: ({ orgId }) => orgId === EXEMPT,
     ...over,

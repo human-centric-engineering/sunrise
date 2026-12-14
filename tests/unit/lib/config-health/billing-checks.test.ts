@@ -27,6 +27,8 @@ const state = vi.hoisted(
     charging: { way: string } | null;
     packsSellable: boolean;
     spendTaxedThroughOwn: boolean;
+    setupFailed: boolean;
+    offReason: string | undefined;
   } => ({
     on: false,
     fallback: null,
@@ -35,6 +37,8 @@ const state = vi.hoisted(
     charging: null,
     packsSellable: true,
     spendTaxedThroughOwn: false,
+    setupFailed: false,
+    offReason: undefined,
   })
 );
 // Whether packs are sellable, and what the own-tax rule says, are packs.test.ts's;
@@ -47,7 +51,7 @@ vi.mock('@/lib/billing/balance/packs', () => packsMocks);
 const topUpMocks = vi.hoisted(() => ({ topUpChargeable: vi.fn(async () => true) }));
 vi.mock('@/lib/billing/balance/top-up', () => topUpMocks);
 vi.mock('@/lib/billing/config', () => ({
-  billingProviderState: () => ({ on: state.on }),
+  billingProviderState: () => ({ on: state.on, reason: state.offReason }),
   billingEnabled: () => state.on,
   billingProviderTaxCapability: () => state.taxCapability,
 }));
@@ -55,6 +59,7 @@ vi.mock('@/lib/billing/plans', () => ({
   fallbackPlan: () => state.fallback,
   billingTaxMode: () => state.taxMode,
   aiCharging: () => state.charging,
+  billingPlansFailed: () => state.setupFailed,
 }));
 
 import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
@@ -79,6 +84,8 @@ beforeEach(() => {
   state.charging = null;
   state.packsSellable = true;
   state.spendTaxedThroughOwn = false;
+  state.setupFailed = false;
+  state.offReason = undefined;
   packsMocks.packsSellable.mockReset();
   packsMocks.packsSellable.mockImplementation(async () => state.packsSellable);
   packsMocks.spendTaxedPackThroughOwnTax.mockReset();
@@ -108,6 +115,24 @@ describe('billing config-health checks', () => {
     });
     state.on = true;
     expect(check('billing_provider').present).toBe(true);
+  });
+
+  it('billing_provider: stands aside when the provider is off because the setup failed (t-1242)', () => {
+    mockEnv.BILLING_PROVIDER = 'acme';
+    state.offReason = 'registration_failed';
+    expect(check('billing_provider').applicable).toBe(false);
+    // Off for a reason of its own, it is still reported.
+    state.offReason = 'not_configured';
+    expect(check('billing_provider')).toMatchObject({ applicable: true, present: false });
+  });
+
+  it('billing_fallback_plan: stands aside while the setup failed (t-1242)', () => {
+    mockEnv.BILLING_PROVIDER = 'stripe';
+    state.on = true;
+    state.setupFailed = true;
+    expect(check('billing_fallback_plan').applicable).toBe(false);
+    state.setupFailed = false;
+    expect(check('billing_fallback_plan')).toMatchObject({ applicable: true, present: false });
   });
 
   it('billing_single_tenant: warns when BILLING_PROVIDER is set at single', () => {
