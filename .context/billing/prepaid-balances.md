@@ -983,7 +983,11 @@ use waits until it is not, or until staff retry it.
 whose billing init failed has the app's charging and its `exempt` rule
 rolled back with the rest of the setup, so it cannot ask them. Its calls are
 marked **not known** (`chargeable` null), as are calls whose read of the
-app's charging threw. An app that simply does not charge for AI use still
+app's charging threw. The fault is shown to platform admins by config
+health's `billing_setup_failed` (critical, so on every admin page; t-1242),
+whatever `BILLING_PROVIDER` says, and its cause is in the server log. Nothing
+else tells anyone: no email, no alert, and not-known rows are counted
+nowhere. An app that simply does not charge for AI use still
 marks its calls not chargeable, and a call with no org is never charged. A
 not-known row is never charged inline nor by the sweep. A healthy process
 decides it, by the app's rule then:

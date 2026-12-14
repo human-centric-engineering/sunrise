@@ -19,6 +19,7 @@ Sunrise's checks, in `lib/config-health/checks.ts`:
 | `retiring_model_in_use`        | warning  | always                           | no catalogue model with a retirement day still to come is in use: it works until the day, then fails (§136 t-1065)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `email`                        | warning  | always                           | `isEmailEnabled()` (Resend is configured)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `db_pooler`                    | warning  | Vercel only                      | `DATABASE_URL` looks pooled: Neon `-pooler`, Supabase `.pooler.` or `:6543`, `pgbouncer=true`/`1`, or Prisma Accelerate (`prisma://`, `prisma+postgres://`)                                                                                                                                                                                                                                                                                                                                                              |
+| `billing_setup_failed`         | critical | always                           | the app's billing setup (`initAppBilling()`) did not fail in this process (`billingPlansFailed()`), whatever `BILLING_PROVIDER` says. When it did, its plans, the providers it registers, its AI charging and its fallback plan were rolled back: no plan applies and nothing is charged for AI use until a fixed deploy, and use made meanwhile is decided then ([below](#a-failed-billing-setup)) (t-1242)                                                                                                             |
 | `billing_provider`             | critical | `BILLING_PROVIDER` set, at multi | the provider it names is on: `stripe` with `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, or one the app registers in `lib/app/billing.ts` whose own keys are set (`billingProviderState()`). Otherwise billing is off: no checkout, and the webhook answers off (§139 t-1094)                                                                                                                                                                                                                                     |
 | `billing_single_tenant`        | warning  | `BILLING_PROVIDER` set           | the install is at `TENANCY_MODE=multi`; billing does not apply at single (§139 t-1094)                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `billing_fallback_plan`        | warning  | billing on                       | the app names a fallback plan (`setFallbackPlan()`): without one, an org whose subscription ends has every switch its plan decided turned off and keeps its limits and budget (§139 t-1094)                                                                                                                                                                                                                                                                                                                              |
@@ -69,6 +70,26 @@ checks that could not run as `failed` only, never under a severity.
   rate-limit budget the pages themselves need. A failed load clears the strip.
   It shows nothing on the overview, where the card already lists the same
   thing.
+
+### A failed billing setup
+
+`billing_setup_failed` asks the billing init gate whether it settled
+`failed` in this process (t-1242): the app's `initAppBilling()` threw, or a
+plan it registered failed its check. It applies whatever `BILLING_PROVIDER`
+says and at either tenancy mode, so an app that charges for AI use with no
+payment provider is told too. An app that registers nothing never fails, so
+never sees it. Its words are read from the catalogue when the report is
+built (`englishOnly.configHealth.billingSetupFailed`), so an app rewords them
+with `overridePlatformMessages('en', …)`. It reports presence only: what the
+init threw is in the server log, under `billing: initAppBilling threw`, and
+never in the report.
+
+**One fault, one item.** `billing_provider` stands aside when the provider
+is off only because the setup failed (`billingProviderState()` reason
+`registration_failed`, an app-registered provider rolled back with it), and
+`billing_fallback_plan` stands aside while the setup failed, since the
+fallback it named was rolled back too. A provider off for a reason of its
+own (Stripe chosen with its keys missing) is still listed beside it.
 
 **A check that throws** (a database read failing, a bug in a fork's check) does
 not take the report down. It is logged as `Config health check failed` and
