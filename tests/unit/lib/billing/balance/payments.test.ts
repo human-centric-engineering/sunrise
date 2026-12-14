@@ -857,8 +857,9 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
       provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
     );
     expect(balance()).toBe(0n);
-    // It fails; the customer disputes and loses. The default removes only
-    // what was not removed already: nothing.
+    // It fails; the customer disputes and loses. With the failed refund's
+    // credits not settled, the dispute is left for a person rather than
+    // decided against credits that may be given back (t-1243).
     mockAiCharging.mockReturnValue({});
     await reconcile(
       provider(row, {
@@ -868,16 +869,83 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
       })
     );
     const dispute = recordsOf(row).find((r) => r.kind === 'DISPUTE');
-    expect(dispute).toMatchObject({ decidedBy: 'RULE', removedMicros: 0n });
+    expect(dispute).toMatchObject({ decidedAt: null, removedMicros: null });
     expect(balance()).toBe(0n);
-    // Staff give the failed refund's credits back; then they can be removed again, once.
+    // Staff give the failed refund's credits back first, then decide the
+    // dispute: the credits are removed again, once, and none are left free.
     await settleFailedRefund(ORG, recordsOf(row)[0].id, {
       giveBackMicros: LOT,
       reason: 'failed refund',
       actor: STAFF,
     });
     expect(balance()).toBe(LOT);
+    if (!dispute) throw new Error('no dispute record');
+    await decideRefund(ORG, dispute.id, {
+      decision: { action: 'remove', micros: LOT, reach: 'below_zero' },
+      reason: 'lost dispute',
+      actor: STAFF,
+    });
+    expect(balance()).toBe(0n);
     expectInvariants();
+  });
+
+  it('refuses a person deciding a new record before the failed refund is settled (t-1243)', async () => {
+    const row = await paid();
+    const first = { ref: 're_a', amountMinor: 1000n, reason: null, note: null };
+    rule({ action: 'remove', micros: LOT, reach: 'pack' });
+    await reconcile(
+      provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
+    );
+    mockAiCharging.mockReturnValue({});
+    await reconcile(
+      provider(row, {
+        refundedMinor: 0n,
+        refunds: [{ ...first, status: 'failed' }],
+        dispute: 'lost',
+      })
+    );
+    const dispute = recordsOf(row).find((r) => r.kind === 'DISPUTE');
+    if (!dispute) throw new Error('no dispute record');
+    const refused = await decideRefund(ORG, dispute.id, {
+      decision: { action: 'remove', micros: LOT, reach: 'below_zero' },
+      reason: 'lost dispute',
+      actor: STAFF,
+    }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(BalanceError);
+    expect(refused).toMatchObject({
+      code: 'INVALID',
+      message: expect.stringContaining('settle it first'),
+    });
+    expect(recordsOf(row).find((r) => r.kind === 'DISPUTE')).toMatchObject({ decidedAt: null });
+  });
+
+  it('asks the rule again once no failed refund waits to be settled (t-1243)', async () => {
+    const row = await paid();
+    const first = { ref: 're_a', amountMinor: 400n, reason: null, note: null };
+    rule({ action: 'remove', micros: 4n * M, reach: 'pack' });
+    await reconcile(
+      provider(row, { refundedMinor: 400n, refunds: [{ ...first, status: 'standing' }] })
+    );
+    await reconcile(
+      provider(row, { refundedMinor: 0n, refunds: [{ ...first, status: 'failed' }] })
+    );
+    await settleFailedRefund(ORG, recordsOf(row)[0].id, {
+      giveBackMicros: 0n,
+      reason: 'leave it',
+      actor: STAFF,
+    });
+    const second = { ref: 're_b', amountMinor: 300n, reason: null, note: null };
+    await reconcile(
+      provider(row, {
+        refundedMinor: 300n,
+        refunds: [
+          { ...first, status: 'failed' },
+          { ...second, status: 'standing' },
+        ],
+      })
+    );
+    const made = recordsOf(row).find((r) => r.key === 'refund:re_b');
+    expect(made).toMatchObject({ decidedBy: 'RULE' });
   });
 
   it('gives a slow rule one time limit across every record of a reconcile (review round 2)', async () => {

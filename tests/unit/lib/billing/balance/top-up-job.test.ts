@@ -185,6 +185,7 @@ const st = {
     priceMinor: bigint;
     packKey?: string;
     priceBookVersionId?: string;
+    maximumIncludesTax?: boolean;
   } | null,
   monthRows: [] as unknown[],
   lastPaid: null as { amountMinor: bigint; taxMinor: bigint | null } | null,
@@ -199,7 +200,6 @@ function reset(): void {
     topUpDueAt: new Date('2026-12-15T11:00:00.000Z'),
     topUpThresholdMicros: 5_000_000n,
     topUpMaximumNotifiedAt: null,
-    balanceMicros: 1_000_000n,
   };
   st.txAccount = {
     currency: 'gbp',
@@ -219,6 +219,7 @@ function reset(): void {
     priceMinor: 1000n,
     packKey: 'starter',
     priceBookVersionId: 'ver_1',
+    maximumIncludesTax: false,
   };
   st.monthRows = [];
   st.lastPaid = null;
@@ -256,7 +257,7 @@ beforeEach(() => {
   );
   mockPrisma.orgBillingAccount.findUnique.mockImplementation(
     async (args: { select: Record<string, boolean> }) =>
-      args.select.balanceMicros ? st.account : st.txAccount
+      args.select.topUpDueAt ? st.account : st.txAccount
   );
   mockPrisma.orgBillingAccount.update.mockResolvedValue({});
   mockPrisma.orgBillingAccount.updateMany.mockResolvedValue({ count: 1 });
@@ -354,6 +355,7 @@ describe('balanceTopUps: at rest and not opted in', () => {
         priceMinor: true,
         packKey: true,
         priceBookVersionId: true,
+        maximumIncludesTax: true,
       },
     });
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
@@ -378,13 +380,23 @@ describe('balanceTopUps: at rest and not opted in', () => {
 });
 
 describe('balanceTopUps: the trigger read', () => {
-  it('does nothing when not marked and the balance is at the threshold', async () => {
+  it('does nothing when not marked and the spendable balance is at the threshold', async () => {
     st.account.topUpDueAt = null;
-    st.account.balanceMicros = 5_000_000n;
+    mockReadSpendable.mockResolvedValue(5_000_000n);
     await balanceTopUps(NOW);
-    expect(mockReadSpendable).not.toHaveBeenCalled();
-    expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+    expect(mockReadSpendable).toHaveBeenCalledWith(ORG, NOW);
+    expect(mockLock).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('charges an unmarked account whose counter is above the threshold but whose lot has expired unlapsed (t-1243)', async () => {
+    // 500 credits on the counter, all in a lot past its date that no writer
+    // has lapsed: no debit marked the account, yet nothing is spendable.
+    st.account.topUpDueAt = null;
+    mockReadSpendable.mockResolvedValue(0n);
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
   });
 
   it('clears the mark and charges nothing when the spendable balance is back at the threshold', async () => {
@@ -401,7 +413,6 @@ describe('balanceTopUps: the trigger read', () => {
 
   it('charges an unmarked account whose balance is below the threshold', async () => {
     st.account.topUpDueAt = null;
-    st.account.balanceMicros = 4_999_999n;
     mockReadSpendable.mockResolvedValue(4_999_999n);
     const result = await balanceTopUps(NOW);
     expect(result.charged).toBe(1);
@@ -517,6 +528,21 @@ describe('balanceTopUps: the monthly maximum', () => {
     expect(mockPrisma.billingPayment.create).toHaveBeenCalledTimes(1);
     expect(chargeForPack).toHaveBeenCalledTimes(1);
     expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('still counts tax when the owner agreed to a maximum including it and the app later left tax out (t-1243)', async () => {
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp'],
+      topUpMaximumIncludesTax: false,
+    };
+    st.consent = { ...st.consent!, maximumIncludesTax: true };
+    const result = await balanceTopUps(NOW);
+    // £10 + £2 tax paid, a £10 pack with ~£2 tax next: past the £20 agreed.
+    expect(result.atMaximum).toBe(1);
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
   });
 
   it('stops at the maximum without tax when the sum alone passes it', async () => {

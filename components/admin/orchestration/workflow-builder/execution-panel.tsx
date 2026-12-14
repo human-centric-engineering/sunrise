@@ -210,10 +210,13 @@ export function ExecutionPanel({
         setErrorMessage(typeof d.error === 'string' ? d.error : 'Workflow failed');
         break;
       case 'error':
-        // Terminal error frame from the SSE bridge (stream_error).
+        // Terminal error frame from the SSE bridge (stream_error). After a
+        // workflow_failed it says less than that frame did, so it does not
+        // replace its reason (a run refused before it started, t-1243).
         setStatus('failed');
         setErrorMessage(
-          typeof d.message === 'string' ? d.message : 'Stream terminated unexpectedly'
+          (prev) =>
+            prev ?? (typeof d.message === 'string' ? d.message : 'Stream terminated unexpectedly')
         );
         break;
     }

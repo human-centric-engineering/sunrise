@@ -820,7 +820,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
     if (!(error instanceof TopUpError)) throw error;
     unavailable = { reason: error.code.toLowerCase(), message: error.message };
   }
-  const includesTax = (charging ?? prepaidCharging())?.topUpMaximumIncludesTax ?? true;
+  const appIncludesTax = (charging ?? prepaidCharging())?.topUpMaximumIncludesTax ?? true;
   const currency = charging ? await orgCurrency(orgId, charging) : null;
   const version = charging ? await resolveOrgPricing(orgId, now) : null;
   const packs: TopUpPackChoice[] =
@@ -843,7 +843,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       : [];
 
   return runAsOrg(orgId, async () => {
-    const [account, inFlight, consent, month] = await Promise.all([
+    const [account, inFlight, consent] = await Promise.all([
       prisma.orgBillingAccount.findUnique({
         where: { orgId },
         select: {
@@ -874,10 +874,13 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
           currency: true,
           priceMinor: true,
           priceBookVersionId: true,
+          maximumIncludesTax: true,
         },
       }),
-      monthTopUpsMinor(prisma, orgId, now, includesTax),
     ]);
+    // Counted as the job counts it: never looser than the consent agreed (t-1243).
+    const includesTax = appIncludesTax || consent?.maximumIncludesTax === true;
+    const month = await monthTopUpsMinor(prisma, orgId, now, includesTax);
     // The pack the job would charge, in the price list in force (t-1241): one
     // withdrawn, or with no price in the consent's currency, pauses top-up
     // whatever the app's rule for a rise, so it is shown under any rule.

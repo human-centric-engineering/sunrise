@@ -170,6 +170,17 @@ describe('debitBalance', () => {
     });
   });
 
+  it('answers ORG_NOT_FOUND when the org is erased between a racing debit and its retry (t-1243)', async () => {
+    await grant(10n * M);
+    await debit('race', M);
+    // The racing call read no earlier debit, and the org went before it retried.
+    vi.spyOn(db().tx.billingLedgerEntry, 'findFirst').mockImplementationOnce(() => {
+      db().orgs.delete(ORG);
+      return Promise.resolve(null);
+    });
+    await expect(debit('race', M)).rejects.toMatchObject({ code: 'ORG_NOT_FOUND' });
+  });
+
   it('rethrows a failure that is not the unique index', async () => {
     await grant(10n * M);
     vi.spyOn(db().tx.billingLedgerEntry, 'findFirst').mockRejectedValueOnce(new Error('db down'));

@@ -1270,8 +1270,9 @@ between runs never lets a lapsed lot be spent.
 - for a plan assigned by hand, by the same job at the start of each UTC
   month, expiring at the month's end.
 
-Unique on (org, plan, period start), so a replayed webhook or a second
-instance makes one. The amount is the allowance in the version the org is on
+One per org and period start, whatever the plan (t-1243): checked under the
+account row, with a unique key on (org, plan, period start) behind it, so a
+replayed webhook or a second instance makes one. The amount is the allowance in the version the org is on
 when the period starts. An org that changes plan mid-period keeps the lot it
 has and gets the new plan's at the next period.
 
@@ -1546,7 +1547,9 @@ interface RefundFacts {
   thing Sunrise enforces over a rule. A refund that failed still counts what it
   removed until staff give it back, so a lost dispute or a refund made again
   in its place never removes the same credits twice: staff give the failed
-  refund's credits back first, then decide the new one.
+  refund's credits back first, then decide the new one. While such a failed
+  refund waits to be settled, a new record for the payment is left for a
+  person and the rule is not asked (t-1243).
 - **A rule that throws, answers anything but the three, or runs past five
   seconds** (`RULE_TIMEOUT_MS`, one limit across every record one reconcile
   asks about) leaves the record for a person and logs
@@ -1710,7 +1713,9 @@ a provider that cannot charge without the customer.
 
 **The settings**: a threshold (micros), a pack, and a maximum to be charged
 in a calendar month (UTC), in minor units. Whether the maximum counts tax is
-the app's `topUpMaximumIncludesTax`.
+the app's `topUpMaximumIncludesTax`; the job never counts it on a looser
+basis than the open consent agreed to, so a maximum agreed as including tax
+still counts tax after the app stops counting it (t-1243).
 
 ### Consent
 

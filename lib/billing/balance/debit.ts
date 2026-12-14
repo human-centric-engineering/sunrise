@@ -163,7 +163,13 @@ export async function debitBalance(
     // Two first calls with one key, from two processes: the index refuses the
     // second, which then answers what the first did.
     if (!isUniqueViolation(error)) throw error;
-    return attempt();
+  }
+  // The org erased between the two answers ORG_NOT_FOUND too (t-1243).
+  try {
+    return await attempt();
+  } catch (error) {
+    if (error instanceof AccountOrgMissingError) throw orgNotFound();
+    throw error;
   }
 }
 

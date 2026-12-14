@@ -105,8 +105,11 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
   const period = allowancePeriodOf(subscription, now);
   if (period === null) return false;
 
+  // One allowance per period, whatever the plan (t-1243): an org that changes
+  // plan mid-period keeps the lot it has and gets the new plan's at the next
+  // period, so a plan switched to and back within a period mints nothing.
   const made = await prisma.billingLot.findFirst({
-    where: { orgId, planKey, periodStart: period.start },
+    where: { orgId, kind: 'ALLOWANCE', periodStart: period.start },
     select: { id: true },
   });
   if (made) return false;
@@ -120,8 +123,9 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
     return await withAccountLock(
       orgId,
       async (ledger) => {
+        // Under the account row, which serialises two runs for different plans too.
         const again = await ledger.tx.billingLot.findFirst({
-          where: { orgId, planKey, periodStart: period.start },
+          where: { orgId, kind: 'ALLOWANCE', periodStart: period.start },
           select: { id: true },
         });
         if (again) return false;
@@ -142,7 +146,9 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
       now
     );
   } catch (error) {
-    // A second instance made it first: the unique key is the backstop.
+    // A second instance made it first. The unique key is the backstop for
+    // the same plan; for two plans in one period, the account row's lock and
+    // the check under it are (t-1243).
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return false;
     }

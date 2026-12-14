@@ -367,7 +367,9 @@ export interface DecideRefundInput {
  * Refused: `NOT_PREPAID` while the app does not charge for AI use;
  * `NOT_FOUND` for a record that is not this org's; `ALREADY_DECIDED` once
  * decided (by anyone, the rule included); `INVALID` for a refund that failed
- * at the provider before it was decided, or a reason empty or too long.
+ * at the provider before it was decided, while a failed refund of the same
+ * payment that removed credits is not settled (t-1243), or a reason empty or
+ * too long.
  */
 export async function decideRefund(
   orgId: string,
@@ -393,6 +395,26 @@ export async function decideRefund(
       select: RECORD_SELECT,
     });
     if (!record) throw new BalanceError('NOT_FOUND', 'That refund record was not found');
+    // Staff give a failed refund's credits back first, then decide the new
+    // record (t-1243): decided first, it would remove nothing against credits
+    // later given back.
+    if (record.decidedAt === null && record.failedAt === null) {
+      const unsettled = await ledger.tx.billingPaymentReversal.findFirst({
+        where: {
+          paymentId: record.paymentId,
+          failedAt: { not: null },
+          failureSettledAt: null,
+          removedMicros: { gt: 0n },
+        },
+        select: { id: true },
+      });
+      if (unsettled) {
+        throw new BalanceError(
+          'INVALID',
+          'recordId: a failed refund of this payment removed credits and is not settled; settle it first'
+        );
+      }
+    }
     return decideLocked(ledger, record, input.decision, reason, input.actor);
   });
 }
@@ -750,6 +772,16 @@ export async function syncReversals(
   }
   const refundedMinor =
     provider.refundedMinor < provider.amountMinor ? provider.refundedMinor : provider.amountMinor;
+  // A refund that failed after credits were removed for it still counts them
+  // until staff settle it, so a rule asked now would decide against credits
+  // that may be given back. While one waits, a new record is left for a
+  // person: staff give back first, then decide it (t-1243's call).
+  const unsettledFailure = held.some(
+    (record) =>
+      (record.failedAt !== null || plan.fail.includes(record.id)) &&
+      record.failureSettledAt === null &&
+      (record.removedMicros ?? 0n) > 0n
+  );
   for (const next of plan.create) {
     const record = await tx.billingPaymentReversal.create({
       data: {
@@ -767,6 +799,18 @@ export async function syncReversals(
         where: { id: payment.id },
         data: { disputeAppliedAt: ledger.now },
       });
+    }
+    if (unsettledFailure) {
+      logger.info(
+        'billing: a new refund or lost dispute waits for a person: a failed refund is unsettled',
+        {
+          orgId: payment.orgId,
+          paymentId: payment.id,
+          recordId: record.id,
+          kind: next.kind,
+        }
+      );
+      continue;
     }
     const credits = (await packCreditsOf(tx, [payment.id], ledger.now)).get(payment.id);
     if (credits === undefined) continue;

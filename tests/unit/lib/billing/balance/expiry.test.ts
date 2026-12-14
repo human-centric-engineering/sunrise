@@ -292,9 +292,9 @@ describe('ensurePlanAllowance', () => {
 
     await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
 
-    // Asked for this org, this plan and this period start: not any lot of the org's.
+    // Asked for this org's allowance for this period start, whatever its plan (t-1243).
     expect(mocks.db.billingLot.findFirst).toHaveBeenCalledWith({
-      where: { orgId: ORG, planKey: 'pro', periodStart: DEC_START },
+      where: { orgId: ORG, kind: 'ALLOWANCE', periodStart: DEC_START },
       select: { id: true },
     });
     expect(mocks.resolveOrgPricing).not.toHaveBeenCalled();
@@ -372,7 +372,7 @@ describe('ensurePlanAllowance', () => {
     await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(true);
 
     expect(mocks.db.billingLot.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { orgId: ORG, planKey: 'pro', periodStart } })
+      expect.objectContaining({ where: { orgId: ORG, kind: 'ALLOWANCE', periodStart } })
     );
     expect(mocks.resolveOrgPricing).toHaveBeenCalledWith(ORG, periodStart);
     expect(mocks.credit).toHaveBeenCalledWith(
@@ -382,6 +382,31 @@ describe('ensurePlanAllowance', () => {
       expect.objectContaining({ periodStart, expiresAt: periodEnd }),
       expect.anything()
     );
+  });
+
+  it('makes no second allowance in a period when the org changes plan mid-period (t-1243)', async () => {
+    // The provider keeps the period's start across a plan change, so the
+    // org's Basic lot for this period is the one found: Pro's waits for the
+    // next period, and switching back mints nothing either.
+    const periodStart = new Date('2026-11-20T00:00:00.000Z');
+    const periodEnd = new Date('2026-12-20T00:00:00.000Z');
+    seedAllowance({ subscription: { providerLive: true, periodStart, periodEnd } });
+    const basicLot = { id: 'lot-basic', planKey: 'basic', periodStart };
+    mocks.db.billingLot.findFirst.mockImplementation(
+      ({ where }: { where: Record<string, unknown> }) =>
+        Promise.resolve(
+          where.orgId === ORG &&
+            where.periodStart === periodStart &&
+            (where.planKey === undefined || where.planKey === 'basic')
+            ? basicLot
+            : null
+        )
+    );
+
+    await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
+
+    expect(mocks.withAccountLock).not.toHaveBeenCalled();
+    expect(mocks.credit).not.toHaveBeenCalled();
   });
 
   it('a second call, with the lot now made, makes none and credits nothing more', async () => {
@@ -401,7 +426,7 @@ describe('ensurePlanAllowance', () => {
     await expect(ensurePlanAllowance(ORG, NOW)).resolves.toBe(false);
 
     expect(mocks.txFindFirst).toHaveBeenCalledWith({
-      where: { orgId: ORG, planKey: 'pro', periodStart: DEC_START },
+      where: { orgId: ORG, kind: 'ALLOWANCE', periodStart: DEC_START },
       select: { id: true },
     });
     expect(mocks.credit).not.toHaveBeenCalled();
