@@ -1812,8 +1812,9 @@ next section says. A card removed at the provider is found by the charge
      charged in it, and the monthly maximum was agreed in the consent's.
      No payment is written, `topUpPriceRoseAt` is set once, and those told
      get `emails/top-up-stopped.tsx` (`currency_changed`, naming the new
-     currency and the maximum in the one agreed) once per consent and
-     currency. So every check below runs in the consent's currency;
+     currency and the maximum in the one agreed) once, when the pause is
+     written: a further change of currency while it is paused is not told
+     again. So every check below runs in the consent's currency;
    - under any rule, stops if the pack has left the price list in force
      for the org, or is listed with no price in the consent's currency
      (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and

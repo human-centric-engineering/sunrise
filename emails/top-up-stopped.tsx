@@ -53,7 +53,8 @@ export type TopUpStoppedReason =
  * `currency_changed` (t-1245): the org's billing currency changed after the
  * terms were agreed, so a top-up would be charged in a currency the monthly
  * maximum does not bound; top-up paused until the terms are agreed to again
- * in the new currency. Sent once per consent and currency.
+ * in the new currency. Sent once, when the job writes the pause: a further
+ * change of currency while it is paused is not told again.
  */
 export interface TopUpStoppedEmailProps {
   orgName: string;

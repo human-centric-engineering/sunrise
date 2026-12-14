@@ -77,8 +77,10 @@ function draftFrom(view: TopUpJson): Draft {
   const currency = view.currency;
   return {
     threshold: view.settings.thresholdMicros ? microsDecimal(view.settings.thresholdMicros) : '',
+    // A maximum agreed in another currency is not carried across (t-1245,
+    // review round 1): the same minor units would mean another amount.
     maximum:
-      view.settings.monthlyMaximumMinor && currency
+      view.settings.monthlyMaximumMinor && currency && view.priceRise?.cause !== 'currency'
         ? minorDecimal(view.settings.monthlyMaximumMinor, currency)
         : '',
     // A pack no longer on sale (a price-rise pause's "gone" case) starts the

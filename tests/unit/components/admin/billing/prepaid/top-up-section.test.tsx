@@ -863,6 +863,17 @@ describe('PrepaidTopUpSection: paused because the billing currency changed (t-12
     expect(screen.queryByRole('button', { name: 'Choose another pack' })).not.toBeInTheDocument();
   });
 
+  it('does not carry the maximum agreed in GBP into the form as dollars (review round 1)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) => termsFor(path));
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd' }), {
+      buyHref: '#buy',
+    });
+    await user.click(screen.getByRole('button', { name: 'Read the new terms' }));
+    // 5000 minor was £50.00; as USD it would read $50.00, an amount never agreed.
+    expect(maximum()).toHaveValue('');
+  });
+
   it('reads the same to a viewer who may not buy, with nothing to press', () => {
     renderSection(
       makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd', mayChange: false })

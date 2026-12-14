@@ -795,9 +795,8 @@ export interface TopUpView {
     agreedMinor: bigint;
     currentMinor: bigint | null;
     /**
-     * Why (t-1241): `price`, a higher listed price (or, with `currentMinor`
-     * null, no longer on sale in the consent's currency at all because the
-     * account's currency differs); `tax`, the price agreed included tax and
+     * Why (t-1241): `price`, a higher listed price (with `currentMinor`
+     * null, no price to show in the consent's currency); `tax`, the price agreed included tax and
      * the price now adds it; `withdrawn`, the pack has left the price list;
      * `no_price`, it is listed with no price in the currency it is looked for
      * in (the consent's, or under `charge` the one charged), which `currency`
