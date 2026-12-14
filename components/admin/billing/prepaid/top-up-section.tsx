@@ -77,8 +77,10 @@ function draftFrom(view: TopUpJson): Draft {
   const currency = view.currency;
   return {
     threshold: view.settings.thresholdMicros ? microsDecimal(view.settings.thresholdMicros) : '',
+    // A maximum agreed in another currency is not carried across (t-1245,
+    // review round 1): the same minor units would mean another amount.
     maximum:
-      view.settings.monthlyMaximumMinor && currency
+      view.settings.monthlyMaximumMinor && currency && view.priceRise?.cause !== 'currency'
         ? minorDecimal(view.settings.monthlyMaximumMinor, currency)
         : '',
     // A pack no longer on sale (a price-rise pause's "gone" case) starts the
@@ -184,6 +186,15 @@ export function PrepaidTopUpSection({
 
   const amount = (micros: string) => balanceAmount(locale, micros, measure);
   const money = (minor: string) => moneyAmount(locale, minor, view.currency);
+  // The maximum and the month's top-ups are in the currency the terms were
+  // agreed in, which a currency pause says is not the org's now (t-1245,
+  // review round 2).
+  const agreedMoney = (minor: string) =>
+    moneyAmount(
+      locale,
+      minor,
+      view.priceRise?.cause === 'currency' ? view.priceRise.currency : view.currency
+    );
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const pack = view.packs.find((p) => p.key === view.settings.packKey) ?? null;
   const mayChange = view.mayChange && view.available;
@@ -358,7 +369,7 @@ export function PrepaidTopUpSection({
                 <dt className="text-muted-foreground text-xs">{t('maximum')}</dt>
                 <dd className="font-medium">
                   {view.settings.monthlyMaximumMinor
-                    ? `${money(view.settings.monthlyMaximumMinor)}, ${maximumWords}`
+                    ? `${agreedMoney(view.settings.monthlyMaximumMinor)}, ${maximumWords}`
                     : '—'}
                 </dd>
               </div>
@@ -367,8 +378,8 @@ export function PrepaidTopUpSection({
               <div className="space-y-1.5">
                 <p>
                   {t('thisMonth', {
-                    charged: money(view.month.chargedMinor),
-                    maximum: money(view.month.maximumMinor ?? '0'),
+                    charged: agreedMoney(view.month.chargedMinor),
+                    maximum: agreedMoney(view.month.maximumMinor ?? '0'),
                   })}
                 </p>
                 <div
@@ -555,8 +566,9 @@ interface StateBoxProps {
 function tagOf(
   state: Exclude<TopUpJson['state'], 'off'>,
   rise: TopUpJson['priceRise']
-): Exclude<TopUpJson['state'], 'off'> | 'price_tax' | 'pack_gone' {
+): Exclude<TopUpJson['state'], 'off'> | 'price_tax' | 'pack_gone' | 'currency_changed' {
   if (state !== 'price_rose') return state;
+  if (rise?.cause === 'currency') return 'currency_changed';
   if (rise?.cause === 'withdrawn' || rise?.cause === 'no_price') return 'pack_gone';
   if (rise?.cause === 'tax' && rise.currentMinor) return 'price_tax';
   return 'price_rose';
@@ -639,21 +651,32 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       // pack must be chosen, so the button says so.
       const packGone = rise?.cause === 'withdrawn' || rise?.cause === 'no_price';
       const base =
-        rise?.cause === 'withdrawn'
-          ? 'packWithdrawn'
-          : rise?.cause === 'no_price'
-            ? 'packNoPrice'
-            : rise?.cause === 'tax' && !gone
-              ? 'priceTax'
-              : gone
-                ? 'priceRoseGone'
-                : back
-                  ? 'priceRoseBack'
-                  : 'priceRose';
+        rise?.cause === 'currency'
+          ? 'currencyChanged'
+          : rise?.cause === 'withdrawn'
+            ? 'packWithdrawn'
+            : rise?.cause === 'no_price'
+              ? 'packNoPrice'
+              : rise?.cause === 'tax' && !gone
+                ? 'priceTax'
+                : gone
+                  ? 'priceRoseGone'
+                  : back
+                    ? 'priceRoseBack'
+                    : 'priceRose';
       const key = buyer ? base : (`${base}Viewer` as const);
       return (
         <div role="status" data-testid="top-up-state" className="space-y-2">
-          <p>{t(key, { ...values, currency: (rise?.currency ?? '').toUpperCase() })}</p>
+          <p>
+            {t(key, {
+              ...values,
+              currency: (rise?.currency ?? '').toUpperCase(),
+              // The currency change (t-1245): the org's now, and the one agreed in.
+              current:
+                rise?.cause === 'currency' ? (view.currency ?? '—').toUpperCase() : values.current,
+              agreedCurrency: (rise?.currency ?? '').toUpperCase(),
+            })}
+          </p>
           {buyer && onAgreeAgain && (
             <Button size="sm" onClick={onAgreeAgain}>
               {t(packGone ? 'choosePack' : 'agreeAgain')}

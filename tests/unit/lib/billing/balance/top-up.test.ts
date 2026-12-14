@@ -1333,12 +1333,21 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     });
   });
 
-  it('has no price now when the org is billed in another currency than the consent (review round 2)', async () => {
+  it('says the currency changed when the org is billed in another currency than the consent (t-1245)', async () => {
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: 'usd' });
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'eur' });
     const view = await topUpView(ORG, NOW);
-    // EUR has a price in the list, but the org is billed in USD: not the price the job would charge.
-    expect(view.priceRise).toMatchObject({ currency: 'eur', currentMinor: null, cause: 'price' });
+    // EUR has a price in the list, but the org is billed in USD: the maximum
+    // agreed in EUR cannot bound it. `currency` names the one agreed in.
+    expect(view.state).toBe('price_rose');
+    expect(view.priceRise).toEqual({
+      pausedAt: ROSE_AT,
+      currency: 'eur',
+      agreedMinor: 800n,
+      currentMinor: null,
+      cause: 'currency',
+      packLabel: 'Starter',
+    });
   });
 
   it('prices the account’s currency when it has one, else the consent’s, as the job does (review round 3)', async () => {
@@ -1350,7 +1359,10 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     expect(view.priceRise).toMatchObject({ currency: 'usd', currentMinor: 1000n });
 
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: 'eur' });
-    expect((await topUpView(ORG, NOW)).priceRise).toMatchObject({ currentMinor: null });
+    expect((await topUpView(ORG, NOW)).priceRise).toMatchObject({
+      currentMinor: null,
+      cause: 'currency',
+    });
   });
 
   it('is not price_rose once the app’s rule is charge: the job charges it (review round 2)', async () => {
@@ -1379,11 +1391,24 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     });
   });
 
-  it('under charge, looks for the price in the currency charged: on sale there, it is not paused (review round 1)', async () => {
+  it('under charge too, an account moved to a currency the pack is on sale in shows the currency pause (t-1245)', async () => {
     fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
     // Agreed in GBP; the account's currency was fixed to USD since; the pack lists USD.
     mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: 'usd' });
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('price_rose');
+    expect(view.priceRise).toMatchObject({ currency: 'gbp', cause: 'currency' });
+  });
+
+  it('under charge, the same currency with no pause written is on, as before (t-1245)', async () => {
+    fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      ...ACCOUNT,
+      currency: 'usd',
+      topUpPriceRoseAt: null,
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
     const view = await topUpView(ORG, NOW);
     expect(view.state).toBe('on');
     expect(view.priceRise).toBeNull();

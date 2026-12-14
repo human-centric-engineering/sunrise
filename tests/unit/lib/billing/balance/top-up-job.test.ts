@@ -1303,7 +1303,8 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
   });
 
   it('pauses, and now emails (t-1241), when the pack has no price in the consent’s currency', async () => {
-    st.txAccount.currency = 'eur';
+    // The account in the consent's currency: one that differs is t-1245's pause.
+    st.txAccount.currency = 'usd';
     listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 900n } });
     st.consent = { id: 'consent_1', currency: 'usd', priceMinor: 1000n, packKey: 'starter' };
     const result = await balanceTopUps(NOW);
@@ -1316,7 +1317,7 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     ).toBe('pack_no_price');
   });
 
-  it('pauses, and logs, when the account’s currency is not the consent’s, even if the consent’s price held (review round 1)', async () => {
+  it('pauses for the currency, and says so (t-1245), when the account’s currency is not the consent’s, even if the consent’s price held', async () => {
     // Agreed in GBP while the account had no currency; it was fixed in EUR since.
     st.txAccount.currency = 'eur';
     listPrice(1000n, { eur: { ...GBP_PRICE, priceMinor: 5000n } });
@@ -1325,16 +1326,14 @@ describe('balanceTopUps: a price above the one agreed (t-1229)', () => {
     expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      'billing: the top-up is in a currency other than the consent’s; paused',
-      {
-        orgId: ORG,
-        packKey: 'starter',
-        consentId: 'consent_1',
-        consentCurrency: 'gbp',
-        currency: 'eur',
-      }
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      'billing: the org’s currency is not the one its top-up was agreed in; paused',
+      { orgId: ORG, consentId: 'consent_1', consentCurrency: 'gbp', currency: 'eur' }
     );
+    expect(
+      (mockSendEmail.mock.calls[0][0] as { react: { props: { reason: string } } }).react.props
+        .reason
+    ).toBe('currency_changed');
   });
 
   it('under charge, charges an org a former pause rule left paused, and lifts that pause (review round 2)', async () => {
@@ -1608,19 +1607,20 @@ describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s c
     expect(mockLogger.error).not.toHaveBeenCalled();
   });
 
-  it('under charge, looks for the price in the currency charged: on sale there, it is charged (review round 1)', async () => {
+  it('under charge, an account moved to a currency the pack is on sale in is not charged: the currency pauses it (t-1245)', async () => {
     fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
     // Agreed in USD; the account's currency was fixed to GBP since; the pack lists GBP only.
     st.consent = { ...(st.consent ?? { id: 'c', priceMinor: 1000n }), currency: 'usd' };
     st.txAccount.currency = 'gbp';
     listNow([PACK]);
     const result = await balanceTopUps(NOW);
-    expect(result.charged).toBe(1);
-    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
-    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    expect(stoppedEmails()[0].react.props).toMatchObject({ reason: 'currency_changed' });
   });
 
-  it('under charge, names the currency charged when the pack has no price in it', async () => {
+  it('under charge, the currency is told before the pack: one with no price in the new currency is a currency pause (t-1245)', async () => {
     fake.charging = { ...(fake.charging as object), topUpPriceRise: 'charge' };
     st.txAccount.currency = 'eur';
     listNow([PACK]);
@@ -1628,7 +1628,7 @@ describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s c
     expect(chargeForPack).not.toHaveBeenCalled();
     expect(
       (mockSendEmail.mock.calls[0][0] as { react: { props: Record<string, unknown> } }).react.props
-    ).toMatchObject({ reason: 'pack_no_price', currencyCode: 'EUR' });
+    ).toMatchObject({ reason: 'currency_changed', currencyCode: 'EUR' });
   });
 
   it('emails nobody when another tick paused it first, under the lock', async () => {
@@ -1637,6 +1637,152 @@ describe('balanceTopUps: a pack withdrawn, or with no price in the consent’s c
     await balanceTopUps(NOW);
     expect(mockSendEmail).not.toHaveBeenCalled();
     expect(chargeForPack).not.toHaveBeenCalled();
+  });
+});
+
+// ─── t-1245: the org's billing currency changed after the consent ──────────
+
+describe('balanceTopUps: the org’s currency is not the one its maximum was agreed in (t-1245)', () => {
+  /** The pause written once, as the conditional update does. */
+  function pauseOnce(): void {
+    mockPrisma.orgBillingAccount.updateMany.mockImplementation(
+      async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (!('topUpPriceRoseAt' in args.data)) return { count: 1 };
+        if (st.txAccount.topUpPriceRoseAt !== null) return { count: 0 };
+        st.txAccount.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        st.account.topUpPriceRoseAt = args.data.topUpPriceRoseAt;
+        return { count: 1 };
+      }
+    );
+  }
+
+  const USD_PACK = {
+    ...PACK,
+    prices: { gbp: GBP_PRICE, usd: { ...GBP_PRICE, priceMinor: 1300n } },
+  };
+
+  function stopped() {
+    return mockSendEmail.mock.calls.map(
+      (c) =>
+        c[0] as { to: string; idempotencyKey: string; react: { props: Record<string, unknown> } }
+    );
+  }
+
+  beforeEach(() => {
+    pauseOnce();
+    // Consent in GBP (st.consent); staff moved the account to USD since.
+    st.txAccount.currency = 'usd';
+    const version = { id: 'ver_1', content: { packs: [USD_PACK] } };
+    mockResolvePricing.mockResolvedValue({ version });
+    mockPublishedVersion.mockResolvedValue(version);
+  });
+
+  it.each(['pause', 'charge'] as const)(
+    'under %s: pauses once, emails everyone who may buy once, and charges nothing over three ticks',
+    async (rule) => {
+      fake.charging = { ...(fake.charging as object), topUpPriceRise: rule };
+      const results = [
+        await balanceTopUps(NOW),
+        await balanceTopUps(NOW),
+        await balanceTopUps(NOW),
+      ];
+
+      expect(results.map((r) => r.charged)).toEqual([0, 0, 0]);
+      expect(mockPrisma.billingPayment.create).not.toHaveBeenCalled();
+      expect(chargeForPack).not.toHaveBeenCalled();
+      expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+      // Its own reason's column: a declined card's pause is not touched.
+      expect(st.txAccount.topUpPausedAt).toBeNull();
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+      const emails = stopped();
+      expect(emails.map((e) => e.to)).toEqual(['one@acme.test', 'two@acme.test']);
+      expect(emails[0].react.props).toMatchObject({
+        reason: 'currency_changed',
+        packLabel: 'Starter',
+        currencyCode: 'USD',
+        // The maximum written in the currency it was agreed in, not the new one.
+        maximum: '£50.00',
+        // New terms are agreed to on the billing page; a pack bought does not resume it.
+        billingUrl: 'https://app.test/admin/billing',
+      });
+      expect(emails[0].idempotencyKey).toBe(
+        `top-up-stopped:${ORG}:currency_changed:currency:consent_1:usd:u1`
+      );
+      expect((mockSendEmail.mock.calls[0][0] as { subject: string }).subject).toBe(
+        // The translator is a stand-in here: the subject's reason, not its words.
+        'subject:{"org":"Acme","reason":"currency_changed"}'
+      );
+    }
+  );
+
+  it('agreeing to new terms in the new currency resumes it, charged in that currency', async () => {
+    await balanceTopUps(NOW);
+    expect(st.txAccount.topUpPriceRoseAt).toEqual(NOW);
+    // What agreeing does (setTopUp): a new consent in USD, the pause lifted.
+    st.consent = {
+      ...(st.consent ?? { id: 'c', priceMinor: 0n }),
+      id: 'consent_2',
+      currency: 'usd',
+      priceMinor: 1300n,
+    };
+    st.txAccount.topUpPriceRoseAt = null;
+    st.account.topUpPriceRoseAt = null;
+    mockSendEmail.mockClear();
+
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currency: 'usd', expectedMinor: 1300n }),
+      })
+    );
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(['pause', 'charge'] as const)(
+    'under %s: a consent and account in the same currency are charged as before',
+    async (rule) => {
+      fake.charging = { ...(fake.charging as object), topUpPriceRise: rule };
+      st.txAccount.currency = 'gbp';
+      const result = await balanceTopUps(NOW);
+      expect(result.charged).toBe(1);
+      expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ currency: 'gbp', expectedMinor: 1000n }),
+        })
+      );
+      expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    }
+  );
+
+  it('an account with no currency of its own is charged in the consent’s', async () => {
+    st.txAccount.currency = null;
+    const result = await balanceTopUps(NOW);
+    expect(result.charged).toBe(1);
+    expect(st.txAccount.topUpPriceRoseAt).toBeNull();
+  });
+
+  it('emails nobody when another tick paused it first, under the lock', async () => {
+    st.txAccount.topUpPriceRoseAt = new Date('2026-12-14T00:00:00.000Z');
+    await balanceTopUps(NOW);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('names the pack as the consent’s version did when the list in force no longer holds it', async () => {
+    const version = { id: 'ver_2', content: { packs: [] } };
+    mockResolvePricing.mockResolvedValue({ version });
+    mockPublishedVersion.mockImplementation(async (id: string) =>
+      id === 'ver_1' ? VERSION : version
+    );
+    await balanceTopUps(NOW);
+    expect(stopped()[0].react.props).toMatchObject({
+      reason: 'currency_changed',
+      packLabel: 'Starter',
+    });
   });
 });
 

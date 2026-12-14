@@ -332,6 +332,16 @@ type Reserved =
         currency: string;
         once: string;
       };
+      /** The org's billing currency is not the one its maximum was agreed in: paused, tell them once (t-1245). */
+      tellCurrency?: {
+        packLabel: string;
+        /** The consent's currency, which the maximum is in. */
+        agreedCurrency: string;
+        maximumMinor: bigint;
+        /** The org's billing currency now, which a top-up would be charged in. */
+        currency: string;
+        once: string;
+      };
     };
 
 async function reserve(
@@ -403,6 +413,38 @@ async function reserve(
       });
       return none;
     }
+    // The org's billing currency changed after the consent was agreed
+    // (t-1245): a top-up would be charged in it, and a maximum agreed in
+    // another currency cannot bound that charge. So under any rule for a
+    // rise top-up pauses as for a withdrawn pack (only agreeing to new terms,
+    // in the new currency, lifts it) and those told are emailed once. The
+    // conditional write pauses once: a later tick finds it paused and does
+    // nothing, with no error each tick. Before the pack's checks, since no
+    // price in either currency can be charged under these terms.
+    if (account.currency !== null && account.currency !== consent.currency) {
+      const paused = await tx.orgBillingAccount.updateMany({
+        where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
+        data: { topUpPriceRoseAt: now, topUpDueAt: null },
+      });
+      if (paused.count === 0) return none;
+      logger.info('billing: the org’s currency is not the one its top-up was agreed in; paused', {
+        orgId,
+        consentId: consent.id,
+        consentCurrency: consent.currency,
+        currency: account.currency,
+      });
+      const listed = pricing.version.content.packs.find((p) => p.key === account.topUpPackKey);
+      return {
+        payment: null,
+        tellCurrency: {
+          packLabel: listed?.label ?? (await agreedPack(consent)).label ?? account.topUpPackKey,
+          agreedCurrency: consent.currency,
+          maximumMinor: account.topUpMonthlyMaximumMinor,
+          currency: account.currency,
+          once: `currency:${consent.id}:${account.currency}`,
+        },
+      };
+    }
     // A pack withdrawn from the price list in force, or still listed with no
     // price in the consent's currency (t-1241): nothing can be charged under
     // any rule, so top-up pauses as for a price rise (only agreeing to new
@@ -437,39 +479,26 @@ async function reserve(
         },
       };
     }
-    const currency = account.currency ?? consent.currency;
+    // The consent's currency: one that differs paused above (t-1245).
+    const currency = consent.currency;
     // Step 3 (t-1229): a price above the one agreed is not charged under
     // `pause`. Compared in the consent's currency, the list's price against
     // the price the consent recorded, as shown when agreed, with no tax
     // estimated; a price that stopped including tax at the same or a higher
-    // amount is a rise too (t-1241). A charge in a currency other than the
-    // consent's (an account whose currency was fixed after it was agreed)
-    // cannot be shown not to have risen, so it is not charged either, and
-    // paused with no email (review round 1). Under the lock, so racing ticks
-    // pause once, and the conditional write tells them once.
-    if (topUpPriceRiseOf(charging) === 'pause') {
-      const listed = currency === consent.currency ? pack.prices[consent.currency] : undefined;
-      const rise = listed
-        ? priceRise(
-            { priceMinor: consent.priceMinor, taxInclusive: await consentTaxInclusive(consent) },
-            listed
-          )
-        : null;
-      if (!listed || rise) {
+    // amount is a rise too (t-1241). Under the lock, so racing ticks pause
+    // once, and the conditional write tells them once.
+    const listed = pack.prices[currency];
+    if (topUpPriceRiseOf(charging) === 'pause' && listed) {
+      const rise = priceRise(
+        { priceMinor: consent.priceMinor, taxInclusive: await consentTaxInclusive(consent) },
+        listed
+      );
+      if (rise) {
         const paused = await tx.orgBillingAccount.updateMany({
           where: { orgId, topUpEnabled: true, topUpPriceRoseAt: null },
           data: { topUpPriceRoseAt: now, topUpDueAt: null },
         });
-        if (paused.count > 0 && !listed) {
-          logger.warn('billing: the top-up is in a currency other than the consent’s; paused', {
-            orgId,
-            packKey: pack.key,
-            consentId: consent.id,
-            consentCurrency: consent.currency,
-            currency,
-          });
-        }
-        if (paused.count === 0 || !listed) return none;
+        if (paused.count === 0) return none;
         logger.info('billing: the top-up pack’s price rose above the price agreed; paused', {
           orgId,
           packKey: pack.key,
@@ -489,7 +518,7 @@ async function reserve(
         };
       }
     }
-    const price = pack.prices[currency];
+    const price = listed;
     if (!price) {
       logger.error('billing: the top-up pack is not on sale in the org’s currency; none charged', {
         orgId,
@@ -611,6 +640,23 @@ async function chargeNew(
           rose.reason,
           { packLabel: rose.packLabel, maximumMinor: 0n, currency: rose.currency, prices: rose },
           rose.once
+        )
+      );
+    }
+    const moved = reserved.tellCurrency;
+    if (moved) {
+      await sendQuietly(() =>
+        emailStopped(
+          orgId,
+          'currency_changed',
+          {
+            packLabel: moved.packLabel,
+            maximumMinor: moved.maximumMinor,
+            // The maximum is written in the currency it was agreed in.
+            maximumCurrency: moved.agreedCurrency,
+            currency: moved.currency,
+          },
+          moved.once
         )
       );
     }
@@ -952,6 +998,8 @@ async function emailStopped(
     packLabel: string;
     maximumMinor: bigint;
     currency: string;
+    /** The maximum's currency when it is not `currency` (t-1245). */
+    maximumCurrency?: string;
     /** For `price_rise`: the price agreed and the price now, in `currency`. */
     prices?: { agreedMinor: bigint; currentMinor: bigint };
   },
@@ -971,7 +1019,11 @@ async function emailStopped(
         orgName: found.org,
         reason,
         packLabel: detail.packLabel,
-        maximum: moneyIn(owner.where.locale, detail.maximumMinor, detail.currency),
+        maximum: moneyIn(
+          owner.where.locale,
+          detail.maximumMinor,
+          detail.maximumCurrency ?? detail.currency
+        ),
         ...(detail.prices
           ? {
               agreedPrice: moneyIn(owner.where.locale, detail.prices.agreedMinor, detail.currency),

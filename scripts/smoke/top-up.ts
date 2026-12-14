@@ -31,6 +31,10 @@
  *     charge nothing and pause once, and agreeing again lifts it.
  *   • **A pack withdrawn** (t-1241): three ticks charge nothing and write no
  *     payment, the pause is written once, and choosing another pack resumes.
+ *   • **The billing currency changed after the consent** (t-1245): agreed
+ *     in GBP, the account moved to USD; under `pause` and under `charge`
+ *     three ticks charge nothing and pause once, and agreeing to new terms
+ *     in USD resumes it, charged in USD.
  *   • The balance is the sum of the org's entries throughout.
  *
  * With `STRIPE_MOCK_URL` set, a last section drives the real Stripe
@@ -630,6 +634,100 @@ async function main(): Promise<void> {
       'choosing another pack and agreeing to its terms resumes top-up (state on)'
     );
     check(s.sum === s.balance, `balance equals the sum of entries (${fmt(s.sum)})`);
+
+    // ─── t-1245: the billing currency changed after the consent ──────────────
+    console.log('\nThe billing currency changed after the consent (t-1245)');
+    const charging = {
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp', 'usd'],
+      rule: 'cost_plus_markup',
+      topUpMaximumIncludesTax: true,
+    } as const;
+    setAiCharging({ ...charging, topUpPriceRise: 'pause' });
+    const bothId = await fixtureVersion(`${FIXTURE_NOTE}: GBP and USD (t-1245)`, [
+      {
+        ...smokePack(false),
+        prices: {
+          ...smokePack(false).prices,
+          usd: { micros: PACK_MICROS, priceMinor: 1_300n, taxInclusive: false, taxAt: 'purchase' },
+        },
+      },
+    ]);
+    const orgD = await makeOrg('d', bothId, owner.id);
+    orgIds.push(orgD);
+    await optIn(orgD, owner.id, 10_000n);
+    await startPackCheckout(orgD, PACK);
+    const dBought = checkouts.at(-1);
+    if (!dBought) throw new Error('smoke: no checkout was made');
+    const dPaid = payment(dBought);
+    payments.set(dPaid.ref, dPaid);
+    await deliver(dPaid.ref, orgD);
+    s = await state(orgD);
+    check(
+      s.account?.currency === 'gbp' &&
+        s.consents.at(-1)?.currency === 'gbp' &&
+        (await topUpView(orgD)).state === 'on',
+      'agreed to a £100.00 monthly maximum in GBP, card saved'
+    );
+    // Staff move the org to USD since.
+    await runAsOrg(orgD, () =>
+      prisma.orgBillingAccount.update({ where: { orgId: orgD }, data: { currency: 'usd' } })
+    );
+    await debit(orgD, 8_000_000n);
+    const dBefore = charges.length;
+    for (const rule of ['pause', 'charge'] as const) {
+      setAiCharging({ ...charging, topUpPriceRise: rule });
+      const ticks = [
+        await balanceTopUpsFor(orgD),
+        await balanceTopUpsFor(orgD),
+        await balanceTopUpsFor(orgD),
+      ];
+      s = await state(orgD);
+      const movedView = await topUpView(orgD);
+      const firstPause = s.account?.topUpPriceRoseAt ?? null;
+      await balanceTopUpsFor(orgD);
+      const again = await state(orgD);
+      check(
+        ticks.every((r) => r.charged === 0) &&
+          charges.length === dBefore &&
+          s.topUps.length === 0 &&
+          firstPause !== null &&
+          again.account?.topUpPriceRoseAt?.getTime() === firstPause.getTime() &&
+          movedView.state === 'price_rose' &&
+          movedView.priceRise?.cause === 'currency' &&
+          movedView.priceRise.currency === 'gbp' &&
+          movedView.currency === 'usd',
+        `under ${rule}: nothing charged, no payment written, paused once (state ${movedView.state}, cause ${movedView.priceRise?.cause ?? '-'})`
+      );
+      // The next rule starts from no pause, to show it pauses too.
+      await runAsOrg(orgD, () =>
+        prisma.orgBillingAccount.update({
+          where: { orgId: orgD },
+          data: { topUpPriceRoseAt: null, topUpDueAt: new Date() },
+        })
+      );
+    }
+    // Paused again under charge, then new terms agreed in USD.
+    await balanceTopUpsFor(orgD);
+    const usd = await optIn(orgD, owner.id, 10_000n);
+    s = await state(orgD);
+    check(
+      usd.terms.currency === 'usd' &&
+        s.consents.at(-1)?.currency === 'usd' &&
+        s.account?.topUpPriceRoseAt === null,
+      'agreeing to new terms in USD lifts the pause'
+    );
+    await balanceTopUpsFor(orgD);
+    s = await state(orgD);
+    check(
+      charges.length === dBefore + 1 &&
+        charges.at(-1)?.currency === 'usd' &&
+        s.topUps.length === 1 &&
+        s.topUps[0].currency === 'usd' &&
+        s.topUps[0].expectedMinor === 1_300n,
+      'the next tick charges the pack once, in USD at $13.00'
+    );
+    setAiCharging({ ...charging, currencies: ['gbp'] });
   } finally {
     await cleanUp(orgIds, owner.id);
   }
