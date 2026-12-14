@@ -367,7 +367,9 @@ export interface DecideRefundInput {
  * Refused: `NOT_PREPAID` while the app does not charge for AI use;
  * `NOT_FOUND` for a record that is not this org's; `ALREADY_DECIDED` once
  * decided (by anyone, the rule included); `INVALID` for a refund that failed
- * at the provider before it was decided, or a reason empty or too long.
+ * at the provider before it was decided, while a failed refund of the same
+ * payment that removed credits is not settled (t-1243), or a reason empty or
+ * too long.
  */
 export async function decideRefund(
   orgId: string,
@@ -393,6 +395,26 @@ export async function decideRefund(
       select: RECORD_SELECT,
     });
     if (!record) throw new BalanceError('NOT_FOUND', 'That refund record was not found');
+    // Staff give a failed refund's credits back first, then decide the new
+    // record (t-1243): decided first, it would remove nothing against credits
+    // later given back.
+    if (record.decidedAt === null && record.failedAt === null) {
+      const unsettled = await ledger.tx.billingPaymentReversal.findFirst({
+        where: {
+          paymentId: record.paymentId,
+          failedAt: { not: null },
+          failureSettledAt: null,
+          removedMicros: { gt: 0n },
+        },
+        select: { id: true },
+      });
+      if (unsettled) {
+        throw new BalanceError(
+          'INVALID',
+          'recordId: a failed refund of this payment removed credits and is not settled; settle it first'
+        );
+      }
+    }
     return decideLocked(ledger, record, input.decision, reason, input.actor);
   });
 }

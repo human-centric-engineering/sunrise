@@ -193,7 +193,7 @@ export async function balanceTopUps(now: Date = new Date()): Promise<TopUpRunRes
     if (notified !== null && notified.getTime() >= utcMonthOf(now).from.getTime()) return result;
   }
   if ((await readSpendableBalance(orgId, now)) >= threshold) {
-    await clearMark(orgId);
+    if (account.topUpDueAt !== null) await clearMark(orgId);
     return result;
   }
   await chargeNew(provider, orgId, now, result);

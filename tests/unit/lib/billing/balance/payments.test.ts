@@ -889,6 +889,36 @@ describe('reconcilePayment: refunds and lost disputes kept as records (§144 t-1
     expectInvariants();
   });
 
+  it('refuses a person deciding a new record before the failed refund is settled (t-1243)', async () => {
+    const row = await paid();
+    const first = { ref: 're_a', amountMinor: 1000n, reason: null, note: null };
+    rule({ action: 'remove', micros: LOT, reach: 'pack' });
+    await reconcile(
+      provider(row, { refundedMinor: 1000n, refunds: [{ ...first, status: 'standing' }] })
+    );
+    mockAiCharging.mockReturnValue({});
+    await reconcile(
+      provider(row, {
+        refundedMinor: 0n,
+        refunds: [{ ...first, status: 'failed' }],
+        dispute: 'lost',
+      })
+    );
+    const dispute = recordsOf(row).find((r) => r.kind === 'DISPUTE');
+    if (!dispute) throw new Error('no dispute record');
+    const refused = await decideRefund(ORG, dispute.id, {
+      decision: { action: 'remove', micros: LOT, reach: 'below_zero' },
+      reason: 'lost dispute',
+      actor: STAFF,
+    }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(BalanceError);
+    expect(refused).toMatchObject({
+      code: 'INVALID',
+      message: expect.stringContaining('settle it first'),
+    });
+    expect(recordsOf(row).find((r) => r.kind === 'DISPUTE')).toMatchObject({ decidedAt: null });
+  });
+
   it('asks the rule again once no failed refund waits to be settled (t-1243)', async () => {
     const row = await paid();
     const first = { ref: 're_a', amountMinor: 400n, reason: null, note: null };

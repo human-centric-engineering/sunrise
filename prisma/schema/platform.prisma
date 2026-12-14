@@ -564,7 +564,7 @@ model BillingLot {
   /// The version its amount was read from (an allowance, a pack).
   priceBookVersionId String?
   priceBookVersion   PriceBookVersion? @relation(fields: [priceBookVersionId], references: [id], onDelete: Restrict)
-  /// ALLOWANCE: the plan and the period it is for. One per org, plan and period start.
+  /// ALLOWANCE: the plan and the period it is for. One per org and period start, whatever the plan (checked under the account row; the unique key below holds per plan).
   planKey            String?
   periodStart        DateTime?
   /// OFFLINE_PURCHASE: the operator's own reference (an invoice number).

@@ -1270,8 +1270,9 @@ between runs never lets a lapsed lot be spent.
 - for a plan assigned by hand, by the same job at the start of each UTC
   month, expiring at the month's end.
 
-Unique on (org, plan, period start), so a replayed webhook or a second
-instance makes one. The amount is the allowance in the version the org is on
+One per org and period start, whatever the plan (t-1243): checked under the
+account row, with a unique key on (org, plan, period start) behind it, so a
+replayed webhook or a second instance makes one. The amount is the allowance in the version the org is on
 when the period starts. An org that changes plan mid-period keeps the lot it
 has and gets the new plan's at the next period.
 

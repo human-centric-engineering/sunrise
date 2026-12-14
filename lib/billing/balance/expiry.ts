@@ -146,7 +146,9 @@ export async function ensurePlanAllowance(orgId: string, now: Date): Promise<boo
       now
     );
   } catch (error) {
-    // A second instance made it first: the unique key is the backstop.
+    // A second instance made it first. The unique key is the backstop for
+    // the same plan; for two plans in one period, the account row's lock and
+    // the check under it are (t-1243).
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return false;
     }

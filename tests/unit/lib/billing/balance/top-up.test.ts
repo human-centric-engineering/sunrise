@@ -1009,6 +1009,36 @@ describe('topUpView', () => {
     expect(view.settings.maximumIncludesTax).toBe(false);
   });
 
+  it('counts with tax, as the job does, when the open consent agreed to a maximum including it (t-1243)', async () => {
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: CREDITS,
+      currencies: ['usd'],
+      topUpMaximumIncludesTax: false,
+    };
+    account();
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({
+      id: 'consent_1',
+      agreedAt: NOW,
+      userId: null,
+      text: 'terms',
+      locale: 'en',
+      packKey: 'starter',
+      currency: 'usd',
+      priceMinor: 1000n,
+      priceBookVersionId: 'ver_1',
+      maximumIncludesTax: true,
+    });
+    mockPrisma.billingPayment.findMany.mockResolvedValue([
+      { expectedMinor: 1000n, taxInclusive: false, amountMinor: 1000n, taxMinor: 200n },
+    ]);
+
+    const view = await topUpView(ORG, NOW);
+
+    expect(view.month.chargedMinor).toBe(1200n);
+    expect(view.settings.maximumIncludesTax).toBe(true);
+  });
+
   it('is unavailable with reason provider_cannot and the sentence, still showing the settings in force', async () => {
     provider.key = 'paddle';
     provider.capabilities = undefined;

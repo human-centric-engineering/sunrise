@@ -416,8 +416,8 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // payments through the row policy. Every tick: a balance below its
     // threshold may refuse new work until it is topped up. At rest (no AI
     // charging) it makes no query; an org with no account, one read; any
-    // other with top-up on, three (its account, any top-up in flight, and its
-    // spendable balance).
+    // other with top-up on, four (its account, any top-up in flight, and its
+    // spendable balance's two).
     scope: 'per-org',
     intervalMs: 0,
     run: () => balanceTopUps(),
