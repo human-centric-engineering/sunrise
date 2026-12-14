@@ -860,12 +860,16 @@ cost row.
   the exactly-once key.
 
 **Entries are append-only.** A trigger on `billing_ledger_entry` raises on
-any `UPDATE` except one that changes `orgId` to null and no other column (an
-org's erasure), and on any `DELETE` of a row whose `orgId` is not null. So a
-live org's ledger cannot be changed or cut short, and the retention job can
+any `UPDATE` except one that changes `orgId` to null and no other column
+once no `org` row has that id (an org's erasure: the foreign key's
+`SET NULL` runs after the org row is deleted, t-1244), and on any `DELETE`
+of a row whose `orgId` is not null. So a live org's ledger cannot be
+changed, cut short, or detached and then deleted, and the retention job can
 still delete a detached record when its time comes
 ([Privacy](#privacy-export-and-erasure)). A correction is a new `ADJUSTMENT`
-entry.
+entry. The other detached financial tables (lots, payments, refund records,
+top-up consents) have no such trigger: the ledger is the record the balance
+must equal, and they are guarded by the app's own writers only.
 
 **`costLogId` is a plain column, not a foreign key.** Cost rows are pruned
 on their own schedule (`pruneCostLogs`, `lib/orchestration/retention.ts`),

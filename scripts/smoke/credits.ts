@@ -43,10 +43,13 @@
  *   • **A shortfall, and its settlement** by the next lot.
  *   • **New work is refused below the reserve** with the `balance` code, and
  *     admitted work is not.
- *   • **An entry cannot be updated or deleted**, through Prisma or raw SQL.
+ *   • **An entry cannot be updated or deleted**, through Prisma or raw SQL,
+ *     nor detached and then deleted while its org exists (t-1244).
  *   • **A lot lapses** on the hourly job.
  *   • **Erasing the org keeps its lots and ledger**, detached, and the audit
- *     row records the balance.
+ *     row records the balance; the retention prune then deletes the entries
+ *     once the period has passed (t-1244; on a database with no older
+ *     detached records, so it deletes nobody else's early).
  *
  * It turns AI charging on itself (`setAiCharging`), since
  * `lib/app/*` ships with none. The price book version it pins its org to is
@@ -68,7 +71,7 @@ import {
   recordChargeFailure,
 } from '@/lib/billing/balance/charge';
 import { debitBalance, refundDebit } from '@/lib/billing/balance/debit';
-import { balanceExpiry } from '@/lib/billing/balance/expiry';
+import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
 import { forgetBalances, withAdmittedWork } from '@/lib/billing/balance/gate';
 import {
   grantBalance,
@@ -77,7 +80,7 @@ import {
 } from '@/lib/billing/balance/staff';
 import { settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
 import { mayStartWork } from '@/lib/billing/balance/start';
-import { aiCharging } from '@/lib/billing/plans';
+import { aiCharging, financialRecordRetentionYears } from '@/lib/billing/plans';
 import { prisma } from '@/lib/db/client';
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
 import { spendCapRefusal } from '@/lib/orchestration/llm/spend-caps';
@@ -791,6 +794,33 @@ async function main(): Promise<void> {
       (error: unknown) => String(error).includes('cannot be deleted')
     );
     check(deleteRefused, 'a delete through raw SQL is refused');
+    // t-1244: the null-out erasure uses is refused while the org exists, so a
+    // live org's entry cannot be detached and then deleted.
+    const detachRefused = await runAsSystem(
+      'smoke:credits raw detach',
+      () =>
+        prisma.$executeRaw`UPDATE "billing_ledger_entry" SET "orgId" = NULL WHERE "id" = ${anyEntry.id}`
+    ).then(
+      () => false,
+      (error: unknown) => String(error).includes('still exists and cannot be detached')
+    );
+    check(detachRefused, 'detaching a live org’s entry through raw SQL is refused');
+    const detachedThenDeleted = await runAsSystem('smoke:credits detach then delete', () =>
+      prisma.$transaction([
+        prisma.$executeRaw`UPDATE "billing_ledger_entry" SET "orgId" = NULL WHERE "id" = ${anyEntry.id}`,
+        prisma.$executeRaw`DELETE FROM "billing_ledger_entry" WHERE "id" = ${anyEntry.id}`,
+      ])
+    ).then(
+      () => true,
+      () => false
+    );
+    const stillHeld = await runAsOrg(id, () =>
+      prisma.billingLedgerEntry.findUnique({ where: { id: anyEntry.id }, select: { orgId: true } })
+    );
+    check(
+      !detachedThenDeleted && stillHeld?.orgId === id,
+      'detaching then deleting it in one transaction is refused, and it still belongs to its org'
+    );
 
     console.log('\nA lot lapses');
     const lapsing = await grantBalance(id, {
@@ -839,6 +869,53 @@ async function main(): Promise<void> {
       'the erasure audit row records the balance it held'
     );
     check(entryCount > 0, `${entryCount} entries were written in all`);
+
+    console.log('\nThe retention prune still deletes detached entries');
+    // The real prune, with its clock set so the retention period has just
+    // passed for every entry this run wrote. It deletes every detached
+    // record older than that, so it runs only when none from before this run
+    // exists (a fresh database); otherwise it is skipped, saying so, rather
+    // than delete another erased org's records early.
+    const fromBefore = { orgId: null, createdAt: { lt: startedAt } };
+    const older = await runAsSystem('smoke:credits older detached rows', async () => {
+      const counts = await Promise.all([
+        prisma.billingLedgerEntry.count({ where: fromBefore }),
+        prisma.billingLot.count({ where: fromBefore }),
+        prisma.billingPayment.count({ where: fromBefore }),
+        prisma.billingPaymentReversal.count({
+          where: { orgId: null, learnedAt: { lt: startedAt } },
+        }),
+        prisma.topUpConsent.count({ where: { orgId: null, agreedAt: { lt: startedAt } } }),
+      ]);
+      return counts.reduce((sum, n) => sum + n, 0);
+    });
+    if (older > 0) {
+      console.log(
+        `  – skipped: ${older} detached financial records from before this run would be pruned with it`
+      );
+    } else {
+      const newest = await runAsSystem('smoke:credits newest detached row', () =>
+        prisma.billingLedgerEntry.findFirst({
+          where: { orgId: null, createdAt: { gte: startedAt } },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        })
+      );
+      const pruneAt = new Date((newest?.createdAt ?? new Date()).getTime() + 1);
+      pruneAt.setUTCFullYear(pruneAt.getUTCFullYear() + financialRecordRetentionYears());
+      const pruned = await runAsSystem('smoke:credits prune', () =>
+        pruneDetachedFinancialRecords(pruneAt)
+      );
+      const left = await runAsSystem('smoke:credits detached rows left', () =>
+        prisma.billingLedgerEntry.count({
+          where: { orgId: null, costLogId: { in: costRowIds } },
+        })
+      );
+      check(
+        pruned.entriesDeleted >= kept && left === 0,
+        `after the period the prune deletes the erased org’s entries (${pruned.entriesDeleted} deleted, ${left} left)`
+      );
+    }
   } finally {
     await cleanUp(orgId, erased, costRowIds);
   }
