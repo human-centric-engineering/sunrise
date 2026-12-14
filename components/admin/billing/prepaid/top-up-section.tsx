@@ -555,8 +555,9 @@ interface StateBoxProps {
 function tagOf(
   state: Exclude<TopUpJson['state'], 'off'>,
   rise: TopUpJson['priceRise']
-): Exclude<TopUpJson['state'], 'off'> | 'price_tax' | 'pack_gone' {
+): Exclude<TopUpJson['state'], 'off'> | 'price_tax' | 'pack_gone' | 'currency_changed' {
   if (state !== 'price_rose') return state;
+  if (rise?.cause === 'currency') return 'currency_changed';
   if (rise?.cause === 'withdrawn' || rise?.cause === 'no_price') return 'pack_gone';
   if (rise?.cause === 'tax' && rise.currentMinor) return 'price_tax';
   return 'price_rose';
@@ -639,21 +640,32 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       // pack must be chosen, so the button says so.
       const packGone = rise?.cause === 'withdrawn' || rise?.cause === 'no_price';
       const base =
-        rise?.cause === 'withdrawn'
-          ? 'packWithdrawn'
-          : rise?.cause === 'no_price'
-            ? 'packNoPrice'
-            : rise?.cause === 'tax' && !gone
-              ? 'priceTax'
-              : gone
-                ? 'priceRoseGone'
-                : back
-                  ? 'priceRoseBack'
-                  : 'priceRose';
+        rise?.cause === 'currency'
+          ? 'currencyChanged'
+          : rise?.cause === 'withdrawn'
+            ? 'packWithdrawn'
+            : rise?.cause === 'no_price'
+              ? 'packNoPrice'
+              : rise?.cause === 'tax' && !gone
+                ? 'priceTax'
+                : gone
+                  ? 'priceRoseGone'
+                  : back
+                    ? 'priceRoseBack'
+                    : 'priceRose';
       const key = buyer ? base : (`${base}Viewer` as const);
       return (
         <div role="status" data-testid="top-up-state" className="space-y-2">
-          <p>{t(key, { ...values, currency: (rise?.currency ?? '').toUpperCase() })}</p>
+          <p>
+            {t(key, {
+              ...values,
+              currency: (rise?.currency ?? '').toUpperCase(),
+              // The currency change (t-1245): the org's now, and the one agreed in.
+              current:
+                rise?.cause === 'currency' ? (view.currency ?? '—').toUpperCase() : values.current,
+              agreedCurrency: (rise?.currency ?? '').toUpperCase(),
+            })}
+          </p>
           {buyer && onAgreeAgain && (
             <Button size="sm" onClick={onAgreeAgain}>
               {t(packGone ? 'choosePack' : 'agreeAgain')}

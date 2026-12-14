@@ -688,7 +688,9 @@ export async function consentTaxInclusive(consent: {
  * The currency a withdrawn pack's price is looked for in (t-1241, review
  * round 1): under `pause` the consent's, the only one its price can be shown
  * not to have risen in; under `charge` the one the job charges, the
- * account's, else the consent's.
+ * account's, else the consent's. An account currency other than the
+ * consent's pauses top-up before the pack is looked at (t-1245), so where
+ * the pack's state decides anything the two are the same.
  */
 export function packCurrency(
   charging: AiCharging | null,
@@ -799,9 +801,11 @@ export interface TopUpView {
      * the price now adds it; `withdrawn`, the pack has left the price list;
      * `no_price`, it is listed with no price in the currency it is looked for
      * in (the consent's, or under `charge` the one charged), which `currency`
-     * then names.
+     * then names; `currency` (t-1245), the org's billing currency is no longer
+     * the consent's, so the maximum agreed cannot bound a charge (`currency`
+     * names the consent's, and the view's own `currency` the org's now).
      */
-    cause: 'price' | 'tax' | 'withdrawn' | 'no_price';
+    cause: 'price' | 'tax' | 'withdrawn' | 'no_price' | 'currency';
     /** The pack's name: as the list in force has it, else as the consent's version did. */
     packLabel: string;
   } | null;
@@ -889,6 +893,9 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       ? packCurrency(charging, { currency: account?.currency ?? null }, consent)
       : null;
     const gone = version && goneIn && packKey ? packGone(version.version, packKey, goneIn) : null;
+    // The org's billing currency changed after the consent (t-1245): paused
+    // whatever the app's rule for a rise, as the job pauses it.
+    const moved = Boolean(consent && account?.currency && account.currency !== consent.currency);
     const enabled = account?.topUpEnabled === true;
     const { from, to } = utcMonthOf(now);
     const atMaximum =
@@ -901,7 +908,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       // Only while the app's rule pauses: under `charge` the job charges it (review round 2).
       else if (
         account.topUpPriceRoseAt &&
-        (!charging || topUpPriceRiseOf(charging) === 'pause' || gone !== null)
+        (!charging || topUpPriceRiseOf(charging) === 'pause' || gone !== null || moved)
       )
         state = 'price_rose';
       else if (account.topUpPausedAt) {
@@ -950,7 +957,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
               { ...account, topUpPriceRoseAt: account.topUpPriceRoseAt },
               consent,
               version?.version ?? null,
-              gone,
+              moved ? 'currency' : gone,
               goneIn ?? consent.currency
             )
           : null,
@@ -961,14 +968,15 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
 /**
  * What the paused state shows (t-1229, t-1241): the price agreed, the pack's
  * price now in the consent's currency, and why. Derived as the job derives
- * it: the account's pack, in the account's currency or else the consent's
- * (review round 3), so the page says what the job did.
+ * it: the account's pack, in the consent's currency, and an account currency
+ * that differs from the consent's is its own cause (t-1245), so the page says
+ * what the job did.
  */
 async function pausedFor(
-  account: { topUpPriceRoseAt: Date; topUpPackKey: string | null; currency: string | null },
+  account: { topUpPriceRoseAt: Date; topUpPackKey: string | null },
   consent: { packKey: string; currency: string; priceMinor: bigint; priceBookVersionId: string },
   version: PublishedPriceBookVersion | null,
-  gone: PackGone | null,
+  gone: PackGone | 'currency' | null,
   goneIn: string
 ): Promise<NonNullable<TopUpView['priceRise']>> {
   const agreed = await agreedPack(consent);
@@ -981,6 +989,8 @@ async function pausedFor(
     packLabel:
       version?.content.packs.find((p) => p.key === packKey)?.label ?? agreed.label ?? packKey,
   };
+  // Before the pack's state: the job pauses for the currency first (t-1245).
+  if (gone === 'currency') return { ...base, currentMinor: null, cause: 'currency' };
   if (gone) {
     return {
       ...base,
@@ -990,13 +1000,9 @@ async function pausedFor(
       cause: gone === 'no_price' ? 'no_price' : 'withdrawn',
     };
   }
-  // The price the job would charge, and only when it is in the consent's
-  // currency; else none, read as "no longer on sale at" the price agreed
-  // (review round 2).
-  const listed =
-    (account.currency ?? consent.currency) === consent.currency
-      ? version?.content.packs.find((p) => p.key === packKey)?.prices[consent.currency]
-      : undefined;
+  // The price the job would charge, in the consent's currency: a different
+  // account currency is the `currency` cause above (t-1245).
+  const listed = version?.content.packs.find((p) => p.key === packKey)?.prices[consent.currency];
   if (!listed) return { ...base, currentMinor: null, cause: 'price' };
   const rise = priceRise(
     { priceMinor: consent.priceMinor, taxInclusive: agreed.taxInclusive },

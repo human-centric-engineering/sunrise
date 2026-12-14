@@ -17,7 +17,9 @@ import { DEFAULT_EMAIL_LOCALE, emailTranslator } from '@/lib/email/translate';
  * maximum, the pack's price rising above the price agreed (t-1229) or
  * starting to add tax at the same or a higher price (`price_tax`), or the pack
  * withdrawn from the price list or left with no price in the consent's
- * currency (`pack_withdrawn`, `pack_no_price`, t-1241).
+ * currency (`pack_withdrawn`, `pack_no_price`, t-1241), or the org's billing
+ * currency no longer the one the maximum was agreed in (`currency_changed`,
+ * t-1245).
  */
 export type TopUpStoppedReason =
   | 'declined'
@@ -26,7 +28,8 @@ export type TopUpStoppedReason =
   | 'price_rise'
   | 'price_tax'
   | 'pack_withdrawn'
-  | 'pack_no_price';
+  | 'pack_no_price'
+  | 'currency_changed';
 
 /**
  * Automatic top-up stopped (§144 t-1218,
@@ -46,6 +49,11 @@ export type TopUpStoppedReason =
  * `pack_withdrawn` and `pack_no_price` (t-1241): the pack is no longer sold,
  * or has no price in the currency agreed, so nothing can be charged and
  * top-up paused until another pack's terms are agreed to. Sent once.
+ *
+ * `currency_changed` (t-1245): the org's billing currency changed after the
+ * terms were agreed, so a top-up would be charged in a currency the monthly
+ * maximum does not bound; top-up paused until the terms are agreed to again
+ * in the new currency. Sent once per consent and currency.
  */
 export interface TopUpStoppedEmailProps {
   orgName: string;
@@ -57,7 +65,10 @@ export interface TopUpStoppedEmailProps {
   /** For `price_rise`: the price agreed and the price now, already written as money. */
   agreedPrice?: string;
   newPrice?: string;
-  /** For `pack_no_price`: the currency agreed in, as its code (`GBP`). */
+  /**
+   * For `pack_no_price`: the currency agreed in, as its code (`GBP`). For
+   * `currency_changed`: the org's billing currency now (`USD`).
+   */
   currencyCode?: string;
   /** The org's billing page, where a pack is bought. */
   billingUrl: string;

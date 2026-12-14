@@ -117,6 +117,23 @@ describe('TopUpStoppedEmail', () => {
     expect(out).not.toContain('costs');
   });
 
+  it('says the billing currency changed, the maximum it was agreed at, and that the terms need agreeing again in it (t-1245)', async () => {
+    const out = await render(
+      <TopUpStoppedEmail {...base} reason="currency_changed" currencyCode="USD" />
+    );
+
+    expect(out).toContain('Automatic top-up is paused: the billing currency changed');
+    expect(out).toContain(
+      'The billing currency is now USD, but the monthly maximum of £250.00 for automatic top-up was agreed in another currency, so it cannot limit a charge in USD. The Standard pack was not bought. Nothing was charged and the balance has not changed.'
+    );
+    expect(out).toContain(
+      'Automatic top-up stays paused until its terms are agreed to again, in USD, on the billing page. Buying a pack does not resume it.'
+    );
+    expect(out).toContain('Open billing');
+    expect(out).not.toContain('Buy a pack');
+    expect(out).not.toContain('costs');
+  });
+
   it('names the org, the pack, and warns that new work may be refused', async () => {
     const out = await html('declined');
 

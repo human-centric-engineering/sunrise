@@ -833,6 +833,50 @@ describe('PrepaidTopUpSection: paused because the pack is not sold, or the price
   });
 });
 
+describe('PrepaidTopUpSection: paused because the billing currency changed (t-1245)', () => {
+  // Agreed in GBP (`priceRise.currency`); the org is billed in USD now (`currency`).
+  const MOVED = {
+    pausedAt: '2026-12-06T08:00:00.000Z',
+    currency: 'gbp',
+    agreedMinor: '1000',
+    currentMinor: null,
+    cause: 'currency' as const,
+    packLabel: 'Starter',
+  };
+  const short = (iso: string) =>
+    new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(
+      new Date(iso)
+    );
+
+  it('says the billing currency changed and asks a viewer who may buy to agree again in it', () => {
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd' }), {
+      buyHref: '#buy',
+    });
+    expect(screen.getByText('Paused: the billing currency changed')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      `The billing currency is now USD, but the terms for automatic top-up, with their monthly maximum, were agreed in GBP, so since ${short(MOVED.pausedAt)} no top-up has been charged. Read the terms in USD and agree to them to start again.`
+    );
+    // Not a price, nor a pack no longer sold.
+    expect(state.textContent).not.toMatch(/costs|no longer|£/);
+    expect(screen.getByRole('button', { name: 'Read the new terms' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose another pack' })).not.toBeInTheDocument();
+  });
+
+  it('reads the same to a viewer who may not buy, with nothing to press', () => {
+    renderSection(
+      makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd', mayChange: false })
+    );
+    expect(screen.getByText('Paused: the billing currency changed')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      `The billing currency is now USD, but the terms for automatic top-up, with their monthly maximum, were agreed in GBP, so since ${short(MOVED.pausedAt)} no top-up has been charged. It starts again once the terms are agreed to again in USD.`
+    );
+    expect(state.textContent).not.toMatch(/agree to them|buy a pack|owner/i);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
 describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale (review round 3)', () => {
   it('starts the form on a pack that is on sale, and fetches its terms', async () => {
     const user = userEvent.setup();

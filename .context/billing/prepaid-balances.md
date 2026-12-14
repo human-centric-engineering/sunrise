@@ -44,6 +44,8 @@ Each section describes the design whether or not its task has merged.
 | Credits only: the two other ways removed ([Not built](#not-built))    | t-1238 | **Built** |
 | Charging use made while billing setup was broken, once it is fixed    | t-1240 | **Built** |
 | Top-up pauses on a withdrawn pack or a price that starts adding tax   | t-1241 | **Built** |
+| A live org's ledger entry cannot be detached and then deleted         | t-1244 | **Built** |
+| Top-up pauses when the billing currency is not the consent's          | t-1245 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -151,6 +153,24 @@ the version it was agreed from (`consentTaxInclusive()`, `priceRise()` and
 (`TopUpView.priceRise.cause`). A member awaiting erasure is left out of both
 member queries behind top-up's emails. No migration. Calls recorded on
 t-1241.
+
+**What t-1244 built.** The ledger's trigger lets an entry's `orgId` be set
+to null only once no `org` row has it, so a live org's entry can no longer
+be detached and then deleted ([Entries are append-only](#the-ledger-lots-and-the-balance)).
+One migration, `20261215100000_ledger_detach_only_when_org_gone`, replacing
+the trigger function. `npm run smoke:credits` proves it against a real
+database, with the org's erasure and the retention prune. Calls recorded on
+t-1244.
+
+**What t-1245 built.** Owner ruling, 2026-12-14: a maximum agreed in one
+currency cannot bound a charge in another. So automatic top-up's job
+pauses, once and under either rule for a rise, an org whose billing
+currency is not the open consent's, and tells those told
+(`currency_changed`); the billing page's paused state says so
+(`TopUpView.priceRise.cause` `currency`). Agreeing to the terms again, in
+the new currency, lifts it. No migration: it is the same pause
+(`topUpPriceRoseAt`), told apart by comparing the two currencies. Calls
+recorded on t-1245.
 
 **What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
 `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
@@ -1787,10 +1807,16 @@ next section says. A card removed at the provider is found by the charge
      `PENDING` or `NEEDS_CUSTOMER`): **never two at once**, by a partial
      unique index as well as the check;
    - stops if the balance is back above the threshold;
+   - under any rule, stops if the org's billing currency (the account's)
+     is set and is not the open consent's (t-1245): a top-up would be
+     charged in it, and the monthly maximum was agreed in the consent's.
+     No payment is written, `topUpPriceRoseAt` is set once, and those told
+     get `emails/top-up-stopped.tsx` (`currency_changed`, naming the new
+     currency and the maximum in the one agreed) once per consent and
+     currency. So every check below runs in the consent's currency;
    - under any rule, stops if the pack has left the price list in force
      for the org, or is listed with no price in the consent's currency
-     (under `charge`, the currency it would be charged in: the account's,
-     else the consent's) (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and
+     (t-1241): no payment is written, `topUpPriceRoseAt` is set once, and
      those told get `emails/top-up-stopped.tsx` (`pack_withdrawn`, or
      `pack_no_price`, which says there is no price rather than a new one)
      once per consent and price list version. Nothing can be charged, so an
@@ -1896,6 +1922,18 @@ below means that list.
   of another pack lifts it. Under `charge` the job still looks each tick,
   finds the pause written and does nothing more, and a pack listed again is
   charged at its price, which lifts the pause, as for a price rise.
+- **The billing currency changed after the terms were agreed** (t-1245,
+  owner ruling, under any rule): the account's currency is set and is not
+  the open consent's, so a top-up would be charged in a currency the
+  monthly maximum does not bound. Nothing is charged and top-up pauses with
+  the price rise's reason, `topUpPriceRoseAt`, once; the job logs it once
+  and not every tick after. Those told are emailed once that the billing
+  currency changed and the terms need agreeing to again, and the billing
+  page says the same ("Paused: the billing currency changed"), read-only to
+  a viewer who may not buy, with "Read the new terms" for one who may.
+  Agreeing to the terms again, which renders them in the new currency,
+  lifts it. It is checked before the pack, so a pack with no price in the
+  new currency is told as the currency change.
 - **A price above the one agreed** (t-1229, under `pause`), or one that now
   adds tax where it included it (t-1241): nothing is
   charged and top-up pauses with its own reason, `topUpPriceRoseAt`, kept
@@ -1909,8 +1947,7 @@ below means that list.
   courtesy: nothing depends on it arriving. The pause holds only while the app's rule
   is `pause`: an app that moves to `charge` has a paused org charged at the
   next tick, which lifts it. A charge in a currency other than the
-  consent's (an account whose currency was fixed after agreeing) is paused
-  the same way, with no email.
+  consent's is the currency change above (t-1245), under any rule.
 - Either way the org's limits hold: with a balance below the reserve, new
   work is refused until it is topped up.
 
@@ -2233,6 +2270,7 @@ Each is recorded on t-1214 for the owner to change.
 | Staff are warned once a charge has waited an hour; the app may set another level (t-1233)   | 24 hours, fixed                                                  |
 | Use is charged only if chargeable when made, marked on the cost row (t-1235)                | A per-org floor moved forward whenever the org is seen exempt    |
 | Exempt or suspended orgs' waiting charges wait for staff to retry or write off (t-1237)     | The sweep retries them by itself, whatever the org's status      |
+| A billing currency other than the consent's pauses top-up under either rule (t-1245)        | Charge it in the new currency under `charge` (before t-1245)     |
 | Use made while billing setup was broken is decided by the app's rule after the fix (t-1240) | Never charged, or charged whatever the app's rule says           |
 | `setAiCharging()` keeps an optional `way` with one value, the default (t-1238)              | Drop the field, or keep it required                              |
 
