@@ -27,6 +27,7 @@ const state = vi.hoisted(
     charging: { way: string } | null;
     packsSellable: boolean;
     spendTaxedThroughOwn: boolean;
+    setupFailed: boolean;
   } => ({
     on: false,
     fallback: null,
@@ -35,6 +36,7 @@ const state = vi.hoisted(
     charging: null,
     packsSellable: true,
     spendTaxedThroughOwn: false,
+    setupFailed: false,
   })
 );
 // Whether packs are sellable, and what the own-tax rule says, are packs.test.ts's;
@@ -55,6 +57,7 @@ vi.mock('@/lib/billing/plans', () => ({
   fallbackPlan: () => state.fallback,
   billingTaxMode: () => state.taxMode,
   aiCharging: () => state.charging,
+  billingPlansFailed: () => state.setupFailed,
 }));
 
 import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
@@ -79,6 +82,7 @@ beforeEach(() => {
   state.charging = null;
   state.packsSellable = true;
   state.spendTaxedThroughOwn = false;
+  state.setupFailed = false;
   packsMocks.packsSellable.mockReset();
   packsMocks.packsSellable.mockImplementation(async () => state.packsSellable);
   packsMocks.spendTaxedPackThroughOwnTax.mockReset();

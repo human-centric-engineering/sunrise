@@ -26,13 +26,14 @@ import {
   billingProviderState,
   billingProviderTaxCapability,
 } from '@/lib/billing/config';
-import { aiCharging, billingTaxMode, fallbackPlan } from '@/lib/billing/plans';
+import { aiCharging, billingPlansFailed, billingTaxMode, fallbackPlan } from '@/lib/billing/plans';
 import {
   hasPublishedPriceBook,
   modelsWithoutTokenRate,
   orgsMissingTier,
 } from '@/lib/billing/price-book';
 import { isEmailEnabled } from '@/lib/email/client';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { env } from '@/lib/env';
 import { prisma } from '@/lib/db/client';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
@@ -68,6 +69,15 @@ function inUseIn(state: 'retiring' | 'retired', uses: RetiringModelsInUse): bool
  * transaction mode on 6543), PgBouncer's flag in either spelling, and Prisma
  * Accelerate / Prisma Postgres, which pool on their side.
  */
+/**
+ * The billing-setup check's words, from the catalogue
+ * (`englishOnly.configHealth.billingSetupFailed`), so an app can reword them
+ * with `overridePlatformMessages('en', …)`. Read when the report is built.
+ */
+function billingSetupWords(key: 'label' | 'description' | 'remediation'): string {
+  return englishOnlyTranslator('englishOnly.configHealth.billingSetupFailed')(key);
+}
+
 const POOLER_MARKERS = [
   '-pooler',
   '.pooler.',
@@ -220,13 +230,39 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     docsPath: '.context/email/overview.md',
     detect: isEmailEnabled,
   },
+  // The app's billing setup failed in this process (t-1242): whatever
+  // BILLING_PROVIDER says, so an app that charges for AI with no provider is
+  // told too. Presence only: whether the init gate settled `failed`, never
+  // what it threw. The words are the catalogue's, read when the report is
+  // built. An app that registers nothing never fails, so never sees it.
+  {
+    key: 'billing_setup_failed',
+    get label(): string {
+      return billingSetupWords('label');
+    },
+    severity: 'critical',
+    get description(): string {
+      return billingSetupWords('description');
+    },
+    get remediation(): string {
+      return billingSetupWords('remediation');
+    },
+    docsPath: '.context/billing/billing.md',
+    detect: (): boolean => !billingPlansFailed(),
+  },
   // Billing (§139 t-1094). Each applies only once BILLING_PROVIDER is set, so
   // an install that does not bill sees none of them.
   {
     key: 'billing_provider',
     label: 'Payment provider',
     severity: 'critical',
-    applicable: () => isMultiTenant() && !!env.BILLING_PROVIDER,
+    // A provider off only because the app's setup failed is billing_setup_failed's
+    // to report (t-1242): one fault, one item.
+    applicable: (): boolean => {
+      if (!isMultiTenant() || !env.BILLING_PROVIDER) return false;
+      const state = billingProviderState();
+      return state.on || state.reason !== 'registration_failed';
+    },
     description:
       'BILLING_PROVIDER is set, but the provider it names is not registered or its keys are ' +
       'not all set, so billing is off: no organisation can start a checkout, and the webhook ' +
@@ -253,7 +289,8 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     key: 'billing_fallback_plan',
     label: 'Fallback plan for lapsed subscriptions',
     severity: 'warning',
-    applicable: () => billingEnabled(),
+    // A fallback rolled back with a failed setup is billing_setup_failed's (t-1242).
+    applicable: () => billingEnabled() && !billingPlansFailed(),
     description:
       'Billing is on and the app names no fallback plan, so an organisation whose subscription ' +
       'ends has every switch its plan decided turned off, and keeps its limits and AI budget.',
