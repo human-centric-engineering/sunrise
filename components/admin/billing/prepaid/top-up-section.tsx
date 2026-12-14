@@ -186,6 +186,15 @@ export function PrepaidTopUpSection({
 
   const amount = (micros: string) => balanceAmount(locale, micros, measure);
   const money = (minor: string) => moneyAmount(locale, minor, view.currency);
+  // The maximum and the month's top-ups are in the currency the terms were
+  // agreed in, which a currency pause says is not the org's now (t-1245,
+  // review round 2).
+  const agreedMoney = (minor: string) =>
+    moneyAmount(
+      locale,
+      minor,
+      view.priceRise?.cause === 'currency' ? view.priceRise.currency : view.currency
+    );
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const pack = view.packs.find((p) => p.key === view.settings.packKey) ?? null;
   const mayChange = view.mayChange && view.available;
@@ -360,7 +369,7 @@ export function PrepaidTopUpSection({
                 <dt className="text-muted-foreground text-xs">{t('maximum')}</dt>
                 <dd className="font-medium">
                   {view.settings.monthlyMaximumMinor
-                    ? `${money(view.settings.monthlyMaximumMinor)}, ${maximumWords}`
+                    ? `${agreedMoney(view.settings.monthlyMaximumMinor)}, ${maximumWords}`
                     : '—'}
                 </dd>
               </div>
@@ -369,8 +378,8 @@ export function PrepaidTopUpSection({
               <div className="space-y-1.5">
                 <p>
                   {t('thisMonth', {
-                    charged: money(view.month.chargedMinor),
-                    maximum: money(view.month.maximumMinor ?? '0'),
+                    charged: agreedMoney(view.month.chargedMinor),
+                    maximum: agreedMoney(view.month.maximumMinor ?? '0'),
                   })}
                 </p>
                 <div

@@ -874,6 +874,13 @@ describe('PrepaidTopUpSection: paused because the billing currency changed (t-12
     expect(maximum()).toHaveValue('');
   });
 
+  it('shows the maximum and the month in the currency agreed, not the org’s new one (review round 2)', () => {
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd' }));
+    const card = screen.getByTestId('prepaid-top-up');
+    expect(card).toHaveTextContent('£50.00');
+    expect(card.textContent).not.toContain('$50.00');
+  });
+
   it('reads the same to a viewer who may not buy, with nothing to press', () => {
     renderSection(
       makeTopUpOn({ state: 'price_rose', priceRise: MOVED, currency: 'usd', mayChange: false })
