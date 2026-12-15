@@ -7,9 +7,10 @@
  * PATCH /api/v1/admin/orchestration/settings — partial update of `defaultModels`,
  *       `globalMonthlyBudgetUsd`, or `searchConfig`. Validates every model id
  *       against the registry and invalidates the in-memory cache so the next chat
- *       turn picks up the change. A change of `activeEmbeddingModelId` while any
- *       vector is stored is refused (409 `EMBEDDING_SWITCH_REQUIRED`), pointing
- *       at the embedding switch (§132 t-1252).
+ *       turn picks up the change. A change of the embedding model in use
+ *       (`activeEmbeddingModelId`, or `defaultModels.embeddings` while nothing is
+ *       picked) while any vector is stored is refused (409
+ *       `EMBEDDING_SWITCH_REQUIRED`), pointing at the embedding switch (§132 t-1252).
  *
  * Authentication: Admin role required. Both GET and PATCH are rate-limited
  * centrally by `proxy.ts` via the orchestration tier in the policy table at
@@ -31,7 +32,7 @@ import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { getEmbeddingModels } from '@/lib/orchestration/llm/embedding-models';
-import { hasStoredVectors } from '@/lib/orchestration/knowledge/embedding-switch/estimate';
+import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { parseAudioDefault } from '@/lib/orchestration/llm/audio-default';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
 import {
@@ -165,34 +166,29 @@ export const PATCH = withAdminAuth(
       }
     }
 
-    // A change of the active embedding model while vectors are stored goes
+    // A change of the embedding model in use while vectors are stored goes
     // through the switch (§132 t-1252): changed here, every stored vector
     // would drop out of search until re-embedded. With none stored it changes
-    // as before. The same id again is not a change.
-    if (body.activeEmbeddingModelId !== undefined) {
-      const stored = await prisma.aiOrchestrationSettings.findUnique({
-        where: { slug: 'global' },
-        select: { activeEmbeddingModelId: true },
-      });
-      if (
-        (stored?.activeEmbeddingModelId ?? null) !== body.activeEmbeddingModelId &&
-        (await hasStoredVectors())
-      ) {
-        return errorResponse(
-          'The embedding model cannot be changed here while vectors are stored: they would drop ' +
-            'out of search until re-embedded. Start a switch instead (POST ' +
-            '/api/v1/admin/orchestration/embeddings/switch), which re-embeds everything beside ' +
-            'the old vectors before search changes over.',
-          {
-            code: 'EMBEDDING_SWITCH_REQUIRED',
-            status: 409,
-            details: {
-              field: 'activeEmbeddingModelId',
-              switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
-            },
-          }
-        );
-      }
+    // as before; see `refusedEmbeddingModelChange` for what counts as a change.
+    const refusedField = await refusedEmbeddingModelChange({
+      activeEmbeddingModelId: body.activeEmbeddingModelId,
+      defaultEmbeddingsModel: body.defaultModels?.embeddings,
+    });
+    if (refusedField) {
+      return errorResponse(
+        'The embedding model cannot be changed here while vectors are stored: they would drop ' +
+          'out of search until re-embedded. Start a switch instead (POST ' +
+          '/api/v1/admin/orchestration/embeddings/switch), which re-embeds everything beside ' +
+          'the old vectors before search changes over.',
+        {
+          code: 'EMBEDDING_SWITCH_REQUIRED',
+          status: 409,
+          details: {
+            field: refusedField,
+            switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
+          },
+        }
+      );
     }
 
     // Defence-in-depth: validate the embeddings slot against the DB-backed

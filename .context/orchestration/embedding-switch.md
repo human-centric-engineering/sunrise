@@ -52,11 +52,11 @@ Privacy: the progress and failure rows are in the org export (`embeddingSwitchPr
 `embeddingSwitch` in `lib/orchestration/maintenance/platform-jobs.ts`, every tick, under the system scope. It calls `runEmbeddingSwitchJob()` (`reembed.ts`):
 
 1. One read for a switch in `embedding` or `ready`. None: done (the cost at rest).
-2. Takes the switch's lease (`leaseUntil`, ten minutes) or skips: one runner at a time.
+2. Takes the switch's lease (`leaseUntil`, ten minutes) or skips: one runner at a time. The run renews it before each org and releases it only while it is still its own; a run that finds the switch cancelled, or its lease taken over, stops before its next vendor call.
 3. `forEachOrg`: each active org in its own scope. Then the documents of no org under the system scope (their embed call runs as the install org at `multi`).
-4. Per group: up to 5 failed documents tried again (longest waiting first), then chunks with no side vector, **at most 200 per org per run**, embedded per document in calls of 100. Each call's vectors are stored before the next, under a share lock on the switch row, so a cancel waits for a write in flight and a later write stores nothing.
+4. Per group: up to 5 failed documents tried again (longest waiting first, at most one call's worth of their chunks, so a large document that keeps failing cannot starve the rest), then chunks with no side vector, **at most 200 per org per run**, embedded per document in calls of 100. Each call's vectors are stored before the next, under a share lock on the switch row, so a cancel waits for a write in flight and a later write stores nothing.
 5. A document whose call throws (or answers the wrong width) is recorded with the reason and left out of the normal batches; once its every chunk has a vector, its record goes.
-6. Each group's counts are refreshed; the switch moves to `ready` when every active org's row and the no-org row are `ready`. A suspended org does not hold it.
+6. Each group's counts are refreshed; the switch moves to `ready` when every active org's row and the no-org row are `ready`, and not in a run where any group threw or that stopped early. A suspended org does not hold it.
 
 **Never twice.** A run picks only chunks with no side vector for the switch, and the insert is `ON CONFLICT DO NOTHING`. A run stopped part way leaves the next run the rest. `smoke:embedding-switch` proves it with an embed call that throws after 100 chunks of a 150-chunk document: the next run embeds the 50 left and no text twice.
 
@@ -127,7 +127,7 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 ## The settings endpoint
 
-`PATCH /api/v1/admin/orchestration/settings` refuses a change of `activeEmbeddingModelId` to another value while any chunk or message vector is stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.switchEndpoint`. With nothing stored it changes as before. The legacy `defaultModels.embeddings` slot is not held.
+`PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while any chunk or message vector is stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). That is a change of `activeEmbeddingModelId` to another value, or of `defaultModels.embeddings` while nothing is picked (the fallback chain embeds with it). Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, both change as before.
 
 ## For the cut-over (t-1253)
 

@@ -29,6 +29,9 @@ interface FakeChunk {
 const db = vi.hoisted(() => ({
   state: 'embedding',
   leaseFree: true,
+  /** Another runner took the lease over after this one's first group. */
+  leaseStolenAfter: null as number | null,
+  renewals: 0,
   chunks: [] as FakeChunk[],
   vectors: new Set<string>(),
   failures: new Map<string, { reason: string; tries: number; orgId: string | null }>(),
@@ -71,7 +74,7 @@ const mockPrisma = vi.hoisted(() => {
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
     $executeRaw: vi.fn(),
-    aiEmbeddingSwitch: { findFirst: vi.fn(), updateMany: vi.fn() },
+    aiEmbeddingSwitch: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     aiEmbeddingSwitchFailure: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     aiEmbeddingSwitchOrg: {
       findFirst: vi.fn(),
@@ -148,6 +151,8 @@ beforeEach(() => {
   mockEnv.TENANCY_MODE = 'single';
   db.state = 'embedding';
   db.leaseFree = true;
+  db.leaseStolenAfter = null;
+  db.renewals = 0;
   db.chunks = [];
   db.vectors = new Set();
   db.failures = new Map();
@@ -165,11 +170,15 @@ beforeEach(() => {
   mockPrisma.aiEmbeddingSwitch.findFirst.mockImplementation(async () =>
     ['embedding', 'ready'].includes(db.state) ? RUN : null
   );
+  mockPrisma.aiEmbeddingSwitch.findUnique.mockImplementation(async () => ({ state: db.state }));
   mockPrisma.aiEmbeddingSwitch.updateMany.mockImplementation(
     async ({ data, where }: { data: Record<string, unknown>; where: Record<string, unknown> }) => {
       if ('leaseUntil' in data && data.leaseUntil !== null) {
-        if (!db.leaseFree) return { count: 0 };
-        return { count: 1 };
+        if ('OR' in where) return { count: db.leaseFree ? 1 : 0 };
+        // A renewal: held while re-embedding and nobody took it over.
+        db.renewals += 1;
+        const stolen = db.leaseStolenAfter !== null && db.renewals > db.leaseStolenAfter;
+        return { count: ['embedding', 'ready'].includes(db.state) && !stolen ? 1 : 0 };
       }
       if (data.state === 'ready' && where.state === 'embedding' && db.state === 'embedding') {
         db.state = 'ready';
@@ -328,7 +337,7 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     ]);
     // The lease is released.
     expect(mockPrisma.aiEmbeddingSwitch.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'sw1' },
+      where: { id: 'sw1', leaseUntil: expect.any(Date) },
       data: { leaseUntil: null },
     });
   });
@@ -393,6 +402,26 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     // The next run tries it again; it fails again, one more try.
     await runEmbeddingSwitchJob({ embed });
     expect(db.failures.get('bad')?.tries).toBe(2);
+  });
+
+  it('gives a failing document one call a run, so the rest still move', async () => {
+    db.chunks = [...chunks('poison', 250, INSTALL_ORG_ID), ...chunks('fine', 3, INSTALL_ORG_ID)];
+    const embed = (texts: string[]) =>
+      texts[0].startsWith('poison') ? Promise.reject(new Error('refused')) : okEmbed(texts);
+    // The first run records it, with the fresh documents behind it.
+    await runEmbeddingSwitchJob({ embed });
+    db.vectors.clear();
+    const calls: number[] = [];
+
+    await runEmbeddingSwitchJob({
+      embed: (texts) => {
+        calls.push(texts.length);
+        return embed(texts);
+      },
+    });
+
+    expect(calls[0]).toBe(100);
+    expect(db.vectors.size).toBe(3);
   });
 
   it('cuts a very long failure reason', async () => {
@@ -460,6 +489,52 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     expect(db.vectors.has('d2-c0')).toBe(true);
     // The install org's row stayed `embedding`, so the switch is not ready.
     expect(result.becameReady).toBe(false);
+  });
+});
+
+describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
+  it('stops at the next group, and releases nothing, once another runner holds the lease', async () => {
+    db.orgs = [INSTALL_ORG_ID, 'org_b'];
+    db.chunks = [...chunks('d1', 1, INSTALL_ORG_ID), ...chunks('d2', 1, 'org_b')];
+    db.leaseStolenAfter = 1;
+
+    const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect([...db.vectors]).toEqual(['d1-c0']);
+    expect(result.becameReady).toBe(false);
+    const releases = mockPrisma.aiEmbeddingSwitch.updateMany.mock.calls.filter(
+      ([arg]) => (arg as { data: { leaseUntil: unknown } }).data.leaseUntil === null
+    );
+    expect(releases).toHaveLength(0);
+  });
+
+  it('releases only its own lease', async () => {
+    db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+
+    await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(mockPrisma.aiEmbeddingSwitch.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'sw1', leaseUntil: expect.any(Date) },
+      data: { leaseUntil: null },
+    });
+  });
+
+  it('makes no vendor call for the orgs after a cancel', async () => {
+    db.orgs = [INSTALL_ORG_ID, 'org_b', 'org_c'];
+    db.chunks = [
+      ...chunks('d1', 1, INSTALL_ORG_ID),
+      ...chunks('d2', 1, 'org_b'),
+      ...chunks('d3', 1, 'org_c'),
+    ];
+    const cancelsAfterFirst = (texts: string[]) => {
+      db.state = 'cancelled';
+      return okEmbed(texts);
+    };
+
+    await runEmbeddingSwitchJob({ embed: cancelsAfterFirst });
+
+    expect(embedScopes).toHaveLength(1);
+    expect(db.vectors.size).toBe(0);
   });
 });
 

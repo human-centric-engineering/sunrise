@@ -57,6 +57,7 @@ beforeEach(() => {
   mockPrisma.aiProviderConfig.findFirst.mockResolvedValue({ isLocal: true });
   mockPrisma.aiProviderConfig.findMany.mockResolvedValue([
     { slug: 'ollama', isLocal: true },
+    { slug: 'ollama-gpu', isLocal: true },
     { slug: 'openai', isLocal: false },
   ]);
 });
@@ -243,6 +244,17 @@ describe('resolveSwitchTarget', () => {
       modelId: 'nomic-embed-text',
       providers: ['ollama', 'ollama-gpu'],
     });
+  });
+
+  it('does not count a row whose provider is not active as another offer of the model', async () => {
+    mockPrisma.aiProviderModel.findMany.mockResolvedValue([
+      row(),
+      row({ id: 'pm_old', providerSlug: 'retired' }),
+    ]);
+
+    await expect(
+      resolveSwitchTarget({ modelId: 'nomic-embed-text' }, CURRENT)
+    ).resolves.toMatchObject({ providerModelId: 'pm_nomic' });
   });
 
   it('refuses the model in use, by its row or by the same id at the same width', async () => {

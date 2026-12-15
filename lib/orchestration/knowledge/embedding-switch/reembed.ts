@@ -142,13 +142,17 @@ export async function runEmbeddingSwitchJob(
   if (!run) return { switchId: null, ...idle, skipped: 'no_switch' };
 
   const now = new Date();
+  // The lease's end is this run's token: renewed before each group, released
+  // only while it is still ours, so a run that outlives it never clears the
+  // lease of the run that took over.
+  const lease = { until: new Date(now.getTime() + LEASE_MS), lost: false };
   const leased = await prisma.aiEmbeddingSwitch.updateMany({
     where: {
       id: run.id,
       state: { in: [...REEMBEDDING_STATES] },
       OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
     },
-    data: { leaseUntil: new Date(now.getTime() + LEASE_MS) },
+    data: { leaseUntil: lease.until },
   });
   if (leased.count === 0) return { switchId: run.id, ...idle, skipped: 'leased' };
 
@@ -173,18 +177,41 @@ export async function runEmbeddingSwitchJob(
     }
   };
 
+  // Before each group: still re-embedding, and still ours. A cancel, or a run
+  // that took the lease over, stops this one before its next vendor call.
+  const mayGoOn = async (): Promise<boolean> => {
+    if (lease.lost) return false;
+    const until = new Date(Date.now() + LEASE_MS);
+    const renewed = await prisma.aiEmbeddingSwitch.updateMany({
+      where: { id: run.id, state: { in: [...REEMBEDDING_STATES] }, leaseUntil: lease.until },
+      data: { leaseUntil: until },
+    });
+    if (renewed.count === 0) {
+      lease.lost = true;
+      return false;
+    }
+    lease.until = until;
+    return true;
+  };
+  const group = async (orgId: string | null): Promise<void> => {
+    if (!(await mayGoOn())) return;
+    await guarded(orgId, () => reembedGroup(run, orgId, embed, payer, lease));
+  };
+
   let becameReady = false;
   try {
-    await forEachOrg((orgId) => guarded(orgId, () => reembedGroup(run, orgId, embed, payer)));
-    await runAsSystem('embedding switch: re-embed the documents of no org', () =>
-      guarded(null, () => reembedGroup(run, null, embed, payer))
-    );
-    becameReady = await markReadyIfFinished(run.id);
+    await forEachOrg((orgId) => group(orgId));
+    await runAsSystem('embedding switch: re-embed the documents of no org', () => group(null));
+    // Not when a group threw, or the run stopped early: a group that did not
+    // finish its pass may have chunks no progress row counts yet.
+    if (totals.groupErrors === 0 && !lease.lost) becameReady = await markReadyIfFinished(run.id);
   } finally {
-    await prisma.aiEmbeddingSwitch.updateMany({
-      where: { id: run.id },
-      data: { leaseUntil: null },
-    });
+    if (!lease.lost) {
+      await prisma.aiEmbeddingSwitch.updateMany({
+        where: { id: run.id, leaseUntil: lease.until },
+        data: { leaseUntil: null },
+      });
+    }
   }
   if (totals.embedded > 0 || totals.failed > 0 || becameReady) {
     logger.info('embedding switch: job run', { switchId: run.id, ...totals, becameReady });
@@ -228,7 +255,8 @@ async function reembedGroup(
   run: SwitchRow,
   orgId: string | null,
   embed: EmbedForSwitch,
-  payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer
+  payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
+  lease: { lost: boolean }
 ): Promise<GroupOutcome> {
   const outcome: GroupOutcome = { embedded: 0, failed: 0 };
   const model: SwitchEmbeddingModel = {
@@ -240,7 +268,9 @@ async function reembedGroup(
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
 
-  // Failed documents first, a few a run, longest waiting first; then the rest.
+  // Failed documents first, a few a run, longest waiting first, and at most
+  // one call's worth of their chunks, so a large document that keeps failing
+  // cannot take the whole budget from the rest; then the rest.
   const retries = await prisma.aiEmbeddingSwitchFailure.findMany({
     where: { switchId: run.id, orgId },
     orderBy: { lastFailedAt: 'asc' },
@@ -249,7 +279,7 @@ async function reembedGroup(
   });
   const retried = retries.map((r) => r.documentId);
   const retryChunks =
-    retried.length > 0 ? await pendingChunks(run.id, orgId, CHUNKS_PER_ORG_PER_RUN, retried) : [];
+    retried.length > 0 ? await pendingChunks(run.id, orgId, CHUNKS_PER_CALL, retried) : [];
   const freshChunks = await pendingChunks(
     run.id,
     orgId,
@@ -271,6 +301,11 @@ async function reembedGroup(
     let threw = false;
     for (let i = 0; i < documentChunks.length; i += CHUNKS_PER_CALL) {
       const batch = documentChunks.slice(i, i + CHUNKS_PER_CALL);
+      // A cancel (or another runner) since the last call: no more vendor calls.
+      if (lease.lost || !(await stillReembedding(run.id))) {
+        lease.lost = true;
+        return outcome;
+      }
       let written: number | null;
       try {
         written = await embedAndStore(run, orgId, model, batch, embed, paidBy);
@@ -280,8 +315,11 @@ async function reembedGroup(
         await recordFailure(run.id, orgId, documentId, errorText(err));
         break;
       }
-      // The switch was cancelled, or moved on: stop this group.
-      if (written === null) return outcome;
+      // The switch was cancelled, or moved on: stop this group, and the run.
+      if (written === null) {
+        lease.lost = true;
+        return outcome;
+      }
       outcome.embedded += written;
     }
     if (!threw && retried.includes(documentId)) await clearFailureIfFinished(run.id, documentId);
@@ -312,8 +350,14 @@ async function embedAndStore(
     orgId === null && isMultiTenant() ? await runAsOrg(INSTALL_ORG_ID, call) : await call();
 
   await logSwitchCost(run, orgId, result, paidBy);
+  // The org's spend is what the vendor billed, whether or not the answer is
+  // stored below: a call answered at the wrong width was paid for too.
   const cost = calculateEmbeddingCost(model.modelId, result.inputTokens);
   const costUsd = result.isLocal || cost.isLocal ? 0 : cost.totalCostUsd;
+  await prisma.aiEmbeddingSwitchOrg.updateMany({
+    where: { switchId: run.id, orgId },
+    data: { costUsd: { increment: costUsd }, inputTokens: { increment: result.inputTokens } },
+  });
 
   const wrong = result.embeddings.find((e) => e.length !== model.dimensions);
   if (wrong || result.embeddings.length !== batch.length) {
@@ -344,10 +388,6 @@ async function embedAndStore(
        WHERE ${orgFilter('c', orgId)}
       ON CONFLICT ("switchId", "chunkId") DO NOTHING
     `;
-    await tx.aiEmbeddingSwitchOrg.updateMany({
-      where: { switchId: run.id, orgId },
-      data: { costUsd: { increment: costUsd }, inputTokens: { increment: result.inputTokens } },
-    });
     return stored;
   });
 }
@@ -379,6 +419,15 @@ async function logSwitchCost(
     return;
   }
   await runAsSystem('embedding switch: the operator pays for re-embedding', write);
+}
+
+/** Whether the switch is still re-embedding: read before each vendor call. */
+async function stillReembedding(switchId: string): Promise<boolean> {
+  const row = await prisma.aiEmbeddingSwitch.findUnique({
+    where: { id: switchId },
+    select: { state: true },
+  });
+  return REEMBEDDING_STATES.some((s) => s === row?.state);
 }
 
 /** Make sure the group has a progress row: an org that gained chunks after the start has none. */

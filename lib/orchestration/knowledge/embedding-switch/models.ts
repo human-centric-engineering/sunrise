@@ -191,8 +191,16 @@ export async function resolveSwitchTarget(
     },
     select: MODEL_SELECT,
   });
-  const usable = rows.filter(isEmbeddingRow);
-  if (usable.length === 0) {
+  const embeddingRows = rows.filter(isEmbeddingRow);
+  // A row whose provider is not active cannot be called, so it neither makes
+  // the id ambiguous nor counts as the model; if every row is such, the
+  // refusal below names the provider.
+  const providers = embeddingRows.length > 1 ? await activeProviderSlugs() : null;
+  const callable = providers
+    ? embeddingRows.filter((r) => providers.has(r.providerSlug))
+    : embeddingRows;
+  const usable = callable.length > 0 ? callable : embeddingRows.slice(0, 1);
+  if (embeddingRows.length === 0) {
     throw new EmbeddingSwitchError(
       'MODEL_NOT_ACTIVE',
       `"${request.modelId}" is not an active embedding model. Pick a model that is active, ` +

@@ -59,11 +59,14 @@ function runningRefusal(id: string, state: string): EmbeddingSwitchError {
   );
 }
 
-/** Each org's chunks and documents, the no-org group under `null`. */
-async function chunksByOrg(): Promise<
-  Array<{ orgId: string | null; chunks: number; documents: number }>
-> {
-  return prisma.$queryRaw<Array<{ orgId: string | null; chunks: number; documents: number }>>`
+/** How long a start may take to count every org's chunks and seed their rows. */
+const START_TIMEOUT_MS = 120_000;
+
+/** Each org's chunks and documents, the no-org group under `null`, through the start's transaction. */
+async function chunksByOrg(
+  tx: Pick<typeof prisma, '$queryRaw'>
+): Promise<Array<{ orgId: string | null; chunks: number; documents: number }>> {
+  return tx.$queryRaw<Array<{ orgId: string | null; chunks: number; documents: number }>>`
     SELECT "orgId", count(*)::int AS chunks, count(DISTINCT "documentId")::int AS documents
       FROM ai_knowledge_chunk
      GROUP BY "orgId"
@@ -97,44 +100,47 @@ export async function startEmbeddingSwitch(
   const priced = await priceReembedding(target, counted.characters);
 
   const switchId = await runAsSystem('embedding switch: start, with every org’s progress', () =>
-    prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${START_LOCK_KEY}::bigint)`;
-      const raced = await tx.aiEmbeddingSwitch.findFirst({
-        where: { state: { in: [...RUNNING_STATES] } },
-        select: { id: true, state: true },
-      });
-      if (raced) throw runningRefusal(raced.id, raced.state);
-
-      const run = await tx.aiEmbeddingSwitch.create({
-        data: {
-          fromModelId: current.modelId,
-          fromProvider: current.provider,
-          fromDimensions: current.dimensions,
-          toModelId: target.modelId,
-          toProvider: target.provider,
-          toDimensions: target.dimensions,
-          toProviderModelId: target.providerModelId,
-          estimatedChunks: counted.chunks,
-          estimatedOrgs: counted.orgs,
-          estimatedCostUsd: priced.estimatedCostUsd,
-          local: priced.local,
-          startedById: actor.userId,
-        },
-        select: { id: true },
-      });
-      const orgs = await chunksByOrg();
-      if (orgs.length > 0) {
-        await tx.aiEmbeddingSwitchOrg.createMany({
-          data: orgs.map((org) => ({
-            switchId: run.id,
-            orgId: org.orgId,
-            chunksTotal: org.chunks,
-            documentsTotal: org.documents,
-          })),
+    prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${START_LOCK_KEY}::bigint)`;
+        const raced = await tx.aiEmbeddingSwitch.findFirst({
+          where: { state: { in: [...RUNNING_STATES] } },
+          select: { id: true, state: true },
         });
-      }
-      return run.id;
-    })
+        if (raced) throw runningRefusal(raced.id, raced.state);
+
+        const run = await tx.aiEmbeddingSwitch.create({
+          data: {
+            fromModelId: current.modelId,
+            fromProvider: current.provider,
+            fromDimensions: current.dimensions,
+            toModelId: target.modelId,
+            toProvider: target.provider,
+            toDimensions: target.dimensions,
+            toProviderModelId: target.providerModelId,
+            estimatedChunks: counted.chunks,
+            estimatedOrgs: counted.orgs,
+            estimatedCostUsd: priced.estimatedCostUsd,
+            local: priced.local,
+            startedById: actor.userId,
+          },
+          select: { id: true },
+        });
+        const orgs = await chunksByOrg(tx);
+        if (orgs.length > 0) {
+          await tx.aiEmbeddingSwitchOrg.createMany({
+            data: orgs.map((org) => ({
+              switchId: run.id,
+              orgId: org.orgId,
+              chunksTotal: org.chunks,
+              documentsTotal: org.documents,
+            })),
+          });
+        }
+        return run.id;
+      },
+      { timeout: START_TIMEOUT_MS }
+    )
   );
 
   logger.info('Embedding switch started', {
