@@ -18,8 +18,6 @@
  * The routes call them from the install org only.
  */
 
-import { Prisma } from '@prisma/client';
-
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import {
@@ -46,9 +44,6 @@ import { runAsSystem } from '@/lib/tenancy/context';
  * connection.
  */
 const START_LOCK_KEY = 1_320_252;
-
-/** How long a cancel may take to remove the side vectors. */
-const CANCEL_TIMEOUT_MS = 120_000;
 
 function runningRefusal(id: string, state: string): EmbeddingSwitchError {
   return new EmbeddingSwitchError(
@@ -184,29 +179,24 @@ export async function cancelEmbeddingSwitch(): Promise<EmbeddingSwitchRun> {
         );
       }
 
-      await prisma.$transaction(
-        async (tx) => {
-          // The row lock this update takes waits for a re-embedding write in
-          // flight (it holds the row FOR SHARE), so no side vector lands after
-          // the delete below: a later write sees `cancelled` and writes nothing.
-          const cancelled = await tx.aiEmbeddingSwitch.updateMany({
-            where: { id: latest.id, state: { in: [...REEMBEDDING_STATES] } },
-            data: { state: 'cancelled', cancelledAt: new Date(), leaseUntil: null },
-          });
-          if (cancelled.count === 0) {
-            throw new EmbeddingSwitchError(
-              'SWITCH_NOT_CANCELLABLE',
-              'The switch moved on while it was being cancelled; read it again.',
-              { switchId: latest.id }
-            );
-          }
-          await tx.aiKnowledgeChunkSwitchVector.deleteMany({ where: { switchId: latest.id } });
-        },
-        {
-          timeout: CANCEL_TIMEOUT_MS,
-          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-        }
-      );
+      // The row lock this update takes waits for a re-embedding write in
+      // flight (it holds the row FOR SHARE) to commit, so every vector stored
+      // before the cancel is there for the delete below, and a write after it
+      // sees `cancelled` and stores nothing. The delete is a statement of its
+      // own, after the cancel commits: a large store's delete holds no lock on
+      // the switch and has no transaction timeout to fail on.
+      const cancelled = await prisma.aiEmbeddingSwitch.updateMany({
+        where: { id: latest.id, state: { in: [...REEMBEDDING_STATES] } },
+        data: { state: 'cancelled', cancelledAt: new Date(), leaseUntil: null },
+      });
+      if (cancelled.count === 0) {
+        throw new EmbeddingSwitchError(
+          'SWITCH_NOT_CANCELLABLE',
+          'The switch moved on while it was being cancelled; read it again.',
+          { switchId: latest.id }
+        );
+      }
+      await prisma.aiKnowledgeChunkSwitchVector.deleteMany({ where: { switchId: latest.id } });
       return latest.id;
     }
   );

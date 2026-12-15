@@ -20,9 +20,10 @@
  * share lock on its row, so a cancel never leaves a vector behind.
  *
  * **Failures.** A document whose embedding throws is recorded with the reason
- * and left out of the normal batches; each run tries again the
- * {@link RETRIES_PER_ORG_PER_RUN} failed documents tried longest ago, and a
- * document whose every chunk then has a vector loses its record.
+ * and left out of the normal batches; each run tries again up to
+ * {@link RETRIES_PER_ORG_PER_RUN} failed documents, tried longest ago first,
+ * whose back-off has passed ({@link retryBackoffMs}), and a document whose
+ * every chunk then has a vector loses its record.
  *
  * **Ready.** After a run, each org's counts are refreshed; an org is `ready`
  * when every document is finished or failed. The switch is `ready` when every
@@ -32,7 +33,8 @@
  * **Cost.** Each call's cost is logged with the org it was for, and marked as
  * whoever {@link whoPaysForEmbeddingSwitch} says pays: the operator by default
  * (the cost row carries no org, so no balance is debited and no cap counts it;
- * the org is on its metadata and on its progress row), or the org.
+ * the org is on its metadata and on its progress row; and the call is held to
+ * the global cap only, `runAsOperatorPaidCall`), or the org.
  */
 
 import { Prisma } from '@prisma/client';
@@ -51,6 +53,7 @@ import {
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
 import { REEMBEDDING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { calculateEmbeddingCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
+import { runAsOperatorPaidCall } from '@/lib/orchestration/llm/spend-caps';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { forEachOrg, isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { CostOperation } from '@/types/orchestration';
@@ -63,6 +66,25 @@ export const CHUNKS_PER_CALL = 100;
 
 /** The failed documents one org tries again in one job run. */
 export const RETRIES_PER_ORG_PER_RUN = 5;
+
+/** Failed documents read per org per run, of which {@link RETRIES_PER_ORG_PER_RUN} are tried. */
+const RETRY_CANDIDATES = 20;
+
+/** Tries made at once, run after run, before a failed document backs off. */
+export const RETRIES_BEFORE_BACKOFF = 3;
+
+/**
+ * How long a failed document waits before its next try: nothing for its first
+ * {@link RETRIES_BEFORE_BACKOFF} tries, so a passing fault clears on the next
+ * runs; then 15 minutes, doubling each try, at most a day. A document that
+ * keeps failing at a vendor that bills the failed call costs a few calls a
+ * day, not one a minute.
+ */
+export function retryBackoffMs(tries: number): number {
+  if (tries < RETRIES_BEFORE_BACKOFF) return 0;
+  const minutes = 15 * 2 ** (tries - RETRIES_BEFORE_BACKOFF);
+  return Math.min(minutes, 24 * 60) * 60 * 1000;
+}
 
 /** How long one run holds the switch before another runner may take it. */
 export const LEASE_MS = 10 * 60 * 1000;
@@ -268,18 +290,33 @@ async function reembedGroup(
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
 
-  // Failed documents first, a few a run, longest waiting first, and at most
-  // one call's worth of their chunks, so a large document that keeps failing
-  // cannot take the whole budget from the rest; then the rest.
-  const retries = await prisma.aiEmbeddingSwitchFailure.findMany({
+  // Failed documents first, a few a run, longest waiting first and each only
+  // once its back-off has passed, with at most one call's worth of their
+  // chunks between them, so a large document that keeps failing cannot take
+  // the budget from the rest; then the rest. A failed document with nothing
+  // left to embed (re-chunked, say) loses its record here.
+  const now = Date.now();
+  const failures = await prisma.aiEmbeddingSwitchFailure.findMany({
     where: { switchId: run.id, orgId },
     orderBy: { lastFailedAt: 'asc' },
-    take: RETRIES_PER_ORG_PER_RUN,
-    select: { documentId: true },
+    take: RETRY_CANDIDATES,
+    select: { documentId: true, tries: true, lastFailedAt: true },
   });
-  const retried = retries.map((r) => r.documentId);
-  const retryChunks =
-    retried.length > 0 ? await pendingChunks(run.id, orgId, CHUNKS_PER_CALL, retried) : [];
+  const retried: string[] = [];
+  const retryChunks: PendingChunk[] = [];
+  for (const failure of failures) {
+    if (retried.length >= RETRIES_PER_ORG_PER_RUN) break;
+    if (failure.lastFailedAt.getTime() + retryBackoffMs(failure.tries) > now) continue;
+    const left = CHUNKS_PER_CALL - retryChunks.length;
+    if (left <= 0) break;
+    const pending = await pendingChunks(run.id, orgId, left, [failure.documentId]);
+    if (pending.length === 0) {
+      await clearFailureIfFinished(run.id, failure.documentId);
+      continue;
+    }
+    retried.push(failure.documentId);
+    retryChunks.push(...pending);
+  }
   const freshChunks = await pendingChunks(
     run.id,
     orgId,
@@ -345,7 +382,10 @@ async function embedAndStore(
   const texts = batch.map((c) => c.content);
   // At `multi` a vendor call must run as an org, so its approved providers
   // apply. The documents of no org are the platform's: the install org's.
-  const call = (): Promise<Awaited<ReturnType<EmbedForSwitch>>> => embed(texts, model);
+  // The operator's call is held to the global cap only, not the org's cap,
+  // balance or price list: it is not charged to the org.
+  const call = (): Promise<Awaited<ReturnType<EmbedForSwitch>>> =>
+    paidBy === 'operator' ? runAsOperatorPaidCall(() => embed(texts, model)) : embed(texts, model);
   const result =
     orgId === null && isMultiTenant() ? await runAsOrg(INSTALL_ORG_ID, call) : await call();
 

@@ -67,8 +67,10 @@ function isEmbeddingRow(row: ModelRow): row is ModelRow & { dimensions: number }
  *
  * The picked model (`activeEmbeddingModelId`) when it is an active embedding
  * row. With none picked, the fallback chain's model is whatever it chose, and
- * the stored vectors say what that was: the model most chunks record. Null
- * when neither answers (nothing picked, nothing embedded).
+ * the stored vectors say what that was: the model most chunks record, or with
+ * no chunk embedded, most message vectors. Then `provider` is the provider
+ * TYPE those rows record (`openai-compatible`), not a slug: no row was picked
+ * to name one. Null when nothing answers (nothing picked, nothing embedded).
  */
 export async function currentEmbeddingModel(): Promise<CurrentEmbeddingModel | null> {
   const settings = await prisma.aiOrchestrationSettings.findUnique({
@@ -101,7 +103,20 @@ export async function currentEmbeddingModel(): Promise<CurrentEmbeddingModel | n
       take: 1,
     })
   );
-  const top = groups[0];
+  // With no chunk embedded, the messages say: an install whose only vectors
+  // are its conversations still has a model in use to switch from.
+  const top =
+    groups[0] ??
+    (
+      await runAsSystem('embedding switch: which model the stored message vectors record', () =>
+        prisma.aiMessageEmbedding.groupBy({
+          by: ['embeddingModel', 'embeddingProvider', 'embeddingDimension'],
+          _count: { _all: true },
+          orderBy: { _count: { embeddingModel: 'desc' } },
+          take: 1,
+        })
+      )
+    )[0];
   if (!top?.embeddingModel || !top.embeddingDimension) return null;
   return {
     modelId: top.embeddingModel,

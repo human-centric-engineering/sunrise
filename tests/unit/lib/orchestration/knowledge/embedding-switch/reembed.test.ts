@@ -34,7 +34,10 @@ const db = vi.hoisted(() => ({
   renewals: 0,
   chunks: [] as FakeChunk[],
   vectors: new Set<string>(),
-  failures: new Map<string, { reason: string; tries: number; orgId: string | null }>(),
+  failures: new Map<
+    string,
+    { reason: string; tries: number; orgId: string | null; lastFailedAt: Date }
+  >(),
   progress: [] as Array<{ orgId: string | null; state: string; org: { status: string } | null }>,
   orgs: [] as string[],
   refreshThrowsFor: null as string | null,
@@ -108,6 +111,7 @@ vi.mock('@/lib/orchestration/llm/cost-tracker', async (importOriginal) => {
 import {
   CHUNKS_PER_CALL,
   CHUNKS_PER_ORG_PER_RUN,
+  retryBackoffMs,
   runEmbeddingSwitchJob,
 } from '@/lib/orchestration/knowledge/embedding-switch/reembed';
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
@@ -191,7 +195,7 @@ beforeEach(() => {
     async ({ where }: { where: { orgId: string | null } }) =>
       [...db.failures.entries()]
         .filter(([, f]) => f.orgId === where.orgId)
-        .map(([documentId]) => ({ documentId }))
+        .map(([documentId, f]) => ({ documentId, tries: f.tries, lastFailedAt: f.lastFailedAt }))
   );
   mockPrisma.aiEmbeddingSwitchFailure.upsert.mockImplementation(
     async ({
@@ -207,6 +211,7 @@ beforeEach(() => {
         reason: create.reason,
         tries: (found?.tries ?? 0) + 1,
         orgId: create.orgId,
+        lastFailedAt: new Date(),
       });
     }
   );
@@ -393,7 +398,7 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     const result = await runEmbeddingSwitchJob({ embed });
 
     expect(result).toMatchObject({ embedded: 2, failed: 1, becameReady: true });
-    expect(db.failures.get('bad')).toEqual({
+    expect(db.failures.get('bad')).toMatchObject({
       reason: 'the provider refused this text',
       tries: 1,
       orgId: INSTALL_ORG_ID,
@@ -422,6 +427,75 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
 
     expect(calls[0]).toBe(100);
     expect(db.vectors.size).toBe(3);
+  });
+
+  it('backs a document off after three tries: 15 minutes, doubling, at most a day', async () => {
+    expect([0, 1, 2].map(retryBackoffMs)).toEqual([0, 0, 0]);
+    expect(retryBackoffMs(3)).toBe(15 * 60 * 1000);
+    expect(retryBackoffMs(4)).toBe(30 * 60 * 1000);
+    expect(retryBackoffMs(20)).toBe(24 * 60 * 60 * 1000);
+
+    db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+    db.failures.set('bad', {
+      reason: 'refused',
+      tries: 3,
+      orgId: INSTALL_ORG_ID,
+      lastFailedAt: new Date(),
+    });
+    const calls: string[][] = [];
+    await runEmbeddingSwitchJob({
+      embed: (texts) => {
+        calls.push(texts);
+        return okEmbed(texts);
+      },
+    });
+    expect(calls).toEqual([]);
+
+    db.failures.get('bad')!.lastFailedAt = new Date(Date.now() - 16 * 60 * 1000);
+    await runEmbeddingSwitchJob({ embed: okEmbed });
+    expect(db.vectors.has('bad-c0')).toBe(true);
+  });
+
+  it('tries the failed document waiting longest first, then the next one in a later run', async () => {
+    db.chunks = [...chunks('a-big', 150, INSTALL_ORG_ID), ...chunks('z-small', 1, INSTALL_ORG_ID)];
+    const old = new Date(Date.now() - 60_000);
+    db.failures.set('z-small', { reason: 'x', tries: 1, orgId: INSTALL_ORG_ID, lastFailedAt: old });
+    db.failures.set('a-big', {
+      reason: 'x',
+      tries: 1,
+      orgId: INSTALL_ORG_ID,
+      lastFailedAt: new Date(),
+    });
+    mockPrisma.aiEmbeddingSwitchFailure.findMany.mockImplementation(async () =>
+      [...db.failures.entries()]
+        .sort(([, a], [, b]) => a.lastFailedAt.getTime() - b.lastFailedAt.getTime())
+        .map(([documentId, f]) => ({ documentId, tries: f.tries, lastFailedAt: f.lastFailedAt }))
+    );
+    const first: string[] = [];
+
+    await runEmbeddingSwitchJob({
+      embed: (texts) => {
+        first.push(texts[0].split(' ')[0]);
+        return okEmbed(texts);
+      },
+    });
+
+    // The small one waited longest: it is tried, though its id sorts last.
+    expect(first[0]).toBe('z-small');
+  });
+
+  it('clears the record of a failed document with nothing left to embed', async () => {
+    db.chunks = [];
+    db.failures.set('gone', {
+      reason: 'x',
+      tries: 1,
+      orgId: INSTALL_ORG_ID,
+      lastFailedAt: new Date(),
+    });
+
+    await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(db.failures.has('gone')).toBe(false);
   });
 
   it('cuts a very long failure reason', async () => {

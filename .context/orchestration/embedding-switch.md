@@ -9,7 +9,7 @@ Implemented in `lib/orchestration/knowledge/embedding-switch/`. Platform-agnosti
 1. **Start.** A platform admin at the install org picks an active embedding model. The switch records who started it, from which model, to which, and the estimate, and one progress row per org that holds chunks. Refused while a switch is running (409), and for a model that is not an active embedding model, is the model in use, or has a width no search index serves (422, each with its own code and words).
 2. **Re-embedding.** The `embeddingSwitch` platform job embeds every chunk of every org with the new model and writes the vector to a **side table** beside the chunk, never over it. Search keeps reading the chunk's own vector, so it answers exactly as before.
 3. **Ready.** When every active org (and the documents of no org) is finished or has only failed documents left, the switch is `ready`. The job keeps embedding chunks added after that.
-4. **Cancel.** Before the cut-over only. Removes every side vector; search never noticed. The progress rows and failures stay, as the record of what was spent.
+4. **Cancel.** Before the cut-over only. Marks the switch cancelled, then removes every side vector in a statement of its own; search never noticed. The progress rows and failures stay, as the record of what was spent.
 
 States: `embedding` → `ready` → `switching` → `done`, or `embedding` | `ready` → `cancelled`. One switch at a time for the install.
 
@@ -32,7 +32,7 @@ States: `embedding` → `ready` → `switching` → `done`, or `embedding` | `re
 
 An app that wants an org to pay for its own re-embedding changes the function to answer `'org'` for it. The cost row is then written in the org, marked chargeable, debited from its balance and counted against its cap, like any call of its own. In a fork that edit is a divergence-ledger row. The documents of no org are always the operator's.
 
-The embed call itself always runs **as the org** (at `multi`, a vendor call needs one), so the org's approved providers and jurisdictions apply, and an org at its cap has its documents recorded as failed with the cap's reason, tried again on later runs. If the org holds its own key for the new model's provider, the call goes out on that key and the vendor bills the org; the cost row records `ownKey`.
+The embed call itself always runs **as the org** (at `multi`, a vendor call needs one), so the org's approved providers and jurisdictions apply. When the operator pays, the call runs inside `runAsOperatorPaidCall()` (`lib/orchestration/llm/spend-caps.ts`), so the spend gate holds it to the global cap only: an org at its monthly cap, short of prepaid balance or without a price for the model is still re-embedded. When the org pays, its cap and balance hold the call as any of its own. If the org holds its own key for the new model's provider, the call goes out on that key and the vendor bills the org; the cost row records `ownKey`.
 
 ## Tables
 
@@ -54,7 +54,7 @@ Privacy: the progress and failure rows are in the org export (`embeddingSwitchPr
 1. One read for a switch in `embedding` or `ready`. None: done (the cost at rest).
 2. Takes the switch's lease (`leaseUntil`, ten minutes) or skips: one runner at a time. The run renews it before each org and releases it only while it is still its own; a run that finds the switch cancelled, or its lease taken over, stops before its next vendor call.
 3. `forEachOrg`: each active org in its own scope. Then the documents of no org under the system scope (their embed call runs as the install org at `multi`).
-4. Per group: up to 5 failed documents tried again (longest waiting first, at most one call's worth of their chunks, so a large document that keeps failing cannot starve the rest), then chunks with no side vector, **at most 200 per org per run**, embedded per document in calls of 100. Each call's vectors are stored before the next, under a share lock on the switch row, so a cancel waits for a write in flight and a later write stores nothing.
+4. Per group: up to 5 failed documents tried again (longest waiting first, at most one call's worth of their chunks between them, so a large document that keeps failing cannot starve the rest; after 3 tries a document backs off, 15 minutes doubling to at most a day, so one that keeps failing at a vendor that bills the failed call costs a few calls a day, not one a minute; a failed document left with nothing to embed loses its record), then chunks with no side vector, **at most 200 per org per run**, embedded per document in calls of 100. Each call's vectors are stored before the next, under a share lock on the switch row, so a cancel waits for a write in flight and a later write stores nothing.
 5. A document whose call throws (or answers the wrong width) is recorded with the reason and left out of the normal batches; once its every chunk has a vector, its record goes.
 6. Each group's counts are refreshed; the switch moves to `ready` when every active org's row and the no-org row are `ready`, and not in a run where any group threw or that stopped early. A suspended org does not hold it.
 

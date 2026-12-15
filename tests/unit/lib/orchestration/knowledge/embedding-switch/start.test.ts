@@ -195,13 +195,21 @@ describe('startEmbeddingSwitch', () => {
 });
 
 describe('cancelEmbeddingSwitch', () => {
-  it('marks the switch cancelled and removes every side vector, in one transaction', async () => {
+  it('marks the switch cancelled, then removes every side vector', async () => {
     mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({ id: 'sw1', state: 'ready' });
-    mockPrisma.aiEmbeddingSwitch.updateMany.mockResolvedValue({ count: 1 });
+    const order: string[] = [];
+    mockPrisma.aiEmbeddingSwitch.updateMany.mockImplementation(async () => {
+      order.push('cancel');
+      return { count: 1 };
+    });
+    mockPrisma.aiKnowledgeChunkSwitchVector.deleteMany.mockImplementation(async () => {
+      order.push('delete');
+      return { count: 3 };
+    });
 
     await expect(cancelEmbeddingSwitch()).resolves.toBe(RUN);
 
-    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['cancel', 'delete']);
     expect(mockPrisma.aiEmbeddingSwitch.updateMany).toHaveBeenCalledWith({
       where: { id: 'sw1', state: { in: ['embedding', 'ready'] } },
       data: { state: 'cancelled', cancelledAt: expect.any(Date), leaseUntil: null },

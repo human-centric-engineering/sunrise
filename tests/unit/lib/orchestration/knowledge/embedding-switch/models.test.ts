@@ -13,6 +13,7 @@ const mockPrisma = vi.hoisted(() => ({
   aiProviderModel: { findUnique: vi.fn(), findMany: vi.fn() },
   aiProviderConfig: { findMany: vi.fn(), findFirst: vi.fn() },
   aiKnowledgeChunk: { groupBy: vi.fn() },
+  aiMessageEmbedding: { groupBy: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
@@ -52,6 +53,7 @@ const CURRENT: CurrentEmbeddingModel = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockPrisma.aiMessageEmbedding.groupBy.mockResolvedValue([]);
   supported.clear();
   [768, 1024, 1536].forEach((w) => supported.add(w));
   mockPrisma.aiProviderConfig.findFirst.mockResolvedValue({ isLocal: true });
@@ -111,6 +113,21 @@ describe('currentEmbeddingModel', () => {
 
     await expect(currentEmbeddingModel()).resolves.toBeNull();
     expect(mockPrisma.aiProviderModel.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('reads the model most message vectors record when no chunk is embedded', async () => {
+    mockPrisma.aiOrchestrationSettings.findUnique.mockResolvedValue(null);
+    mockPrisma.aiKnowledgeChunk.groupBy.mockResolvedValue([]);
+    mockPrisma.aiMessageEmbedding.groupBy.mockResolvedValue([
+      { embeddingModel: 'voyage-3', embeddingProvider: 'voyage', embeddingDimension: 1024 },
+    ]);
+
+    await expect(currentEmbeddingModel()).resolves.toEqual({
+      modelId: 'voyage-3',
+      provider: 'voyage',
+      dimensions: 1024,
+      providerModelId: null,
+    });
   });
 
   it('names an unknown provider when the vectors record none', async () => {

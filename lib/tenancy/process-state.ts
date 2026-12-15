@@ -473,9 +473,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/llm/spend-caps.ts',
-    holders: ['globalForPaidCallHold', 'paidCallHold'],
+    holders: ['globalForPaidCallHold', 'paidCallHold', 'globalForOperatorPaid', 'operatorPaidCall'],
     posture: 'async-local',
-    why: "One chat turn's hold on paid calls, set when the turn goes on, on a local model, past a reached budget (§110 t-788), and whether its agent's own budget is among them, which is all that holds a call on the org's own key (§137); the gate reads it for every paid call that turn makes. The handle is on globalThis (#1138) so a capability running in another module graph meets the same hold; the hold is per turn, and a nested turn runs under its own.",
+    why: "One chat turn's hold on paid calls, set when the turn goes on, on a local model, past a reached budget (§110 t-788), and whether its agent's own budget is among them, which is all that holds a call on the org's own key (§137); the gate reads it for every paid call that turn makes. The handle is on globalThis (#1138) so a capability running in another module graph meets the same hold; the hold is per turn, and a nested turn runs under its own. And whether a call is the operator's spend on an org's behalf (§132 t-1252, the embedding switch), which the gate holds to the global cap only; per call, set around it and nowhere else.",
   },
   {
     file: 'lib/billing/balance/gate.ts',
