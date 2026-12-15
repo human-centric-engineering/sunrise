@@ -527,7 +527,7 @@ export async function setTopUp(input: {
       });
       const open = await tx.topUpConsent.findFirst({
         where: { orgId: input.orgId, endedAt: null },
-        select: { id: true },
+        select: { id: true, currency: true },
       });
       if (open) {
         await tx.topUpConsent.update({ where: { id: open.id }, data: { endedAt: now } });
@@ -557,9 +557,14 @@ export async function setTopUp(input: {
       const pausedAt = current?.topUpPausedAt ?? (cardNeeded ? now : null);
       // A higher maximum may leave room this month, so the owners may be
       // told again; any other change keeps this month's notice (round 2).
+      // A maximum in another currency is a new count (t-1246): the month's
+      // top-ups are counted again in it, so this month's notice is cleared
+      // too, and minor units of two currencies are never compared.
       const previousMaximum = current?.topUpMonthlyMaximumMinor ?? null;
       const raised =
-        previousMaximum === null || input.settings.monthlyMaximumMinor > previousMaximum;
+        previousMaximum === null ||
+        (open !== null && open.currency !== terms.currency) ||
+        input.settings.monthlyMaximumMinor > previousMaximum;
       await tx.orgBillingAccount.update({
         where: { id: account.id },
         data: {
