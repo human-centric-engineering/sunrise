@@ -638,9 +638,10 @@ describe('balanceTopUps: the month counts only the consent’s currency (t-1246)
     );
   });
 
-  it('£120 of GBP top-ups earlier this month count nothing against a $200 maximum agreed in USD since: a USD top-up is charged', async () => {
+  it('£120 of GBP top-ups earlier this month count nothing against a $50 maximum agreed in USD since: a USD top-up is charged', async () => {
     st.txAccount.currency = 'usd';
-    st.txAccount.topUpMonthlyMaximumMinor = 20_000n;
+    // Summed as if one currency, 12,000 + 1,300 would pass 5,000.
+    st.txAccount.topUpMonthlyMaximumMinor = 5_000n;
     st.consent = { ...st.consent!, id: 'consent_usd', currency: 'usd', priceMinor: 1300n };
     st.monthRows = [GBP_PAID];
 
