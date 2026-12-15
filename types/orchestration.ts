@@ -1173,10 +1173,18 @@ export interface PrivacySummary {
   embeddingCalls: number;
   /** Detections in embedding inputs, by entity type. */
   embeddingCounts: Record<string, number>;
-  /** A detector failed on a call and the call went ahead without it. */
+  /**
+   * A detector or classifier failed on a call and the call went ahead without
+   * it, or an outside classifier was skipped as not approved for the org.
+   */
   degraded?: true;
   /** Ids of the adapters that failed. */
   failedAdapters?: string[];
+  /**
+   * Ids of outside sensitivity classifiers skipped because the call's org has
+   * not approved them (§128 t-1255). Not failures: another classifier looked.
+   */
+  notApprovedAdapters?: string[];
   /** Why the stage refused calls, when it did (`PrivacyRefusalReason` values). Nothing was sent on those. */
   refused?: string[];
   /** Placeholders a reply wrote that no call issued, left visible as written. */

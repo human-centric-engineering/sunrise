@@ -334,6 +334,45 @@ describe('an outside sensitivity classifier the org has not approved (§128 t-12
     expect(result.args).toBeDefined();
   });
 
+  it.each(['approved_only', 'local_only', 'block'])(
+    'under %s, is recorded as skipped and degraded, not refused and not a failure (§128 t-1255)',
+    async (policy) => {
+      settings.read.mockResolvedValue({
+        privacyMode: 'detect',
+        privacyIgnoredEntityTypes: ['DATE', 'LOCATION'],
+        privacyProtectLocalProviders: false,
+        privacyEmbeddingsPolicy: 'allow',
+        privacyConfidentialPersonal: policy,
+        privacyConfidentialCommercial: 'allow',
+      });
+      const classify = outsideClassifier();
+
+      const { result, scope } = await inScope(PLAIN_ORG, () => applyPrivacyStage(chatCall()));
+
+      // Not refused: sent as it was, and the outside service was never asked.
+      expect(result.args).toEqual(chatCall().args);
+      expect(classify).not.toHaveBeenCalled();
+      const summary = privacySummary(scope);
+      expect(summary?.degraded).toBe(true);
+      expect(summary?.notApprovedAdapters).toEqual([SERVICE_ID]);
+      // A skip, not a fault: nothing failed and nothing was refused.
+      expect(summary?.failedAdapters).toBeUndefined();
+      expect(summary?.refused).toBeUndefined();
+    }
+  );
+
+  it('for an org that approved it, names nothing skipped and is not degraded by it', async () => {
+    strict();
+    const classify = outsideClassifier();
+
+    const { scope } = await inScope(APPROVED_ORG, () => applyPrivacyStage(chatCall()));
+
+    expect(classify).toHaveBeenCalled();
+    const summary = privacySummary(scope);
+    expect(summary?.notApprovedAdapters).toBeUndefined();
+    expect(summary?.degraded).toBeUndefined();
+  });
+
   it('fails closed when it replaced the only classifier, so nothing looked at the call', async () => {
     strict();
     const classify = outsideClassifier({ replace: 'core.sensitivity-phrases' });

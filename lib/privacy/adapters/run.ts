@@ -156,7 +156,8 @@ function errorName(err: unknown): string {
  * warning (it changes what happens to the call). A refused detector is a
  * failure in the result, which reaches the call's record and observers; a
  * refused classifier is one only when no other classifier looked at the call
- * (otherwise it is listed in `notApproved`, which the stage does not record).
+ * (otherwise it is listed in `notApproved`, which the stage records on the
+ * call's privacy record as `notApprovedAdapters`: degraded, not a failure).
  */
 async function externalRefusal(
   adapter: { id: string; jurisdiction: string | undefined },

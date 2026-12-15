@@ -9,6 +9,7 @@
  * @see .context/privacy/llm-privacy-layer.md
  */
 import { ShieldCheck } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 import { FieldHelp } from '@/components/ui/field-help';
 import type { PrivacyRefusalReason } from '@/lib/orchestration/llm/privacy-stage';
@@ -112,6 +113,18 @@ function summaryText(summary: PrivacySummary): string {
 }
 
 export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
+  const t = useTranslations('englishOnly.orchestration.privacyCounts');
+  // Why the call was degraded: the adapters that failed, then any outside
+  // classifier skipped because the org has not approved it (§128 t-1255),
+  // which is said as such so it does not read as a fault.
+  const degradedBy = [
+    ...(summary.failedAdapters && summary.failedAdapters.length > 0
+      ? [summary.failedAdapters.join(', ')]
+      : []),
+    ...(summary.notApprovedAdapters && summary.notApprovedAdapters.length > 0
+      ? [t('notApproved', { ids: summary.notApprovedAdapters.join(', ') })]
+      : []),
+  ];
   const confidential = summary.sensitivity
     ? sensitivityText(summary.sensitivity, summary.confidential)
     : null;
@@ -129,7 +142,7 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
       )}
       {summary.degraded && (
         <span className="text-amber-700 dark:text-amber-400">
-          · degraded{summary.failedAdapters ? ` (${summary.failedAdapters.join(', ')})` : ''}
+          · degraded{degradedBy.length > 0 ? ` (${degradedBy.join('; ')})` : ''}
         </span>
       )}
       {summary.refused && summary.refused.length > 0 && (
@@ -151,17 +164,17 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
         in pseudonymise and redact a chat call carried a placeholder instead, and embeddings always
         go as they are. The values themselves are never stored. Degraded means a detector or a
         confidential-content classifier failed or ran out of time on a call, which went ahead
-        without it. Refused means a call was stopped before it was sent, and why. A placeholder left
-        unrestored is one the model wrote that no call had issued, shown as written. Confidential
-        lists the kinds of confidential content spotted in what users wrote, in every privacy mode,
-        whether the call was then sent or refused: personal (health, an HR or legal matter, and the
-        other special categories) and commercial (unannounced plans, deals, restructuring, a
-        business in trouble, a legal dispute). It is spotted by a phrase list, so it catches what is
-        said outright and misses what is only implied. Like the counts, it covers everything a
-        turn&apos;s calls carried, so a disclosure from an earlier turn shows again on each later
-        turn that resent it. Beside each group is what its confidential-content policy did with the
-        calls that held it, each that applied: allowed (sent), warned (sent, and the user told once)
-        or refused (not sent). The text itself is never stored.
+        without it. {t('notApprovedHelp')} Refused means a call was stopped before it was sent, and
+        why. A placeholder left unrestored is one the model wrote that no call had issued, shown as
+        written. Confidential lists the kinds of confidential content spotted in what users wrote,
+        in every privacy mode, whether the call was then sent or refused: personal (health, an HR or
+        legal matter, and the other special categories) and commercial (unannounced plans, deals,
+        restructuring, a business in trouble, a legal dispute). It is spotted by a phrase list, so
+        it catches what is said outright and misses what is only implied. Like the counts, it covers
+        everything a turn&apos;s calls carried, so a disclosure from an earlier turn shows again on
+        each later turn that resent it. Beside each group is what its confidential-content policy
+        did with the calls that held it, each that applied: allowed (sent), warned (sent, and the
+        user told once) or refused (not sent). The text itself is never stored.
       </FieldHelp>
     </div>
   );
