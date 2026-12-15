@@ -37,6 +37,7 @@ vi.mock('@/lib/orchestration/hooks/registry', () => ({ processPendingHookRetries
 vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({ reapZombieExecutions: vi.fn() }));
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  removeSwitchedOutMessageEmbeddings: vi.fn(),
 }));
 vi.mock('@/lib/orchestration/retention', () => ({
   enforceRetentionPolicies: vi.fn(),
@@ -89,7 +90,10 @@ import {
 import { processPendingRetries } from '@/lib/orchestration/webhooks/dispatcher';
 import { processPendingHookRetries } from '@/lib/orchestration/hooks/registry';
 import { reapZombieExecutions } from '@/lib/orchestration/engine/execution-reaper';
-import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
+import {
+  backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+} from '@/lib/orchestration/chat/message-embedder';
 import {
   enforceRetentionPolicies,
   enforceSystemRetentionPolicies,
@@ -187,6 +191,7 @@ function mockIdleTasks(): void {
     skipped: 0,
     filledBatch: false,
   });
+  vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(0);
   vi.mocked(enforceRetentionPolicies).mockResolvedValue(RETENTION_IDLE);
   vi.mocked(runWaitlistRetention).mockResolvedValue({
     unconfirmedDeleted: 0,
@@ -435,6 +440,44 @@ describe('runDuePlatformJobs', () => {
   });
 });
 
+describe('embeddingBackfill — the cut-over’s removal (§132 t-1253)', () => {
+  it('reports how many old vectors it removed beside the backfill result', async () => {
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(7);
+    vi.mocked(backfillMissingEmbeddings).mockResolvedValue({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+    });
+
+    const { summary } = await runDuePlatformJobs(T0);
+
+    expect(summary.embeddingBackfill).toEqual({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+      removedOld: 7,
+    });
+  });
+
+  it('removes the old vectors before it backfills, so the re-embed reads the cleared rows', async () => {
+    const order: string[] = [];
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockImplementation(async () => {
+      order.push('remove');
+      return 0;
+    });
+    vi.mocked(backfillMissingEmbeddings).mockImplementation(async () => {
+      order.push('backfill');
+      return { processed: 0, failed: 0, skipped: 0, filledBatch: false };
+    });
+
+    await runDuePlatformJobs(T0);
+
+    expect(order).toEqual(['remove', 'backfill']);
+  });
+});
+
 describe('runDuePlatformJobs — foundWork', () => {
   // This flag is the idle gate's licence to skip ticks entirely. A false
   // negative here is the one failure that loses work rather than costing
@@ -453,6 +496,14 @@ describe('runDuePlatformJobs — foundWork', () => {
       failed: 3,
       skipped: undefined,
     });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for an embedding switch run that did not cut over (§132 t-1253)', async () => {
+    mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: false });
 
     const { foundWork } = await runDuePlatformJobs(T0);
 
@@ -600,6 +651,16 @@ describe('runDuePlatformJobs — foundWork', () => {
       // A chunk embedded may mean more behind the batch (§132 t-1252).
       'embeddingSwitch — chunks embedded',
       () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', embedded: 4 }),
+    ],
+    [
+      // The cut-over itself is work even when no chunk was embedded (§132 t-1253).
+      'embeddingSwitch — cut over',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: true }),
+    ],
+    [
+      // Old vectors removed may mean more behind the batch (§132 t-1253).
+      'embeddingBackfill — removed old message vectors',
+      () => vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(3),
     ],
     [
       'embeddingSwitch — became ready',

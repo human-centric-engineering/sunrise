@@ -55,7 +55,7 @@ const mockTx = {
   aiWorkflow: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   aiWorkflowVersion: { findFirst: vi.fn(), create: vi.fn() },
   aiWebhookSubscription: { findFirst: vi.fn(), create: vi.fn() },
-  aiOrchestrationSettings: { upsert: vi.fn() },
+  aiOrchestrationSettings: { upsert: vi.fn(), findUnique: vi.fn() },
   knowledgeTag: { upsert: vi.fn(), findMany: vi.fn() },
   aiAgentKnowledgeTag: { deleteMany: vi.fn(), createMany: vi.fn() },
   aiAgentKnowledgeDocument: { deleteMany: vi.fn(), createMany: vi.fn() },
@@ -122,6 +122,13 @@ vi.mock('@/lib/orchestration/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/orchestration/settings')>()),
   invalidateOrchestrationSettingsCache: vi.fn(),
 }));
+// The embedding-model guard (§132 t-1253): its own rule is tested in
+// embedding-switch/settings-guard.test.ts; here only what the importer does
+// with its answer.
+const mockRefusedEmbeddingModelChange = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
+  refusedEmbeddingModelChange: mockRefusedEmbeddingModelChange,
+}));
 vi.mock('@/lib/orchestration/llm/settings-resolver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/orchestration/llm/settings-resolver')>()),
   invalidateSettingsCache: vi.fn(),
@@ -130,6 +137,7 @@ vi.mock('@/lib/orchestration/llm/settings-resolver', async (importOriginal) => (
 // ─── Imports after mocks ─────────────────────────────────────────────────────
 
 import {
+  EMBEDDINGS_MODEL_KEPT_WARNING,
   IMPORTED_FROM_SLUG_KEY,
   IMPORT_TRANSACTION_TIMEOUT_MS,
   importOrchestrationConfig,
@@ -311,6 +319,9 @@ describe('importOrchestrationConfig', () => {
     mockTx.aiWebhookSubscription.findFirst.mockReset();
     mockTx.aiWebhookSubscription.create.mockReset();
     mockTx.aiOrchestrationSettings.upsert.mockReset();
+    mockTx.aiOrchestrationSettings.findUnique.mockReset();
+    mockRefusedEmbeddingModelChange.mockReset();
+    mockRefusedEmbeddingModelChange.mockResolvedValue(null);
     mockTx.aiAgentKnowledgeDocument.deleteMany.mockClear();
     mockTx.knowledgeTag.findMany.mockReset();
     mockTx.knowledgeTag.findMany.mockResolvedValue([]);
@@ -751,6 +762,103 @@ describe('importOrchestrationConfig', () => {
         update: expect.objectContaining({ defaultModels }),
       })
     );
+  });
+
+  describe('the default embedding model (§132 t-1253)', () => {
+    const bundleModels = {
+      chat: 'microsoft::gpt-4o',
+      routing: 'gpt-4o-mini',
+      embeddings: 'bundle-embedding-model',
+    };
+
+    async function importModels(defaultModels: unknown) {
+      mockTx.aiOrchestrationSettings.upsert.mockResolvedValue({});
+      const payload = {
+        ...minPayload,
+        data: { ...minPayload.data, settings: { ...makeSettings(), defaultModels } },
+      };
+      return importOrchestrationConfig(payload, 'user-1', SHARED_SCOPE);
+    }
+
+    it('keeps the stored embeddings value, restores the other keys, and warns, when the guard refuses the change', async () => {
+      mockRefusedEmbeddingModelChange.mockResolvedValue('defaultModels.embeddings');
+      mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue({
+        defaultModels: { chat: 'stored-chat', embeddings: 'stored-embedding-model' },
+      });
+
+      const result = await importModels(bundleModels);
+
+      // The guard is asked about exactly the bundle's value.
+      expect(mockRefusedEmbeddingModelChange).toHaveBeenCalledWith({
+        defaultEmbeddingsModel: 'bundle-embedding-model',
+      });
+      // Read inside the transaction, from the global row.
+      expect(mockTx.aiOrchestrationSettings.findUnique).toHaveBeenCalledWith({
+        where: { slug: 'global' },
+        select: { defaultModels: true },
+      });
+      const expected = {
+        chat: 'microsoft::gpt-4o',
+        routing: 'gpt-4o-mini',
+        embeddings: 'stored-embedding-model',
+      };
+      expect(mockTx.aiOrchestrationSettings.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({ defaultModels: expected }),
+          update: expect.objectContaining({ defaultModels: expected }),
+        })
+      );
+      expect(result.warnings).toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+      expect(result.settingsUpdated).toBe(true);
+    });
+
+    it('drops the bundle’s embeddings key when nothing is stored to keep', async () => {
+      mockRefusedEmbeddingModelChange.mockResolvedValue('defaultModels.embeddings');
+      mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue(null);
+
+      await importModels(bundleModels);
+
+      const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+      expect(call.update.defaultModels).toEqual({
+        chat: 'microsoft::gpt-4o',
+        routing: 'gpt-4o-mini',
+      });
+      expect(call.update.defaultModels).not.toHaveProperty('embeddings');
+    });
+
+    it.each([
+      ['the guard allows the change', null],
+      ['the guard refuses only a pick', 'activeEmbeddingModelId'],
+    ])('restores defaultModels verbatim, without a warning, when %s', async (_label, answer) => {
+      mockRefusedEmbeddingModelChange.mockResolvedValue(answer);
+
+      const result = await importModels(bundleModels);
+
+      const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+      expect(call.create.defaultModels).toEqual(bundleModels);
+      expect(call.update.defaultModels).toEqual(bundleModels);
+      expect(mockTx.aiOrchestrationSettings.findUnique).not.toHaveBeenCalled();
+      expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+    });
+
+    it('does not ask the guard about a bundle with no embeddings string', async () => {
+      mockRefusedEmbeddingModelChange.mockResolvedValue('defaultModels.embeddings');
+
+      const result = await importModels({ chat: 'gpt-4o', embeddings: null });
+
+      expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
+      const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+      expect(call.update.defaultModels).toEqual({ chat: 'gpt-4o', embeddings: null });
+      expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+    });
+
+    it('does not ask the guard when the bundle has no settings', async () => {
+      const payload = { ...minPayload, data: { ...minPayload.data, settings: null } };
+
+      await importOrchestrationConfig(payload, 'user-1', SHARED_SCOPE);
+
+      expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps a step's provider-named modelOverride in the imported version snapshot (§136 t-1068)", async () => {

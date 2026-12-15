@@ -49,6 +49,9 @@ vi.mock('@/lib/orchestration/model-lifecycle/uses', () => ({
     unknown: { retiring: 0, retired: 0 },
   })),
 }));
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/mixed-store', () => ({
+  vectorsOfAnotherModelWithNoSwitch: vi.fn(async () => false),
+}));
 vi.mock('@/lib/app/config-health', () => ({ appConfigHealthChecks: [] }));
 
 /** What the app's setup does; each test sets it. Empty is the shipped seam. */

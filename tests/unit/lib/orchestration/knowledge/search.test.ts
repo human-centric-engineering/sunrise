@@ -36,6 +36,13 @@ vi.mock('@/lib/orchestration/knowledge/embedder', () => ({
   getActiveEmbeddingModelSummary: vi.fn().mockResolvedValue(null),
 }));
 
+// The cut-over's per-org model choice is its own suite's subject (§132 t-1253);
+// here it is mocked, defaulting to the in-use path (see routeThroughEmbedText).
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/model-for-org', () => ({
+  embeddingModelForOrg: vi.fn(),
+  embedQueryForOrg: vi.fn(),
+}));
+
 vi.mock('@/lib/logging', () => ({
   logger: {
     info: vi.fn(),
@@ -54,11 +61,25 @@ const { searchKnowledge, searchKnowledgeWithEmbedding, getPatternDetail, listPat
   await import('@/lib/orchestration/knowledge/search');
 const { embedText, getActiveEmbeddingModelSummary } =
   await import('@/lib/orchestration/knowledge/embedder');
+const { embeddingModelForOrg, embedQueryForOrg } =
+  await import('@/lib/orchestration/knowledge/embedding-switch/model-for-org');
 const { EmbeddingWidthNotIndexedError } =
   await import('@/lib/orchestration/knowledge/embedding-dimensions');
 const { getOrchestrationSettings } = await import('@/lib/orchestration/settings');
 
 // --- Helpers ---
+
+/**
+ * The in-use path, as `model-for-org` answers it outside a cut-over: no
+ * switched model, and the query embedded by `embedText` exactly as before.
+ * Call after `vi.resetAllMocks()`.
+ */
+function routeThroughEmbedText() {
+  vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+  vi.mocked(embedQueryForOrg).mockImplementation((text, _answer, attribution) =>
+    embedText(text, 'query', attribution)
+  );
+}
 
 function makeChunk(overrides: Record<string, unknown> = {}) {
   return {
@@ -89,6 +110,7 @@ function makeRawRow(overrides: Record<string, unknown> = {}) {
 describe('searchKnowledge', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    routeThroughEmbedText();
     vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
     vi.mocked(embedText).mockResolvedValue({
       embedding: new Array(1536).fill(0),
@@ -371,6 +393,7 @@ describe('searchKnowledge — the model guard', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    routeThroughEmbedText();
     vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
     vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
     vi.mocked(embedText).mockResolvedValue(embedded('text-embedding-3-small', 1536));
@@ -497,9 +520,98 @@ describe('searchKnowledge — the model guard', () => {
 // Hybrid mode (BM25-flavoured + vector blend)
 // ────────────────────────────────────────────────────────────────────────────
 
+describe('searchKnowledge — an org the cut-over already moved (§132 t-1253)', () => {
+  const switchedModel = {
+    modelId: 'nomic-embed-text',
+    provider: 'ollama',
+    dimensions: 768,
+    providerModelId: 'nomic-embed-text',
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    routeThroughEmbedText();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
+    // The pin is still the OLD model: the install's active model changes only
+    // once every org has moved, so a search must not read it for a moved org.
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
+      modelId: 'text-embedding-3-small',
+      dimensions: 1536,
+    });
+  });
+
+  it('binds the switched model id at $4 and embeds the query through the switched path', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({
+      kind: 'switched',
+      switchId: 'sw-1',
+      model: switchedModel,
+    });
+    vi.mocked(embedQueryForOrg).mockResolvedValue({
+      embedding: new Array(768).fill(0),
+      model: 'nomic-embed-text',
+      provider: 'ollama',
+      dimensions: 768,
+      inputTokens: 4,
+      costUsd: 0,
+    });
+
+    await searchKnowledge('moved org query');
+
+    const [sql, ...params] = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0] as [
+      string,
+      ...unknown[],
+    ];
+    expect(params[3]).toBe('nomic-embed-text');
+    expect(sql).toContain('c."embeddingDimension" = 768');
+    // The answer is what the helper embeds with; the in-use embedder is not asked.
+    expect(embeddingModelForOrg).toHaveBeenCalledWith('knowledge');
+    expect(embedQueryForOrg).toHaveBeenCalledWith(
+      'moved org query',
+      expect.objectContaining({ kind: 'switched' }),
+      undefined
+    );
+    expect(embedText).not.toHaveBeenCalled();
+    // The moved org's search does not consult the (old) pin.
+    expect(getActiveEmbeddingModelSummary).not.toHaveBeenCalled();
+  });
+
+  it('refuses a switched model whose width has no index, before embedding', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({
+      kind: 'switched',
+      switchId: 'sw-1',
+      model: { ...switchedModel, dimensions: 999 },
+    });
+
+    await expect(searchKnowledge('q')).rejects.toBeInstanceOf(EmbeddingWidthNotIndexedError);
+
+    expect(embedQueryForOrg).not.toHaveBeenCalled();
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it('keeps the in-use path for an org not yet moved: the pin binds $4 and embedText embeds', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+    vi.mocked(embedText).mockResolvedValue({
+      embedding: new Array(1536).fill(0),
+      model: 'text-embedding-3-small',
+      provider: 'openai',
+      dimensions: 1536,
+      inputTokens: 10,
+      costUsd: 0,
+    });
+
+    await searchKnowledge('unmoved org query');
+
+    const params = (vi.mocked(prisma.$queryRawUnsafe).mock.calls[0] as unknown[]).slice(1);
+    expect(params[3]).toBe('text-embedding-3-small');
+    expect(embedText).toHaveBeenCalledWith('unmoved org query', 'query', undefined);
+  });
+});
+
 describe('searchKnowledge — hybrid mode', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    routeThroughEmbedText();
     vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
     vi.mocked(embedText).mockResolvedValue({
       embedding: new Array(1536).fill(0),
