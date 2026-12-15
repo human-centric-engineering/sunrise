@@ -23,6 +23,7 @@ import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
+import { hasStoredVectors } from '@/lib/orchestration/knowledge/embedding-switch/estimate';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -93,6 +94,13 @@ vi.mock('@/lib/security/sealed-secrets', async (importOriginal) => ({
 vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/orchestration/llm/org-provider-keys')>()),
   countOrgsWithProviderKeys: vi.fn(async () => 0),
+}));
+
+// Whether any vector is stored decides whether the active embedding model may
+// change here or only through the switch (§132 t-1252). Its query is the
+// module's own test; none stored unless a test says otherwise.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/estimate', () => ({
+  hasStoredVectors: vi.fn(async () => false),
 }));
 
 // Whether a model can be the model for confidential messages (§130 t-1038)
@@ -892,6 +900,76 @@ describe('Admin Orchestration — /settings', () => {
       expect(res.status).toBe(200);
       // Null bypasses the matrix lookup — explicit clear, no validation hop.
       expect(vi.mocked(prisma.aiProviderModel.findUnique)).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PATCH — the active embedding model while vectors are stored (§132 t-1252)', () => {
+    beforeEach(() => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiOrchestrationSettings.upsert).mockResolvedValue(
+        makeSettingsRow({ activeEmbeddingModelId: 'cm_embed_new' }) as never
+      );
+    });
+
+    it('refuses a change with 409, pointing at the switch, and saves nothing', async () => {
+      vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+        activeEmbeddingModelId: 'cm_embed_old',
+      } as never);
+      vi.mocked(hasStoredVectors).mockResolvedValueOnce(true);
+
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+      const body = await parseJson<{
+        error: { code: string; message: string; details: Record<string, unknown> };
+      }>(res);
+
+      expect(res.status).toBe(409);
+      expect(body.error.code).toBe('EMBEDDING_SWITCH_REQUIRED');
+      expect(body.error.message).toContain('Start a switch instead');
+      expect(body.error.details).toEqual({
+        field: 'activeEmbeddingModelId',
+        switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
+      });
+      expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+    });
+
+    it('refuses clearing the pick while vectors are stored', async () => {
+      vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+        activeEmbeddingModelId: 'cm_embed_old',
+      } as never);
+      vi.mocked(hasStoredVectors).mockResolvedValueOnce(true);
+
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: null }));
+
+      expect(res.status).toBe(409);
+    });
+
+    it('changes it as before when no vector is stored', async () => {
+      vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+        activeEmbeddingModelId: 'cm_embed_old',
+      } as never);
+
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(hasStoredVectors)).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask about vectors when the same model is sent again', async () => {
+      vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+        activeEmbeddingModelId: 'cm_embed_new',
+      } as never);
+
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(hasStoredVectors)).not.toHaveBeenCalled();
+    });
+
+    it('does not ask when the save does not touch the model', async () => {
+      const res = await PATCH(makePatch({ globalMonthlyBudgetUsd: 50 }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(hasStoredVectors)).not.toHaveBeenCalled();
     });
   });
 

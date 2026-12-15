@@ -62,6 +62,19 @@ vi.mock('@/lib/billing/balance/top-up-job', () => ({ balanceTopUps: mockTopUps }
 const SETTLE_IDLE = { exempt: 0, charged: 0, settled: 0, failed: 0, waiting: false };
 const mockSettle = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/settle-unknown', () => ({ settleUnknownCharges: mockSettle }));
+// The embedding switch job's result is what its foundWork reads (§132 t-1252).
+const SWITCH_IDLE = {
+  switchId: null,
+  embedded: 0,
+  failed: 0,
+  groupErrors: 0,
+  becameReady: false,
+  skipped: 'no_switch',
+};
+const mockSwitchJob = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: mockSwitchJob,
+}));
 vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
   pruneDetachedFinancialRecords: mockPruneFinancial,
@@ -155,6 +168,7 @@ function mockIdleTasks(): void {
   });
   mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
   mockSettle.mockResolvedValue(SETTLE_IDLE);
+  mockSwitchJob.mockResolvedValue(SWITCH_IDLE);
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -227,6 +241,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'financialRecordRetention',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 
@@ -268,6 +283,9 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
       ['balanceTopUps', 'per-org'],
       ['aiChargeSettle', { system: expect.stringContaining('aiChargeSettle') }],
+      // It enters each org's scope itself, through forEachOrg, after taking
+      // the one switch's lease (§132 t-1252).
+      ['embeddingSwitch', { system: expect.stringContaining('embeddingSwitch') }],
     ]);
   });
 
@@ -286,6 +304,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'aiChargeSweep',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 });
@@ -427,6 +446,19 @@ describe('runDuePlatformJobs — foundWork', () => {
     expect(foundWork).toBe(false);
   });
 
+  it('is false for an embedding switch run whose only documents keep failing (§132 t-1252)', async () => {
+    mockSwitchJob.mockResolvedValue({
+      ...SWITCH_IDLE,
+      switchId: 's',
+      failed: 3,
+      skipped: undefined,
+    });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
   it('is false for a not-known settle run that waits on a price book (t-1240)', async () => {
     mockSettle.mockResolvedValue({ ...SETTLE_IDLE, waiting: true });
 
@@ -563,6 +595,15 @@ describe('runDuePlatformJobs — foundWork', () => {
       // Failed charges were decided too, and a batch may have more behind it (review round 3).
       'aiChargeSettle — failed',
       () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3 }),
+    ],
+    [
+      // A chunk embedded may mean more behind the batch (§132 t-1252).
+      'embeddingSwitch — chunks embedded',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', embedded: 4 }),
+    ],
+    [
+      'embeddingSwitch — became ready',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', becameReady: true }),
     ],
     [
       'waitlistRetention',
