@@ -777,6 +777,54 @@ describe('cutOverEmbeddingSwitch — a lost lease', () => {
   });
 });
 
+describe('cutOverEmbeddingSwitch — a lost lease answers 409, not a Run', () => {
+  beforeEach(() => {
+    db.orgs = [
+      { id: 'org_a', createdAt: new Date('2026-01-01') },
+      { id: 'org_b', createdAt: new Date('2026-02-01') },
+    ];
+    db.chunkOrgs = ['org_a', 'org_b'];
+  });
+
+  it('throws CUTOVER_IN_PROGRESS with the switch id, and reads no Run, when another runner took the lease inside a group', async () => {
+    db.onHeldRead = () => {
+      (db.sw as FakeSwitch).leaseUntil = new Date(Date.now() + 99 * 60_000);
+      db.onHeldRead = null;
+    };
+
+    const err = await refusal(cutOverEmbeddingSwitch({ acceptUnfinished: true }));
+
+    expect(err.code).toBe('CUTOVER_IN_PROGRESS');
+    expect(err.status).toBe(409);
+    expect(err.details).toEqual({ switchId: 'sw1' });
+    expect(mockRead.readEmbeddingSwitchRun).not.toHaveBeenCalled();
+    expect(db.sw?.state).toBe('switching');
+    expect(releases()).toHaveLength(0);
+  });
+
+  it('throws CUTOVER_IN_PROGRESS when the lease is lost between the last group and the finish', async () => {
+    db.chunkOrgs = ['org_a'];
+    let reads = 0;
+    db.onHeldRead = () => {
+      reads += 1;
+      if (reads === 3) (db.sw as FakeSwitch).leaseUntil = new Date(Date.now() + 99 * 60_000);
+    };
+
+    const err = await refusal(cutOverEmbeddingSwitch({ acceptUnfinished: true }));
+
+    expect(err.code).toBe('CUTOVER_IN_PROGRESS');
+    expect(mockRead.readEmbeddingSwitchRun).not.toHaveBeenCalled();
+    expect(db.sw?.state).toBe('switching');
+  });
+
+  it('answers the Run when the move finishes, as before', async () => {
+    const run = await cutOverEmbeddingSwitch({ acceptUnfinished: true });
+
+    expect(run).toBe(RUN_VIEW);
+    expect(db.sw?.state).toBe('done');
+  });
+});
+
 describe('cutOverEmbeddingSwitch — a throw from afterGroup', () => {
   it('releases the lease it holds and leaves the switch switching, not done, with no later group moved', async () => {
     db.orgs = [

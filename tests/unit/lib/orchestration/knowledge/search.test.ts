@@ -608,6 +608,108 @@ describe('searchKnowledge — an org the cut-over already moved (§132 t-1253)',
   });
 });
 
+describe('searchKnowledgeWithEmbedding — a cut-over that moved the org mid-search (§132 t-1253)', () => {
+  const switchedAnswer = {
+    kind: 'switched' as const,
+    switchId: 'sw-1',
+    model: {
+      modelId: 'nomic-embed-text',
+      provider: 'ollama',
+      dimensions: 768,
+      providerModelId: 'nomic-embed-text',
+    },
+  };
+
+  /** The model id bound at $4 of the nth search query. */
+  const modelBoundAt = (call: number) =>
+    (vi.mocked(prisma.$queryRawUnsafe).mock.calls[call] as unknown[])[4];
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
+      modelId: 'text-embedding-3-small',
+      dimensions: 1536,
+    });
+    vi.mocked(embedText).mockResolvedValue({
+      embedding: new Array(1536).fill(0),
+      model: 'text-embedding-3-small',
+      provider: 'openai',
+      dimensions: 1536,
+      inputTokens: 10,
+      costUsd: 0,
+    });
+    // The query is embedded with the model the answer names.
+    vi.mocked(embedQueryForOrg).mockImplementation(async (text, answer, attribution) =>
+      answer.kind === 'switched'
+        ? {
+            embedding: new Array(768).fill(0),
+            model: 'nomic-embed-text',
+            provider: 'ollama',
+            dimensions: 768,
+            inputTokens: 4,
+            costUsd: 0,
+          }
+        : embedText(text, 'query', attribution)
+    );
+  });
+
+  it('searches again with the switched model when the first search found nothing and the org has moved', async () => {
+    vi.mocked(embeddingModelForOrg)
+      .mockResolvedValueOnce({ kind: 'in-use' })
+      .mockResolvedValueOnce(switchedAnswer);
+    vi.mocked(prisma.$queryRawUnsafe)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([makeRawRow({ chunkKey: 'moved-hit' })] as never);
+
+    const response = await searchKnowledgeWithEmbedding('late query');
+
+    expect(embeddingModelForOrg).toHaveBeenCalledTimes(2);
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    expect(modelBoundAt(0)).toBe('text-embedding-3-small');
+    expect(modelBoundAt(1)).toBe('nomic-embed-text');
+    // What comes back is the second search: its hit and the switched model's embedding.
+    expect(response.results.map((r) => r.chunk.chunkKey)).toEqual(['moved-hit']);
+    expect(response.embedding.model).toBe('nomic-embed-text');
+    expect(embedQueryForOrg).toHaveBeenLastCalledWith('late query', switchedAnswer, undefined);
+  });
+
+  it('returns the empty first answer when the org is still on the model in use', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
+
+    const response = await searchKnowledgeWithEmbedding('nothing here');
+
+    expect(embeddingModelForOrg).toHaveBeenCalledTimes(2);
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(response.results).toEqual([]);
+    expect(response.embedding.model).toBe('text-embedding-3-small');
+  });
+
+  it('never asks again after a first search that found something', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([makeRawRow()] as never);
+
+    const response = await searchKnowledgeWithEmbedding('has a hit');
+
+    expect(response.results).toHaveLength(1);
+    expect(embeddingModelForOrg).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+  });
+
+  it('never asks again after a first search already made with the switched model, even with no results', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue(switchedAnswer);
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
+
+    const response = await searchKnowledgeWithEmbedding('moved, nothing');
+
+    expect(response.results).toEqual([]);
+    expect(embeddingModelForOrg).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(modelBoundAt(0)).toBe('nomic-embed-text');
+  });
+});
+
 describe('searchKnowledge — hybrid mode', () => {
   beforeEach(() => {
     vi.resetAllMocks();

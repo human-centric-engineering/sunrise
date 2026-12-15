@@ -841,15 +841,74 @@ describe('importOrchestrationConfig', () => {
       expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
     });
 
-    it('does not ask the guard about a bundle with no embeddings string', async () => {
-      mockRefusedEmbeddingModelChange.mockResolvedValue('defaultModels.embeddings');
+    const STORED_MODELS = { chat: 'stored-chat', embeddings: 'stored-embedding-model' };
 
-      const result = await importModels({ chat: 'gpt-4o', embeddings: null });
+    it.each([
+      ['an embeddings key that is null', { chat: 'gpt-4o', embeddings: null }],
+      ['an embeddings key that is not a string', { chat: 'gpt-4o', embeddings: 42 }],
+      ['no embeddings key', { chat: 'gpt-4o' }],
+    ])(
+      'keeps the stored embeddings value, with no warning and no guard question, for a bundle with %s',
+      async (_label, bundle) => {
+        mockRefusedEmbeddingModelChange.mockResolvedValue('defaultModels.embeddings');
+        mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue({
+          defaultModels: STORED_MODELS,
+        });
 
-      expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
+        const result = await importModels(bundle);
+
+        expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
+        // The stored map is read inside the transaction, from the global row.
+        expect(mockTx.aiOrchestrationSettings.findUnique).toHaveBeenCalledWith({
+          where: { slug: 'global' },
+          select: { defaultModels: true },
+        });
+        const expected = { chat: 'gpt-4o', embeddings: 'stored-embedding-model' };
+        const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+        expect(call.create.defaultModels).toEqual(expected);
+        expect(call.update.defaultModels).toEqual(expected);
+        expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+      }
+    );
+
+    it('restores the bundle’s keys without an embeddings key when nothing is stored to keep and the bundle names none', async () => {
+      mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue(null);
+
+      const result = await importModels({ chat: 'gpt-4o' });
+
       const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
-      expect(call.update.defaultModels).toEqual({ chat: 'gpt-4o', embeddings: null });
+      expect(call.update.defaultModels).toEqual({ chat: 'gpt-4o' });
+      expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
       expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+    });
+
+    it.each([
+      ['a string', 'not-a-map'],
+      ['null', null],
+    ])(
+      'writes the stored map as it is, with no warning and no guard question, when the bundle’s defaultModels is %s',
+      async (_label, bundle) => {
+        mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue({
+          defaultModels: STORED_MODELS,
+        });
+
+        const result = await importModels(bundle);
+
+        expect(mockRefusedEmbeddingModelChange).not.toHaveBeenCalled();
+        const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+        expect(call.create.defaultModels).toEqual(STORED_MODELS);
+        expect(call.update.defaultModels).toEqual(STORED_MODELS);
+        expect(result.warnings).not.toContain(EMBEDDINGS_MODEL_KEPT_WARNING);
+      }
+    );
+
+    it('writes the bundle’s defaultModels as it is when it is no map and nothing is stored', async () => {
+      mockTx.aiOrchestrationSettings.findUnique.mockResolvedValue(null);
+
+      await importModels('not-a-map');
+
+      const call = mockTx.aiOrchestrationSettings.upsert.mock.calls[0][0];
+      expect(call.update.defaultModels).toBe('not-a-map');
     });
 
     it('does not ask the guard when the bundle has no settings', async () => {

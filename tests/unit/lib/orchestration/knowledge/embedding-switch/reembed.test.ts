@@ -47,6 +47,10 @@ const db = vi.hoisted(() => ({
   progress: [] as Array<{ orgId: string | null; state: string; org: { status: string } | null }>,
   orgs: [] as string[],
   refreshThrowsFor: null as string | null,
+  /** When the latest done switch moved search; undefined: the field is not set. */
+  switchedAt: undefined as Date | undefined,
+  /** Orgs whose status is not ACTIVE. */
+  suspendedOrgs: new Set<string>(),
   /** The text of every raw statement the job executed. */
   executed: [] as string[],
 }));
@@ -130,6 +134,7 @@ import {
   isProviderWide,
   retryBackoffMs,
   runEmbeddingSwitchJob,
+  STRAY_SWEEP_MS,
 } from '@/lib/orchestration/knowledge/embedding-switch/reembed';
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
 import { getTenantContext } from '@/lib/tenancy/context';
@@ -183,6 +188,8 @@ beforeEach(() => {
   db.progress = [];
   db.orgs = [INSTALL_ORG_ID];
   db.refreshThrowsFor = null;
+  db.switchedAt = undefined;
+  db.suspendedOrgs = new Set();
   db.executed = [];
   embeddedTexts.clear();
   embedScopes.length = 0;
@@ -197,7 +204,9 @@ beforeEach(() => {
     async ({ where }: { where: { state: { in?: string[]; not?: string } } }) => {
       // After the switch: the latest switch that was not cancelled, in any state.
       if (where.state.not !== undefined) {
-        return db.state === where.state.not ? null : { ...RUN, state: db.state };
+        return db.state === where.state.not
+          ? null
+          : { ...RUN, state: db.state, switchedAt: db.switchedAt };
       }
       return ['embedding', 'ready'].includes(db.state) ? RUN : null;
     }
@@ -233,8 +242,14 @@ beforeEach(() => {
         .filter(([, f]) => f.orgId === where.orgId)
         .map(([documentId, f]) => ({ documentId, tries: f.tries, lastFailedAt: f.lastFailedAt }))
   );
-  mockPrisma.aiEmbeddingSwitchFailure.findFirst.mockImplementation(async () =>
-    db.failures.size > 0 ? { id: 'f' } : null
+  // Evaluates the one filter the job sends: a failure of no org or of an active org.
+  mockPrisma.aiEmbeddingSwitchFailure.findFirst.mockImplementation(
+    async ({ where }: { where: { OR?: unknown } }) => {
+      const counts = [...db.failures.values()].filter(
+        (f) => !where.OR || f.orgId === null || !db.suspendedOrgs.has(f.orgId)
+      );
+      return counts.length > 0 ? { id: 'f' } : null;
+    }
   );
   mockPrisma.aiEmbeddingSwitchFailure.upsert.mockImplementation(
     async ({
@@ -275,8 +290,16 @@ beforeEach(() => {
     }
   );
   mockPrisma.aiEmbeddingSwitchOrg.updateMany.mockImplementation(
-    async ({ where, data }: { where: { orgId: string | null }; data: { state?: string } }) => {
+    async ({
+      where,
+      data,
+    }: {
+      where: { orgId: string | null; state?: { not: string } };
+      data: { state?: string };
+    }) => {
       const row = db.progress.find((p) => p.orgId === where.orgId);
+      // The one state filter the job sends: rows in that state are left alone.
+      if (row && where.state && row.state === where.state.not) return { count: 0 };
       if (row && data.state) row.state = data.state;
       return { count: row ? 1 : 0 };
     }
@@ -713,6 +736,33 @@ describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
   });
 });
 
+describe('runEmbeddingSwitchJob — a progress row the cut-over marked switched', () => {
+  it('never recounts over it: its state stays switched, with the filter in the update’s where', async () => {
+    // The cut-over moved the org while this run was past its state check.
+    db.chunks = chunks('d1', 2, INSTALL_ORG_ID);
+    db.progress = [{ orgId: INSTALL_ORG_ID, state: 'switched', org: { status: 'ACTIVE' } }];
+
+    await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(db.vectors.size).toBe(2);
+    expect(db.progress[0].state).toBe('switched');
+    expect(mockPrisma.aiEmbeddingSwitchOrg.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { switchId: 'sw1', orgId: INSTALL_ORG_ID, state: { not: 'switched' } },
+      })
+    );
+  });
+
+  it('still recounts a row that is not switched, to ready once nothing is left', async () => {
+    db.chunks = chunks('d1', 2, INSTALL_ORG_ID);
+    db.progress = [{ orgId: INSTALL_ORG_ID, state: 'embedding', org: { status: 'ACTIVE' } }];
+
+    await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(db.progress[0].state).toBe('ready');
+  });
+});
+
 describe('runEmbeddingSwitchJob — readiness', () => {
   it('is not held by a suspended org, and is by an active one still embedding', async () => {
     db.progress = [
@@ -964,6 +1014,142 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
 
     expect(result.embedded).toBe(5);
     expect(db.failures.size).toBe(2);
+  });
+
+  describe('the sweep for documents written with the old model', () => {
+    const insertText = (t: string) => t.includes('INSERT INTO ai_embedding_switch_failure');
+    const inserts = () => mockPrisma.$executeRaw.mock.calls.filter(([s]) => insertText(sqlText(s)));
+
+    it.each([
+      ['a minute after the switch', 60 * 1000],
+      ['just inside the hour', STRAY_SWEEP_MS - 5000],
+    ])('records them as failures of the switch, %s', async (_label, age) => {
+      db.switchedAt = new Date(Date.now() - age);
+
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(inserts()).toHaveLength(1);
+      const [strings, ...values] = inserts()[0];
+      const text = sqlText(strings);
+      expect(text).toContain('ON CONFLICT ("switchId", "documentId") DO NOTHING');
+      // The switch, the model and width the vectors must be of.
+      expect(values).toEqual(
+        expect.arrayContaining(['sw1', 'text-embedding-3-small', 3, expect.any(String)])
+      );
+    });
+
+    it.each([
+      ['just past the hour', STRAY_SWEEP_MS + 1000],
+      ['a day after the switch', 24 * 60 * 60 * 1000],
+    ])('does not look for them %s', async (_label, age) => {
+      db.switchedAt = new Date(Date.now() - age);
+      db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+      db.failures.set('bad', { reason: 'x', tries: 1, orgId: INSTALL_ORG_ID, lastFailedAt: OLD });
+
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(inserts()).toHaveLength(0);
+    });
+
+    it('does not look for them when the switch records no switchedAt', async () => {
+      db.switchedAt = undefined;
+
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(inserts()).toHaveLength(0);
+    });
+
+    it('embeds a document the sweep recorded in the same run, with the new model', async () => {
+      db.switchedAt = new Date(Date.now() - 60 * 1000);
+      db.chunks = chunks('stray', 2, INSTALL_ORG_ID);
+      const original = mockPrisma.$executeRaw.getMockImplementation();
+      mockPrisma.$executeRaw.mockImplementation(async (strings: unknown, ...values: unknown[]) => {
+        if (!insertText(sqlText(strings))) return original?.(strings, ...values);
+        db.failures.set('stray', {
+          reason: 'r',
+          tries: 0,
+          orgId: INSTALL_ORG_ID,
+          lastFailedAt: OLD,
+        });
+        return 1;
+      });
+
+      const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      // The sweep ran before the check for a failure left, so there was one.
+      expect(result.skipped).toBeUndefined();
+      expect(result.embedded).toBe(2);
+      expect(db.vectors.size).toBe(2);
+      expect(db.failures.has('stray')).toBe(false);
+    });
+
+    it('finds nothing to do when it records nothing and no failure is left', async () => {
+      db.switchedAt = new Date(Date.now() - 60 * 1000);
+
+      const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(inserts()).toHaveLength(1);
+      expect(result.skipped).toBe('no_switch');
+      expect(mockPrisma.aiEmbeddingSwitch.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the failure check ignores a suspended org', () => {
+    it('asks only for a failure of no org or of an active org', async () => {
+      db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+      db.failures.set('bad', { reason: 'x', tries: 1, orgId: INSTALL_ORG_ID, lastFailedAt: OLD });
+
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(mockPrisma.aiEmbeddingSwitchFailure.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { switchId: 'sw1', OR: [{ orgId: null }, { org: { status: 'ACTIVE' } }] },
+        })
+      );
+    });
+
+    it('is no_switch, and takes no lease, when only a suspended org has a failure', async () => {
+      db.suspendedOrgs = new Set(['org_s']);
+      db.chunks = chunks('held', 1, 'org_s');
+      db.failures.set('held', { reason: 'x', tries: 1, orgId: 'org_s', lastFailedAt: OLD });
+
+      const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(result).toEqual({
+        switchId: null,
+        embedded: 0,
+        failed: 0,
+        groupErrors: 0,
+        becameReady: false,
+        skipped: 'no_switch',
+      });
+      expect(mockPrisma.aiEmbeddingSwitch.updateMany).not.toHaveBeenCalled();
+      expect(embeddedTexts.size).toBe(0);
+      expect(db.failures.has('held')).toBe(true);
+    });
+
+    it('goes ahead when a suspended org’s failure sits beside an active org’s', async () => {
+      db.suspendedOrgs = new Set(['org_s']);
+      db.chunks = chunks('mine', 1, INSTALL_ORG_ID);
+      db.failures.set('held', { reason: 'x', tries: 1, orgId: 'org_s', lastFailedAt: OLD });
+      db.failures.set('mine', { reason: 'x', tries: 1, orgId: INSTALL_ORG_ID, lastFailedAt: OLD });
+
+      const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.embedded).toBe(1);
+      expect(db.failures.has('held')).toBe(true);
+    });
+
+    it('goes ahead for a failure of no org', async () => {
+      db.orgs = [];
+      db.chunks = chunks('orphan', 1, null);
+      db.failures.set('orphan', { reason: 'x', tries: 1, orgId: null, lastFailedAt: OLD });
+
+      const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+      expect(result.embedded).toBe(1);
+    });
   });
 
   it.each([

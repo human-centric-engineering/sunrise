@@ -7,8 +7,8 @@
  * right width with no model) changes the answer, not just a call count. Pins:
  * a running switch (embedding, ready, switching) answers false; no model in
  * use answers false; a chunk of another model answers true; while the latest
- * switch is `done`, message rows of another model do not count but chunk rows
- * do; and message rows count when no switch ever ran.
+ * switch is `done`, message rows of the model it switched from do not count (a
+ * third model's do) and chunk rows do; and message rows count when no switch ever ran.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -39,29 +39,41 @@ import { runAsSystem } from '@/lib/tenancy/context';
 
 const CURRENT = { modelId: 'text-embedding-3-small', dimensions: 1536 };
 
-type Where = { OR: Array<{ embeddingModel: unknown; embeddingDimension?: unknown }> };
+interface Where {
+  OR?: Where[];
+  AND?: Where[];
+  NOT?: Where;
+  embeddingModel?: unknown;
+  embeddingDimension?: unknown;
+}
+
+/** One column against a Prisma filter: equality, `{ not }` (SQL: a NULL is never `<> x`), or null. */
+function columnMatches(filter: unknown, value: string | number | null): boolean {
+  if (filter === null) return value === null;
+  if (typeof filter === 'object')
+    return value !== null && value !== (filter as { not: unknown }).not;
+  return value === filter;
+}
 
 /**
- * Whether `row` satisfies the Prisma `where` the question sends (the three arms
- * it uses). `{ not: x }` follows SQL: a NULL column is never `<> x`, so a row
- * with no model is only matched by the arm that names a null model.
+ * Whether `row` satisfies the Prisma `where` the question sends: `OR` arms,
+ * `AND` lists and `NOT`, with the two columns it filters on.
  */
 function matches(where: Where, row: VectorRow): boolean {
-  return where.OR.some((arm) => {
-    const model = arm.embeddingModel;
-    const modelOk =
-      model === null
-        ? row.embeddingModel === null
-        : typeof model === 'string'
-          ? row.embeddingModel === model
-          : row.embeddingModel !== null && row.embeddingModel !== (model as { not: string }).not;
-    if (!modelOk) return false;
-    if (arm.embeddingDimension === undefined) return true;
-    return (
-      row.embeddingDimension !== null &&
-      row.embeddingDimension !== (arm.embeddingDimension as { not: number }).not
-    );
-  });
+  if (where.OR && !where.OR.some((arm) => matches(arm, row))) return false;
+  if (where.AND && !where.AND.every((part) => matches(part, row))) return false;
+  if (where.NOT && matches(where.NOT, row)) return false;
+  if (
+    where.embeddingModel !== undefined &&
+    !columnMatches(where.embeddingModel, row.embeddingModel)
+  )
+    return false;
+  if (
+    where.embeddingDimension !== undefined &&
+    !columnMatches(where.embeddingDimension, row.embeddingDimension)
+  )
+    return false;
+  return true;
 }
 
 function store(chunks: VectorRow[], messages: VectorRow[]) {
@@ -117,7 +129,7 @@ describe('vectorsOfAnotherModelWithNoSwitch', () => {
     expect(mockPrisma.aiEmbeddingSwitch.findFirst).toHaveBeenCalledWith({
       where: { state: { not: 'cancelled' } },
       orderBy: { startedAt: 'desc' },
-      select: { state: true },
+      select: { state: true, fromModelId: true, fromDimensions: true },
     });
   });
 
@@ -178,18 +190,43 @@ describe('vectorsOfAnotherModelWithNoSwitch', () => {
 
   describe('after a switch is done', () => {
     beforeEach(() => {
-      mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({ state: 'done' });
+      mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({
+        state: 'done',
+        fromModelId: 'nomic-embed-text',
+        fromDimensions: 768,
+      });
     });
 
-    it('does not count message rows of another model: the backfill removes them a batch at a time', async () => {
+    it('does not count message rows of the model it switched from: the backfill removes them a batch at a time', async () => {
       store([inUse('c1')], [otherModel('m1')]);
 
       expect(await vectorsOfAnotherModelWithNoSwitch()).toBe(false);
-      expect(mockPrisma.aiMessageEmbedding.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.aiMessageEmbedding.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts a message row of a third model', async () => {
+      store([inUse('c1')], [{ id: 'm1', embeddingModel: 'third-model', embeddingDimension: 1024 }]);
+
+      expect(await vectorsOfAnotherModelWithNoSwitch()).toBe(true);
+    });
+
+    it('counts a message row of the model it switched from at another width', async () => {
+      store(
+        [inUse('c1')],
+        [{ id: 'm1', embeddingModel: 'nomic-embed-text', embeddingDimension: 512 }]
+      );
+
+      expect(await vectorsOfAnotherModelWithNoSwitch()).toBe(true);
+    });
+
+    it('still counts a chunk of the model it switched from', async () => {
+      store([otherModel('c1')], [inUse('m1')]);
+
+      expect(await vectorsOfAnotherModelWithNoSwitch()).toBe(true);
     });
 
     it('still counts a chunk of another model', async () => {
-      store([otherModel('c1')], [inUse('m1')]);
+      store([{ id: 'c1', embeddingModel: 'third-model', embeddingDimension: 1024 }], [inUse('m1')]);
 
       expect(await vectorsOfAnotherModelWithNoSwitch()).toBe(true);
     });
