@@ -254,6 +254,28 @@ describe('PrepaidBalanceCard', () => {
       }
     );
 
+    it('does not say it is on when the billing currency changed and the job has not paused yet (t-1246)', () => {
+      const notYet = {
+        pausedAt: null,
+        currency: 'gbp',
+        agreedMinor: '1000',
+        currentMinor: null,
+        cause: 'currency' as const,
+        packLabel: 'Starter',
+      };
+      render(
+        <PrepaidBalanceCard
+          balance={makeBalance()}
+          topUp={makeTopUpOn({ state: 'price_rose', priceRise: notYet, currency: 'usd' })}
+        />
+      );
+
+      expect(
+        screen.getByText('Automatic top-up is on, but cannot top up right now')
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Automatic top-up is on')).not.toBeInTheDocument();
+    });
+
     it('says it is on while a top-up is on its way', () => {
       render(
         <PrepaidBalanceCard balance={makeBalance()} topUp={makeTopUpOn({ state: 'in_flight' })} />

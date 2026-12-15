@@ -149,6 +149,7 @@ function topUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '0',
       maximumMinor: '5000',
+      currency: 'gbp',
     },
     consent: {
       id: 'c1',
@@ -309,6 +310,28 @@ describe('OrgAiBalance: the automatic top-up line', () => {
     expect(line()).toHaveTextContent(
       'Automatic top-up is on (paused because the pack’s price rose above the price agreed): below 20 credits it buys Medium pack, at most £50.00 a month.'
     );
+  });
+
+  it('names a currency pause as one, with the maximum in the currency agreed (t-1246)', () => {
+    renderBalance({
+      topUp: topUp({
+        state: 'price_rose',
+        currency: 'usd',
+        priceRise: {
+          pausedAt: null,
+          currency: 'gbp',
+          agreedMinor: '1000',
+          currentMinor: null,
+          cause: 'currency',
+          packLabel: 'Medium pack',
+        },
+      }),
+    });
+
+    expect(line()).toHaveTextContent(
+      'Automatic top-up is on (paused because the billing currency is not the one the terms were agreed in): below 20 credits it buys Medium pack, at most £50.00 a month.'
+    );
+    expect(line().textContent).not.toContain('$');
   });
 
   it('says it is on, with its terms and who agreed to them', () => {

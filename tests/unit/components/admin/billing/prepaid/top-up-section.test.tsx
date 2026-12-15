@@ -895,6 +895,67 @@ describe('PrepaidTopUpSection: paused because the billing currency changed (t-12
   });
 });
 
+describe('PrepaidTopUpSection: the currency changed, before the job has paused (t-1246)', () => {
+  // The server's view before the job wrote the pause: no date.
+  const NOT_YET = {
+    pausedAt: null,
+    currency: 'gbp',
+    agreedMinor: '1000',
+    currentMinor: null,
+    cause: 'currency' as const,
+    packLabel: 'Starter',
+  };
+
+  it('says the currency changed with no date, and offers the new terms, to a viewer who may buy', () => {
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: NOT_YET, currency: 'usd' }), {
+      buyHref: '#buy',
+    });
+    expect(screen.getByText('Paused: the billing currency changed')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      'The billing currency is now USD, but the terms for automatic top-up, with their monthly maximum, were agreed in GBP, so no top-up will be charged under them. Read the terms in USD and agree to them to start again.'
+    );
+    // No date it does not have, nor a stand-in for one.
+    expect(state.textContent).not.toMatch(/since|—|\d{4}/);
+    expect(screen.getByRole('button', { name: 'Read the new terms' })).toBeInTheDocument();
+  });
+
+  it('reads the same to a viewer who may not buy, with no date and nothing to press', () => {
+    renderSection(
+      makeTopUpOn({ state: 'price_rose', priceRise: NOT_YET, currency: 'usd', mayChange: false })
+    );
+    expect(screen.getByText('Paused: the billing currency changed')).toBeInTheDocument();
+    const state = screen.getByTestId('top-up-state');
+    expect(state).toHaveTextContent(
+      'The billing currency is now USD, but the terms for automatic top-up, with their monthly maximum, were agreed in GBP, so no top-up will be charged under them. It starts again once the terms are agreed to again in USD.'
+    );
+    expect(state.textContent).not.toMatch(/since|—|\d{4}|agree to them|owner/i);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('with a top-up in flight, still shows the maximum and the month in the currency agreed (review round 2)', () => {
+    const on = makeTopUpOn();
+    renderSection(
+      makeTopUpOn({
+        state: 'in_flight',
+        inFlight: { paymentId: 'pay_1', status: 'PENDING', createdAt: '2026-12-10T00:00:00.000Z' },
+        currency: 'usd',
+        month: { ...on.month, currency: 'gbp' },
+      })
+    );
+    const card = screen.getByTestId('prepaid-top-up');
+    expect(card).toHaveTextContent('£50.00');
+    expect(card.textContent).not.toContain('$50.00');
+  });
+
+  it('shows the maximum and the month in the currency agreed', () => {
+    renderSection(makeTopUpOn({ state: 'price_rose', priceRise: NOT_YET, currency: 'usd' }));
+    const card = screen.getByTestId('prepaid-top-up');
+    expect(card).toHaveTextContent('£50.00');
+    expect(card.textContent).not.toContain('$50.00');
+  });
+});
+
 describe('PrepaidTopUpSection: agreeing again when the pack is no longer on sale (review round 3)', () => {
   it('starts the form on a pack that is on sale, and fetches its terms', async () => {
     const user = userEvent.setup();
