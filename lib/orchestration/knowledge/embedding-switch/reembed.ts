@@ -53,7 +53,9 @@ import {
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
 import { REEMBEDDING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { calculateEmbeddingCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
-import { runAsOperatorPaidCall } from '@/lib/orchestration/llm/spend-caps';
+import { runAsOperatorPaidCall, SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
+import { ProviderError } from '@/lib/orchestration/llm/provider';
+import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { forEachOrg, isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { CostOperation } from '@/types/orchestration';
@@ -131,6 +133,30 @@ const literal = (vector: number[]): string => `[${vector.join(',')}]`;
 function orgFilter(alias: string, orgId: string | null): Prisma.Sql {
   const column = Prisma.raw(`${alias}."orgId"`);
   return orgId === null ? Prisma.sql`${column} IS NULL` : Prisma.sql`${column} = ${orgId}`;
+}
+
+/** Codes the switch's own embed call throws when its provider cannot embed at all. */
+const PROVIDER_CANNOT_EMBED = new Set([
+  'embedding_provider_inactive',
+  'embedding_provider_no_base_url',
+  'embedding_unsupported',
+]);
+
+/**
+ * Whether an embed call failed for the provider, not for the document: a
+ * spend cap, a provider that is gone or cannot embed, a refused credential,
+ * or a fault the provider says may pass (unreachable, overloaded, rate
+ * limited). Recording one of these against every document would mark each org
+ * finished with nothing embedded. A refusal by the org's approved providers is
+ * not one: it is the org's, and is recorded so the `Run` names it.
+ */
+export function isProviderWide(err: unknown): boolean {
+  if (err instanceof SpendCapExceededError) return true;
+  if (err instanceof ProviderCallRefusedError) return err.reason === 'no_org_scope';
+  if (!(err instanceof ProviderError)) return false;
+  if (PROVIDER_CANNOT_EMBED.has(err.code)) return true;
+  if (err.status === 401 || err.status === 403) return true;
+  return err.retriable;
 }
 
 function errorText(err: unknown): string {
@@ -217,7 +243,7 @@ export async function runEmbeddingSwitchJob(
   };
   const group = async (orgId: string | null): Promise<void> => {
     if (!(await mayGoOn())) return;
-    await guarded(orgId, () => reembedGroup(run, orgId, embed, payer, lease));
+    await guarded(orgId, () => reembedGroup(run, orgId, embed, payer, mayGoOn));
   };
 
   let becameReady = false;
@@ -278,7 +304,7 @@ async function reembedGroup(
   orgId: string | null,
   embed: EmbedForSwitch,
   payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
-  lease: { lost: boolean }
+  mayGoOn: () => Promise<boolean>
 ): Promise<GroupOutcome> {
   const outcome: GroupOutcome = { embedded: 0, failed: 0 };
   const model: SwitchEmbeddingModel = {
@@ -338,25 +364,24 @@ async function reembedGroup(
     let threw = false;
     for (let i = 0; i < documentChunks.length; i += CHUNKS_PER_CALL) {
       const batch = documentChunks.slice(i, i + CHUNKS_PER_CALL);
-      // A cancel (or another runner) since the last call: no more vendor calls.
-      if (lease.lost || !(await stillReembedding(run.id))) {
-        lease.lost = true;
-        return outcome;
-      }
+      // A cancel, or another runner holding the lease: no more vendor calls.
+      if (!(await mayGoOn())) return outcome;
       let written: number | null;
       try {
         written = await embedAndStore(run, orgId, model, batch, embed, paidBy);
       } catch (err) {
+        // A fault of the provider, not of this document, fails no document:
+        // the group stops, the run counts it, and the switch is not marked
+        // ready on it. The next run tries the same chunks again.
+        if (isProviderWide(err)) throw err;
         threw = true;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, documentId, errorText(err));
         break;
       }
-      // The switch was cancelled, or moved on: stop this group, and the run.
-      if (written === null) {
-        lease.lost = true;
-        return outcome;
-      }
+      // The switch was cancelled, or moved on: stop this group (and the
+      // run: the next `mayGoOn` finds it so).
+      if (written === null) return outcome;
       outcome.embedded += written;
     }
     if (!threw && retried.includes(documentId)) await clearFailureIfFinished(run.id, documentId);
@@ -459,15 +484,6 @@ async function logSwitchCost(
     return;
   }
   await runAsSystem('embedding switch: the operator pays for re-embedding', write);
-}
-
-/** Whether the switch is still re-embedding: read before each vendor call. */
-async function stillReembedding(switchId: string): Promise<boolean> {
-  const row = await prisma.aiEmbeddingSwitch.findUnique({
-    where: { id: switchId },
-    select: { state: true },
-  });
-  return REEMBEDDING_STATES.some((s) => s === row?.state);
 }
 
 /** Make sure the group has a progress row: an org that gained chunks after the start has none. */

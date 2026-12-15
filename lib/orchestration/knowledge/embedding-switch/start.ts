@@ -163,6 +163,14 @@ export async function cancelEmbeddingSwitch(): Promise<EmbeddingSwitchRun> {
         orderBy: { startedAt: 'desc' },
         select: { id: true, state: true },
       });
+      if (latest?.state === 'cancelled') {
+        // A cancel whose delete failed after the state committed: asking
+        // again finishes it. With nothing left, there is nothing to cancel.
+        const left = await prisma.aiKnowledgeChunkSwitchVector.deleteMany({
+          where: { switchId: latest.id },
+        });
+        if (left.count > 0) return latest.id;
+      }
       if (!latest || latest.state === 'cancelled') {
         throw new EmbeddingSwitchError(
           'SWITCH_NOT_FOUND',

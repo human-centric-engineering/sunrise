@@ -166,6 +166,30 @@ export const PATCH = withAdminAuth(
       }
     }
 
+    // Defence-in-depth: validate the embeddings slot against the DB-backed
+    // embedding-model registry. The Zod schema only enforces a non-empty
+    // string here (the chat-only `getModel()` lookup that backs the other
+    // task slots can't see embedding ids, and Zod refinements are sync), so
+    // without this check an admin could PATCH any string into the slot and
+    // the failure would only surface at the next chat turn that needs an
+    // embedding. The form's dropdown sends the bare model id (e.g.
+    // `text-embedding-3-small`), so we match against `EmbeddingModelInfo.model`.
+    if (body.defaultModels?.embeddings) {
+      const known = await getEmbeddingModels();
+      const isKnown = known.some((m) => m.model === body.defaultModels!.embeddings);
+      if (!isKnown) {
+        return errorResponse('Unknown embedding model id', {
+          code: 'VALIDATION_ERROR',
+          status: 400,
+          details: {
+            task: 'embeddings',
+            value: body.defaultModels.embeddings,
+          },
+        });
+      }
+    }
+
+    // After the embeddings slot is validated, so a misspelt id is a 400.
     // A change of the embedding model in use while vectors are stored goes
     // through the switch (§132 t-1252): changed here, every stored vector
     // would drop out of search until re-embedded. With none stored it changes
@@ -189,29 +213,6 @@ export const PATCH = withAdminAuth(
           },
         }
       );
-    }
-
-    // Defence-in-depth: validate the embeddings slot against the DB-backed
-    // embedding-model registry. The Zod schema only enforces a non-empty
-    // string here (the chat-only `getModel()` lookup that backs the other
-    // task slots can't see embedding ids, and Zod refinements are sync), so
-    // without this check an admin could PATCH any string into the slot and
-    // the failure would only surface at the next chat turn that needs an
-    // embedding. The form's dropdown sends the bare model id (e.g.
-    // `text-embedding-3-small`), so we match against `EmbeddingModelInfo.model`.
-    if (body.defaultModels?.embeddings) {
-      const known = await getEmbeddingModels();
-      const isKnown = known.some((m) => m.model === body.defaultModels!.embeddings);
-      if (!isKnown) {
-        return errorResponse('Unknown embedding model id', {
-          code: 'VALIDATION_ERROR',
-          status: 400,
-          details: {
-            task: 'embeddings',
-            value: body.defaultModels.embeddings,
-          },
-        });
-      }
     }
 
     // A chat, routing or reasoning default that names its provider (§136

@@ -224,11 +224,20 @@ describe('cancelEmbeddingSwitch', () => {
     ['a switch already cancelled', { id: 'sw1', state: 'cancelled' }],
   ])('answers 404 for %s', async (_, latest) => {
     mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue(latest);
+    mockPrisma.aiKnowledgeChunkSwitchVector.deleteMany.mockResolvedValue({ count: 0 });
 
     const err = await caught(() => cancelEmbeddingSwitch());
 
     expect(err.code).toBe('SWITCH_NOT_FOUND');
     expect(err.status).toBe(404);
+  });
+
+  it('finishes a cancel whose delete failed: side vectors of a cancelled switch are removed on asking again', async () => {
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({ id: 'sw1', state: 'cancelled' });
+    mockPrisma.aiKnowledgeChunkSwitchVector.deleteMany.mockResolvedValue({ count: 40 });
+
+    await expect(cancelEmbeddingSwitch()).resolves.toBe(RUN);
+    expect(mockPrisma.aiEmbeddingSwitch.updateMany).not.toHaveBeenCalled();
   });
 
   it.each([

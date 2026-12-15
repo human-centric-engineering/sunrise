@@ -133,11 +133,11 @@ describe('embedWithSwitchModel', () => {
     expect((err as ProviderError).code).toBe('embedding_unsupported');
   });
 
-  it('refuses an answer with the wrong number of vectors', async () => {
+  it('hands an answer of the wrong length back for the job to check after logging its cost', async () => {
     embedMany.mockResolvedValue({ embeddings: [[1]], inputTokens: 1 });
 
-    await expect(embedWithSwitchModel(['a', 'b'], MODEL)).rejects.toThrow(
-      'Embedding API returned 1 embeddings for 2 texts'
-    );
+    await expect(embedWithSwitchModel(['a', 'b'], MODEL)).resolves.toMatchObject({
+      embeddings: [[1]],
+    });
   });
 });

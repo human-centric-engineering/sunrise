@@ -51,8 +51,7 @@ function estimateTokens(texts: string[]): number {
 
 /**
  * Embed `texts` with the switch's model, through its provider row. Throws when
- * the provider is gone, cannot embed, or answers with the wrong number of
- * vectors.
+ * the provider is gone or cannot embed.
  */
 export const embedWithSwitchModel: EmbedForSwitch = async (texts, model) => {
   const [config, row] = await Promise.all([
@@ -97,12 +96,8 @@ export const embedWithSwitchModel: EmbedForSwitch = async (texts, model) => {
       model: model.modelId,
       ...(sendDimensions ? { dimensions: model.dimensions } : {}),
     });
-    if (result.embeddings.length !== texts.length) {
-      throw new Error(
-        `Embedding API returned ${result.embeddings.length} embeddings for ${texts.length} texts`
-      );
-    }
-    // The width is checked by the job, for this embed call and any other.
+    // The count and the width are checked by the job, after it logs the
+    // call's cost: the vendor billed it whatever it answered.
     return {
       embeddings: result.embeddings,
       inputTokens: result.inputTokens ?? estimateTokens(texts),

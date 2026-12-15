@@ -111,11 +111,15 @@ vi.mock('@/lib/orchestration/llm/cost-tracker', async (importOriginal) => {
 import {
   CHUNKS_PER_CALL,
   CHUNKS_PER_ORG_PER_RUN,
+  isProviderWide,
   retryBackoffMs,
   runEmbeddingSwitchJob,
 } from '@/lib/orchestration/knowledge/embedding-switch/reembed';
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
 import { getTenantContext } from '@/lib/tenancy/context';
+import { ProviderError } from '@/lib/orchestration/llm/provider';
+import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
+import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
 const RUN = {
@@ -498,6 +502,56 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     expect(db.failures.has('gone')).toBe(false);
   });
 
+  it('fails no document for a fault of the provider, and is not ready on it', async () => {
+    db.chunks = [...chunks('d1', 1, INSTALL_ORG_ID), ...chunks('d2', 1, INSTALL_ORG_ID)];
+    const down = () =>
+      Promise.reject(new ProviderError('unreachable', { code: 'network', retriable: true }));
+
+    const result = await runEmbeddingSwitchJob({ embed: down });
+
+    expect(db.failures.size).toBe(0);
+    expect(result).toMatchObject({ failed: 0, groupErrors: 1, becameReady: false });
+  });
+
+  it.each([
+    ['a spend cap', new SpendCapExceededError('global', 'openai'), true],
+    [
+      'a provider that cannot embed',
+      new ProviderError('gone', { code: 'embedding_provider_inactive', retriable: false }),
+      true,
+    ],
+    [
+      'a refused key',
+      new ProviderError('no', { code: 'auth', status: 401, retriable: false }),
+      true,
+    ],
+    ['a call made outside any org', new ProviderCallRefusedError('openai', 'no_org_scope'), true],
+    ['the org’s own provider policy', new ProviderCallRefusedError('openai', 'policy'), false],
+    [
+      'a bad request',
+      new ProviderError('too long', { code: 'bad', status: 400, retriable: false }),
+      false,
+    ],
+    ['a plain error', new Error('wrong width'), false],
+  ])('treats %s as a fault of the provider: %s', (_, err, expected) => {
+    expect(isProviderWide(err)).toBe(expected);
+  });
+
+  it('logs the cost of a call answered with too few vectors, then fails the document', async () => {
+    db.orgs = ['org_a'];
+    db.chunks = chunks('d1', 2, 'org_a');
+    const short = (texts: string[]) =>
+      okEmbed(texts).then((r) => ({ ...r, embeddings: r.embeddings.slice(1) }));
+
+    const result = await runEmbeddingSwitchJob({ embed: short });
+
+    expect(result.failed).toBe(1);
+    expect(costCalls).toHaveLength(1);
+    expect(mockPrisma.aiEmbeddingSwitchOrg.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ costUsd: { increment: 0.04 } }) })
+    );
+  });
+
   it('cuts a very long failure reason', async () => {
     db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
 
@@ -570,7 +624,8 @@ describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
   it('stops at the next group, and releases nothing, once another runner holds the lease', async () => {
     db.orgs = [INSTALL_ORG_ID, 'org_b'];
     db.chunks = [...chunks('d1', 1, INSTALL_ORG_ID), ...chunks('d2', 1, 'org_b')];
-    db.leaseStolenAfter = 1;
+    // Renewed before the first org and before its one call; taken over after.
+    db.leaseStolenAfter = 2;
 
     const result = await runEmbeddingSwitchJob({ embed: okEmbed });
 
