@@ -157,13 +157,23 @@ export function OrgAiBalance({ orgId, balance, topUp, group, links }: OrgAiBalan
           : topUp.state === 'off'
             ? t('topUp.off')
             : t('topUp.on', {
-                state: t(`topUp.state.${topUp.state}`),
+                // A currency pause says so, not a price rise (t-1246).
+                state: t(
+                  topUp.state === 'price_rose' && topUp.priceRise?.cause === 'currency'
+                    ? 'topUp.state.currency_changed'
+                    : `topUp.state.${topUp.state}`
+                ),
                 threshold: topUp.settings.thresholdMicros
                   ? amount(topUp.settings.thresholdMicros)
                   : '—',
                 pack: pack?.label ?? topUp.settings.packKey ?? '—',
                 maximum: topUp.settings.monthlyMaximumMinor
-                  ? moneyAmount(locale, topUp.settings.monthlyMaximumMinor, topUp.currency)
+                  ? moneyAmount(
+                      locale,
+                      topUp.settings.monthlyMaximumMinor,
+                      // In the currency it was agreed in, not the org's now (t-1246).
+                      topUp.month.currency ?? topUp.currency
+                    )
                   : '—',
               })}
         {topUp?.consent &&
