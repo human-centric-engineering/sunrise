@@ -21,7 +21,8 @@
  *     charge really fails and records it; the row and its record are aged two
  *     days, past the sweep's look-back, and the sweep still tries it; the
  *     trigger is dropped (the cause fixed) and two racing sweeps charge it
- *     once, at the hand-computed 3.9 credits, and remove the record. A
+ *     once, at the hand-computed 4.2 credits (the 40% in force when the call
+ *     was made, not today's 30%), and remove the record. A
  *     second failed row is written off by staff first: a zero entry marked
  *     `written_off`, never retried.
  *   • **Use made while exempt is never charged** (t-1235): calls made while
@@ -33,7 +34,7 @@
  *     not known, three days old, are never charged by the sweep; the settle
  *     job decides an exempt org's not chargeable with no entry, and a charged
  *     org's chargeable, charged once by two racing runs at the hand-computed
- *     5.2 credits, through the real partial index and account row; a row
+ *     5.6 credits (the 40% in force when the call was made), through the real partial index and account row; a row
  *     from before the install's first billing account is decided not
  *     chargeable.
  *   • **Staff try a waiting charge of an exempt org** (t-1237): the sweep
@@ -52,8 +53,12 @@
  *     detached records, so it deletes nobody else's early).
  *
  * It turns AI charging on itself (`setAiCharging`), since
- * `lib/app/*` ships with none. The price book version it pins its org to is
- * published, so it cannot be deleted: it is made once, noted
+ * `lib/app/*` ships with none. Its org's terms start a week back: pinned to
+ * the fixture, so no other price list on the database prices its rows, and
+ * marked up 40% until a day ago and 30% since, so a row aged past that day is
+ * charged at the price of its call's date, never today's (t-1250). The
+ * price book version it pins its org to is published, so it cannot be
+ * deleted: it is made once, noted
  * `smoke:credits fixture`, and reused on every later run. Everything else it
  * makes it removes: the org is erased, which detaches its records, and the
  * detached rows are then deleted, which the ledger's trigger allows for a
@@ -102,6 +107,22 @@ const CREDIT = 1_000_000n;
 /** One US dollar of charge is 100 credits: a credit is one US cent. */
 const MICROS_PER_USD = 100n * CREDIT;
 const MARKUP_BPS = 3_000;
+/**
+ * The org's markup before its price changed (t-1250): an override in force
+ * from {@link TERMS_FROM_MS} back until {@link PRICE_CHANGED_MS} back, when
+ * it ends and the fixture's 30% applies. A row from before the change is
+ * charged at this, so a charge priced by today's terms cannot pass.
+ */
+const THEN_MARKUP_BPS = 4_000;
+/**
+ * How far back the org's terms start: before every row the smoke prices, so
+ * its own pin, not another price list on the database, prices them all
+ * (t-1250). The pin names the fixture by id, so it holds however recently
+ * the fixture was made.
+ */
+const TERMS_FROM_MS = 7 * DAY_MS;
+/** When the org's price changed to today's: after the aged rows, before the rest. */
+const PRICE_CHANGED_MS = DAY_MS;
 const RESERVE = 5n * CREDIT;
 
 let failures = 0;
@@ -155,9 +176,9 @@ async function fixtureVersion(): Promise<string> {
 }
 
 /** What cost plus markup charges a row of `totalCostUsd`, by the spec's formula. */
-function expectedCharge(totalCostUsd: number): bigint {
+function expectedCharge(totalCostUsd: number, markupBps: number = MARKUP_BPS): bigint {
   const costMicroUsd = BigInt(Math.round(totalCostUsd * 1_000_000));
-  const numerator = costMicroUsd * BigInt(10_000 + MARKUP_BPS) * MICROS_PER_USD;
+  const numerator = costMicroUsd * BigInt(10_000 + markupBps) * MICROS_PER_USD;
   const denominator = 10_000n * 1_000_000n;
   return (2n * numerator + denominator) / (2n * denominator);
 }
@@ -281,15 +302,36 @@ async function main(): Promise<void> {
     });
     const id = org.id;
     orgId = id;
+    // Pinned to the fixture from before every row priced here, so no other
+    // list on the database prices any of them; marked up by 40% until a day
+    // ago and by the fixture's 30% since, so an aged row's price is the one
+    // in force when its call was made, and differs from today's (t-1250).
+    const termsFrom = new Date(Date.now() - TERMS_FROM_MS);
     await runAsOrg(id, () =>
-      prisma.orgPricingTerm.create({
-        data: {
-          orgId: id,
-          kind: 'VERSION_PIN',
-          versionId,
-          effectiveFrom: new Date(Date.now() - 24 * 60 * 60 * 1000),
-          reason: 'smoke:credits',
-        },
+      prisma.orgPricingTerm.createMany({
+        data: [
+          {
+            orgId: id,
+            kind: 'VERSION_PIN',
+            versionId,
+            effectiveFrom: termsFrom,
+            reason: 'smoke:credits',
+          },
+          {
+            orgId: id,
+            kind: 'MARKUP_OVERRIDE',
+            bps: THEN_MARKUP_BPS,
+            effectiveFrom: termsFrom,
+            reason: 'smoke:credits: the price before it changed',
+          },
+          {
+            orgId: id,
+            kind: 'MARKUP_OVERRIDE',
+            bps: null,
+            effectiveFrom: new Date(Date.now() - PRICE_CHANGED_MS),
+            reason: 'smoke:credits: the price changes to the tier’s',
+          },
+        ],
       })
     );
 
@@ -490,9 +532,14 @@ async function main(): Promise<void> {
       settleA.charged + settleB.charged === 1,
       `two racing runs charge it once (${settleA.charged} + ${settleB.charged})`
     );
+    // 0.04 USD = 40,000 micro-USD; × 14,000 bps × 100,000,000 ÷ 10¹⁰ = 5,600,000 micros.
     check(
-      unknownEntries.length === 1 && unknownEntries[0].amountMicros === -5_200_000n,
-      `at the hand-computed 5.2 credits ($0.04 plus 30%): ${unknownEntries[0]?.amountMicros}`
+      expectedCharge(0.04, THEN_MARKUP_BPS) === 5_600_000n,
+      'by hand: $0.04 at 40% is 5.6 credits'
+    );
+    check(
+      unknownEntries.length === 1 && unknownEntries[0].amountMicros === -5_600_000n,
+      `at the hand-computed 5.6 credits ($0.04 plus the 40% in force then, not today's 30%): ${unknownEntries[0]?.amountMicros}`
     );
     check(
       unknownEntries[0]?.occurredAt.getTime() === unknownOwed.createdAt.getTime(),
@@ -573,8 +620,12 @@ async function main(): Promise<void> {
       reason: 'smoke: not to be charged',
     });
     check(writeOff.entryIds.length === 1, 'staff write the other one off');
-    // 0.03 USD = 30,000 micro-USD; × 13,000 bps × 100,000,000 ÷ 10¹⁰ = 3,900,000 micros.
-    check(expectedCharge(0.03) === 3_900_000n, 'by hand: $0.03 at 30% is 3.9 credits');
+    // Made two days ago, when the org's markup was 40%:
+    // 0.03 USD = 30,000 micro-USD; × 14,000 bps × 100,000,000 ÷ 10¹⁰ = 4,200,000 micros.
+    check(
+      expectedCharge(0.03, THEN_MARKUP_BPS) === 4_200_000n,
+      'by hand: $0.03 at 40% is 4.2 credits'
+    );
     const raced = await Promise.all([
       runAsOrg(id, () => aiChargeSweep()),
       runAsOrg(id, () => aiChargeSweep()),
@@ -585,8 +636,8 @@ async function main(): Promise<void> {
     );
     const late = await entriesFor(id, failing.id);
     check(
-      late.length === 1 && late[0].amountMicros === -3_900_000n,
-      `the cause fixed, it is charged once, at 3.9 credits (${late[0]?.amountMicros})`
+      late.length === 1 && late[0].amountMicros === -4_200_000n,
+      `the cause fixed, it is charged once, at 4.2 credits, the price two days ago (${late[0]?.amountMicros})`
     );
     check(
       late[0]?.occurredAt.getTime() === twoDaysAgo.getTime(),
