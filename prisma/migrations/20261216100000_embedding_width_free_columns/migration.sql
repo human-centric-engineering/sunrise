@@ -23,9 +23,12 @@
 -- a row whose recorded width is not its vector's would be filtered into a
 -- search of the wrong width and fail its cast, so it is refused at the write.
 --
--- The column change rewrites both tables and the indexes are built over every
--- stored vector: on a large store this migration takes minutes and holds an
--- ACCESS EXCLUSIVE lock on both tables while it runs (see the CHANGELOG).
+-- Dropping the width is a catalog change (no table rewrite); the time is in
+-- building the indexes over every stored vector, about 190 s for 20,000
+-- vectors of 1536 at the default 64MB maintenance_work_mem on pgvector 0.6.0.
+-- The whole migration is one transaction, so the ACCESS EXCLUSIVE lock the
+-- ALTER takes holds both tables, reads included, until it commits (see the
+-- CHANGELOG).
 --
 -- Opens with the bypass setter: it updates tenant-owned rows, and Prisma runs
 -- a migration in one transaction (.context/tenancy/isolation.md).
