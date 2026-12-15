@@ -185,8 +185,12 @@ and sends the one email when a top-up falls due. The month's top-up total
 counts only top-ups in the open consent's currency, read by one function
 (`monthTopUpsMinor()`, given the currency) for the job's maximum check and
 the page's "this month" alike: **a currency change starts the month's
-count again in the new currency**. No conversion: Sunrise holds no
-exchange rates. No migration. Left as it is: a currency changed back while
+count again in the new currency** (a return to an earlier currency in the
+same month counts that currency's top-ups again), and agreeing to terms in
+another currency clears the month's maximum notice, so those told can be
+told again in it. No conversion: Sunrise holds no exchange rates. The
+staff org page's top-up line says a currency pause is one, and gives the
+maximum in the currency it was agreed in. No migration. Left as it is: a currency changed back while
 paused reads as a price rise. Calls recorded on t-1246.
 
 **What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
@@ -1857,7 +1861,8 @@ next section says. A card removed at the provider is found by the charge
      (paid and in flight, with tax as the app set) past the maximum. Only
      top-ups in the consent's currency are counted (t-1246), on the billing
      page's "this month" too: a currency change starts the month's count
-     again in the new currency, and nothing is converted. A paid
+     again in the new currency (top-ups this month in a currency the org
+     returns to count again), and nothing is converted. A paid
      top-up counts what was charged; one not yet paid counts its price,
      and, when the maximum includes tax and the price does not, tax
      estimated from the org's last paid payment. A refund gives no room

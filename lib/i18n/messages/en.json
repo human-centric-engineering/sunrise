@@ -2908,6 +2908,7 @@
               "card_needed": "waiting for a card",
               "paused": "paused",
               "price_rose": "paused because the pack’s price rose above the price agreed",
+              "currency_changed": "paused because the billing currency is not the one the terms were agreed in",
               "at_maximum": "monthly maximum reached"
             }
           },

@@ -629,7 +629,7 @@ describe('setTopUp', () => {
     expect(result.endedConsentId).toBeNull();
     expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
       where: { orgId: ORG, endedAt: null },
-      select: { id: true },
+      select: { id: true, currency: true },
     });
   });
 
@@ -725,6 +725,29 @@ describe('setTopUp', () => {
       data: Record<string, unknown>;
     };
     expect(raised.data.topUpMaximumNotifiedAt).toBeNull();
+  });
+
+  it('clears this month’s maximum notice when the terms move to another currency, even at a lower maximum (t-1246)', async () => {
+    // A notice sent in GBP; new terms in USD (the org's currency) with fewer minor units.
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: null,
+      topUpMonthlyMaximumMinor: SETTINGS.monthlyMaximumMinor + 1n,
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_gbp', currency: 'gbp' });
+    await set();
+    const moved = mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(moved.data.topUpMaximumNotifiedAt).toBeNull();
+
+    // The same currency and a lower maximum keeps it.
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_usd', currency: 'usd' });
+    await set();
+    const same = mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(same.data).not.toHaveProperty('topUpMaximumNotifiedAt');
   });
 
   it('refuses ORG_NOT_FOUND when the billing lock finds no org, writing nothing', async () => {
