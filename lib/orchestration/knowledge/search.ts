@@ -218,6 +218,24 @@ export async function searchKnowledgeWithEmbedding(
   // Which model this org's chunks are searched with: the one in use, or,
   // during a cut-over, the new one once the org has moved (§132 t-1253).
   const forOrg = await embeddingModelForOrg('knowledge');
+  const first = await searchWithModel(forOrg, query, filters, limit, threshold, attribution);
+  if (first.results.length > 0 || forOrg.kind === 'switched') return first;
+  // The cut-over may have moved this org between the read above and the
+  // query: its old vectors are gone, so the search found nothing. Asked again,
+  // the helper names the new model, and the search runs once more with it.
+  const now = await embeddingModelForOrg('knowledge');
+  if (now.kind === 'in-use') return first;
+  return searchWithModel(now, query, filters, limit, threshold, attribution);
+}
+
+async function searchWithModel(
+  forOrg: EmbeddingModelForOrg,
+  query: string,
+  filters: SearchFilters | undefined,
+  limit: number,
+  threshold: number,
+  attribution: EmbeddingAttribution | undefined
+): Promise<KnowledgeSearchResponse> {
   const admitted = await admitPinnedModel(forOrg);
 
   const weights = await resolveSearchWeights();

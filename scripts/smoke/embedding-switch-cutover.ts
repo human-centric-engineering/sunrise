@@ -650,7 +650,7 @@ async function main(): Promise<void> {
     console.log('\n[8] Config health');
     /** The mixed-store item of the report an admin sees: met (true), unmet (false). */
     const mixedStoreMet = async (): Promise<boolean | undefined> => {
-      const report = await runConfigHealthChecks();
+      const report = await asAdmin(() => runConfigHealthChecks());
       const item = report.checks.find((c) => c.key === 'embedding_vectors_of_another_model');
       if (!item || item.failed)
         throw new Error('the mixed-store check is missing or could not run');

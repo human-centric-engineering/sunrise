@@ -177,8 +177,8 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
   },
   {
     file: 'lib/orchestration/knowledge/embedding-switch/reembed.ts',
-    calls: 6,
-    why: 'embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count; after the cut-over (t-1253), the chunks of a document with no vector of the new model and the UPDATE that gives them one. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem',
+    calls: 7,
+    why: "embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count; after the cut-over (t-1253), the chunks of a document with no vector of the new model, the UPDATE that gives them one, and, for an hour after the switch under the job's system scope, recording documents an upload in flight wrote with the old model. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem",
   },
   {
     file: 'lib/orchestration/knowledge/embedding-switch/start.ts',

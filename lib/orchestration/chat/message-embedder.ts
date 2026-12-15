@@ -197,7 +197,8 @@ export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
  * messages with no embedding and embeds them with the model in use. Old
  * vectors are never searched in between: search reads only the model in use.
  *
- * Only once the latest switch (ignoring cancelled ones) is `done`; nothing
+ * Only once the latest switch (ignoring cancelled ones) is `done`, and while
+ * its model is still the install's pick; nothing
  * else removes a vector here, so an install that never switched keeps every
  * message vector it has. Runs in the caller's scope: the per-org backfill
  * removes its own org's. Returns how many it removed.
@@ -208,9 +209,18 @@ export async function removeSwitchedOutMessageEmbeddings(
   const latest = await prisma.aiEmbeddingSwitch.findFirst({
     where: { state: { not: 'cancelled' } },
     orderBy: { startedAt: 'desc' },
-    select: { state: true, toModelId: true, toDimensions: true },
+    select: { state: true, toModelId: true, toDimensions: true, toProviderModelId: true },
   });
   if (latest?.state !== 'done') return 0;
+  // Only while the switch's model is still the one in use: should the install
+  // have moved off it since (a pick changed while nothing was stored), the
+  // backfill embeds with that model, and removing its vectors would repeat
+  // every run.
+  const settings = await prisma.aiOrchestrationSettings.findUnique({
+    where: { slug: 'global' },
+    select: { activeEmbeddingModelId: true },
+  });
+  if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
   const stale = await prisma.aiMessageEmbedding.findMany({
     where: {
       OR: [

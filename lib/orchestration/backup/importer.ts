@@ -229,14 +229,25 @@ export async function importOrchestrationConfig(
 export const EMBEDDINGS_MODEL_KEPT_WARNING =
   'Default embedding model not restored: documents or messages hold vectors of the model in use, and changing it would take them out of search. The current model was kept; change it with a switch of the embedding model (Orchestration → Settings).';
 
+/** The bundle's embeddings model, or null when it names none. */
+function embeddingsModelOf(defaultModels: unknown): string | null {
+  return isRecord(defaultModels) && typeof defaultModels.embeddings === 'string'
+    ? defaultModels.embeddings
+    : null;
+}
+
+function namesEmbeddingsModel(defaultModels: unknown): boolean {
+  return embeddingsModelOf(defaultModels) !== null;
+}
+
 /**
  * Whether restoring the bundle's `defaultModels.embeddings` is the change the
  * settings endpoint refuses (`refusedEmbeddingModelChange`). A bundle without
  * one changes nothing.
  */
 async function importedEmbeddingsModelRefused(defaultModels: unknown): Promise<boolean> {
-  const embeddings = isRecord(defaultModels) ? defaultModels.embeddings : undefined;
-  if (typeof embeddings !== 'string') return false;
+  const embeddings = embeddingsModelOf(defaultModels);
+  if (embeddings === null) return false;
   return (
     (await refusedEmbeddingModelChange({ defaultEmbeddingsModel: embeddings })) ===
     'defaultModels.embeddings'
@@ -245,7 +256,8 @@ async function importedEmbeddingsModelRefused(defaultModels: unknown): Promise<b
 
 /** The bundle's default models with the stored embedding model in place of its own. */
 function withStoredEmbeddingsModel(imported: unknown, stored: unknown): unknown {
-  if (!isRecord(imported)) return imported;
+  // A bundle with no map of its own leaves the stored one as it is.
+  if (!isRecord(imported)) return isRecord(stored) ? stored : imported;
   const { embeddings: _dropped, ...rest } = imported;
   const kept = isRecord(stored) ? stored.embeddings : undefined;
   return kept === undefined ? rest : { ...rest, embeddings: kept };
@@ -958,7 +970,11 @@ async function importParsed(
               }
             : {}),
         };
-        const defaultModels = embeddingsKept
+        // Kept too when the bundle names no embeddings model: restoring its
+        // map whole would drop the stored one, and the fallback chain would
+        // then embed with the code's default, a change of model as above.
+        const keepStoredEmbeddings = embeddingsKept || !namesEmbeddingsModel(s.defaultModels);
+        const defaultModels = keepStoredEmbeddings
           ? withStoredEmbeddingsModel(
               s.defaultModels,
               (

@@ -7,9 +7,9 @@
  * this. It answers true when a chunk or message vector of another model (or
  * width) is stored while no switch is running. Rows that record no model but
  * hold the width in use are search's (it reads them as the model in use) and
- * do not count. After a switch's cut-over, the message vectors of the old
- * model are the backfill's to remove, a batch at a time, so while the latest
- * switch is `done` only the chunks are asked about.
+ * do not count. After a switch's cut-over, the message vectors of the model
+ * it switched from are the backfill's to remove, a batch at a time, so while
+ * the latest switch is `done` those alone are not counted.
  *
  * Every org's vectors, so under the system scope. Presence only: a boolean.
  */
@@ -35,7 +35,7 @@ export async function vectorsOfAnotherModelWithNoSwitch(): Promise<boolean> {
     const latest = await prisma.aiEmbeddingSwitch.findFirst({
       where: { state: { not: 'cancelled' } },
       orderBy: { startedAt: 'desc' },
-      select: { state: true },
+      select: { state: true, fromModelId: true, fromDimensions: true },
     });
     if (latest && RUNNING_STATES.some((s) => s === latest.state)) return false;
     const current = await currentEmbeddingModel();
@@ -43,8 +43,26 @@ export async function vectorsOfAnotherModelWithNoSwitch(): Promise<boolean> {
     const where = ofAnotherModel(current);
     const chunk = await prisma.aiKnowledgeChunk.findFirst({ where, select: { id: true } });
     if (chunk) return true;
-    if (latest?.state === 'done') return false;
-    const message = await prisma.aiMessageEmbedding.findFirst({ where, select: { id: true } });
+    // After a switch, the message vectors of the model it switched from are the
+    // backfill's to remove, a batch at a time: those do not count; any other does.
+    const messageWhere =
+      latest?.state === 'done'
+        ? {
+            AND: [
+              where,
+              {
+                NOT: {
+                  embeddingModel: latest.fromModelId,
+                  embeddingDimension: latest.fromDimensions,
+                },
+              },
+            ],
+          }
+        : where;
+    const message = await prisma.aiMessageEmbedding.findFirst({
+      where: messageWhere,
+      select: { id: true },
+    });
     return message !== null;
   });
 }

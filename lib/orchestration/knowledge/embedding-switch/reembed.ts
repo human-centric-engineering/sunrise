@@ -60,7 +60,10 @@ import {
   type EmbeddingSwitchPayerQuery,
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
 import { resumeStalledCutover } from '@/lib/orchestration/knowledge/embedding-switch/cutover';
-import { REEMBEDDING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
+import {
+  ORG_SWITCHED_STATE,
+  REEMBEDDING_STATES,
+} from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { calculateEmbeddingCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
 import { runAsOperatorPaidCall, SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { ProviderError } from '@/lib/orchestration/llm/provider';
@@ -603,8 +606,13 @@ async function refreshProgress(switchId: string, orgId: string | null): Promise<
   const counts = rows[0];
   if (!counts) return;
   const { documentsLeft, ...data } = counts;
+  // Never over a row the cut-over has marked: a run that passed its state
+  // check before the cut-over took the switch may reach here after the org
+  // moved, and its recount (no side vectors left) would undo the mark that
+  // says which model the org searches with, and that keeps it from being
+  // moved twice (t-1253).
   await prisma.aiEmbeddingSwitchOrg.updateMany({
-    where: { switchId, orgId },
+    where: { switchId, orgId, state: { not: ORG_SWITCHED_STATE } },
     data: { ...data, state: documentsLeft === 0 ? 'ready' : 'embedding' },
   });
 }
@@ -657,6 +665,7 @@ async function runAfterSwitch(
     select: {
       id: true,
       state: true,
+      switchedAt: true,
       toModelId: true,
       toProvider: true,
       toDimensions: true,
@@ -664,13 +673,48 @@ async function runAfterSwitch(
     },
   });
   if (latest?.state !== 'done') return { switchId: null, ...idle, skipped: 'no_switch' };
+  // An upload that embedded with the old model and wrote its chunks after the
+  // cut-over finished holds vectors no search reads. For the first hour after
+  // the switch (an upload in flight ends well within it), record each such
+  // document, so the pass below embeds it with the new model.
+  if (latest.switchedAt && Date.now() - latest.switchedAt.getTime() < STRAY_SWEEP_MS) {
+    await recordStrayDocuments(latest);
+  }
+  // Only documents a run here can embed: of an active org or of no org. A
+  // suspended org's wait for it to return, and hold no lease meanwhile.
   const left = await prisma.aiEmbeddingSwitchFailure.findFirst({
-    where: { switchId: latest.id },
+    where: { switchId: latest.id, OR: [{ orgId: null }, { org: { status: 'ACTIVE' } }] },
     select: { id: true },
   });
   if (!left) return { switchId: null, ...idle, skipped: 'no_switch' };
   return runGroups(latest, ['done'], 'chunk', embed, payer);
 }
+
+/** How long after a cut-over the job looks for chunks an upload in flight wrote with the old model. */
+export const STRAY_SWEEP_MS = 60 * 60 * 1000;
+
+/** Record, as failures of the switch, documents with a chunk holding a vector of another model. */
+async function recordStrayDocuments(run: SwitchRow): Promise<void> {
+  const recorded = await prisma.$executeRaw`
+    INSERT INTO ai_embedding_switch_failure (id, "switchId", "documentId", reason, tries, "orgId")
+    SELECT gen_random_uuid()::text, ${run.id}, d."documentId", ${STRAY_REASON}, 0, d."orgId"
+      FROM (SELECT DISTINCT c."documentId", c."orgId"
+              FROM ai_knowledge_chunk c
+             WHERE c.embedding IS NOT NULL
+               AND (c."embeddingModel" IS DISTINCT FROM ${run.toModelId}
+                    OR c."embeddingDimension" IS DISTINCT FROM ${run.toDimensions})) d
+    ON CONFLICT ("switchId", "documentId") DO NOTHING
+  `;
+  if (recorded > 0) {
+    logger.info('embedding switch: documents written with the old model after the switch', {
+      switchId: run.id,
+      documents: recorded,
+    });
+  }
+}
+
+const STRAY_REASON =
+  'Embedded with the old model while the switch finished: it is out of search until the maintenance job embeds it with the new model.';
 
 async function chunksWithoutNewVector(
   run: SwitchRow,

@@ -168,7 +168,16 @@ export async function cutOverEmbeddingSwitch(
   options: CutoverOptions = {}
 ): Promise<EmbeddingSwitchRun> {
   const { run, lease } = await takeForCutover(request.acceptUnfinished);
-  await moveEveryGroup(run, lease, options);
+  const outcome = await moveEveryGroup(run, lease, options);
+  // Stopped because another runner took the switch over (this call's lease
+  // lapsed): the switch is still moving, and that runner finishes it.
+  if (!outcome.done) {
+    throw new EmbeddingSwitchError(
+      'CUTOVER_IN_PROGRESS',
+      'The switch is still moving search to the new model; another runner is finishing it.',
+      { switchId: run.id }
+    );
+  }
   const answer = await readEmbeddingSwitchRun(run.id);
   if (!answer) throw new Error(`The embedding switch ${run.id} was not found after its cut-over`);
   return answer;
