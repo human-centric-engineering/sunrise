@@ -665,6 +665,16 @@ jobs:
       # each width's partial HNSW index serves its statement (§132 t-1251) —
       # vector SQL and planner choices the mocked unit suite never runs.
       - run: npx tsx scripts/smoke/embedding-widths.ts
+      # A prepaid credit balance on real Postgres: charging, the sweep, the
+      # settle job for not-known rows, failed charges, the ledger's triggers
+      # and the prune (§144). Last, as it leaves its published price list
+      # behind. At multi for its org context, but here, as the owner with the
+      # policies dormant, not in smoke-multi: it creates and drops a trigger
+      # on the ledger, which the restricted app role may not (t-1250).
+      - name: Credits smoke
+        env:
+          TENANCY_MODE: multi
+        run: npx tsx scripts/smoke/credits.ts
 
   smoke-multi:
     name: Smoke — two orgs at TENANCY_MODE=multi (RLS enforced, restricted role)

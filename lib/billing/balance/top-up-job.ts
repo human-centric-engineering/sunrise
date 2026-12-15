@@ -549,7 +549,8 @@ async function reserve(
     // looser basis than the owner agreed to (t-1243): a maximum agreed as
     // including tax still counts tax after the app stops counting it.
     const includesTax = charging.topUpMaximumIncludesTax || consent.maximumIncludesTax;
-    const month = await monthTopUpsMinor(tx, orgId, now, includesTax);
+    // Only this month's top-ups in the consent's currency count (t-1246).
+    const month = await monthTopUpsMinor(tx, orgId, now, includesTax, currency);
     const next = {
       expectedMinor: price.priceMinor,
       taxInclusive: price.taxInclusive,

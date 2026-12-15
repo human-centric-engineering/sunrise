@@ -177,6 +177,7 @@ function view(over: Record<string, unknown> = {}) {
       to: new Date('2027-01-01T00:00:00.000Z'),
       chargedMinor: 1200n,
       maximumMinor: null,
+      currency: 'usd',
     },
     consent: null,
     packs: [
@@ -248,6 +249,7 @@ describe('GET: the owner reads where top-up stands', () => {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '1200',
       maximumMinor: null,
+      currency: 'usd',
     });
     expect(body.data?.packs).toEqual([
       {
@@ -259,6 +261,36 @@ describe('GET: the owner reads where top-up stands', () => {
         micros: '10000000',
       },
     ]);
+  });
+
+  it('answers a currency pause the job has not written yet with a null date, never an invented one (t-1246)', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(
+      view({
+        state: 'price_rose',
+        currency: 'usd',
+        priceRise: {
+          pausedAt: null,
+          currency: 'gbp',
+          agreedMinor: 1000n,
+          currentMinor: null,
+          cause: 'currency',
+          packLabel: 'Starter',
+        },
+      })
+    );
+
+    const body = await json(await get());
+
+    expect(body.data?.state).toBe('price_rose');
+    expect(body.data?.priceRise).toEqual({
+      pausedAt: null,
+      currency: 'gbp',
+      agreedMinor: '1000',
+      currentMinor: null,
+      cause: 'currency',
+      packLabel: 'Starter',
+    });
   });
 
   it('renders the terms for query settings, in the viewer’s locale, with the amounts parsed to bigint', async () => {

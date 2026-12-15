@@ -148,6 +148,21 @@ export const jurisdictionSchema = z
   )
   .transform((code) => code.toUpperCase());
 
+/**
+ * A privacy adapter's id, as an org's approval names it (§128 t-1247). The
+ * registry decides what an id may be; this bounds what is stored.
+ */
+const privacyServiceIdSchema = z.string().trim().min(1).max(128);
+
+/**
+ * The approved list, folded: duplicates dropped and sorted, so one set has one
+ * stored form and a re-save of the same set writes nothing.
+ */
+const privacyServiceList = z
+  .array(privacyServiceIdSchema)
+  .max(200, 'At most 200 privacy services')
+  .transform((ids) => [...new Set(ids)].sort());
+
 /** An org's jurisdiction restriction: `null` means none. */
 const jurisdictionList = z
   .array(jurisdictionSchema)
@@ -174,6 +189,12 @@ const jurisdictionList = z
  * provider is permitted only if its recorded jurisdiction is one of them, and
  * a provider with none recorded matches no restriction.
  *
+ * `privacyServices` (§128 t-1247) is the outside privacy services — the
+ * `external` privacy adapters an app registered — the org is approved for, by
+ * adapter id. Absent approves none. The same `jurisdictions` restriction holds
+ * them to its countries too. Written by its own route, which leaves `approved`
+ * and `jurisdictions` as they were; the providers route leaves it as it was.
+ *
  * `.strict()` on read too, deliberately: the read fails closed, and a key it
  * does not know may be a restriction it would otherwise ignore.
  */
@@ -185,6 +206,8 @@ export const orgProviderPolicySchema = z
       .transform((ids) => [...new Set(ids)]),
     // Stored without the key when there is no restriction.
     jurisdictions: jurisdictionList.optional(),
+    // Stored without the key until a privacy service is first approved.
+    privacyServices: z.array(privacyServiceIdSchema).max(200).optional(),
   })
   .strict();
 
@@ -212,6 +235,16 @@ export const orgProviderPolicyInputSchema = z
   .strict();
 
 export type OrgProviderPolicyInput = z.infer<typeof orgProviderPolicyInputSchema>;
+
+/**
+ * `PUT /api/v1/admin/orgs/[id]/privacy-services` body (§128 t-1247): the
+ * outside privacy services the org is approved for, by adapter id. Replaces
+ * the list; `[]` revokes every approval. Whether each id names a registered
+ * `external` adapter is the route's check, not this schema's.
+ */
+export const orgPrivacyServicesInputSchema = z.object({ approved: privacyServiceList }).strict();
+
+export type OrgPrivacyServicesInput = z.infer<typeof orgPrivacyServicesInputSchema>;
 
 /**
  * One org's caps as STORED in `Org.settings.quotas` (§110 t-788).

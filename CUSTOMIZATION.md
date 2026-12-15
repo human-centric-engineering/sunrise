@@ -624,6 +624,15 @@ small and conflict-free.)
 | `lib/app/provider-credentials.ts`          | where a provider's API key comes from (`initAppProviderCredentials`)                                   | the provider manager, every time a provider is fetched (server)                                                               |
 | `lib/app/sealed-stores.ts`                 | where the app keeps sealed secrets (`initAppSealedStores`)                                             | `npm run secrets:reseal`, before it moves values onto a new master key (CLI)                                                  |
 
+> **Connecting a privacy service** (`lib/app/privacy-adapters.ts`). Copy the
+> adapter for Presidio, AWS Comprehend or Azure PII from
+> [`.context/privacy/recipes/`](./.context/privacy/recipes/README.md) into
+> `lib/app/privacy/`, or configure `createHttpPrivacyDetector()` for a service
+> that speaks its contract, and run the conformance kit
+> (`checkPrivacyDetector()` in `lib/privacy/adapters/conformance.ts`) against
+> it from your own tests before real text goes through it. See
+> [`llm-privacy-layer.md`](./.context/privacy/llm-privacy-layer.md#conformance-kit-and-recipes).
+
 > **Filling a seam is expected to fail one row of a core test.**
 > `tests/unit/lib/app/defaults.test.ts` asserts every seam ships empty — that
 > contract is what stops a stray default from applying to every install. When you

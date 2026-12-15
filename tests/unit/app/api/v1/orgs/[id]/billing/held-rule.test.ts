@@ -361,6 +361,9 @@ beforeEach(() => {
     userId: 'user_priya',
     text: 'the agreed terms',
     locale: 'en',
+    // A consent always has its currency (a required column): the account's,
+    // so this org is not paused for a currency change (t-1246).
+    currency: 'gbp',
   });
   mockDb.user.findUnique.mockResolvedValue({ name: 'Priya Nair' });
 
