@@ -719,3 +719,31 @@ describe('jurisdiction normalisation (§128 t-1247)', () => {
     ).not.toThrow();
   });
 });
+
+describe('an outside service id is unique across detectors and classifiers (§128 t-1247)', () => {
+  const detector = (egress: 'external' | 'in_process') => ({
+    id: 'app.shared',
+    egress,
+    entityTypes: ['EMAIL'],
+    detect: () => Promise.resolve([]),
+  });
+  const classifier = (egress: 'external' | 'in_process') => ({
+    id: 'app.shared',
+    egress,
+    categories: { health: 'personal' as const },
+    classify: () => Promise.resolve([]),
+  });
+
+  it('refuses a classifier taking an external detector id, and the reverse', () => {
+    registerPrivacyDetector(detector('external'));
+    expect(() => registerSensitivityClassifier(classifier('in_process'))).toThrow(/unique/);
+    __resetPrivacyAdaptersForTests();
+    registerSensitivityClassifier(classifier('external'));
+    expect(() => registerPrivacyDetector(detector('in_process'))).toThrow(/unique/);
+  });
+
+  it('still lets two in-house adapters of different kinds share an id', () => {
+    registerPrivacyDetector(detector('in_process'));
+    expect(() => registerSensitivityClassifier(classifier('in_process'))).not.toThrow();
+  });
+});

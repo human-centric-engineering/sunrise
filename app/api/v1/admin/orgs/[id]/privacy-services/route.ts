@@ -161,7 +161,9 @@ export const PUT = withAdminAuth<{ id: string }>(async (request, session, { para
   const org = await prisma.org.findUnique({ where: { id }, select: { id: true } });
   if (!org) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
 
-  if (getPrivacyAdapters().appInitFailure !== null) {
+  // Revoking every approval stays possible (it needs no registered service,
+  // and is what a rollback asks for); approving one waits for a working init.
+  if (getPrivacyAdapters().appInitFailure !== null && body.approved.length > 0) {
     return errorResponse(
       "The app's privacy adapters failed to set up, so none of its services can be approved until that is fixed",
       { code: 'PRIVACY_INIT_FAILED', status: 409 }

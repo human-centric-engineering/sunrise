@@ -704,6 +704,10 @@ ids; platform staff only; audited as `org.privacy_services.replace`). Only ids
 of registered `external` adapters are accepted; a write leaves the org's
 provider grants and countries as they were, and the providers route leaves
 the list as it was. The install org has no list (`INSTALL_ORG_IMMUTABLE`).
+An `external` adapter's id must not also be another kind's id (registration
+throws), because an approval names a service by id alone. While the app's init
+has failed, the GET says so (`appInitFailed`) and a PUT that approves anything
+is refused (`PRIVACY_INIT_FAILED`); `{ approved: [] }` still revokes.
 
 ### The HTTP detector
 

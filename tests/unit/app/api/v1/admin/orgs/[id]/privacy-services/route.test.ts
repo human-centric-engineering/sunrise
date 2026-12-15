@@ -319,6 +319,13 @@ describe('while the app privacy init has failed', () => {
       expect(res.status).toBe(409);
       expect((await json(res)).error?.code).toBe('PRIVACY_INIT_FAILED');
       expectNoSideEffects();
+
+      // Revoking needs no registered service, and still writes.
+      store.row = { settings: { providers: { approved: [], privacyServices: ['app.ext-pii'] } } };
+      const revoked = await put({ approved: [] });
+      expect(revoked.status).toBe(200);
+      expect(mockPrisma.org.update).toHaveBeenCalledTimes(1);
+      mockPrisma.org.update.mockClear();
     } finally {
       initFails.on = false;
       __resetPrivacyAdaptersForTests();

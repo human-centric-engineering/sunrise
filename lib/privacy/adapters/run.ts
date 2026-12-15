@@ -153,8 +153,10 @@ function errorName(err: unknown): string {
  *
  * Logged so that the normal state does not flood the log: an optional
  * service most orgs have not approved is a debug line, a required one a
- * warning (it changes what happens to the call). Either way the refusal is a
- * failure in the result, which reaches the call's record and observers.
+ * warning (it changes what happens to the call). A refused detector is a
+ * failure in the result, which reaches the call's record and observers; a
+ * refused classifier is one only when no other classifier looked at the call
+ * (otherwise it is listed in `notApproved`, which the stage does not record).
  */
 async function externalRefusal(
   adapter: { id: string; jurisdiction: string | undefined },
