@@ -228,14 +228,15 @@ export async function removeSwitchedOutMessageEmbeddings(
   });
   if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
   // The vectors of the model switched FROM (and legacy rows that record no
-  // model, at a width the new model's search cannot read), never "anything
+  // model: search reads those as the model in use, so left in place a
+  // same-width switch would rank the new model's queries against them), never "anything
   // but the new model": should the embedder fall back to another model, the
   // backfill's own vectors would otherwise be removed and re-made every run.
   const stale = await prisma.aiMessageEmbedding.findMany({
     where: {
       OR: [
         { embeddingModel: latest.fromModelId, embeddingDimension: latest.fromDimensions },
-        { embeddingModel: null, embeddingDimension: { not: latest.toDimensions } },
+        { embeddingModel: null },
       ],
     },
     select: { id: true },

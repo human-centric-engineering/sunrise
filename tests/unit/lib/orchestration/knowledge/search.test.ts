@@ -722,6 +722,53 @@ describe('searchKnowledgeWithEmbedding — a cut-over that moved the org mid-sea
     expect(response.results.map((r) => r.chunk.chunkKey)).toEqual(['after-finish']);
   });
 
+  it('adds both query embeddings to the spend it reports when it searches twice', async () => {
+    vi.mocked(embeddingModelForOrg)
+      .mockResolvedValueOnce({ kind: 'in-use' })
+      .mockResolvedValueOnce(switchedAnswer);
+    vi.mocked(prisma.$queryRawUnsafe)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([makeRawRow()] as never);
+    vi.mocked(embedText).mockResolvedValue({
+      embedding: new Array(1536).fill(0),
+      model: 'text-embedding-3-small',
+      provider: 'openai',
+      dimensions: 1536,
+      inputTokens: 10,
+      costUsd: 0.002,
+    });
+
+    const response = await searchKnowledgeWithEmbedding('twice');
+
+    // 10 + 4 tokens; 0.002 + 0 USD.
+    expect(response.embedding.inputTokens).toBe(14);
+    expect(response.embedding.costUsd).toBeCloseTo(0.002);
+  });
+
+  it('answers, not throws, when the cut-over finishes between admitting the old pin and embedding the query', async () => {
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+    // Admitted for the old pin; the embedder already embeds with the new one.
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
+      modelId: 'text-embedding-3-small',
+      dimensions: 1536,
+    });
+    vi.mocked(embedText).mockResolvedValue({
+      embedding: new Array(768).fill(0),
+      model: 'nomic-embed-text',
+      provider: 'ollama',
+      dimensions: 768,
+      inputTokens: 4,
+      costUsd: 0,
+    });
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([makeRawRow()] as never);
+
+    const response = await searchKnowledgeWithEmbedding('at the finish');
+
+    // The model that embedded the query is admitted in the pin's place.
+    expect(response.results).toHaveLength(1);
+    expect(modelBoundAt(0)).toBe('nomic-embed-text');
+  });
+
   it('never asks again after a first search that found something', async () => {
     vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
     vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([makeRawRow()] as never);

@@ -7,6 +7,7 @@
  *      - 404 `SWITCH_NOT_FOUND`: no switch is running.
  *      - 409 `SWITCH_NOT_READY`: the switch is still re-embedding, or done.
  *      - 409 `CUTOVER_IN_PROGRESS`: a cut-over is moving the orgs now.
+ *      - 422 `MODEL_NOT_ACTIVE`: the new model can no longer embed; nothing changes.
  *      - 422 `DOCUMENTS_UNFINISHED`: documents have not been re-embedded and
  *        `acceptUnfinished` is not true; nothing changes. `details` carries
  *        `unfinishedDocuments` and `failedDocuments`.

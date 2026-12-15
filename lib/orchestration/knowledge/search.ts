@@ -231,7 +231,16 @@ export async function searchKnowledgeWithEmbedding(
     const inUse = await getActiveEmbeddingModelSummary();
     if (!inUse || inUse.modelId === first.embedding.model) return first;
   }
-  return searchWithModel(now, query, filters, limit, threshold, attribution);
+  const second = await searchWithModel(now, query, filters, limit, threshold, attribution);
+  // Both query embeddings were paid for: the caller's spend tally counts both.
+  return {
+    ...second,
+    embedding: {
+      ...second.embedding,
+      inputTokens: first.embedding.inputTokens + second.embedding.inputTokens,
+      costUsd: first.embedding.costUsd + second.embedding.costUsd,
+    },
+  };
 }
 
 async function searchWithModel(

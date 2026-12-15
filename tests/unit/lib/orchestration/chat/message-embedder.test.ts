@@ -948,7 +948,7 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     );
   });
 
-  it('selects only rows of the model switched from (and no-model rows of another width), at most `limit`, and deletes exactly those ids', async () => {
+  it('selects only rows of the model switched from (and legacy rows of no model), at most `limit`, and deletes exactly those ids', async () => {
     vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
     vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([
       { id: 'e1' },
@@ -965,7 +965,9 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
       where: {
         OR: [
           { embeddingModel: 'text-embedding-3-small', embeddingDimension: 1536 },
-          { embeddingModel: null, embeddingDimension: { not: 768 } },
+          // Whatever their width: search reads a row of no model as the model
+          // in use, so one left at the new width would be ranked as the new model's.
+          { embeddingModel: null },
         ],
       },
       select: { id: true },

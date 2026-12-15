@@ -156,6 +156,8 @@ export async function countUnfinishedDocuments(switchId: string): Promise<Unfini
  * - 404 `SWITCH_NOT_FOUND`: no switch was started, or the latest was cancelled.
  * - 409 `SWITCH_NOT_READY`: the latest switch is still `embedding`, or `done`.
  * - 409 `CUTOVER_IN_PROGRESS`: a cut-over holds the switch now.
+ * - 422 `MODEL_NOT_ACTIVE`: the new model can no longer embed (its row or
+ *   provider deactivated since the start); nothing changes.
  * - 422 `DOCUMENTS_UNFINISHED`: documents have chunks with no new vector and
  *   `acceptUnfinished` is not true; nothing changes. `details` carries
  *   `unfinishedDocuments` and `failedDocuments`.
@@ -221,6 +223,7 @@ async function takeForCutover(
     );
   }
 
+  await assertTargetCanEmbed(latest);
   const unfinished = await countUnfinishedDocuments(latest.id);
   if (unfinished.documents > 0 && !acceptUnfinished) {
     throw new EmbeddingSwitchError(
@@ -259,6 +262,40 @@ async function takeForCutover(
     acceptUnfinished,
   });
   return { run: { ...latest, state: 'switching' }, lease };
+}
+
+/**
+ * Refuse a cut-over to a model that can no longer embed a query: its row
+ * deactivated, or its provider gone or without a base URL since the switch
+ * started. After the cut-over every search embeds with it, and the old vectors
+ * are gone, so this is asked before anything moves. 422 `MODEL_NOT_ACTIVE`.
+ */
+async function assertTargetCanEmbed(run: SwitchRow): Promise<void> {
+  const row = await prisma.aiProviderModel.findUnique({
+    where: { id: run.toProviderModelId },
+    select: { isActive: true, capabilities: true, dimensions: true, providerSlug: true },
+  });
+  const provider = row
+    ? await prisma.aiProviderConfig.findFirst({
+        where: { slug: row.providerSlug, isActive: true },
+        select: { baseUrl: true, providerType: true },
+      })
+    : null;
+  const usable =
+    !!row &&
+    row.isActive &&
+    row.capabilities.includes('embedding') &&
+    row.dimensions === run.toDimensions &&
+    !!provider &&
+    (!!provider.baseUrl || provider.providerType === 'voyage');
+  if (!usable) {
+    throw new EmbeddingSwitchError(
+      'MODEL_NOT_ACTIVE',
+      `"${run.toModelId}" can no longer embed: its model or its provider has been deactivated or ` +
+        'changed since the switch started. Reactivate it, or cancel the switch. Nothing has moved.',
+      { switchId: run.id }
+    );
+  }
 }
 
 async function takeLapsedLease(switchId: string, lease: Lease, now: Date): Promise<boolean> {

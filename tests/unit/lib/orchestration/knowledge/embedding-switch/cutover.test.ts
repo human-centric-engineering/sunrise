@@ -95,6 +95,8 @@ const mockPrisma = vi.hoisted(() => ({
   aiKnowledgeDocument: { count: vi.fn() },
   aiKnowledgeChunk: { groupBy: vi.fn() },
   aiOrchestrationSettings: { updateMany: vi.fn() },
+  aiProviderModel: { findUnique: vi.fn() },
+  aiProviderConfig: { findFirst: vi.fn() },
   org: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
@@ -326,6 +328,18 @@ beforeEach(() => {
   mockPrisma.aiKnowledgeDocument.count.mockImplementation(async () => db.unfinishedDocuments);
   mockPrisma.aiEmbeddingSwitchFailure.count.mockImplementation(async () => db.failedDocuments);
   mockPrisma.aiOrchestrationSettings.updateMany.mockResolvedValue({ count: 1 });
+  // The new model can still embed: an active embedding row at the switch's
+  // width, on an active provider with a base URL.
+  mockPrisma.aiProviderModel.findUnique.mockResolvedValue({
+    isActive: true,
+    capabilities: ['embedding'],
+    dimensions: 768,
+    providerSlug: 'ollama-local',
+  });
+  mockPrisma.aiProviderConfig.findFirst.mockResolvedValue({
+    baseUrl: 'http://localhost:11434',
+    providerType: 'openai-compatible',
+  });
 });
 
 const takes = () =>
@@ -1007,5 +1021,77 @@ describe('countUnfinishedDocuments', () => {
     expect(mockPrisma.aiEmbeddingSwitchFailure.count).toHaveBeenCalledWith({
       where: { switchId: 'sw9' },
     });
+  });
+});
+
+describe('cutOverEmbeddingSwitch — the new model must still embed (review round 3)', () => {
+  beforeEach(() => {
+    db.sw = makeSwitch();
+  });
+
+  it.each([
+    ['its row is gone', () => mockPrisma.aiProviderModel.findUnique.mockResolvedValue(null)],
+    [
+      'its row is inactive',
+      () =>
+        mockPrisma.aiProviderModel.findUnique.mockResolvedValue({
+          isActive: false,
+          capabilities: ['embedding'],
+          dimensions: 768,
+          providerSlug: 'ollama-local',
+        }),
+    ],
+    [
+      'its row lost the embedding capability',
+      () =>
+        mockPrisma.aiProviderModel.findUnique.mockResolvedValue({
+          isActive: true,
+          capabilities: ['chat'],
+          dimensions: 768,
+          providerSlug: 'ollama-local',
+        }),
+    ],
+    [
+      'its width changed',
+      () =>
+        mockPrisma.aiProviderModel.findUnique.mockResolvedValue({
+          isActive: true,
+          capabilities: ['embedding'],
+          dimensions: 1024,
+          providerSlug: 'ollama-local',
+        }),
+    ],
+    [
+      'its provider is inactive',
+      () => mockPrisma.aiProviderConfig.findFirst.mockResolvedValue(null),
+    ],
+    [
+      'its provider has no base URL',
+      () =>
+        mockPrisma.aiProviderConfig.findFirst.mockResolvedValue({
+          baseUrl: null,
+          providerType: 'openai-compatible',
+        }),
+    ],
+  ])(
+    'refuses with 422 MODEL_NOT_ACTIVE when %s, and takes and moves nothing',
+    async (_why, arrange) => {
+      arrange();
+      const err = await cutOverEmbeddingSwitch({ acceptUnfinished: true }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(EmbeddingSwitchError);
+      expect((err as EmbeddingSwitchError).code).toBe('MODEL_NOT_ACTIVE');
+      expect((err as EmbeddingSwitchError).status).toBe(422);
+      expect(takes()).toHaveLength(0);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it('lets a Voyage provider with no base URL through: it has its own', async () => {
+    mockPrisma.aiProviderConfig.findFirst.mockResolvedValue({
+      baseUrl: null,
+      providerType: 'voyage',
+    });
+    await cutOverEmbeddingSwitch({ acceptUnfinished: true });
+    expect(takes()).toHaveLength(1);
   });
 });
