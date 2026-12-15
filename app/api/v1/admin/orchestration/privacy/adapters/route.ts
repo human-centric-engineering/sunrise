@@ -176,6 +176,11 @@ export const GET = withAdminAuth(async (request) => {
   ];
   const outside = registered.filter((a) => a.egress === 'external');
 
+  // Asked first, so the checks run while the orgs are read.
+  const checking = Promise.all(
+    registered.map((a) => checkHealth(a.id, a.health, (m, meta) => log.warn(m, meta)))
+  );
+
   // One query for every org, only when there is something to count.
   let approvals: Map<string, number> | null = null;
   let orgCount = 0;
@@ -198,9 +203,7 @@ export const GET = withAdminAuth(async (request) => {
     }
   }
 
-  const healths = await Promise.all(
-    registered.map((a) => checkHealth(a.id, a.health, (m, meta) => log.warn(m, meta)))
-  );
+  const healths = await checking;
 
   const rows: AdapterRow[] = registered.map((a, i) => ({
     id: a.id,

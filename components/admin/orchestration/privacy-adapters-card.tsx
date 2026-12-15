@@ -88,6 +88,7 @@ export function PrivacyAdaptersCard() {
     if (inFlight.current) return;
     inFlight.current = true;
     setLoading(true);
+    setFailed(false);
     try {
       const data = await apiClient.get<PrivacyAdaptersView>(
         API.ADMIN.ORCHESTRATION.PRIVACY_ADAPTERS

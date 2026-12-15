@@ -133,6 +133,8 @@ export function OrgPrivacyServicesForm({ orgId, view: initial }: OrgPrivacyServi
                   type="checkbox"
                   className="mt-1 h-4 w-4 rounded border-gray-300"
                   checked={on}
+                  // Locked while a save runs: its answer replaces the ticks.
+                  disabled={saving}
                   onChange={(e) => toggle(service.id, e.target.checked)}
                 />
                 <label htmlFor={inputId} className="min-w-0 text-sm">

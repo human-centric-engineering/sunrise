@@ -129,6 +129,22 @@ describe('OrgPrivacyServicesForm', () => {
     expect(screen.getByRole('checkbox', { name: /acme\.comprehend/ })).not.toBeChecked();
   });
 
+  it('locks the ticks while a save runs, since its answer replaces them', async () => {
+    const { apiClient } = await import('@/lib/api/client');
+    let finish: (v: OrgPrivacyServicesView) => void = () => {};
+    vi.mocked(apiClient.put).mockReturnValue(
+      new Promise<OrgPrivacyServicesView>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const user = renderForm();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('checkbox', { name: /acme\.azure-pii/ })).toBeDisabled();
+    finish(view());
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /acme\.azure-pii/ })).toBeEnabled();
+  });
+
   it('says a ticked service outside the org’s countries is still refused, as the route reports it', () => {
     renderForm(
       view({
