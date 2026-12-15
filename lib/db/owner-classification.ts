@@ -339,6 +339,11 @@ export const OWNER_CLASSIFICATION = {
     because:
       "The operator's price list, shared by every org (§144 t-1215); publishedBy records which platform admin published it.",
   },
+  AiEmbeddingSwitch: {
+    kind: 'not-personal',
+    because:
+      "The install's switch of embedding model (§132 t-1252), shared by every org; startedBy records which platform admin started it.",
+  },
   AiOrgProviderKey: {
     kind: 'not-personal',
     because:

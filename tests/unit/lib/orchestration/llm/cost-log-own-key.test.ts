@@ -159,6 +159,9 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // reported from `usesOrgOwnKey(llm)`.
   'lib/orchestration/knowledge/embedder.ts | ownKey=batchesOnOwnKey === true',
   'lib/orchestration/knowledge/embedder.ts | ownKey=ownKey',
+  // The embedding switch's re-embedding (§132 t-1252): what the embed call
+  // reported from `usesOrgOwnKey(llm)` (embedding-switch/embed.ts).
+  'lib/orchestration/knowledge/embedding-switch/reembed.ts | ownKey=result.ownKey',
   'lib/orchestration/knowledge/keyword-enricher.ts | ownKey=usesOrgOwnKey(provider)',
 ];
 

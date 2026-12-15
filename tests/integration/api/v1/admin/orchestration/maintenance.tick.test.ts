@@ -103,6 +103,17 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 
 // The pending-erasure retrier (t-842): its own module, mocked idle.
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
+// The embedding switch job (§132 t-1252): one read at rest, mocked idle.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: vi.fn(async () => ({
+    switchId: null,
+    embedded: 0,
+    failed: 0,
+    groupErrors: 0,
+    becameReady: false,
+    skipped: 'no_switch',
+  })),
+}));
 
 // ─── Imports ─────────────────────────────────────────────────────────────────
 
@@ -261,6 +272,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'financialRecordRetention',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
     expect(body.data.durationMs).toEqual(expect.any(Number));
   });

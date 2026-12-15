@@ -65,6 +65,7 @@ import { aiChargeSweep } from '@/lib/billing/balance/charge';
 import { settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
 import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
 import { balanceTopUps } from '@/lib/billing/balance/top-up-job';
+import { runEmbeddingSwitchJob } from '@/lib/orchestration/knowledge/embedding-switch/reembed';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -163,6 +164,7 @@ function job<T, R = undefined>(spec: {
  * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after the app's period   |
  * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
  * | `aiChargeSettle`          | every    | system  | decides and charges AI use made while billing setup was broken      |
+ * | `embeddingSwitch`         | every    | system  | re-embeds every org's chunks for a running switch; one read at rest |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -442,6 +444,25 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // A failed charge is decided too (recorded and marked), and a batch of
     // them may have more behind it (review round 3).
     foundWork: (r) => r.exempt + r.charged + r.settled + r.failed > 0,
+  }),
+  job({
+    name: 'embeddingSwitch',
+    // §132 t-1252: once, not once per org. It reads the one switch that is
+    // re-embedding, holds its lease, and then runs each active org in its own
+    // scope through `forEachOrg` itself, and the documents of no org under
+    // this scope; per org, every org would race for the one lease. At rest
+    // (no switch re-embedding) it makes one indexed read.
+    scope: {
+      system:
+        'embeddingSwitch: re-embed every org’s chunks beside the old vectors for a running embedding switch (t-1252)',
+    },
+    // Every tick: a switch is an admin waiting on a progress bar, and each
+    // run embeds a bounded batch per org.
+    intervalMs: 0,
+    run: () => runEmbeddingSwitchJob(),
+    // A chunk embedded may mean more behind the batch; a document that keeps
+    // failing is not work, or the idle gate could never arm while it fails.
+    foundWork: (r) => r.embedded > 0 || r.becameReady,
   }),
 ];
 

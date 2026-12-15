@@ -332,6 +332,10 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // callers pass no attribution at all, so they still land NULL, which is what
   // `.context/orchestration/capabilities.md` records.
   'lib/orchestration/knowledge/embedder.ts | agentId=spread((attribution?.agentId ? { agentId: attribution.agentId } : {})) | conversationId=spread((attribution?.conversationId ? { conversationId: attribution.conversationId } : {})) | workflowExecutionId=spread((attribution?.workflowExecutionId ? { workflowExecutionId: attribution.workflowExecutionId } : {})) | userId=spread((attribution?.userId ? { userId: attribution.userId } : {}))',
+  // The embedding switch re-embeds an org's chunks as maintenance (§132
+  // t-1252): no agent, conversation, run or user is behind it. The switch,
+  // the org and who pays are on the row's metadata.
+  'lib/orchestration/knowledge/embedding-switch/reembed.ts | agentId=— | conversationId=— | workflowExecutionId=— | userId=—',
   // Keyword enrichment runs post-upload against a document, with no agent,
   // conversation or user in scope. Deliberate — see the doc note above.
   'lib/orchestration/knowledge/keyword-enricher.ts | agentId=— | conversationId=— | workflowExecutionId=— | userId=—',
