@@ -771,6 +771,24 @@ and no error message; an error names the detector and what went wrong.
 The bad config throws at the factory, which inside the init refuses every call
 until it is fixed, as any bad registration does.
 
+### Conformance kit and recipes
+
+Before real text goes through an app's detector, the app runs it through the
+conformance kit from its own vitest file (§128 t-1249):
+`checkPrivacyDetector(detector, options?)` and
+`assertPrivacyDetectorConforms(report)` in
+`lib/privacy/adapters/conformance.ts`. It checks `offsets` (a probe value is
+found at the same place with emoji before it), `timeout` and `abort` (the
+signal is honoured; `not_shown` when the detector finished first, unless a
+`stalled` copy against a service that never answers is passed),
+`well_formed` and `declared_types` (every answer is one the runner would
+use), and scores the detector on the PII corpus (`scorePrivacyDetectorOnCorpus`)
+beside core's `baseline.json`, per type: a report, not a bar. It is test code:
+it imports the corpus fixtures, and `conformance-imports.test.ts` fails if any
+production file imports it. Copy-in adapters for Presidio, AWS Comprehend and
+Azure PII, each with its kit test, are in [`recipes/`](./recipes/README.md);
+none has been run against the live service.
+
 ## Spans
 
 `validateSpans()` checks a detector's whole result before any of it is used. A
@@ -1729,8 +1747,8 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 ## Not in this feature
 
 Each is its own feature, depending on this one: the rest of service adapters
-(the admin list of adapters and their health, the org approval screen, the
-conformance kit, Presidio/Comprehend/Azure recipes; the HTTP detector and
+(the admin list of adapters and their health, the org approval screen; the
+conformance kit and recipes (t-1249), the HTTP detector and
 egress enforcement are built, §128 t-1247); attachments; the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
