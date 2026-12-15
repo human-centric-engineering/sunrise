@@ -166,14 +166,19 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'pg_indexes catalog read: whether a width has its search index on both vector tables (§132 t-1251). Reads no table row; pg_indexes is not under RLS',
   },
   {
+    file: 'lib/orchestration/knowledge/embedding-switch/cutover.ts',
+    calls: 7,
+    why: 'embedding switch cut-over (§132 t-1253): the lease check on the switch row (FOR SHARE per group, FOR UPDATE at the finish), the one-statement copy of side vectors onto the chunk (the CHECK needs model, width and vector together), clearing the vectors left, recording unfinished documents, deleting the side rows, and clearing stray old-model vectors at the finish. Each group move carries an explicit orgId filter and runs under runAsOrg; the install group (with the documents of no org) and the finish under runAsSystem',
+  },
+  {
     file: 'lib/orchestration/knowledge/embedding-switch/estimate.ts',
     calls: 1,
     why: 'embedding switch estimate (§132 t-1252): count every org’s chunks and their text length, under runAsSystem on purpose — the estimate is for the whole install',
   },
   {
     file: 'lib/orchestration/knowledge/embedding-switch/reembed.ts',
-    calls: 4,
-    why: 'embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem',
+    calls: 6,
+    why: 'embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count; after the cut-over (t-1253), the chunks of a document with no vector of the new model and the UPDATE that gives them one. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem',
   },
   {
     file: 'lib/orchestration/knowledge/embedding-switch/start.ts',
