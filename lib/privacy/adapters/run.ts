@@ -15,6 +15,7 @@
  * @see .context/privacy/llm-privacy-layer.md — *When an adapter fails*
  */
 import { logger } from '@/lib/logging';
+import { isPrivacyServiceApproved } from '@/lib/orchestration/llm/org-provider-policy';
 import {
   privacyPolicyPatchSchema,
   privacyPolicySchema,
@@ -35,8 +36,11 @@ import type {
   SensitivityInput,
 } from '@/lib/privacy/adapters/types';
 
-/** Why an adapter's contribution was lost. */
-export type AdapterFailureReason = 'timeout' | 'threw' | 'malformed' | 'aborted';
+/**
+ * Why an adapter's contribution was lost. `not_approved` (§128 t-1247): an
+ * `external` adapter the call's org has not approved, which was never called.
+ */
+export type AdapterFailureReason = 'timeout' | 'threw' | 'malformed' | 'aborted' | 'not_approved';
 
 export interface AdapterFailure {
   adapterId: string;
@@ -135,6 +139,43 @@ function errorName(err: unknown): string {
 }
 
 /**
+ * May an `external` adapter be sent this call's text (§128 t-1247)? Asked
+ * before every call to one, never after: a refused adapter is not started.
+ * `in_process` and `self_hosted` adapters need no approval and are not asked
+ * about. A policy that cannot be loaded refuses.
+ *
+ * Logged so that the normal state does not flood the log: an optional
+ * service most orgs have not approved is a debug line, a required one a
+ * warning (it changes what happens to the call). Either way the refusal is a
+ * failure in the result, which reaches the call's record and observers.
+ */
+async function externalApproved(
+  adapter: { id: string; jurisdiction: string | undefined },
+  orgId: string | undefined,
+  required: boolean,
+  kind: 'detector' | 'sensitivity classifier'
+): Promise<boolean> {
+  let approved: boolean;
+  try {
+    approved = await isPrivacyServiceApproved(adapter, orgId);
+  } catch (err) {
+    logger.warn(`privacy-adapters: ${kind} refused, the org's approval could not be read`, {
+      adapterId: adapter.id,
+      orgId,
+      required,
+      errorName: errorName(err),
+    });
+    return false;
+  }
+  if (!approved) {
+    const fields = { adapterId: adapter.id, orgId, required };
+    if (required) logger.warn(`privacy-adapters: ${kind} not approved for the org`, fields);
+    else logger.debug(`privacy-adapters: ${kind} not approved for the org`, fields);
+  }
+  return approved;
+}
+
+/**
  * Run every registered detector over `text`, in registry order, and merge
  * what they found.
  *
@@ -148,6 +189,11 @@ function errorName(err: unknown): string {
  * remaining detectors are reported `aborted` without being run. Each
  * detector's timeout bounds that detector only: the caller bounds the whole
  * pass by passing a deadline as `ctx.signal` (`AbortSignal.timeout()`).
+ *
+ * An `external` detector is run only when the call's org (`ctx.orgId`, else
+ * the org in tenant context) has approved it (§128 t-1247); otherwise it is
+ * not called and is listed `not_approved` with its `required` flag, so the
+ * stage treats it as it treats a failed detector.
  */
 export async function runPrivacyDetectors(
   text: string,
@@ -176,10 +222,21 @@ export async function runPrivacyDetectors(
   const externalCtx = { ...callCtx, knownValues: Object.freeze([]) };
 
   for (const registration of detectors) {
-    const { detector, id, egress, required, timeoutMs, entityTypes } = registration;
+    const { detector, id, egress, jurisdiction, required, timeoutMs, entityTypes } = registration;
     const base = egress === 'external' ? externalCtx : callCtx;
     if (outer?.aborted) {
       failures.push({ adapterId: id, required, reason: 'aborted' });
+      continue;
+    }
+    if (
+      egress === 'external' &&
+      !(await externalApproved({ id, jurisdiction }, rest.orgId, required, 'detector'))
+    ) {
+      failures.push({
+        adapterId: id,
+        required,
+        reason: outer?.aborted ? 'aborted' : 'not_approved',
+      });
       continue;
     }
     try {
@@ -352,7 +409,9 @@ function validateFindings(
  * categories it declared contributes nothing and is listed in `failures`. If
  * the call is abandoned (`ctx.signal`), every classifier still running is
  * reported `aborted`. Nothing about where in the call a category was found
- * comes back: policy acts on the whole call.
+ * comes back: policy acts on the whole call. An `external` classifier the
+ * call's org has not approved is not called and is listed `not_approved`
+ * (§128 t-1247), as for detectors.
  */
 export async function runSensitivityClassifiers(
   input: SensitivityInput,
@@ -376,9 +435,19 @@ export async function runSensitivityClassifiers(
     parts: Object.freeze(input.parts.map((p) => Object.freeze({ ...p }))),
   });
   const settled = await Promise.all(
-    classifiers.map(async ({ classifier, id, categories, timeoutMs }) => {
+    classifiers.map(async ({ classifier, id, egress, jurisdiction, categories, timeoutMs }) => {
       if (outer?.aborted) {
         return { id, ok: false as const, reason: 'aborted' as const };
+      }
+      if (
+        egress === 'external' &&
+        !(await externalApproved({ id, jurisdiction }, rest.orgId, false, 'sensitivity classifier'))
+      ) {
+        return {
+          id,
+          ok: false as const,
+          reason: outer?.aborted ? ('aborted' as const) : ('not_approved' as const),
+        };
       }
       try {
         const result: unknown = await raceAdapter(

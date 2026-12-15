@@ -75,8 +75,10 @@ export const ENTITY_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{0,39}$/;
  * - `in_process` — never leaves this process (Sunrise's own tiers).
  * - `self_hosted` — a service the operator runs (a Presidio container).
  * - `external` — another processor (a cloud API). This is the case the layer
- *   exists to govern; the service-adapters feature checks it against the org
- *   provider policy. Until then it is recorded and shown, not enforced.
+ *   exists to govern: at `TENANCY_MODE=multi` the runner calls one only for an
+ *   org that approved it and, if the org is held to some countries, whose
+ *   `jurisdiction` is one of them (§128, `isPrivacyServiceApproved`). The
+ *   install org and a `single` install need no approval.
  */
 export const ADAPTER_EGRESS_VALUES = ['in_process', 'self_hosted', 'external'] as const;
 
@@ -162,7 +164,11 @@ export interface PrivacyDetector {
   /** Unique across the registry. Core's are `core.*`; use your own prefix. */
   id: string;
   egress: AdapterEgress;
-  /** Where an `external` service processes data, e.g. `'UK'`, `'EU'`, `'US'`. */
+  /**
+   * Where an `external` service processes data, e.g. `'UK'`, `'EU'`, `'US'`.
+   * A short code, upper-cased at registration; one that is not throws. With
+   * none, the adapter matches no org's country restriction.
+   */
   jurisdiction?: string;
   /** Every type this detector may report. A span of any other type is rejected. */
   entityTypes: readonly EntityType[];

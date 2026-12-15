@@ -595,7 +595,13 @@ export function readOrgProviderPolicy(
  * Replace an org's provider policy, preserving every other key in
  * `settings`, and return what it replaced.
  *
- * Through {@link writeSettingsSlice}: a clash with a concurrent settings write
+ * Replaces `approved` and `jurisdictions` only: the approved privacy services
+ * (`privacyServices`, §128 t-1247) share the slice and are kept as stored,
+ * because they have their own writer ({@link writeOrgPrivacyServices}) and a
+ * provider grant must not revoke them. A slice that cannot be read has no
+ * readable services to keep, and is replaced whole, as before.
+ *
+ * Through {@link updateSettingsSlice}: a clash with a concurrent settings write
  * throws `P2034`, which the route answers with a 409.
  *
  * **It does not clear the policy cache.** `org-provider-policy.ts` caches each
@@ -610,16 +616,85 @@ export function readOrgProviderPolicy(
  */
 export async function writeOrgProviderPolicy(
   orgId: string,
-  policy: OrgProviderPolicy,
+  policy: Pick<OrgProviderPolicy, 'approved' | 'jurisdictions'>,
   db: Pick<PrismaClient, '$transaction'> = prisma
 ): Promise<{ previous: OrgProviderPolicy; stored: OrgProviderPolicy } | null> {
-  // `null` jurisdictions and an absent key say the same thing; store one.
-  const stored: OrgProviderPolicy = policy.jurisdictions
-    ? { approved: policy.approved, jurisdictions: policy.jurisdictions }
-    : { approved: policy.approved };
-  const replaced = await writeSettingsSlice(orgId, ORG_PROVIDERS_KEY, stored, db);
+  let stored: OrgProviderPolicy = { approved: policy.approved };
+  const replaced = await updateSettingsSlice(
+    orgId,
+    ORG_PROVIDERS_KEY,
+    (settings) => {
+      const { privacyServices } = readOrgProviderPolicy(settings, { orgId });
+      // `null` jurisdictions and an absent key say the same thing; store one.
+      stored = {
+        approved: policy.approved,
+        ...(policy.jurisdictions ? { jurisdictions: policy.jurisdictions } : {}),
+        ...(privacyServices ? { privacyServices } : {}),
+      };
+      return stored;
+    },
+    db
+  );
   if (replaced === null) return null;
   return { previous: readOrgProviderPolicy(replaced.settings, { orgId }), stored };
+}
+
+/** Why {@link writeOrgPrivacyServices} wrote nothing. */
+export type OrgPrivacyServicesWriteRefusal = 'org_not_found' | 'policy_unreadable';
+
+/**
+ * Replace the outside privacy services an org is approved for (§128 t-1247),
+ * keeping the rest of its provider policy — `approved` and `jurisdictions` —
+ * exactly as stored. Ids are folded (duplicates dropped, sorted), and `[]`
+ * removes the key, so an org that never had one and an org whose last one was
+ * revoked are stored alike.
+ *
+ * **Refuses a slice it cannot read** (`policy_unreadable`), rather than
+ * rewriting it: the provider grants in it are unreadable too, and writing a
+ * readable slice in its place would turn whatever is stored there into "no
+ * provider" without anyone deciding that. The providers route replaces the
+ * slice whole; that is where it is repaired.
+ *
+ * Through {@link updateSettingsSlice}: a concurrent settings write throws
+ * `P2034` ({@link isSettingsWriteConflict}). Does not clear the policy cache,
+ * for the reason {@link writeOrgProviderPolicy} gives.
+ */
+export async function writeOrgPrivacyServices(
+  orgId: string,
+  approved: readonly string[],
+  db: Pick<PrismaClient, '$transaction'> = prisma
+): Promise<
+  | { ok: true; previous: string[]; stored: string[]; changed: boolean }
+  | { ok: false; reason: OrgPrivacyServicesWriteRefusal }
+> {
+  const folded = [...new Set(approved)].sort();
+  let previous: string[] = [];
+  let unreadable = false;
+  const replaced = await updateSettingsSlice(
+    orgId,
+    ORG_PROVIDERS_KEY,
+    (settings) => {
+      const slice = isJsonObject(settings) ? settings[ORG_PROVIDERS_KEY] : undefined;
+      const parsed =
+        slice === undefined || slice === null
+          ? { success: true as const, data: NO_PROVIDERS }
+          : orgProviderPolicySchema.safeParse(slice);
+      if (!parsed.success) {
+        unreadable = true;
+        return LEAVE_AS_IS;
+      }
+      const { privacyServices, ...rest } = parsed.data;
+      previous = privacyServices ?? [];
+      // Nothing stored and nothing to store: leave the column untouched
+      // rather than write an empty provider slice where there was none.
+      if ((slice === undefined || slice === null) && folded.length === 0) return LEAVE_AS_IS;
+      return folded.length === 0 ? rest : { ...rest, privacyServices: folded };
+    },
+    db
+  );
+  if (replaced === null) return { ok: false, reason: 'org_not_found' };
+  if (unreadable) return { ok: false, reason: 'policy_unreadable' };
+  return { ok: true, previous, stored: folded, changed: replaced.written };
 }
 
 /** The key the org's own caps live under inside `Org.settings` (§110 t-788). */

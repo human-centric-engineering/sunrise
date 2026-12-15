@@ -145,16 +145,73 @@ async function loadProviderRows(
 }
 
 /**
- * Whether core's policy restricts the org in context: `'open'` at `single` and
- * for the install org, `'no-org'` at `multi` with no org in scope (nothing is
- * permitted), `'enforced'` otherwise. For write-time callers that word their
- * refusal, or skip work, by it.
+ * Whether core's policy restricts an org: `'open'` at `single` and for the
+ * install org, `'no-org'` at `multi` with no org (nothing is permitted),
+ * `'enforced'` otherwise. For write-time callers that word their refusal, or
+ * skip work, by it.
+ *
+ * The org is the one in tenant context unless one is named: the privacy
+ * runner names the org its call is for (§128 t-1247), which a workflow scope
+ * can carry while running as the system.
  */
-export function orgProviderPolicyScope(): 'open' | 'no-org' | 'enforced' {
+export function orgProviderPolicyScope(
+  orgId: string | null = getTenantContext()?.orgId ?? null
+): 'open' | 'no-org' | 'enforced' {
   if (!isMultiTenant()) return 'open';
-  const orgId = getTenantContext()?.orgId ?? null;
   if (orgId === null) return 'no-org';
   return orgId === INSTALL_ORG_ID ? 'open' : 'enforced';
+}
+
+/** What the approval check needs of a privacy adapter: its id, and where it processes data. */
+export interface PrivacyServiceRef {
+  id: string;
+  /** Upper-cased by the registry; `undefined` matches no country restriction. */
+  jurisdiction: string | undefined;
+}
+
+/**
+ * Whether `policy` permits an outside privacy service (§128 t-1247): its id is
+ * in the approved list and, when the org is held to some countries, its
+ * jurisdiction is one of them. A service with no jurisdiction matches no
+ * restriction, as a provider with none recorded does. Pure, so a screen can
+ * say why a ticked service is still refused; it knows nothing of the open
+ * scope, which {@link isPrivacyServiceApproved} applies first.
+ */
+export function permitsPrivacyService(
+  policy: OrgProviderPolicy,
+  service: PrivacyServiceRef
+): boolean {
+  if (!(policy.privacyServices ?? []).includes(service.id)) return false;
+  if (!policy.jurisdictions) return true;
+  return (
+    service.jurisdiction !== undefined &&
+    policy.jurisdictions.includes(service.jurisdiction.toUpperCase())
+  );
+}
+
+/**
+ * May the privacy layer send text to this `external` adapter for this org
+ * (§128 t-1247)? Asked by the privacy runner before every call to one.
+ *
+ *  - `single`, and the install org: yes. Registering the service in the app's
+ *    code is the approval, as it is for providers.
+ *  - `multi` with no org: no.
+ *  - any other org: {@link permitsPrivacyService} over its stored policy,
+ *    read through the same 60-second cache as the provider grants and
+ *    cleared by the same `forgetOrgProviderPolicy`.
+ *
+ * `orgId` is the call's org; left out, the org in tenant context. Throws when
+ * the policy cannot be loaded; the runner treats that as not approved. A
+ * stored policy that cannot be parsed approves nothing.
+ */
+export async function isPrivacyServiceApproved(
+  service: PrivacyServiceRef,
+  orgId: string | null = getTenantContext()?.orgId ?? null
+): Promise<boolean> {
+  const scope = orgProviderPolicyScope(orgId);
+  if (scope === 'open') return true;
+  if (scope === 'no-org' || orgId === null) return false;
+  return permitsPrivacyService(await loadPolicy(orgId), service);
 }
 
 /**
