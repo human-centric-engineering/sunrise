@@ -306,6 +306,10 @@ async function main(): Promise<void> {
     // list on the database prices any of them; marked up by 40% until a day
     // ago and by the fixture's 30% since, so an aged row's price is the one
     // in force when its call was made, and differs from today's (t-1250).
+    // Written straight to the table: the API refuses a backdated term, and a
+    // pin dated before its version (the fixture is made now on a fresh
+    // database). Pricing does not read a pinned version's own date, and
+    // backdating the fixture instead would add a list to the database's past.
     const termsFrom = new Date(Date.now() - TERMS_FROM_MS);
     await runAsOrg(id, () =>
       prisma.orgPricingTerm.createMany({
