@@ -6,12 +6,15 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { prisma } from '@/lib/db/client';
+import { pgIndexesWith } from '@/tests/helpers/embedding-index-catalog';
 
 // --- Mocks ---
 
 vi.mock('@/lib/db/client', () => ({
   prisma: {
     $queryRawUnsafe: vi.fn(),
+    // The guard's pg_indexes read (§132 t-1251): see pgIndexesWith.
+    $queryRaw: vi.fn(),
     aiKnowledgeChunk: {
       findMany: vi.fn(),
       groupBy: vi.fn(),
@@ -51,6 +54,8 @@ const { searchKnowledge, searchKnowledgeWithEmbedding, getPatternDetail, listPat
   await import('@/lib/orchestration/knowledge/search');
 const { embedText, getActiveEmbeddingModelSummary } =
   await import('@/lib/orchestration/knowledge/embedder');
+const { EmbeddingWidthNotIndexedError } =
+  await import('@/lib/orchestration/knowledge/embedding-dimensions');
 const { getOrchestrationSettings } = await import('@/lib/orchestration/settings');
 
 // --- Helpers ---
@@ -84,6 +89,7 @@ function makeRawRow(overrides: Record<string, unknown> = {}) {
 describe('searchKnowledge', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
     vi.mocked(embedText).mockResolvedValue({
       embedding: new Array(1536).fill(0),
       model: 'text-embedding-3-small',
@@ -156,7 +162,7 @@ describe('searchKnowledge', () => {
 
     const [, ...params] = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0] as [string, ...unknown[]];
 
-    // params[0] = embeddingStr ($1), params[1] = threshold ($2), params[2] = limit ($3)
+    // params[0] = embeddingStr ($1), params[1] = threshold ($2), params[2] = limit ($3), params[3] = model ($4)
     expect(params[1]).toBe(0.8);
     expect(params[2]).toBe(10);
   });
@@ -182,8 +188,8 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    expect(sql).toContain('"chunkType" = $4');
-    expect(params[3]).toBe('pattern');
+    expect(sql).toContain('"chunkType" = $5');
+    expect(params[4]).toBe('pattern');
     // Guard: column was renamed contentHash → fileHash; raw SQL bypasses Prisma's typed
     // client so column-rename drift is invisible until prod. This assertion locks in both
     // the current column name (fileHash) and the alias (documentContentHash) that the
@@ -202,8 +208,8 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    expect(sql).toContain('"patternNumber" = $4');
-    expect(params[3]).toBe(7);
+    expect(sql).toContain('"patternNumber" = $5');
+    expect(params[4]).toBe(7);
   });
 
   it('should add section filter when provided', async () => {
@@ -216,8 +222,8 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    expect(sql).toContain('section = $4');
-    expect(params[3]).toBe('overview');
+    expect(sql).toContain('section = $5');
+    expect(params[4]).toBe('overview');
   });
 
   it('should add documentId filter when provided', async () => {
@@ -230,20 +236,21 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    expect(sql).toContain('"documentId" = $4');
-    expect(params[3]).toBe('doc-42');
+    expect(sql).toContain('"documentId" = $5');
+    expect(params[4]).toBe('doc-42');
   });
 
-  it('should place keyword param at $8 when all 4 filters are provided', async () => {
+  it('should place keyword param at $9 when all 4 filters are provided', async () => {
     // Param layout:
     //   $1 = embeddingStr
     //   $2 = threshold
     //   $3 = limit
-    //   $4 = chunkType
-    //   $5 = patternNumber
-    //   $6 = section
-    //   $7 = documentId
-    //   $8 = keyword query
+    //   $4 = model (§132 t-1251)
+    //   $5 = chunkType
+    //   $6 = patternNumber
+    //   $7 = section
+    //   $8 = documentId
+    //   $9 = keyword query
     vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
 
     await searchKnowledge('test query', {
@@ -258,16 +265,16 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    // SQL should reference $8 for the keyword placeholder
-    expect(sql).toContain('$8');
+    // SQL should reference $9 for the keyword placeholder
+    expect(sql).toContain('$9');
 
-    // 10 params total: embeddingStr + threshold + limit + 4 filters + keyword + 2 boost weights
-    expect(params).toHaveLength(10);
+    // 11 params total: embeddingStr + threshold + limit + model + 4 filters + keyword + 2 boost weights
+    expect(params).toHaveLength(11);
 
-    // Keyword query at position 7, followed by boost weights
-    expect(params[7]).toBe('test query');
-    expect(typeof params[8]).toBe('number'); // kwBoostStrong
-    expect(typeof params[9]).toBe('number'); // kwBoost
+    // Keyword query at position 8, followed by boost weights
+    expect(params[8]).toBe('test query');
+    expect(typeof params[9]).toBe('number'); // kwBoostStrong
+    expect(typeof params[10]).toBe('number'); // kwBoost
   });
 
   it('should call embedText with the search query', async () => {
@@ -327,9 +334,9 @@ describe('searchKnowledge', () => {
       ...unknown[],
     ];
 
-    expect(sql).toMatch(/c\."documentId" IN \(\$4, \$5\) OR d\.scope = 'system'/);
-    expect(params[3]).toBe('doc-a');
-    expect(params[4]).toBe('doc-b');
+    expect(sql).toMatch(/c\."documentId" IN \(\$5, \$6\) OR d\.scope = 'system'/);
+    expect(params[4]).toBe('doc-a');
+    expect(params[5]).toBe('doc-b');
   });
 
   it('omits the document-scope clause entirely when documentIds is undefined', async () => {
@@ -349,96 +356,140 @@ describe('searchKnowledge', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// Active-model drift detection
+// The model guard (§132 t-1251): search asks by model and width
 // ────────────────────────────────────────────────────────────────────────────
 
-describe('searchKnowledge — active model validation', () => {
+describe('searchKnowledge — the model guard', () => {
+  const embedded = (model: string, dimensions: number) => ({
+    embedding: new Array(dimensions).fill(0),
+    model,
+    provider: 'openai-compatible',
+    dimensions,
+    inputTokens: 10,
+    costUsd: 0,
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(embedText).mockResolvedValue({
-      embedding: new Array(1536).fill(0),
-      model: 'text-embedding-3-small',
-      provider: 'openai',
-      dimensions: 1536,
-      inputTokens: 10,
-      costUsd: 0,
-    });
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
+    vi.mocked(embedText).mockResolvedValue(embedded('text-embedding-3-small', 1536));
   });
 
-  it('throws a directive error when stored chunk dim differs from the active model dim', async () => {
+  function lastQuery(): { sql: string; params: unknown[] } {
+    const [sql, ...params] = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0] as [
+      string,
+      ...unknown[],
+    ];
+    return { sql, params };
+  }
+
+  it('reads only rows of the model that embedded the query, at its width, by the indexed cast', async () => {
     vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
-      modelId: 'voyage-3',
-      dimensions: 1024,
+      modelId: 'nomic-embed-text',
+      dimensions: 768,
     });
-    vi.mocked(prisma.aiKnowledgeChunk.groupBy).mockResolvedValue([
-      { embeddingDimension: 1536, _count: { _all: 42 } },
-    ] as never);
-    vi.mocked(prisma.aiKnowledgeChunk.findFirst).mockResolvedValue({
-      embeddingModel: 'text-embedding-3-small',
-    } as never);
+    vi.mocked(embedText).mockResolvedValue(embedded('nomic-embed-text', 768));
 
-    await expect(searchKnowledge('whatever')).rejects.toThrow(/embeddings:reset/);
-    // Must short-circuit before paying for the embedding round-trip
-    expect(embedText).not.toHaveBeenCalled();
-  });
+    await searchKnowledge('whatever');
 
-  it("names each mismatched dimension's count and exemplar model when the corpus is partially re-embedded", async () => {
-    // Partial-state corruption: an aborted reset left some chunks at the
-    // old 1536-dim and some at the new 1024-dim. groupBy catches both.
-    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
-      modelId: 'voyage-3',
-      dimensions: 1024,
-    });
-    vi.mocked(prisma.aiKnowledgeChunk.groupBy).mockResolvedValue([
-      { embeddingDimension: 1536, _count: { _all: 17 } },
-      { embeddingDimension: 1024, _count: { _all: 8 } },
-    ] as never);
-    vi.mocked(prisma.aiKnowledgeChunk.findFirst)
-      .mockResolvedValueOnce({ embeddingModel: 'text-embedding-3-small' } as never)
-      .mockResolvedValueOnce({ embeddingModel: 'voyage-3' } as never);
-
-    await expect(searchKnowledge('whatever')).rejects.toThrow(
-      /17 chunk\(s\) embedded by "text-embedding-3-small" at 1536 dims/
+    const { sql, params } = lastQuery();
+    expect(sql).toContain(
+      '(c."embeddingModel" = $4 OR c."embeddingModel" IS NULL) AND c."embeddingDimension" = 768'
     );
-    // The matching-dim group (1024) must not appear in the error
+    expect(params[3]).toBe('nomic-embed-text');
+    expect(sql).toContain('ORDER BY (c.embedding::vector(768) <=> $1::vector(768))');
+    // The threshold is tested only once the width is known to match.
+    expect(sql).toContain(
+      '(CASE WHEN c."embeddingDimension" = 768 THEN (c.embedding::vector(768) <=> $1::vector(768)) END) < $2'
+    );
+    expect(sql).not.toContain('c.embedding <=> $1::vector)');
+  });
+
+  it('refuses a pinned model whose width has no index, before embedding and with no query', async () => {
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
+      modelId: 'all-minilm',
+      dimensions: 384,
+    });
+
+    const refusal = searchKnowledge('whatever');
+    await expect(refusal).rejects.toBeInstanceOf(EmbeddingWidthNotIndexedError);
+    await expect(refusal).rejects.toThrow(/384-dimension/);
+    await expect(refusal).rejects.toThrow(/Adding an index for another width/);
     expect(embedText).not.toHaveBeenCalled();
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it('skips validation when no active model is set (legacy fallback path)', async () => {
+  it('refuses a core width whose index is gone, rather than scan', async () => {
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith([768, 1024]) as never);
     vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue(null);
-    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
 
-    await expect(searchKnowledge('whatever')).resolves.toEqual([]);
-    expect(embedText).toHaveBeenCalled();
-    expect(prisma.aiKnowledgeChunk.groupBy).not.toHaveBeenCalled();
+    await expect(searchKnowledge('whatever')).rejects.toThrow(/1536-dimension/);
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it('skips validation when the corpus has no chunks with a recorded dimension yet', async () => {
-    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
-      modelId: 'text-embedding-3-small',
-      dimensions: 1536,
-    });
-    vi.mocked(prisma.aiKnowledgeChunk.groupBy).mockResolvedValue([] as never);
-    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
+  it('with no pin, admits the model the fallback embedded with', async () => {
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue(null);
 
-    await expect(searchKnowledge('whatever')).resolves.toEqual([]);
-    expect(embedText).toHaveBeenCalled();
+    await searchKnowledge('whatever');
+
+    const { sql, params } = lastQuery();
+    expect(params[3]).toBe('text-embedding-3-small');
+    expect(sql).toContain('c."embeddingDimension" = 1536');
   });
 
-  it('skips validation when every chunk group matches the active dimension', async () => {
+  it('searches by the model that embedded the query when it is not the pin', async () => {
+    // The pin fell back (inactive provider row): the query was embedded by
+    // the chain's model, and only that model's rows can be compared with it.
     vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue({
-      modelId: 'text-embedding-3-small',
-      dimensions: 1536,
+      modelId: 'nomic-embed-text',
+      dimensions: 768,
     });
-    vi.mocked(prisma.aiKnowledgeChunk.groupBy).mockResolvedValue([
-      { embeddingDimension: 1536, _count: { _all: 50 } },
-    ] as never);
-    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([] as never);
 
-    await expect(searchKnowledge('whatever')).resolves.toEqual([]);
-    expect(embedText).toHaveBeenCalled();
-    // No exemplar lookup needed when nothing's mismatched
-    expect(prisma.aiKnowledgeChunk.findFirst).not.toHaveBeenCalled();
+    await searchKnowledge('whatever');
+
+    const { sql, params } = lastQuery();
+    expect(params[3]).toBe('text-embedding-3-small');
+    expect(sql).toContain('c."embeddingDimension" = 1536');
+  });
+
+  it('refuses a query vector whose length is not the width its model reports', async () => {
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue(null);
+    vi.mocked(embedText).mockResolvedValue({
+      ...embedded('text-embedding-3-small', 1536),
+      embedding: new Array(768).fill(0),
+    });
+
+    await expect(searchKnowledge('whatever')).rejects.toThrow(/at 768 dimensions/);
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it('two models of one width: each search binds its own model', async () => {
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue(null);
+    vi.mocked(embedText).mockResolvedValueOnce(embedded('voyage-3', 1024));
+    await searchKnowledge('whatever');
+    vi.mocked(embedText).mockResolvedValueOnce(embedded('mxbai-embed-large', 1024));
+    await searchKnowledge('whatever');
+
+    const calls = vi.mocked(prisma.$queryRawUnsafe).mock.calls;
+    expect(calls[0][4]).toBe('voyage-3');
+    expect(calls[1][4]).toBe('mxbai-embed-large');
+  });
+
+  it('builds the hybrid branch on the same fragment', async () => {
+    vi.mocked(getOrchestrationSettings).mockResolvedValue({
+      searchConfig: { hybridEnabled: true },
+    } as never);
+    vi.mocked(getActiveEmbeddingModelSummary).mockResolvedValue(null);
+
+    await searchKnowledge('whatever');
+
+    const { sql } = lastQuery();
+    expect(sql).toContain('WITH scored AS');
+    expect(sql).toContain('c."embeddingDimension" = 1536');
+    expect(sql).toContain(
+      'GREATEST(0.0, 1.0 - (c.embedding::vector(1536) <=> $1::vector(1536))) AS vector_score'
+    );
   });
 });
 
@@ -449,6 +500,7 @@ describe('searchKnowledge — active model validation', () => {
 describe('searchKnowledge — hybrid mode', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
     vi.mocked(embedText).mockResolvedValue({
       embedding: new Array(1536).fill(0),
       model: 'text-embedding-3-small',
@@ -524,10 +576,10 @@ describe('searchKnowledge — hybrid mode', () => {
     await searchKnowledge('section 21');
 
     const params = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0].slice(1);
-    // Param order: $1 embedding, $2 threshold, $3 limit, $4 query, $5 vectorWeight, $6 bm25Weight
-    expect(params[3]).toBe('section 21');
-    expect(params[4]).toBe(1.0);
-    expect(params[5]).toBe(0.7);
+    // Param order: $1 embedding, $2 threshold, $3 limit, $4 model, $5 query, $6 vectorWeight, $7 bm25Weight
+    expect(params[4]).toBe('section 21');
+    expect(params[5]).toBe(1.0);
+    expect(params[6]).toBe(0.7);
   });
 
   it('defaults bm25Weight to 1.0 when hybrid is enabled without an explicit weight', async () => {
@@ -537,7 +589,7 @@ describe('searchKnowledge — hybrid mode', () => {
     await searchKnowledge('test');
 
     const params = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0].slice(1);
-    expect(params[5]).toBe(1.0);
+    expect(params[6]).toBe(1.0);
   });
 
   it('propagates vectorScore, keywordScore, and finalScore on each result', async () => {
@@ -593,8 +645,8 @@ describe('searchKnowledge — hybrid mode', () => {
     expect(sql).toContain('ts_rank_cd');
     expect(sql).toContain('"searchVector"');
     // vectorWeight defaulted to 1.0, bm25Weight defaulted to 1.0
-    expect(params[4]).toBe(1.0);
     expect(params[5]).toBe(1.0);
+    expect(params[6]).toBe(1.0);
   });
 
   it('clamps similarity to [0, 1] for low/negative final scores', async () => {
@@ -620,6 +672,7 @@ describe('searchKnowledge — hybrid mode', () => {
 describe('getPatternDetail', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
   });
 
   it('should return empty result when no chunks found', async () => {
@@ -719,6 +772,7 @@ describe('getPatternDetail', () => {
 describe('listPatterns', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
   });
 
   it('should return empty array when no pattern groups exist', async () => {

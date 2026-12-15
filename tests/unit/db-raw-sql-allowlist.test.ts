@@ -161,6 +161,11 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'chunk-management vector write',
   },
   {
+    file: 'lib/orchestration/knowledge/embedding-dimensions.ts',
+    calls: 1,
+    why: 'pg_indexes catalog read: whether a width has its search index on both vector tables (§132 t-1251). Reads no table row; pg_indexes is not under RLS',
+  },
+  {
     file: 'lib/orchestration/knowledge/revisions.ts',
     calls: 1,
     why: 'SELECT … FOR UPDATE row lock on ai_knowledge_document — Prisma has no row-lock API; one row, addressed by id',

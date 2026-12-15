@@ -20,6 +20,8 @@ vi.mock('next/headers', () => ({
 vi.mock('@/lib/db/client', () => ({
   prisma: {
     $queryRawUnsafe: vi.fn(),
+    // The search guard's pg_indexes read (§132 t-1251).
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -37,6 +39,7 @@ import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
 import { embedText } from '@/lib/orchestration/knowledge/embedder';
 import { logConversationAccess } from '@/lib/orchestration/audit/admin-audit-logger';
+import { pgIndexesWith } from '@/tests/helpers/embedding-index-catalog';
 import { mockAdminUser, mockUnauthenticatedUser } from '@/tests/helpers/auth';
 import { GET } from '@/app/api/v1/admin/orchestration/conversations/search/route';
 
@@ -89,6 +92,7 @@ async function parseJson<T>(response: Response): Promise<T> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
   vi.mocked(embedText).mockResolvedValue(FAKE_EMBED_RESULT);
 });
 
@@ -268,6 +272,46 @@ describe('GET /conversations/search', () => {
     expect(body.meta.semanticAvailable).toBe(false);
     // Must not attempt a pgvector query with non-finite values
     expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it('answers semanticAvailable: false, with no query, for a model whose width has no index', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(embedText).mockResolvedValue({
+      ...FAKE_EMBED_RESULT,
+      embedding: new Array<number>(384).fill(0.1),
+      model: 'all-minilm',
+      dimensions: 384,
+    });
+
+    const response = await GET(makeRequest({ q: 'test' }));
+    const body = await parseJson<{ data: unknown[]; meta: { semanticAvailable: boolean } }>(
+      response
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.data).toEqual([]);
+    expect(body.meta.semanticAvailable).toBe(false);
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it('passes the model that embedded the query to the search', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([]);
+
+    await GET(makeRequest({ q: 'test' }));
+
+    const [sql, ...params] = vi.mocked(prisma.$queryRawUnsafe).mock.calls[0];
+    expect(sql).toContain('e."embeddingModel" = $5');
+    expect(params[4]).toBe('text-embedding-3-small');
+  });
+
+  it('lets any other search failure through', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.$queryRawUnsafe).mockRejectedValue(new Error('connection reset'));
+
+    const response = await GET(makeRequest({ q: 'test' }));
+
+    expect(response.status).toBe(500);
   });
 
   it('passes isActive filter to the SQL query', async () => {
