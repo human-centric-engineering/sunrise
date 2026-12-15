@@ -15,8 +15,13 @@
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
-import { embedText, getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import { getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
 import type { EmbeddingAttribution, EmbedTextResult } from '@/lib/orchestration/knowledge/embedder';
+import {
+  embeddingModelForOrg,
+  embedQueryForOrg,
+  type EmbeddingModelForOrg,
+} from '@/lib/orchestration/knowledge/embedding-switch/model-for-org';
 import {
   assertQueryEmbeddingMatches,
   assertSearchableEmbeddingModel,
@@ -84,8 +89,12 @@ async function resolveSearchWeights(): Promise<ResolvedSearchWeights> {
  * both cases the result is checked: the target the SQL is built from is always
  * the model that embedded the query.
  */
-async function admitPinnedModel(): Promise<EmbeddingSearchTarget | null> {
-  const pinned = await getActiveEmbeddingModelSummary();
+async function admitPinnedModel(
+  forOrg: EmbeddingModelForOrg
+): Promise<EmbeddingSearchTarget | null> {
+  // An org the cut-over already moved searches with the switch's new model
+  // (§132 t-1253): known before the call, like a pin.
+  const pinned = forOrg.kind === 'switched' ? forOrg.model : await getActiveEmbeddingModelSummary();
   return pinned ? assertSearchableEmbeddingModel(pinned) : null;
 }
 
@@ -206,12 +215,15 @@ export async function searchKnowledgeWithEmbedding(
 ): Promise<KnowledgeSearchResponse> {
   logger.info('Knowledge search', { query, filters, limit, threshold });
 
-  const admitted = await admitPinnedModel();
+  // Which model this org's chunks are searched with: the one in use, or,
+  // during a cut-over, the new one once the org has moved (§132 t-1253).
+  const forOrg = await embeddingModelForOrg('knowledge');
+  const admitted = await admitPinnedModel(forOrg);
 
   const weights = await resolveSearchWeights();
 
   // Generate query embedding (pass 'query' input type for Voyage optimisation)
-  const embedResult = await embedText(query, 'query', attribution);
+  const embedResult = await embedQueryForOrg(query, forOrg, attribution);
   const target = await admitQueryEmbedding(admitted, embedResult);
   const queryEmbedding = embedResult.embedding;
   const embeddingStr = `[${queryEmbedding.join(',')}]`;

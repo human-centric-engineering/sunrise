@@ -183,6 +183,57 @@ async function clearDeferral(messageId: string): Promise<void> {
   }
 }
 
+/**
+ * Message embeddings removed per org per backfill run once an embedding
+ * switch is done (§132 t-1253). One statement each, bounded so a large
+ * conversation store is cleared over a few runs, not in one long delete.
+ */
+export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
+
+/**
+ * After an embedding switch's cut-over, remove message embeddings of any
+ * model but the one in use, a batch at a time (ruling 4: messages are
+ * re-embedded after the switch, not before). The backfill then finds those
+ * messages with no embedding and embeds them with the model in use. Old
+ * vectors are never searched in between: search reads only the model in use.
+ *
+ * Only once the latest switch (ignoring cancelled ones) is `done`; nothing
+ * else removes a vector here, so an install that never switched keeps every
+ * message vector it has. Runs in the caller's scope: the per-org backfill
+ * removes its own org's. Returns how many it removed.
+ */
+export async function removeSwitchedOutMessageEmbeddings(
+  limit: number = OLD_MESSAGE_EMBEDDINGS_PER_RUN
+): Promise<number> {
+  const latest = await prisma.aiEmbeddingSwitch.findFirst({
+    where: { state: { not: 'cancelled' } },
+    orderBy: { startedAt: 'desc' },
+    select: { state: true, toModelId: true, toDimensions: true },
+  });
+  if (latest?.state !== 'done') return 0;
+  const stale = await prisma.aiMessageEmbedding.findMany({
+    where: {
+      OR: [
+        { embeddingModel: null },
+        { embeddingModel: { not: latest.toModelId } },
+        { embeddingDimension: null },
+        { embeddingDimension: { not: latest.toDimensions } },
+      ],
+    },
+    select: { id: true },
+    take: limit,
+  });
+  if (stale.length === 0) return 0;
+  const removed = await prisma.aiMessageEmbedding.deleteMany({
+    where: { id: { in: stale.map((row) => row.id) } },
+  });
+  logger.info('Removed message embeddings of the model switched from', {
+    removed: removed.count,
+    toModelId: latest.toModelId,
+  });
+  return removed.count;
+}
+
 type MissingEmbedding = {
   id: string;
   content: string;

@@ -45,7 +45,10 @@ import {
 import { processPendingRetries } from '@/lib/orchestration/webhooks/dispatcher';
 import { processPendingHookRetries } from '@/lib/orchestration/hooks/registry';
 import { reapZombieExecutions } from '@/lib/orchestration/engine/execution-reaper';
-import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
+import {
+  backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+} from '@/lib/orchestration/chat/message-embedder';
 import {
   enforceRetentionPolicies,
   enforceSystemRetentionPolicies,
@@ -164,7 +167,7 @@ function job<T, R = undefined>(spec: {
  * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after the app's period   |
  * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
  * | `aiChargeSettle`          | every    | system  | decides and charges AI use made while billing setup was broken      |
- * | `embeddingSwitch`         | every    | system  | re-embeds every org's chunks for a running switch; one read at rest |
+ * | `embeddingSwitch`         | every    | system  | a running switch's re-embedding; then what its cut-over left   |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -209,13 +212,19 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     name: 'embeddingBackfill',
     scope: 'per-org',
     intervalMs: 15 * MINUTE,
-    run: () => backfillMissingEmbeddings(),
-    // Something embedded, or a full batch, which may mean more behind it. A
-    // failed or refused reply waits for its retry time (t-1016), so a run of
-    // only those that did not fill the batch left nothing behind: counting it
-    // would keep the idle gate open on an install where nothing can ever be
-    // embedded, and a scale-to-zero database awake.
-    foundWork: (r) => r.processed > 0 || r.filledBatch,
+    // First, after an embedding switch's cut-over, a batch of the old model's
+    // message vectors goes (§132 t-1253); the backfill then re-embeds those
+    // messages with the model in use.
+    run: async () => {
+      const removedOld = await removeSwitchedOutMessageEmbeddings();
+      return { ...(await backfillMissingEmbeddings()), removedOld };
+    },
+    // Something embedded or removed, or a full batch, which may mean more
+    // behind it. A failed or refused reply waits for its retry time (t-1016),
+    // so a run of only those that did not fill the batch left nothing behind:
+    // counting it would keep the idle gate open on an install where nothing
+    // can ever be embedded, and a scale-to-zero database awake.
+    foundWork: (r) => r.processed > 0 || r.filledBatch || r.removedOld > 0,
   }),
   job({
     name: 'retention',
@@ -459,10 +468,12 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // Every tick: a switch is an admin waiting on a progress bar, and each
     // run embeds a bounded batch per org.
     intervalMs: 0,
+    // And after the switch (t-1253): resumes a cut-over that stopped, and
+    // embeds the documents it left without a vector.
     run: () => runEmbeddingSwitchJob(),
     // A chunk embedded may mean more behind the batch; a document that keeps
     // failing is not work, or the idle gate could never arm while it fails.
-    foundWork: (r) => r.embedded > 0 || r.becameReady,
+    foundWork: (r) => r.embedded > 0 || r.becameReady || r.cutOver === true,
   }),
 ];
 

@@ -30,6 +30,14 @@
  * active org and the no-org group are. A suspended org does not hold it back:
  * nothing runs for it, and its chunks are unfinished at the cut-over.
  *
+ * **After the switch** (t-1253). With no switch re-embedding, a run first
+ * resumes a cut-over that stopped and whose lease lapsed
+ * (`resumeStalledCutover`); then, for the latest `done` switch, it embeds the
+ * documents the cut-over left with no vector (failed, or accepted unfinished)
+ * with the new model, now the model in use, straight onto the chunk: the same
+ * batches, retries, back-off and payer, and each document's failure record
+ * goes once every chunk has a vector of the new model (ruling 6).
+ *
  * **Cost.** Each call's cost is logged with the org it was for, and marked as
  * whoever {@link whoPaysForEmbeddingSwitch} says pays: the operator by default
  * (the cost row carries no org, so no balance is debited and no cap counts it;
@@ -51,6 +59,7 @@ import {
   type EmbeddingSwitchPayer,
   type EmbeddingSwitchPayerQuery,
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
+import { resumeStalledCutover } from '@/lib/orchestration/knowledge/embedding-switch/cutover';
 import { REEMBEDDING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { calculateEmbeddingCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
 import { runAsOperatorPaidCall, SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
@@ -111,9 +120,14 @@ export interface EmbeddingSwitchJobResult {
   groupErrors: number;
   /** The switch reached `ready` in this run. */
   becameReady: boolean;
-  /** Why nothing ran: no switch re-embedding, or another runner holds it. */
+  /** This run resumed a cut-over that had stopped, and finished it (t-1253). */
+  cutOver?: boolean;
+  /** Why nothing ran: no switch re-embedding (nor anything left after one), or another runner holds it. */
   skipped?: 'no_switch' | 'leased';
 }
+
+/** Where a run's vectors go: beside the chunk until the cut-over, onto it after. */
+type StoreInto = 'side' | 'chunk';
 
 interface GroupOutcome {
   embedded: number;
@@ -187,8 +201,27 @@ export async function runEmbeddingSwitchJob(
       toProviderModelId: true,
     },
   });
-  if (!run) return { switchId: null, ...idle, skipped: 'no_switch' };
+  if (!run) {
+    const resumed = await resumeStalledCutover();
+    if (resumed) return { switchId: resumed.switchId, ...idle, cutOver: resumed.done };
+    return runAfterSwitch(embed, payer);
+  }
+  return runGroups(run, [...REEMBEDDING_STATES], 'side', embed, payer);
+}
 
+/**
+ * One pass over every group for `run`, holding its lease while it is in one of
+ * `states`: re-embedding into the side table, or, after the switch, embedding
+ * the documents it left without a vector onto the chunk.
+ */
+async function runGroups(
+  run: SwitchRow,
+  states: string[],
+  into: StoreInto,
+  embed: EmbedForSwitch,
+  payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer
+): Promise<EmbeddingSwitchJobResult> {
+  const idle = { embedded: 0, failed: 0, groupErrors: 0, becameReady: false };
   const now = new Date();
   // The lease's end is this run's token: renewed before each group, released
   // only while it is still ours, so a run that outlives it never clears the
@@ -197,7 +230,7 @@ export async function runEmbeddingSwitchJob(
   const leased = await prisma.aiEmbeddingSwitch.updateMany({
     where: {
       id: run.id,
-      state: { in: [...REEMBEDDING_STATES] },
+      state: { in: states },
       OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
     },
     data: { leaseUntil: lease.until },
@@ -231,7 +264,7 @@ export async function runEmbeddingSwitchJob(
     if (lease.lost) return false;
     const until = new Date(Date.now() + LEASE_MS);
     const renewed = await prisma.aiEmbeddingSwitch.updateMany({
-      where: { id: run.id, state: { in: [...REEMBEDDING_STATES] }, leaseUntil: lease.until },
+      where: { id: run.id, state: { in: states }, leaseUntil: lease.until },
       data: { leaseUntil: until },
     });
     if (renewed.count === 0) {
@@ -243,7 +276,11 @@ export async function runEmbeddingSwitchJob(
   };
   const group = async (orgId: string | null): Promise<void> => {
     if (!(await mayGoOn())) return;
-    await guarded(orgId, () => reembedGroup(run, orgId, embed, payer, mayGoOn));
+    await guarded(orgId, () =>
+      into === 'side'
+        ? reembedGroup(run, orgId, embed, payer, mayGoOn)
+        : embedAfterSwitchGroup(run, orgId, embed, payer, mayGoOn)
+    );
   };
 
   let becameReady = false;
@@ -252,7 +289,9 @@ export async function runEmbeddingSwitchJob(
     await runAsSystem('embedding switch: re-embed the documents of no org', () => group(null));
     // Not when a group threw, or the run stopped early: a group that did not
     // finish its pass may have chunks no progress row counts yet.
-    if (totals.groupErrors === 0 && !lease.lost) becameReady = await markReadyIfFinished(run.id);
+    if (into === 'side' && totals.groupErrors === 0 && !lease.lost) {
+      becameReady = await markReadyIfFinished(run.id);
+    }
   } finally {
     if (!lease.lost) {
       await prisma.aiEmbeddingSwitch.updateMany({
@@ -368,7 +407,7 @@ async function reembedGroup(
       if (!(await mayGoOn())) return outcome;
       let written: number | null;
       try {
-        written = await embedAndStore(run, orgId, model, batch, embed, paidBy);
+        written = await embedAndStore(run, orgId, model, batch, embed, paidBy, 'side');
       } catch (err) {
         // A fault of the provider, not of this document, fails no document:
         // the group stops, the run counts it, and the switch is not marked
@@ -402,7 +441,8 @@ async function embedAndStore(
   model: SwitchEmbeddingModel,
   batch: PendingChunk[],
   embed: EmbedForSwitch,
-  paidBy: EmbeddingSwitchPayer
+  paidBy: EmbeddingSwitchPayer,
+  into: StoreInto
 ): Promise<number | null> {
   const texts = batch.map((c) => c.content);
   // At `multi` a vendor call must run as an org, so its approved providers
@@ -439,6 +479,20 @@ async function embedAndStore(
     const state = await tx.$queryRaw<Array<{ state: string }>>`
       SELECT state FROM ai_embedding_switch WHERE id = ${run.id} FOR SHARE
     `;
+    if (into === 'chunk') {
+      // After the switch: only while it is done, and onto a chunk that has
+      // no vector of the new model (an upload may have given it one since).
+      if (state[0]?.state !== 'done') return null;
+      return tx.$executeRaw`
+        UPDATE ai_knowledge_chunk c
+           SET embedding = u.v::vector, "embeddingModel" = ${model.modelId},
+               "embeddingProvider" = ${result.providerType},
+               "embeddingDimension" = ${model.dimensions}, "embeddedAt" = now()
+          FROM unnest(${batch.map((c) => c.id)}::text[], ${result.embeddings.map(literal)}::text[])
+               AS u(id, v)
+         WHERE c.id = u.id AND ${orgFilter('c', orgId)} AND ${lacksNewVector(model)}
+      `;
+    }
     if (!REEMBEDDING_STATES.some((s) => s === state[0]?.state)) return null;
 
     const stored = await tx.$executeRaw`
@@ -576,4 +630,120 @@ async function markReadyIfFinished(switchId: string): Promise<boolean> {
     if (moved.count > 0) logger.info('embedding switch: ready', { switchId });
     return moved.count > 0;
   });
+}
+
+// ─── After the switch (t-1253) ───────────────────────────────────────────────
+
+/** A chunk with no vector of the new model: none at all, or one of another model or width. */
+function lacksNewVector(model: { modelId: string; dimensions: number }): Prisma.Sql {
+  return Prisma.sql`(c.embedding IS NULL
+    OR c."embeddingModel" IS DISTINCT FROM ${model.modelId}
+    OR c."embeddingDimension" IS DISTINCT FROM ${model.dimensions})`;
+}
+
+/**
+ * The latest switch, when it is `done` and has documents left to embed. A
+ * later switch started since takes those documents up itself: its job embeds
+ * every chunk with no side vector.
+ */
+async function runAfterSwitch(
+  embed: EmbedForSwitch,
+  payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer
+): Promise<EmbeddingSwitchJobResult> {
+  const idle = { embedded: 0, failed: 0, groupErrors: 0, becameReady: false };
+  const latest = await prisma.aiEmbeddingSwitch.findFirst({
+    where: { state: { not: 'cancelled' } },
+    orderBy: { startedAt: 'desc' },
+    select: {
+      id: true,
+      state: true,
+      toModelId: true,
+      toProvider: true,
+      toDimensions: true,
+      toProviderModelId: true,
+    },
+  });
+  if (latest?.state !== 'done') return { switchId: null, ...idle, skipped: 'no_switch' };
+  const left = await prisma.aiEmbeddingSwitchFailure.findFirst({
+    where: { switchId: latest.id },
+    select: { id: true },
+  });
+  if (!left) return { switchId: null, ...idle, skipped: 'no_switch' };
+  return runGroups(latest, ['done'], 'chunk', embed, payer);
+}
+
+async function chunksWithoutNewVector(
+  run: SwitchRow,
+  orgId: string | null,
+  documentId: string,
+  limit: number
+): Promise<PendingChunk[]> {
+  if (limit <= 0) return [];
+  return prisma.$queryRaw<PendingChunk[]>`
+    SELECT c.id, c."documentId", c.content
+      FROM ai_knowledge_chunk c
+     WHERE ${orgFilter('c', orgId)} AND c."documentId" = ${documentId}
+       AND ${lacksNewVector({ modelId: run.toModelId, dimensions: run.toDimensions })}
+     ORDER BY c.position NULLS LAST, c.id
+     LIMIT ${limit}
+  `;
+}
+
+/**
+ * One group's documents left without a vector by the cut-over: a few a run,
+ * longest waiting first, each once its back-off has passed, with at most one
+ * call's worth of chunks each. A document whose every chunk has a vector of
+ * the new model loses its record.
+ */
+async function embedAfterSwitchGroup(
+  run: SwitchRow,
+  orgId: string | null,
+  embed: EmbedForSwitch,
+  payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
+  mayGoOn: () => Promise<boolean>
+): Promise<GroupOutcome> {
+  const outcome: GroupOutcome = { embedded: 0, failed: 0 };
+  const model: SwitchEmbeddingModel = {
+    modelId: run.toModelId,
+    provider: run.toProvider,
+    dimensions: run.toDimensions,
+    providerModelId: run.toProviderModelId,
+  };
+  const paidBy: EmbeddingSwitchPayer =
+    orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
+  const now = Date.now();
+  const failures = await prisma.aiEmbeddingSwitchFailure.findMany({
+    where: { switchId: run.id, orgId },
+    orderBy: { lastFailedAt: 'asc' },
+    take: RETRY_CANDIDATES,
+    select: { documentId: true, tries: true, lastFailedAt: true },
+  });
+  let tried = 0;
+  for (const failure of failures) {
+    if (tried >= RETRIES_PER_ORG_PER_RUN) break;
+    if (failure.lastFailedAt.getTime() + retryBackoffMs(failure.tries) > now) continue;
+    const chunks = await chunksWithoutNewVector(run, orgId, failure.documentId, CHUNKS_PER_CALL);
+    if (chunks.length > 0) {
+      tried += 1;
+      if (!(await mayGoOn())) return outcome;
+      let written: number | null;
+      try {
+        written = await embedAndStore(run, orgId, model, chunks, embed, paidBy, 'chunk');
+      } catch (err) {
+        if (isProviderWide(err)) throw err;
+        outcome.failed += 1;
+        await recordFailure(run.id, orgId, failure.documentId, errorText(err));
+        continue;
+      }
+      if (written === null) return outcome;
+      outcome.embedded += written;
+    }
+    const remaining = await chunksWithoutNewVector(run, orgId, failure.documentId, 1);
+    if (remaining.length === 0) {
+      await prisma.aiEmbeddingSwitchFailure.deleteMany({
+        where: { switchId: run.id, documentId: failure.documentId },
+      });
+    }
+  }
+  return outcome;
 }

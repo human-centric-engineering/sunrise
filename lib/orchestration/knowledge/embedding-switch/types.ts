@@ -24,8 +24,17 @@ export const RUNNING_STATES: readonly EmbeddingSwitchState[] = ['embedding', 're
 /** States in which the re-embedding job works, and cancel is allowed. */
 export const REEMBEDDING_STATES: readonly EmbeddingSwitchState[] = ['embedding', 'ready'];
 
-/** One org's progress, as `ai_embedding_switch_org.state` records it. */
+/** One org's progress, as the `Run` answers it. */
 export type EmbeddingSwitchOrgState = 'embedding' | 'ready';
+
+/**
+ * The value `ai_embedding_switch_org.state` takes once the cut-over has moved
+ * the org's vectors (t-1253). Never answered in the `Run`, which reads it as
+ * `ready` (the org was finished, or accepted unfinished); the helper that
+ * says which model an org searches with (`model-for-org.ts`) and the cut-over's
+ * "never twice" read it.
+ */
+export const ORG_SWITCHED_STATE = 'switched';
 
 /** A model, as the API names it: the id rows record, its provider's slug, its width. */
 export interface EmbeddingModelRef {
@@ -99,7 +108,10 @@ export type EmbeddingSwitchErrorCode =
   | 'MODEL_IN_USE'
   | 'EMBEDDING_WIDTH_NOT_INDEXED'
   | 'NO_CURRENT_MODEL'
-  | 'EMBEDDING_SWITCH_REQUIRED';
+  | 'EMBEDDING_SWITCH_REQUIRED'
+  | 'SWITCH_NOT_READY'
+  | 'CUTOVER_IN_PROGRESS'
+  | 'DOCUMENTS_UNFINISHED';
 
 const STATUS_FOR: Record<EmbeddingSwitchErrorCode, number> = {
   SWITCH_RUNNING: 409,
@@ -111,6 +123,9 @@ const STATUS_FOR: Record<EmbeddingSwitchErrorCode, number> = {
   EMBEDDING_WIDTH_NOT_INDEXED: 422,
   NO_CURRENT_MODEL: 422,
   EMBEDDING_SWITCH_REQUIRED: 409,
+  SWITCH_NOT_READY: 409,
+  CUTOVER_IN_PROGRESS: 409,
+  DOCUMENTS_UNFINISHED: 422,
 };
 
 /**
