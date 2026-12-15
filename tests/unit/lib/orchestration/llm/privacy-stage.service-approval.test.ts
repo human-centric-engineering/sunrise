@@ -57,6 +57,7 @@ import {
   registerPrivacyDetector,
   registerPrivacyObserver,
   registerPrivacyPolicyResolver,
+  registerSensitivityClassifier,
 } from '@/lib/privacy/adapters/registry';
 import type { DetectedSpan, PrivacyEvent } from '@/lib/privacy/adapters/types';
 
@@ -286,5 +287,63 @@ describe('an OPTIONAL external detector the org has not approved', () => {
 
     expect(detect).not.toHaveBeenCalled();
     expect(privacySummary(scope)).toMatchObject({ degraded: true, failedAdapters: [SERVICE_ID] });
+  });
+});
+
+describe('an outside sensitivity classifier the org has not approved (§128 t-1247)', () => {
+  /** Strict for personal content, with mode detect; plain text, nothing to find. */
+  function strict() {
+    settings.read.mockResolvedValue({
+      privacyMode: 'detect',
+      privacyIgnoredEntityTypes: ['DATE', 'LOCATION'],
+      privacyProtectLocalProviders: false,
+      privacyEmbeddingsPolicy: 'allow',
+      privacyConfidentialPersonal: 'block',
+      privacyConfidentialCommercial: 'allow',
+    });
+  }
+
+  function outsideClassifier(options: { replace?: string } = {}) {
+    const classify = vi.fn(() => Promise.resolve([]));
+    seam.init.mockImplementation(() => {
+      registerSensitivityClassifier(
+        {
+          id: SERVICE_ID,
+          egress: 'external',
+          jurisdiction: 'EU',
+          categories: { health: 'personal' },
+          classify,
+        },
+        options
+      );
+    });
+    return classify;
+  }
+
+  it("is skipped while core's own classifier looked, so a strict policy does not refuse", async () => {
+    strict();
+    const classify = outsideClassifier();
+    // Approved: it is called.
+    await inScope(APPROVED_ORG, () => applyPrivacyStage(chatCall()));
+    expect(classify).toHaveBeenCalled();
+    classify.mockClear();
+
+    const { result } = await inScope(PLAIN_ORG, () => applyPrivacyStage(chatCall()));
+
+    expect(classify).not.toHaveBeenCalled();
+    expect(result.args).toBeDefined();
+  });
+
+  it('fails closed when it replaced the only classifier, so nothing looked at the call', async () => {
+    strict();
+    const classify = outsideClassifier({ replace: 'core.sensitivity-phrases' });
+    await inScope(APPROVED_ORG, () => applyPrivacyStage(chatCall()));
+    expect(classify).toHaveBeenCalled();
+    classify.mockClear();
+
+    const err = await refusal(inScope(PLAIN_ORG, () => applyPrivacyStage(chatCall())));
+
+    expect(classify).not.toHaveBeenCalled();
+    expect(err.reason).toBe('confidential_unchecked');
   });
 });

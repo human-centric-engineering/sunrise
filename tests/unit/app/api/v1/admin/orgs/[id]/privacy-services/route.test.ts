@@ -14,6 +14,7 @@ import type { NextRequest } from 'next/server';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
 const mockEnv = vi.hoisted(() => ({ TENANCY_MODE: 'single' }));
+const initFails = vi.hoisted(() => ({ on: false }));
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
 
 const mockGetSession = vi.hoisted(() => vi.fn());
@@ -63,6 +64,7 @@ vi.mock('@/lib/app/privacy-adapters', async () => {
     await import('@/lib/privacy/adapters/registry');
   return {
     initAppPrivacyAdapters: () => {
+      if (initFails.on) throw new Error('the app init threw');
       const detect = () => Promise.resolve([]);
       registerPrivacyDetector({
         id: 'app.ext-pii',
@@ -302,6 +304,28 @@ describe('GET /api/v1/admin/orgs/[id]/privacy-services', () => {
   it('refuses an unauthenticated request', async () => {
     mockGetSession.mockResolvedValue(null);
     expect((await get()).status).toBe(401);
+  });
+});
+
+describe('while the app privacy init has failed', () => {
+  it('GET says so, and PUT is refused with no side effects', async () => {
+    initFails.on = true;
+    try {
+      __resetPrivacyAdaptersForTests();
+      const body = await json(await get());
+      expect(body.data).toMatchObject({ appInitFailed: true, services: [] });
+
+      const res = await put({ approved: ['app.ext-pii'] });
+      expect(res.status).toBe(409);
+      expect((await json(res)).error?.code).toBe('PRIVACY_INIT_FAILED');
+      expectNoSideEffects();
+    } finally {
+      initFails.on = false;
+      __resetPrivacyAdaptersForTests();
+    }
+    // Control: with the init working, the same PUT writes.
+    expect((await put({ approved: ['app.ext-pii'] })).status).toBe(200);
+    expect(mockPrisma.org.update).toHaveBeenCalled();
   });
 });
 

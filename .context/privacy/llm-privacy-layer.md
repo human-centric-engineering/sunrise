@@ -683,10 +683,15 @@ whether the call's org may use it:
   some countries (`providers.jurisdictions`), the adapter's `jurisdiction` is
   one of them. An adapter with no jurisdiction matches no restriction.
 
-A refused adapter is never called. It is reported as a failure with reason
-`not_approved` and its registration's `required` flag, so the stage's rules
-below decide what the call does — the same as for an adapter that failed. A
-policy that cannot be read, or cannot be loaded, approves nothing.
+A refused adapter is never called. A detector is reported as a failure with
+reason `not_approved` and its registration's `required` flag, so the stage's
+rules below decide what the call does — the same as for a detector that failed.
+A classifier is, for that org, not registered: it is listed in
+`notApproved`, not in `failures`, unless no other classifier looked at the
+call, when it is a `not_approved` failure and a strict confidential policy
+fails closed. A stored policy that cannot be parsed approves nothing; one that
+cannot be loaded within the adapter's timeout refuses it with the read's own
+reason (`timeout`, `threw`).
 
 `in_process` and `self_hosted` adapters need no approval. `jurisdiction` is
 normalised at registration by the rule a provider's is (trimmed, upper-cased,
@@ -747,7 +752,9 @@ that is not set fails the call (`threw`).
 
 **Where it may send.** Checked when the factory is called and again at every
 call: `external` must be a public `https:` address; `self_hosted` may be on
-loopback or the private network; link-local and cloud-metadata addresses never.
+loopback or the private network as well as anywhere public (`egress` is the
+app's declaration, and a public service is `external`); link-local and
+cloud-metadata addresses never.
 Every connection goes through the safe dispatcher, so a hostname is held to the
 same rule by what it resolves to. Redirects are refused, not followed. An
 address carrying credentials is refused. This is the sixth outbound plane in

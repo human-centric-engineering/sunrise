@@ -342,6 +342,20 @@ describe('an answer that is not the contract', () => {
     expect(spans).toEqual([{ type: 'PERSON', start: 9, end: 14, confidence: 0.8 }]);
   });
 
+  it('drops an undeclared span even when its offsets run past the text', async () => {
+    answering({
+      spans: [
+        { type: 'PERSON', start: 0, end: 5, confidence: 0.8 },
+        { type: 'URL', start: 999, end: 1003, confidence: 0.9 },
+      ],
+    });
+    const detector = createHttpPrivacyDetector(config({ offsets: 'code_points' }));
+
+    const spans = await detector.detect({ text: 'Priya here' }, ctx());
+
+    expect(spans).toEqual([{ type: 'PERSON', start: 0, end: 5, confidence: 0.8 }]);
+  });
+
   it('fails, not malformed, when the connection drops mid-answer', async () => {
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });

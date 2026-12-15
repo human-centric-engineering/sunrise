@@ -169,6 +169,8 @@ interface Outcome {
   /** Span types (detector) or category names (classifier) the service returned. */
   found: string[];
   failures: AdapterFailure[];
+  /** Classifier only: outside classifiers skipped as not approved while another looked. */
+  skipped: string[];
 }
 
 interface Harness {
@@ -199,7 +201,7 @@ const detectorHarness: Harness = {
       knownValues: [],
       ...(orgId ? { orgId } : {}),
     });
-    return { found: result.spans.map((s) => s.type), failures: result.failures };
+    return { found: result.spans.map((s) => s.type), failures: result.failures, skipped: [] };
   },
 };
 
@@ -222,7 +224,11 @@ const classifierHarness: Harness = {
       { parts: [{ role: 'user', text: TEXT }] },
       { scopeId: 'conv-1', ...(orgId ? { orgId } : {}) }
     );
-    return { found: result.categories.map((c) => c.category), failures: result.failures };
+    return {
+      found: result.categories.map((c) => c.category),
+      failures: result.failures,
+      skipped: result.notApproved,
+    };
   },
 };
 
@@ -391,11 +397,11 @@ describe.each([detectorHarness, classifierHarness])(
 
       expect(requests).toEqual([]);
       expect(result.failures).toEqual([
-        { adapterId: SERVICE_ID, required: false, reason: 'not_approved' },
+        { adapterId: SERVICE_ID, required: false, reason: 'threw' },
       ]);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('approval could not be read'),
-        expect.objectContaining({ adapterId: SERVICE_ID, errorName: 'Error' })
+        expect.objectContaining({ adapterId: SERVICE_ID, errorName: 'Error', reason: 'threw' })
       );
     });
 
@@ -414,7 +420,7 @@ describe.each([detectorHarness, classifierHarness])(
       expect(Date.now() - started).toBeLessThan(5_000);
       expect(requests).toEqual([]);
       expect(result.failures).toEqual([
-        { adapterId: SERVICE_ID, required: false, reason: 'not_approved' },
+        { adapterId: SERVICE_ID, required: false, reason: 'timeout' },
       ]);
       forgetOrgProviderPolicy();
     });
@@ -427,9 +433,15 @@ describe.each([detectorHarness, classifierHarness])(
 
       // The EU service ran; the US one, under the same org, did not.
       expect(requests).toEqual(['/acme.lower']);
-      expect(result.failures).toEqual([
-        { adapterId: 'acme.us', required: false, reason: 'not_approved' },
-      ]);
+      if (h.kind === 'detector') {
+        expect(result.failures).toEqual([
+          { adapterId: 'acme.us', required: false, reason: 'not_approved' },
+        ]);
+      } else {
+        // Another classifier looked, so the unapproved one is skipped, not failed.
+        expect(result.failures).toEqual([]);
+        expect(result.skipped).toEqual(['acme.us']);
+      }
     });
 
     it('runs in_process and self_hosted adapters without asking the org', async () => {
@@ -459,9 +471,14 @@ describe.each([detectorHarness, classifierHarness])(
       // The read happens (so "never asked" above is meaningful), once.
       expect(db.findUnique).toHaveBeenCalledTimes(1);
       expect(requests.sort()).toEqual(['/acme.hosted', '/acme.local']);
-      expect(result.failures).toEqual([
-        { adapterId: 'acme.ext', required: false, reason: 'not_approved' },
-      ]);
+      if (h.kind === 'detector') {
+        expect(result.failures).toEqual([
+          { adapterId: 'acme.ext', required: false, reason: 'not_approved' },
+        ]);
+      } else {
+        expect(result.failures).toEqual([]);
+        expect(result.skipped).toEqual(['acme.ext']);
+      }
     });
   }
 );

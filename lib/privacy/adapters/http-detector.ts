@@ -349,13 +349,13 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
       const table = offsets === 'code_points' ? codePointIndex(input.text) : null;
       const spans: DetectedSpan[] = [];
       for (const { type, start, end, confidence } of answer.data.spans) {
-        if (table && (start >= table.length || end >= table.length)) {
-          throw new MalformedSpansError(id, 'a span ends past the text');
-        }
         const named = rename(type);
         // A service finds what it finds; the app said which of it it wants.
         // Rejecting the whole answer for one extra type would lose the rest.
         if (!declared.has(named)) continue;
+        if (table && (start >= table.length || end >= table.length)) {
+          throw new MalformedSpansError(id, 'a span ends past the text');
+        }
         spans.push({
           type: named,
           start: table?.[start] ?? start,

@@ -115,6 +115,9 @@ function describe(orgId: string, policy: OrgProviderPolicy, unreadable: boolean)
     unreadable,
     approved,
     jurisdictions: policy.jurisdictions ?? null,
+    // The app's privacy init threw and was rolled back: its services are not
+    // registered (and every privacy-checked call is refused) until it is fixed.
+    appInitFailed: getPrivacyAdapters().appInitFailure !== null,
     services: externalServices().map((service) => ({
       ...service,
       approved: approved.includes(service.id),
@@ -157,6 +160,13 @@ export const PUT = withAdminAuth<{ id: string }>(async (request, session, { para
   // The org first, so a missing org is a 404 whatever the body names.
   const org = await prisma.org.findUnique({ where: { id }, select: { id: true } });
   if (!org) throw new OrgLifecycleError('ORG_NOT_FOUND', 'Organisation not found');
+
+  if (getPrivacyAdapters().appInitFailure !== null) {
+    return errorResponse(
+      "The app's privacy adapters failed to set up, so none of its services can be approved until that is fixed",
+      { code: 'PRIVACY_INIT_FAILED', status: 409 }
+    );
+  }
 
   const known = new Set(externalServices().map((s) => s.id));
   const unknownServices = body.approved.filter((serviceId) => !known.has(serviceId));
