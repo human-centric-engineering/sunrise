@@ -300,9 +300,12 @@ describe('an answer that is not the contract', () => {
 
   it('is malformed, and stops reading, past the size cap, with or without a content-length', async () => {
     const big = `{"spans":[],"pad":"${'x'.repeat(HTTP_DETECTOR_MAX_RESPONSE_BYTES)}"}`;
-    // Declared length.
+    // Declared length: refused before a byte is read.
     handler = (_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' });
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(big),
+      });
       res.end(big);
     };
     expect(
@@ -363,6 +366,12 @@ describe('where it may send', () => {
       createHttpPrivacyDetector(config({ url: 'http://localhost:3000/x' }))
     ).not.toThrow();
     expect(() => createHttpPrivacyDetector(config({ url: 'http://169.254.170.2/x' }))).toThrow();
+  });
+
+  it('refuses an address that is not a URL', () => {
+    expect(() => createHttpPrivacyDetector(config({ url: 'not a url' }))).toThrow(
+      /not a valid URL/
+    );
   });
 
   it('refuses an address carrying credentials, and a health address that is refused', () => {

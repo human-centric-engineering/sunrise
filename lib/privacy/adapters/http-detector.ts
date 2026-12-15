@@ -189,11 +189,20 @@ function codePointIndex(text: string): number[] {
   return table;
 }
 
+/** Stop reading a body; a failure to stop changes nothing the caller does. */
+async function discard(body: { cancel(): Promise<void> } | null | undefined): Promise<void> {
+  try {
+    await body?.cancel();
+  } catch {
+    // Already closed or errored: there is nothing left to read either way.
+  }
+}
+
 /** The body, read up to the cap; past it, the rest is not read. */
 async function readCapped(res: Response, id: string): Promise<string> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > HTTP_DETECTOR_MAX_RESPONSE_BYTES) {
-    await res.body?.cancel().catch(() => undefined);
+    await discard(res.body);
     throw new MalformedSpansError(id, 'the answer is larger than the size cap');
   }
   if (!res.body) return '';
@@ -205,7 +214,7 @@ async function readCapped(res: Response, id: string): Promise<string> {
     if (done) break;
     size += value.byteLength;
     if (size > HTTP_DETECTOR_MAX_RESPONSE_BYTES) {
-      await reader.cancel().catch(() => undefined);
+      await discard(reader);
       throw new MalformedSpansError(id, 'the answer is larger than the size cap');
     }
     chunks.push(value);
@@ -311,7 +320,7 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
         signal: ctx.signal,
       });
       if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined);
+        await discard(res.body);
         throw new HttpDetectorError(id, `the service answered HTTP ${res.status}`);
       }
       let json: unknown;
@@ -352,7 +361,7 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
           headers: headers(false),
           signal: AbortSignal.timeout(HTTP_DETECTOR_HEALTH_TIMEOUT_MS),
         });
-        await res.body?.cancel().catch(() => undefined);
+        await discard(res.body);
         return res.ok
           ? { ok: true }
           : { ok: false, detail: `The service answered HTTP ${res.status}` };
