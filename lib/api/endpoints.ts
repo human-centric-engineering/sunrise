@@ -367,6 +367,11 @@ export const API = {
         `/api/v1/admin/orchestration/knowledge/patterns/${num}`,
       KNOWLEDGE_SEED: '/api/v1/admin/orchestration/knowledge/seed',
       EMBEDDING_MODELS: '/api/v1/admin/orchestration/embedding-models',
+      /** The embedding model switch (§132): `GET` the view, `POST` to start. */
+      EMBEDDING_SWITCH: '/api/v1/admin/orchestration/embeddings/switch',
+      EMBEDDING_SWITCH_ESTIMATE: '/api/v1/admin/orchestration/embeddings/switch/estimate',
+      EMBEDDING_SWITCH_CANCEL: '/api/v1/admin/orchestration/embeddings/switch/cancel',
+      EMBEDDING_SWITCH_CUTOVER: '/api/v1/admin/orchestration/embeddings/switch/cutover',
       KNOWLEDGE_EMBED: '/api/v1/admin/orchestration/knowledge/embed',
       KNOWLEDGE_EMBEDDING_STATUS: '/api/v1/admin/orchestration/knowledge/embedding-status',
       KNOWLEDGE_TAGS: '/api/v1/admin/orchestration/knowledge/tags',
