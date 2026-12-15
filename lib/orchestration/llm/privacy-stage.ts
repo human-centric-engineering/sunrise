@@ -369,9 +369,10 @@ interface ClassifyOptions {
  *
  * A fault here never refuses by itself: it is recorded as degraded, and
  * returned as a failure, which a strict policy then counts as flagged
- * ({@link confidentialVerdict}). Records nothing when nothing was found and
- * no classifier failed, so a turn gains a privacy summary only when what its
- * calls carried held something confidential. Each call resends the history,
+ * ({@link confidentialVerdict}). Records nothing when nothing was found, no
+ * classifier failed and none was skipped as not approved for the org, so a
+ * turn gains a privacy summary only when what its calls carried held
+ * something confidential or its checking was degraded. Each call resends the history,
  * so a disclosure from an earlier turn is found again on every later turn
  * that carried it, as the PII counts are.
  */

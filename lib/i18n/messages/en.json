@@ -2472,7 +2472,7 @@
       },
       "privacyCounts": {
         "notApproved": "{ids} not approved for this organisation",
-        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that is not a fault, and another classifier still looked at the call."
+        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that alone is not a fault, since the other classifiers were still asked."
       },
       "privacyAdapters": {
         "title": "Privacy adapters",

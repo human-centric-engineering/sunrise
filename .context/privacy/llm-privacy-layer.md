@@ -1443,7 +1443,10 @@ does. An outside classifier skipped because the org has not approved it, while
 another looked, is listed in `notApprovedAdapters` instead and also marks the
 summary `degraded` (§128 t-1255; see [Egress](#egress)). Classification adds to a scope's summary only when it found something, a
 classifier failed or one was skipped, so an install in mode `off` gains a privacy line on a turn
-only when that turn held something confidential. The trace shows the categories
+only when that turn held something confidential or its checking was degraded: a
+turn whose calls an org's unapproved outside classifier would have read, under a
+strict policy, reads `Privacy (off) · degraded (… not approved for this
+organisation)` on every turn. The trace shows the categories
 beside the counts (`components/admin/orchestration/privacy-counts.tsx`).
 
 What the policy did with them is recorded too (t-1037),
