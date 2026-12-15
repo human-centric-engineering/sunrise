@@ -62,7 +62,7 @@ Privacy: the progress and failure rows are in the org export (`embeddingSwitchPr
 
 ## The API
 
-All under `app/api/v1/admin/orchestration/embeddings/switch/`, platform admins only, at the install org only (`writesSharedSettings`, also on the reads: the `Run` names every org). Rate-limited by the proxy.
+All under `app/api/v1/admin/orchestration/embeddings/switch/`, platform admins only, at the install org only: the start and the cancel declare `writesSharedSettings`, and the two reads (the `GET` and the estimate, which name or count every org's documents) ask the same rule in their handler, `assertSwitchReadFromInstallOrg()` in `access.ts`, since a read may not declare a write. Rate-limited by the proxy.
 
 | Method and path                       | Body                     | Answer                                      | Errors                                                                                        |
 | ------------------------------------- | ------------------------ | ------------------------------------------- | --------------------------------------------------------------------------------------------- |

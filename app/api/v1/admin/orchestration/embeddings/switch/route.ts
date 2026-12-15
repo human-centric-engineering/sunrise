@@ -24,18 +24,17 @@ import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
+import { assertSwitchReadFromInstallOrg } from '@/lib/orchestration/knowledge/embedding-switch/access';
 import { getEmbeddingSwitchView } from '@/lib/orchestration/knowledge/embedding-switch/read';
 import { startEmbeddingSwitch } from '@/lib/orchestration/knowledge/embedding-switch/start';
 import { embeddingSwitchModelSchema } from '@/lib/validations/orchestration';
 
-export const GET = withAdminAuth(
-  async () => {
-    return successResponse(await getEmbeddingSwitchView());
-  },
-  // Not a write: the read is every org's progress, so it is held to the
-  // install org by the same rule.
-  { writesSharedSettings: true }
-);
+// Not a write, so it cannot declare one: the read names every org's
+// progress, and is held to the install org by the same rule, asked here.
+export const GET = withAdminAuth(async (_request, session) => {
+  assertSwitchReadFromInstallOrg(session.principal);
+  return successResponse(await getEmbeddingSwitchView());
+});
 
 export const POST = withAdminAuth(
   async (request, session) => {

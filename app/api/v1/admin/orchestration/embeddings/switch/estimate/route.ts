@@ -15,14 +15,14 @@
 import { withAdminAuth } from '@/lib/auth/guards';
 import { successResponse } from '@/lib/api/responses';
 import { validateRequestBody } from '@/lib/api/validation';
+import { assertSwitchReadFromInstallOrg } from '@/lib/orchestration/knowledge/embedding-switch/access';
 import { estimateEmbeddingSwitch } from '@/lib/orchestration/knowledge/embedding-switch/estimate';
 import { embeddingSwitchModelSchema } from '@/lib/validations/orchestration';
 
-export const POST = withAdminAuth(
-  async (request) => {
-    const body = await validateRequestBody(request, embeddingSwitchModelSchema);
-    return successResponse(await estimateEmbeddingSwitch(body));
-  },
-  // Writes nothing; held to the install org because it counts every org's chunks.
-  { writesSharedSettings: true }
-);
+// Writes nothing, so it declares no write: held to the install org because it
+// counts every org's chunks, by the rule asked in the handler.
+export const POST = withAdminAuth(async (request, session) => {
+  assertSwitchReadFromInstallOrg(session.principal);
+  const body = await validateRequestBody(request, embeddingSwitchModelSchema);
+  return successResponse(await estimateEmbeddingSwitch(body));
+});
