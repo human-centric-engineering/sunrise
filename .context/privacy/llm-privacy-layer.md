@@ -721,9 +721,10 @@ worked out in the page. On the install org, and at `single`, the card is one
 sentence and no list: every service the app added is allowed there. With no
 outside service registered it says there is nothing to approve. The
 **Privacy adapters** card on the settings page shows, under each outside
-service at `multi`, "Approved for N of M organisations": the orgs other than
-the install org the runner would call it for now (approved and inside the
-org's countries), counted from one read of every org's settings.
+service at `multi`, "Approved for N of M organisations": of the orgs other
+than the install org (suspended ones included), those whose approval the
+runner would honour (approved and inside the org's countries), counted from
+one read of every org's settings.
 
 ### The HTTP detector
 
@@ -947,7 +948,8 @@ not `{ ok: boolean }` reads "Not responding", with its detail shown as plain
 text (one line, at most 300 characters; a thrown error's message is logged,
 not shown). With no app adapters the card says nothing leaves the app. If the
 app's init failed, or a core adapter's install, the card says so in place of
-the table, with the remedy the stage logs. Adapters are added in the app's
+the table, each with the registry's message (which registration threw) and the
+remedy the stage logs. Adapters are added in the app's
 code (`lib/app/privacy-adapters.ts`); nothing on the page adds or configures
 one.
 

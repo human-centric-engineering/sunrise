@@ -474,7 +474,13 @@ export default async function OrgPage({
       <section className="min-w-0 space-y-3 rounded-md border p-4">
         <h2 className="text-lg font-medium">{tServices('heading')}</h2>
         {privacyServices ? (
-          <OrgPrivacyServicesForm orgId={org.id} view={privacyServices} />
+          // Remounted on a changed answer: a providers save refreshes the page,
+          // and the countries and readability it shows come from that policy.
+          <OrgPrivacyServicesForm
+            key={JSON.stringify(privacyServices)}
+            orgId={org.id}
+            view={privacyServices}
+          />
         ) : (
           <p className="text-destructive text-sm">{tServices('loadFailed')}</p>
         )}

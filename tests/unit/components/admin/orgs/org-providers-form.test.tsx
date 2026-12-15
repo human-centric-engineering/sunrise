@@ -238,3 +238,33 @@ describe('OrgProvidersForm', () => {
     expect(screen.getAllByRole('button', { name: 'More information' })).toHaveLength(2);
   });
 });
+
+describe('OrgProvidersForm — the page after a save (§128 t-1248)', () => {
+  it('reloads the page once a save lands, so the privacy services card reads the new policy', async () => {
+    const { useRouter } = await import('next/navigation');
+    const { createMockRouter } = await import('@/tests/types/mocks');
+    const router = createMockRouter();
+    vi.mocked(useRouter).mockReturnValue(router);
+    vi.mocked(apiClient.put).mockResolvedValue(policy({ jurisdictions: ['EU'] }));
+    const user = renderForm();
+
+    await user.click(screen.getByRole('button', { name: 'Save approved providers' }));
+
+    await screen.findByText('Saved');
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload after a failed save', async () => {
+    const { useRouter } = await import('next/navigation');
+    const { createMockRouter } = await import('@/tests/types/mocks');
+    const router = createMockRouter();
+    vi.mocked(useRouter).mockReturnValue(router);
+    vi.mocked(apiClient.put).mockRejectedValue(new Error('nope'));
+    const user = renderForm();
+
+    await user.click(screen.getByRole('button', { name: 'Save approved providers' }));
+
+    await screen.findByRole('alert');
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+});

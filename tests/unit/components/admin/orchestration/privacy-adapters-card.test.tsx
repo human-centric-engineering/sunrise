@@ -211,6 +211,21 @@ describe('PrivacyAdaptersCard', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  it('with a core install failure and a failed app init at once: shows both, so neither hides the other', async () => {
+    answer({
+      ...CORE_ONLY,
+      coreFailure: { message: 'a core privacy adapter failed to install: x', remedy: 'Restart.' },
+      appInitFailure: { message: 'the app threw: missing PRESIDIO_URL', remedy: 'Fix the app.' },
+    });
+    render(<PrivacyAdaptersCard />);
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent("One of Sunrise's own privacy adapters failed to install");
+    expect(alerts[1]).toHaveTextContent('missing PRESIDIO_URL');
+    expect(alerts[1]).toHaveTextContent('Fix the app.');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
   it('shows a health detail with markup as text, never as markup', async () => {
     const markup = '<img src=x onerror="alert(1)"><b>down</b>';
     answer({

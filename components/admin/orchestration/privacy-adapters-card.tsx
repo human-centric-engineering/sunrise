@@ -146,11 +146,12 @@ export function PrivacyAdaptersCard() {
     );
   };
 
-  const failure = view?.coreFailure
-    ? { heading: t('coreFailed'), ...view.coreFailure }
-    : view?.appInitFailure
-      ? { heading: t('appInitFailed'), ...view.appInitFailure }
-      : null;
+  // Both can be set at once, and neither may hide the other: each has its own fix.
+  const failures = [
+    ...(view?.coreFailure ? [{ heading: t('coreFailed'), ...view.coreFailure }] : []),
+    ...(view?.appInitFailure ? [{ heading: t('appInitFailed'), ...view.appInitFailure }] : []),
+  ];
+  const setupFailed = failures.length > 0;
 
   const appAdapters = view ? view.adapters.filter((a) => a.source === 'app').length : 0;
   // A replaced core adapter's row sits just before the one that runs in its place.
@@ -196,24 +197,26 @@ export function PrivacyAdaptersCard() {
         {!view && loading && <p className="text-muted-foreground text-sm">{t('loading')}</p>}
         {failed && <p className="text-destructive text-sm">{t('loadFailed')}</p>}
 
-        {view && failure && (
-          <div
-            role="alert"
-            className="border-destructive/50 bg-destructive/5 space-y-2 rounded-md border p-3 text-sm"
-          >
-            <p className="font-medium">{failure.heading}</p>
-            <p>
-              <span className="font-medium">{t('failureWhat')}</span>{' '}
-              <span className="break-words">{failure.message}</span>
-            </p>
-            <p>
-              <span className="font-medium">{t('failureRemedy')}</span>{' '}
-              <span className="break-words">{failure.remedy}</span>
-            </p>
-          </div>
-        )}
+        {view &&
+          failures.map((failure) => (
+            <div
+              key={failure.heading}
+              role="alert"
+              className="border-destructive/50 bg-destructive/5 space-y-2 rounded-md border p-3 text-sm"
+            >
+              <p className="font-medium">{failure.heading}</p>
+              <p>
+                <span className="font-medium">{t('failureWhat')}</span>{' '}
+                <span className="break-words">{failure.message}</span>
+              </p>
+              <p>
+                <span className="font-medium">{t('failureRemedy')}</span>{' '}
+                <span className="break-words">{failure.remedy}</span>
+              </p>
+            </div>
+          ))}
 
-        {view && !failure && (
+        {view && !setupFailed && (
           <>
             {view.replaced.length > 0 && (
               <div

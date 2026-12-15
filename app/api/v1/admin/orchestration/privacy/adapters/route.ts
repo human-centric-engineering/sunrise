@@ -18,13 +18,17 @@
  * answers something that is not `{ ok: boolean }` reads as not responding,
  * and never fails the request. A detail is passed on as plain text (trimmed
  * and cut to {@link HEALTH_DETAIL_MAX}); the page renders it as text, never
- * as markup. A thrown error's message is logged, not returned: an app's error
- * may name an address or a key's variable that the page has no need to show.
+ * as markup. A health check's thrown error is logged, not returned: an app's
+ * error may name an address or a key's variable that the page has no need to
+ * show. The app-init and core-install failures are the exception, returned
+ * as the registry recorded them: they say which registration threw, which is
+ * what staff need to fix it, and every LLM call is refused until they do.
  *
  * **The approval count** reads every org's settings in one query and counts
  * in code, with the same rule the privacy runner applies
  * (`permitsPrivacyService`): approved, and inside the org's countries if it
- * is held to some. The install org is open by rule, so it is counted in
+ * is held to some. A suspended org counts: its approval stands, and applies
+ * again when it is reactivated. The install org is open by rule, so it is counted in
  * neither number. At `single` no org's list is applied, so there is no count.
  *
  * Platform staff only: which companies an install's text reaches, and how
