@@ -166,6 +166,8 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 **Never twice; resumable.** A group already marked `switched` is skipped, so a cut-over stopped between groups (the request killed, a move failed, the process restarted) and run again moves only the rest. The lease is renewed before each group and checked inside each move. It is released at once when a call stops on an error, so asking again resumes; a cut-over whose process died is resumed by the `embeddingSwitch` job once its lease lapses, or by asking again then. While it is held, a second ask answers 409 `CUTOVER_IN_PROGRESS`.
 
+**A limit.** Each org's move is one transaction of at most 4 minutes (`MOVE_TIMEOUT_MS` in `cutover.ts`), under the 5-minute lease. An org with so many chunks that its move takes longer rolls back whole and is retried, and never finishes. No install is near that size; raising both constants is the fix when one is (a recorded call on t-1253 asks the owner).
+
 ## After the switch
 
 - **Search** answers from the new model for every org. The install's embedding model is the new one: uploads and queries embed with it.
