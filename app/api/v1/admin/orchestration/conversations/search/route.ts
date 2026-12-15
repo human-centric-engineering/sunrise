@@ -22,6 +22,7 @@ import { successResponse } from '@/lib/api/responses';
 import { ValidationError } from '@/lib/api/errors';
 import { getRouteLogger } from '@/lib/api/context';
 import { embedText } from '@/lib/orchestration/knowledge/embedder';
+import { EmbeddingWidthNotIndexedError } from '@/lib/orchestration/knowledge/embedding-dimensions';
 import { logConversationAccess } from '@/lib/orchestration/audit/admin-audit-logger';
 import { getClientIP } from '@/lib/security/ip';
 import { z } from 'zod';
@@ -56,12 +57,14 @@ export const GET = withAdminAuth(
     // fails, signal `semanticAvailable: false` so the caller can fall back
     // to lexical search.
     let queryEmbedding: number[];
+    let queryModel: { modelId: string; dimensions: number };
     try {
       const embedResult = await embedText(q, 'query', {
         userId: session.user.id,
         metadata: { kind: 'conversation_search' },
       });
       queryEmbedding = embedResult.embedding;
+      queryModel = { modelId: embedResult.model, dimensions: embedResult.dimensions };
     } catch (err: unknown) {
       log.warn('Conversation semantic search unavailable — embedding failed', {
         error: err instanceof Error ? err.message : String(err),
@@ -72,19 +75,32 @@ export const GET = withAdminAuth(
       log.warn('Embedding returned non-finite values', { sample: queryEmbedding.slice(0, 5) });
       return successResponse([], { total: 0, semanticAvailable: false });
     }
-    const results = await searchConversationEmbeddings({
-      embedding: queryEmbedding,
-      threshold,
-      limit,
-      callerUserId: session.user.id,
-      // Visibility arms and why the ownerless one is a boolean, not data: see
-      // the query module.
-      includeOwnerless: session.unattributedReads.conversation,
-      agentId,
-      isActive,
-      dateFrom,
-      dateTo,
-    });
+    // A model whose width has no index is refused by the search's guard
+    // (§132 t-1251): semantic search is unavailable, as when embedding fails,
+    // and the log names the width and the recipe.
+    let results: Awaited<ReturnType<typeof searchConversationEmbeddings>>;
+    try {
+      results = await searchConversationEmbeddings({
+        embedding: queryEmbedding,
+        model: queryModel,
+        threshold,
+        limit,
+        callerUserId: session.user.id,
+        // Visibility arms and why the ownerless one is a boolean, not data: see
+        // the query module.
+        includeOwnerless: session.unattributedReads.conversation,
+        agentId,
+        isActive,
+        dateFrom,
+        dateTo,
+      });
+    } catch (err: unknown) {
+      if (!(err instanceof EmbeddingWidthNotIndexedError)) throw err;
+      log.warn('Conversation semantic search unavailable — no index for the width', {
+        error: err.message,
+      });
+      return successResponse([], { total: 0, semanticAvailable: false });
+    }
 
     log.info('Conversation semantic search', {
       query: q,

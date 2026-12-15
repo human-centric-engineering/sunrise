@@ -1599,6 +1599,7 @@ async function main(): Promise<void> {
       runAsOrg(who.orgId, () =>
         searchConversationEmbeddings({
           embedding: fakeEmbedding(`Here is everything about ${topic} in detail.`),
+          model: { modelId: EMBEDDING_MODEL, dimensions: DIMENSIONS },
           threshold: 1,
           limit: 10,
           callerUserId: who.ownerId,
