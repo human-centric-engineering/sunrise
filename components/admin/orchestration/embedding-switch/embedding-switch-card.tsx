@@ -101,8 +101,8 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
   const readOnly = useSharedSettingsReadOnly();
   const [load, setLoad] = React.useState<Load>({ status: 'loading' });
   const [pollFailed, setPollFailed] = React.useState(false);
-  // Bumped when a poll fails, so the effect schedules the next one.
-  const [pollRetry, setPollRetry] = React.useState(0);
+  // Bumped after every poll, answered or not, so the effect schedules the next.
+  const [polls, setPolls] = React.useState(0);
   const mounted = React.useRef(true);
 
   React.useEffect(() => {
@@ -133,9 +133,9 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
   const run = view?.run ?? null;
   const inProgress = run !== null && isRunInProgress(run) ? run : null;
 
-  // Poll while progress moves on its own. Each answer is a new view, which
-  // re-runs this effect and schedules the next read; any other state, or
-  // unmounting, clears the timer and stops.
+  // Poll while progress moves on its own. Each poll bumps `polls`, which
+  // re-runs this effect and schedules the next read; an answer in any other
+  // state, or unmounting, clears the timer and stops.
   React.useEffect(() => {
     if (!shouldPoll(run)) return;
     let live = true;
@@ -145,11 +145,12 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
           if (!live) return;
           setPollFailed(false);
           setLoad({ status: 'ready', view: next });
+          setPolls((n) => n + 1);
         },
         () => {
           if (!live) return;
           setPollFailed(true);
-          setPollRetry((n) => n + 1);
+          setPolls((n) => n + 1);
         }
       );
     }, POLL_INTERVAL_MS);
@@ -157,7 +158,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
       live = false;
       clearTimeout(timer);
     };
-  }, [run, pollRetry]);
+  }, [run, polls]);
 
   const setRun = React.useCallback((next: EmbeddingSwitchRun) => {
     setLoad((prev) =>

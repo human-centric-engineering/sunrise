@@ -149,9 +149,10 @@ interface UnfinishedRow {
 }
 
 /**
- * Every document not re-embedded yet: each failed one by name with the reason
- * recorded, and, per org, a count of any still under way (the `Run` names only
- * failed documents). `withOrg` is false when there is one group to show.
+ * Documents not re-embedded yet: each failed one by name with the reason
+ * recorded and, once the run is ready, per org a count of any still under way
+ * (the `Run` names only failed documents; while re-embedding, the table
+ * already shows what is under way). `withOrg` is false with one group to show.
  */
 export function UnfinishedList({
   run,
@@ -160,6 +161,7 @@ export function UnfinishedList({
   run: EmbeddingSwitchRun;
   withOrg: boolean;
 }): React.ReactElement | null {
+  const withPending = run.state !== 'embedding';
   const t = useTranslations(T);
   const nameOf = useOrgName();
   const [showAll, setShowAll] = React.useState(false);
@@ -170,7 +172,7 @@ export function UnfinishedList({
       rows.push({ key: doc.documentId, org, document: doc.name, why: doc.reason });
     }
     const { pending } = unfinishedIn(org);
-    if (pending > 0) {
+    if (withPending && pending > 0) {
       rows.push({
         key: `pending:${org.orgId ?? '__none__'}`,
         org,
