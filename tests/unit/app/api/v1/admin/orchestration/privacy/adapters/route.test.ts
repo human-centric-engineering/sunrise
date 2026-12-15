@@ -391,7 +391,7 @@ describe('health', () => {
     // Just short of the limit, the request is still waiting on the hung check.
     let settled = false;
     void pending.then(() => (settled = true));
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(5_999);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     const res = await pending;

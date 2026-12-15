@@ -275,6 +275,23 @@ describe('PrivacyAdaptersCard', () => {
     expect(within(odd).queryByText(/Approved for/)).not.toBeInTheDocument();
   });
 
+  it('drops the earlier table when a re-check fails, so no stale health is shown', async () => {
+    answer({
+      ...CORE_ONLY,
+      adapters: [{ ...core('acme.ok'), source: 'app', health: { status: 'responding' } }],
+    });
+    const user = userEvent.setup();
+    render(<PrivacyAdaptersCard />);
+    await rowFor('acme.ok');
+
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('rate limited'));
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+    expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Responding/)).not.toBeInTheDocument();
+  });
+
   it('says a failed load, and Check again loads it', async () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('rate limited'));
     const user = userEvent.setup();

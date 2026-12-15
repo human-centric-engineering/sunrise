@@ -97,6 +97,8 @@ export function PrivacyAdaptersCard() {
       setFailed(false);
     } catch {
       if (!mounted.current) return;
+      // An earlier answer is not shown under the failure: its health is stale.
+      setView(null);
       setFailed(true);
     } finally {
       inFlight.current = false;

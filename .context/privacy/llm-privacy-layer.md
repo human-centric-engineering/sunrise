@@ -942,7 +942,8 @@ this app, A service you run, Another company), its country, what its failure
 does (Required or Optional, with the timeout for an app's adapter; a
 classifier's is the confidential policy's), and its health. Health is asked
 when the card loads and by "Check again", never on a timer: every `health()`
-side by side, each cut off at 5 seconds. An adapter with none reads "No
+side by side, each cut off at 6 seconds (a second after the HTTP
+detector's own check gives up, so its own reason shows). An adapter with none reads "No
 check"; one that answers not ok, throws, hangs or answers something that is
 not `{ ok: boolean }` reads "Not responding", with its detail shown as plain
 text (one line, at most 300 characters; a thrown error's message is logged,

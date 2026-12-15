@@ -42,6 +42,7 @@ import { getRouteLogger } from '@/lib/api/context';
 import { describeThrown } from '@/lib/fork-init';
 import { permitsPrivacyService } from '@/lib/orchestration/llm/org-provider-policy';
 import { refusalRemedy } from '@/lib/orchestration/llm/privacy-stage';
+import { HTTP_DETECTOR_HEALTH_TIMEOUT_MS } from '@/lib/privacy/adapters/http-detector';
 import { getPrivacyAdapters } from '@/lib/privacy/adapters/registry';
 import type { AdapterEgress, AdapterHealth } from '@/lib/privacy/adapters/types';
 import { isMultiTenant } from '@/lib/tenancy/context';
@@ -51,11 +52,11 @@ import { isRecord } from '@/lib/utils';
 
 /**
  * How long one adapter's health check may take before it reads as not
- * responding. The HTTP detector's own check gives up at the same mark
- * (`HTTP_DETECTOR_HEALTH_TIMEOUT_MS`), so it usually reports its own reason
- * first; an app's check that ignores time is cut off here.
+ * responding: a second longer than the HTTP detector's own check
+ * (`HTTP_DETECTOR_HEALTH_TIMEOUT_MS`), so that detector gives up first and
+ * reports its own reason; an app's check that ignores time is cut off here.
  */
-const HEALTH_TIMEOUT_MS = 5_000;
+const HEALTH_TIMEOUT_MS = HTTP_DETECTOR_HEALTH_TIMEOUT_MS + 1_000;
 
 /** The longest health detail passed on; anything longer is cut. */
 const HEALTH_DETAIL_MAX = 300;
@@ -133,6 +134,15 @@ async function checkHealth(
     clearTimeout(timer);
   }
 }
+
+const PLATFORM_ONLY = {
+  // Ownership: no ownership decision — a vendor surface, platform admin only. See RouteOwnership in lib/auth/guards.ts.
+  ownership: {
+    decidedBy: 'nothing',
+    because:
+      'The vendor’s view of which privacy adapters the install runs and how many orgs approved each: it returns counts, never one org’s or user’s rows, and the guard already limits it to platform admins.',
+  },
+} as const;
 
 export const GET = withAdminAuth(async (request) => {
   const log = await getRouteLogger(request);
@@ -234,4 +244,4 @@ export const GET = withAdminAuth(async (request) => {
     replaced,
     checkedAt: new Date().toISOString(),
   });
-});
+}, PLATFORM_ONLY);
