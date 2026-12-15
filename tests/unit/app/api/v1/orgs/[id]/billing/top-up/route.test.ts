@@ -261,6 +261,36 @@ describe('GET: the owner reads where top-up stands', () => {
     ]);
   });
 
+  it('answers a currency pause the job has not written yet with a null date, never an invented one (t-1246)', async () => {
+    actingAs(ORG_OWNER_ROLE);
+    mockTopUpView.mockResolvedValue(
+      view({
+        state: 'price_rose',
+        currency: 'usd',
+        priceRise: {
+          pausedAt: null,
+          currency: 'gbp',
+          agreedMinor: 1000n,
+          currentMinor: null,
+          cause: 'currency',
+          packLabel: 'Starter',
+        },
+      })
+    );
+
+    const body = await json(await get());
+
+    expect(body.data?.state).toBe('price_rose');
+    expect(body.data?.priceRise).toEqual({
+      pausedAt: null,
+      currency: 'gbp',
+      agreedMinor: '1000',
+      currentMinor: null,
+      cause: 'currency',
+      packLabel: 'Starter',
+    });
+  });
+
   it('renders the terms for query settings, in the viewer’s locale, with the amounts parsed to bigint', async () => {
     actingAs(ORG_OWNER_ROLE);
     mockGetLocale.mockResolvedValue('fr');

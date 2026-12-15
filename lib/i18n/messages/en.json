@@ -1696,6 +1696,8 @@
             "packNoPriceViewer": "The {pack} pack has no price in {currency}, so since {date} no top-up has been charged. It starts again once another pack is chosen and its terms are agreed to.",
             "currencyChanged": "The billing currency is now {current}, but the terms for automatic top-up, with their monthly maximum, were agreed in {agreedCurrency}, so since {date} no top-up has been charged. Read the terms in {current} and agree to them to start again.",
             "currencyChangedViewer": "The billing currency is now {current}, but the terms for automatic top-up, with their monthly maximum, were agreed in {agreedCurrency}, so since {date} no top-up has been charged. It starts again once the terms are agreed to again in {current}.",
+            "currencyChangedNotYet": "The billing currency is now {current}, but the terms for automatic top-up, with their monthly maximum, were agreed in {agreedCurrency}, so no top-up will be charged under them. Read the terms in {current} and agree to them to start again.",
+            "currencyChangedNotYetViewer": "The billing currency is now {current}, but the terms for automatic top-up, with their monthly maximum, were agreed in {agreedCurrency}, so no top-up will be charged under them. It starts again once the terms are agreed to again in {current}.",
             "choosePack": "Choose another pack",
             "agreeAgain": "Read the new terms",
             "atMaximum": "{charged} of this month's {maximum} has been charged, so no more top-ups are made until the 1st. Raise the maximum to allow more.",

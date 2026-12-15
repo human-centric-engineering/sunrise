@@ -579,12 +579,13 @@ describe('balanceTopUps: the monthly maximum', () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(2);
   });
 
-  it('counts only this UTC month’s counted top-ups', async () => {
+  it('counts only this UTC month’s counted top-ups, in the consent’s currency (t-1246)', async () => {
     await balanceTopUps(NOW);
     expect(mockPrisma.billingPayment.findMany).toHaveBeenCalledWith({
       where: {
         orgId: ORG,
         topUp: true,
+        currency: 'gbp',
         status: { in: ['PENDING', 'NEEDS_CUSTOMER', 'PAID', 'REFUNDED'] },
         createdAt: { gte: MONTH_START, lt: new Date('2027-01-01T00:00:00.000Z') },
       },
@@ -598,6 +599,84 @@ describe('balanceTopUps: the monthly maximum', () => {
     expect(mockLogger.error).toHaveBeenCalledWith('billing: a top-up email could not be sent', {
       error: 'smtp down',
     });
+  });
+});
+
+// ─── t-1246: a currency change starts the month's count again ──────────────
+
+describe('balanceTopUps: the month counts only the consent’s currency (t-1246)', () => {
+  const USD_PRICE = {
+    priceMinor: 1300n,
+    taxInclusive: false,
+    taxAt: 'purchase',
+    micros: 10_000_000n,
+  };
+  /** This month's top-ups; the mock answers the query's `where` as the database would. */
+  const GBP_PAID = {
+    currency: 'gbp',
+    expectedMinor: 12_000n,
+    taxInclusive: true,
+    amountMinor: 12_000n,
+    taxMinor: 0n,
+  };
+
+  beforeEach(() => {
+    fake.charging = {
+      way: 'prepaid_unit',
+      unit: { key: 'credits', singular: 'credit', plural: 'credits' },
+      currencies: ['gbp', 'usd'],
+      topUpMaximumIncludesTax: false,
+    };
+    const both = { ...PACK, prices: { gbp: PACK.prices.gbp, usd: USD_PRICE } };
+    mockResolvePricing.mockResolvedValue({ version: { ...VERSION, content: { packs: [both] } } });
+    mockPublishedVersion.mockResolvedValue({ ...VERSION, content: { packs: [both] } });
+    mockPrisma.billingPayment.findMany.mockImplementation(
+      async (args: { where: { currency?: string } }) =>
+        (st.monthRows as { currency: string }[]).filter(
+          (r) => args.where.currency === undefined || r.currency === args.where.currency
+        )
+    );
+  });
+
+  it('£120 of GBP top-ups earlier this month count nothing against a $200 maximum agreed in USD since: a USD top-up is charged', async () => {
+    st.txAccount.currency = 'usd';
+    st.txAccount.topUpMonthlyMaximumMinor = 20_000n;
+    st.consent = { ...st.consent!, id: 'consent_usd', currency: 'usd', priceMinor: 1300n };
+    st.monthRows = [GBP_PAID];
+
+    const result = await balanceTopUps(NOW);
+
+    expect(result.atMaximum).toBe(0);
+    expect(result.charged).toBe(1);
+    expect(mockPrisma.billingPayment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currency: 'usd', expectedMinor: 1300n }),
+      })
+    );
+    expect(chargeForPack).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same top-ups, had they been in USD, would pass that maximum: the filter is what lets it through', async () => {
+    st.txAccount.currency = 'usd';
+    st.txAccount.topUpMonthlyMaximumMinor = 13_000n;
+    st.consent = { ...st.consent!, id: 'consent_usd', currency: 'usd', priceMinor: 1300n };
+    st.monthRows = [GBP_PAID, { ...GBP_PAID, currency: 'usd' }];
+
+    const result = await balanceTopUps(NOW);
+
+    // $120 counted, a $13 pack next: past $130. The GBP £120 is not added.
+    expect(result.atMaximum).toBe(1);
+    expect(result.charged).toBe(0);
+    expect(chargeForPack).not.toHaveBeenCalled();
+  });
+
+  it('a same-currency month is counted as before', async () => {
+    st.txAccount.topUpMonthlyMaximumMinor = 12_500n;
+    st.monthRows = [GBP_PAID];
+    // £120 counted, a £10 pack next: past £125.
+    const result = await balanceTopUps(NOW);
+    expect(result.atMaximum).toBe(1);
+    expect(chargeForPack).not.toHaveBeenCalled();
   });
 });
 

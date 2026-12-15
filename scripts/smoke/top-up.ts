@@ -35,6 +35,13 @@
  *     in GBP, the account moved to USD; under `pause` and under `charge`
  *     three ticks charge nothing and pause once, and agreeing to new terms
  *     in USD resumes it, charged in USD.
+ *   • **The currency pause shows at once** (t-1246): moved to USD, before
+ *     any tick, the view under either rule is the currency pause with no
+ *     date, and the read writes nothing.
+ *   • **The month counts one currency** (t-1246): a £12.00 GBP top-up paid
+ *     this month counts nothing against a $20.00 maximum agreed in USD
+ *     since, so a $13.00 top-up (with its estimated $2.60 tax) is charged;
+ *     summed across currencies it would have passed the maximum.
  *   • The balance is the sum of the org's entries throughout.
  *
  * With `STRIPE_MOCK_URL` set, a last section drives the real Stripe
@@ -669,10 +676,40 @@ async function main(): Promise<void> {
         (await topUpView(orgD)).state === 'on',
       'agreed to a £100.00 monthly maximum in GBP, card saved'
     );
+    // A GBP top-up paid this month (t-1246): £10.00 + £2.00 tax.
+    await debit(orgD, 8_000_000n);
+    await balanceTopUpsFor(orgD);
+    s = await state(orgD);
+    const gbpTopUp = s.topUps[0];
+    if (gbpTopUp?.paymentRef) await deliver(gbpTopUp.paymentRef, orgD);
+    s = await state(orgD);
+    const dTopUps = s.topUps.length;
+    check(
+      dTopUps === 1 &&
+        s.topUps[0].currency === 'gbp' &&
+        s.topUps[0].status === 'PAID' &&
+        (await topUpView(orgD)).month.chargedMinor === 1_200n,
+      `a GBP top-up paid this month: £12.00 counted (${s.topUps[0]?.status ?? '-'})`
+    );
     // Staff move the org to USD since.
     await runAsOrg(orgD, () =>
       prisma.orgBillingAccount.update({ where: { orgId: orgD }, data: { currency: 'usd' } })
     );
+    // t-1246, gap 1: the page shows the pause before any tick has written it.
+    for (const rule of ['pause', 'charge'] as const) {
+      setAiCharging({ ...charging, topUpPriceRise: rule });
+      const early = await topUpView(orgD);
+      const untouched = await state(orgD);
+      check(
+        early.state === 'price_rose' &&
+          early.priceRise?.cause === 'currency' &&
+          early.priceRise.pausedAt === null &&
+          early.priceRise.currency === 'gbp' &&
+          early.currency === 'usd' &&
+          untouched.account?.topUpPriceRoseAt === null,
+        `t-1246: under ${rule}, before any tick, the currency pause shows with no date and the read wrote nothing (state ${early.state}, cause ${early.priceRise?.cause ?? '-'})`
+      );
+    }
     await debit(orgD, 8_000_000n);
     const dBefore = charges.length;
     for (const rule of ['pause', 'charge'] as const) {
@@ -690,7 +727,7 @@ async function main(): Promise<void> {
       check(
         ticks.every((r) => r.charged === 0) &&
           charges.length === dBefore &&
-          s.topUps.length === 0 &&
+          s.topUps.length === dTopUps &&
           firstPause !== null &&
           again.account?.topUpPriceRoseAt?.getTime() === firstPause.getTime() &&
           movedView.state === 'price_rose' &&
@@ -709,23 +746,32 @@ async function main(): Promise<void> {
     }
     // Paused again under charge, then new terms agreed in USD.
     await balanceTopUpsFor(orgD);
-    const usd = await optIn(orgD, owner.id, 10_000n);
+    // A $20.00 maximum: $13.00 + $2.60 estimated tax fits only if the £12.00
+    // GBP top-up is not counted as $12.00 (t-1246).
+    const usd = await optIn(orgD, owner.id, 2_000n);
     s = await state(orgD);
+    const usdView = await topUpView(orgD);
     check(
       usd.terms.currency === 'usd' &&
         s.consents.at(-1)?.currency === 'usd' &&
         s.account?.topUpPriceRoseAt === null,
       'agreeing to new terms in USD lifts the pause'
     );
-    await balanceTopUpsFor(orgD);
-    s = await state(orgD);
     check(
-      charges.length === dBefore + 1 &&
+      usdView.month.chargedMinor === 0n && usdView.state === 'on',
+      `t-1246: the month's count starts again in USD (${usdView.month.chargedMinor} counted of 2000), the GBP top-up not counted`
+    );
+    const usdTick = await balanceTopUpsFor(orgD);
+    s = await state(orgD);
+    const usdTopUps = s.topUps.filter((row) => row.currency === 'usd');
+    check(
+      usdTick.atMaximum === 0 &&
+        charges.length === dBefore + 1 &&
         charges.at(-1)?.currency === 'usd' &&
-        s.topUps.length === 1 &&
-        s.topUps[0].currency === 'usd' &&
-        s.topUps[0].expectedMinor === 1_300n,
-      'the next tick charges the pack once, in USD at $13.00'
+        s.topUps.length === dTopUps + 1 &&
+        usdTopUps.length === 1 &&
+        usdTopUps[0].expectedMinor === 1_300n,
+      't-1246: the next tick charges the pack once, in USD at $13.00, under the $20.00 maximum'
     );
     setAiCharging({ ...charging, currencies: ['gbp'] });
   } finally {

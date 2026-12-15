@@ -641,7 +641,7 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
         pack: rise?.packLabel ?? pack?.label ?? view.settings.packKey ?? '',
         agreed: rise ? inConsent(rise.agreedMinor) : '—',
         current: rise?.currentMinor ? inConsent(rise.currentMinor) : '—',
-        date: rise ? date(rise.pausedAt) : '—',
+        date: rise?.pausedAt ? date(rise.pausedAt) : '—',
       };
       const gone = !rise?.currentMinor;
       // Back at or below the price agreed since the pause: no "more than" (review round 2).
@@ -650,9 +650,13 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       // The pack no longer sold in the consent's currency (t-1241): another
       // pack must be chosen, so the button says so.
       const packGone = rise?.cause === 'withdrawn' || rise?.cause === 'no_price';
+      // Before the job has paused there is no date (t-1246): the wording
+      // states none rather than an invented one.
       const base =
         rise?.cause === 'currency'
-          ? 'currencyChanged'
+          ? rise.pausedAt
+            ? 'currencyChanged'
+            : 'currencyChangedNotYet'
           : rise?.cause === 'withdrawn'
             ? 'packWithdrawn'
             : rise?.cause === 'no_price'

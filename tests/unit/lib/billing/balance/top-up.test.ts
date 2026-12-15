@@ -981,6 +981,8 @@ describe('topUpView', () => {
       where: {
         orgId: ORG,
         topUp: true,
+        // No consent: the org's currency (t-1246).
+        currency: 'usd',
         status: { in: ['PENDING', 'NEEDS_CUSTOMER', 'PAID', 'REFUNDED'] },
         createdAt: {
           gte: new Date('2026-12-01T00:00:00.000Z'),
@@ -1458,6 +1460,207 @@ describe('topUpView: paused for a price rise (t-1229)', () => {
     const view = await topUpView(ORG, NOW);
     expect(view.state).toBe('on');
     expect(view.priceRise).toBeNull();
+  });
+});
+
+// ─── t-1246: the currency pause before the job writes it, and one currency a month ──
+
+describe('topUpView: the currency pause before the job has written it (t-1246)', () => {
+  const ACCOUNT = {
+    topUpEnabled: true,
+    topUpThresholdMicros: 5_000_000n,
+    topUpPackKey: 'starter',
+    topUpMonthlyMaximumMinor: 5000n,
+    topUpPausedAt: null,
+    topUpDueAt: null,
+    topUpMaximumNotifiedAt: null,
+    // The job has not reached it yet: no pause written.
+    topUpPriceRoseAt: null,
+    currency: 'usd',
+  };
+  const CONSENT = {
+    id: 'consent_1',
+    agreedAt: NOW,
+    userId: USER,
+    text: 'terms',
+    locale: 'en',
+    packKey: 'starter',
+    currency: 'gbp',
+    priceMinor: 800n,
+    priceBookVersionId: 'ver_0',
+    maximumIncludesTax: true,
+  };
+
+  it.each(['pause', 'charge'] as const)(
+    'under %s: consent in GBP, account in USD, nothing written: the currency pause, with no date',
+    async (rule) => {
+      fake.charging = { ...(fake.charging as object), topUpPriceRise: rule };
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+      mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+
+      const view = await topUpView(ORG, NOW);
+
+      expect(view.state).toBe('price_rose');
+      expect(view.priceRise).toEqual({
+        pausedAt: null,
+        currency: 'gbp',
+        agreedMinor: 800n,
+        currentMinor: null,
+        cause: 'currency',
+        packLabel: 'Starter',
+      });
+      expect(view.currency).toBe('usd');
+      // A page read writes nothing: the job writes the pause, once.
+      expect(mockPrisma.orgBillingAccount.update).not.toHaveBeenCalled();
+      expect(mockPrisma.orgBillingAccount.updateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps the date the job wrote once it has paused', async () => {
+    const at = new Date('2026-12-06T08:00:00.000Z');
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, topUpPriceRoseAt: at });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    expect((await topUpView(ORG, NOW)).priceRise).toMatchObject({
+      pausedAt: at,
+      cause: 'currency',
+    });
+  });
+
+  it('shows the currency pause ahead of a card pause and the month’s maximum, which agreeing again does not lift', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      ...ACCOUNT,
+      topUpPausedAt: new Date('2026-12-05T00:00:00.000Z'),
+      topUpMaximumNotifiedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    expect((await topUpView(ORG, NOW)).state).toBe('price_rose');
+  });
+
+  it('a charge already with the provider is still shown first', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({
+      id: 'pay_1',
+      status: 'PENDING',
+      createdAt: NOW,
+    });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('in_flight');
+    expect(view.priceRise).toBeNull();
+  });
+
+  it.each(['pause', 'charge'] as const)(
+    'under %s: the same currency with nothing written is on, as before',
+    async (rule) => {
+      fake.charging = { ...(fake.charging as object), topUpPriceRise: rule };
+      mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+      mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'usd' });
+      const view = await topUpView(ORG, NOW);
+      expect(view.state).toBe('on');
+      expect(view.priceRise).toBeNull();
+    }
+  );
+
+  it('an account with no currency fixed yet is not a currency change', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: null });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    expect((await topUpView(ORG, NOW)).state).toBe('on');
+  });
+
+  it('is off, with no pause shown, when top-up is off', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, topUpEnabled: false });
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('off');
+    expect(view.priceRise).toBeNull();
+  });
+});
+
+describe('topUpView: the month counts only the consent’s currency (t-1246)', () => {
+  const ACCOUNT = {
+    topUpEnabled: true,
+    topUpThresholdMicros: 5_000_000n,
+    topUpPackKey: 'starter',
+    topUpMonthlyMaximumMinor: 20_000n,
+    topUpPausedAt: null,
+    topUpDueAt: null,
+    topUpMaximumNotifiedAt: null,
+    topUpPriceRoseAt: null,
+    currency: 'usd',
+  };
+  const CONSENT = {
+    id: 'consent_2',
+    agreedAt: NOW,
+    userId: USER,
+    text: 'terms',
+    locale: 'en',
+    packKey: 'starter',
+    currency: 'usd',
+    priceMinor: 1000n,
+    priceBookVersionId: 'ver_1',
+    maximumIncludesTax: false,
+  };
+  /** This month's top-ups, in two currencies; the mock answers the query's `where` as the database would. */
+  const ROWS = [
+    {
+      currency: 'gbp',
+      expectedMinor: 12_000n,
+      taxInclusive: true,
+      amountMinor: 12_000n,
+      taxMinor: 0n,
+    },
+    {
+      currency: 'usd',
+      expectedMinor: 1300n,
+      taxInclusive: false,
+      amountMinor: 1300n,
+      taxMinor: 0n,
+    },
+  ];
+  beforeEach(() => {
+    mockPrisma.billingPayment.findMany.mockImplementation(
+      async (args: { where: { currency?: string } }) =>
+        ROWS.filter((r) => args.where.currency === undefined || r.currency === args.where.currency)
+    );
+  });
+
+  it('GBP top-ups earlier this month count nothing against a USD maximum agreed since', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    mockPrisma.billingPayment.findMany.mockImplementation(
+      async (args: { where: { currency?: string } }) =>
+        ROWS.filter(
+          (r) =>
+            r.currency === 'gbp' &&
+            (args.where.currency === undefined || r.currency === args.where.currency)
+        )
+    );
+    const view = await topUpView(ORG, NOW);
+    expect(view.month.chargedMinor).toBe(0n);
+    expect(view.state).toBe('on');
+  });
+
+  it('counts the consent’s currency only, never the sum of both', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue(CONSENT);
+    expect((await topUpView(ORG, NOW)).month.chargedMinor).toBe(1300n);
+  });
+
+  it('while paused for the currency, counts in the consent’s currency, which the maximum is in', async () => {
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue(ACCOUNT);
+    mockPrisma.topUpConsent.findFirst.mockResolvedValue({ ...CONSENT, currency: 'gbp' });
+    const view = await topUpView(ORG, NOW);
+    expect(view.state).toBe('price_rose');
+    expect(view.month.chargedMinor).toBe(12_000n);
+  });
+
+  it('with no currency to count in, counts nothing and reads no payments', async () => {
+    provider.key = 'paddle';
+    provider.capabilities = undefined;
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({ ...ACCOUNT, currency: null });
+    const view = await topUpView(ORG, NOW);
+    expect(view.month.chargedMinor).toBe(0n);
+    expect(mockPrisma.billingPayment.findMany).not.toHaveBeenCalled();
   });
 });
 

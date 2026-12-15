@@ -200,12 +200,19 @@ export async function lastPaidTaxRate(
  * What the org's top-ups this UTC month count toward its maximum. A refund
  * gives no room back: the maximum is what may be charged to the card in a
  * month, and the charge was made (t-1218's call).
+ *
+ * Only top-ups charged in `currency`, the open consent's, are counted
+ * (t-1246): the maximum was agreed in it, and Sunrise holds no exchange
+ * rates, so a top-up in another currency cannot be added to it. A currency
+ * change therefore starts the month's count again in the new currency. The
+ * job's maximum check and the billing page's "this month" both read this.
  */
 export async function monthTopUpsMinor(
   tx: Prisma.TransactionClient,
   orgId: string,
   now: Date,
-  includesTax: boolean
+  includesTax: boolean,
+  currency: string
 ): Promise<{ chargedMinor: bigint; rate: { amountMinor: bigint; taxMinor: bigint } | null }> {
   const { from, to } = utcMonthOf(now);
   const [topUps, rate] = await Promise.all([
@@ -213,6 +220,7 @@ export async function monthTopUpsMinor(
       where: {
         orgId,
         topUp: true,
+        currency,
         status: { in: [...TOP_UP_COUNTED] },
         createdAt: { gte: from, lt: to },
       },
@@ -770,7 +778,10 @@ export interface TopUpView {
   };
   /** The top-up the provider has not finished with, if any. */
   inFlight: { paymentId: string; status: BillingPaymentStatus; createdAt: Date } | null;
-  /** This UTC month's top-ups against the maximum. */
+  /**
+   * This UTC month's top-ups against the maximum: only those in the open
+   * consent's currency (else the org's), which the maximum is in (t-1246).
+   */
   month: { from: Date; to: Date; chargedMinor: bigint; maximumMinor: bigint | null };
   /** The consent in force, as agreed. */
   consent: {
@@ -788,9 +799,15 @@ export interface TopUpView {
    * no longer sold in the consent's currency (t-1241): when, the price the
    * consent in force agreed, and the pack's price now in the consent's
    * currency (`null` when the pack is no longer on sale in it). Else `null`.
+   * Also while the org's billing currency is not the consent's, before the
+   * job has written the pause (t-1246): the job will charge nothing.
    */
   priceRise: {
-    pausedAt: Date;
+    /**
+     * When the job paused top-up. `null` only for the `currency` cause before
+     * the job has written the pause (t-1246): no date is known yet.
+     */
+    pausedAt: Date | null;
     currency: string;
     agreedMinor: bigint;
     currentMinor: bigint | null;
@@ -883,7 +900,11 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
     ]);
     // Counted as the job counts it: never looser than the consent agreed (t-1243).
     const includesTax = appIncludesTax || consent?.maximumIncludesTax === true;
-    const month = await monthTopUpsMinor(prisma, orgId, now, includesTax);
+    // Counted in the consent's currency, as the job counts it (t-1246).
+    const monthCurrency = consent?.currency ?? currency;
+    const month = monthCurrency
+      ? await monthTopUpsMinor(prisma, orgId, now, includesTax, monthCurrency)
+      : { chargedMinor: 0n, rate: null };
     // The pack the job would charge, in the price list in force (t-1241): one
     // withdrawn, or with no price in the consent's currency, pauses top-up
     // whatever the app's rule for a rise, so it is shown under any rule.
@@ -893,7 +914,9 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       : null;
     const gone = version && goneIn && packKey ? packGone(version.version, packKey, goneIn) : null;
     // The org's billing currency changed after the consent (t-1245): paused
-    // whatever the app's rule for a rise, as the job pauses it.
+    // whatever the app's rule for a rise, as the job pauses it, and shown so
+    // at once, before the job has written the pause (t-1246): the job will
+    // charge nothing under these terms. The page writes nothing.
     const moved = Boolean(consent && account?.currency && account.currency !== consent.currency);
     const enabled = account?.topUpEnabled === true;
     const { from, to } = utcMonthOf(now);
@@ -906,8 +929,9 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       if (inFlight) state = inFlight.status === 'NEEDS_CUSTOMER' ? 'needs_customer' : 'in_flight';
       // Only while the app's rule pauses: under `charge` the job charges it (review round 2).
       else if (
-        account.topUpPriceRoseAt &&
-        (!charging || topUpPriceRiseOf(charging) === 'pause' || gone !== null || moved)
+        moved ||
+        (account.topUpPriceRoseAt &&
+          (!charging || topUpPriceRiseOf(charging) === 'pause' || gone !== null))
       )
         state = 'price_rose';
       else if (account.topUpPausedAt) {
@@ -951,9 +975,9 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
       packs,
       currency,
       priceRise:
-        state === 'price_rose' && account?.topUpPriceRoseAt && consent
+        state === 'price_rose' && account && consent && (moved || account.topUpPriceRoseAt)
           ? await pausedFor(
-              { ...account, topUpPriceRoseAt: account.topUpPriceRoseAt },
+              account,
               consent,
               version?.version ?? null,
               moved ? 'currency' : gone,
@@ -972,7 +996,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
  * what the job did.
  */
 async function pausedFor(
-  account: { topUpPriceRoseAt: Date; topUpPackKey: string | null },
+  account: { topUpPriceRoseAt: Date | null; topUpPackKey: string | null },
   consent: { packKey: string; currency: string; priceMinor: bigint; priceBookVersionId: string },
   version: PublishedPriceBookVersion | null,
   gone: PackGone | 'currency' | null,

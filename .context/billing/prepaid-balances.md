@@ -46,6 +46,7 @@ Each section describes the design whether or not its task has merged.
 | Top-up pauses on a withdrawn pack or a price that starts adding tax   | t-1241 | **Built** |
 | A live org's ledger entry cannot be detached and then deleted         | t-1244 | **Built** |
 | Top-up pauses when the billing currency is not the consent's          | t-1245 | **Built** |
+| The currency pause shows at once; a month counts one currency         | t-1246 | **Built** |
 
 **What t-1215 built.** `setAiCharging()` and `registerPricingRule()`
 (`lib/billing/ai-charging.ts`), read through `aiCharging()` and
@@ -171,6 +172,22 @@ currency is not the open consent's, and tells those told
 the new currency, lifts it. No migration: it is the same pause
 (`topUpPriceRoseAt`), told apart by comparing the two currencies. Calls
 recorded on t-1245.
+
+**What t-1246 built.** Owner ruling, 2026-12-14, on two gaps t-1245 left.
+The billing page shows the currency pause as soon as the account's
+currency differs from the open consent's and top-up is on, before the job
+has written the pause and under either rule for a rise: the job would
+charge nothing. Until the job writes it, `TopUpView.priceRise.pausedAt` is
+`null` and the page's wording states no date
+(`admin.billing.prepaid.topUp.state.currencyChangedNotYet` and its
+`…Viewer`). A page read writes nothing; the job still writes the pause
+and sends the one email when a top-up falls due. The month's top-up total
+counts only top-ups in the open consent's currency, read by one function
+(`monthTopUpsMinor()`, given the currency) for the job's maximum check and
+the page's "this month" alike: **a currency change starts the month's
+count again in the new currency**. No conversion: Sunrise holds no
+exchange rates. No migration. Left as it is: a currency changed back while
+paused reads as a price rise. Calls recorded on t-1246.
 
 **What t-1237 built.** `retryWaitingCharges()` (`staff.ts`) and
 `POST /api/v1/admin/orgs/[id]/balance/waiting-charges/retry`, audited as
@@ -1837,7 +1854,10 @@ next section says. A card removed at the provider is found by the charge
      and the answer is read from it. An equal or lower price is charged at
      the price in force, as is any price under `charge`;
    - stops, and notifies once, if this pack would take the month's top-ups
-     (paid and in flight, with tax as the app set) past the maximum. A paid
+     (paid and in flight, with tax as the app set) past the maximum. Only
+     top-ups in the consent's currency are counted (t-1246), on the billing
+     page's "this month" too: a currency change starts the month's count
+     again in the new currency, and nothing is converted. A paid
      top-up counts what was charged; one not yet paid counts its price,
      and, when the maximum includes tax and the price does not, tax
      estimated from the org's last paid payment. A refund gives no room
@@ -1934,7 +1954,11 @@ below means that list.
   a viewer who may not buy, with "Read the new terms" for one who may.
   Agreeing to the terms again, which renders them in the new currency,
   lifts it. It is checked before the pack, so a pack with no price in the
-  new currency is told as the currency change.
+  new currency is told as the currency change. The page shows it from the
+  moment the currencies differ (t-1246), before the job has written the
+  pause and ahead of a card pause or the month's maximum: until then it
+  names no date ("so no top-up will be charged under them"). Only a
+  charge already with the provider is shown first.
 - **A price above the one agreed** (t-1229, under `pause`), or one that now
   adds tax where it included it (t-1241): nothing is
   charged and top-up pauses with its own reason, `topUpPriceRoseAt`, kept
