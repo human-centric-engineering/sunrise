@@ -54,7 +54,7 @@ read it from the environment.
 | `required`  | `false`        | Core's detectors still run; an outage degrades the call instead of refusing it               |
 | `timeoutMs` | `1500`         | spaCy NER over a long prompt takes hundreds of milliseconds; under the 30 s maximum          |
 | `minScore`  | `0.5`          | Presidio's low-confidence pattern matches (a bare `DATE_TIME`, a weak `PERSON`) cost context |
-| `egress`    | `self_hosted`  | Fixed by the adapter: your container                                                         |
+| `egress`    | `self_hosted`  | Your container. Set `external` (with `jurisdiction`) if another company runs it              |
 
 ## The request and the answer
 
@@ -99,7 +99,10 @@ Sunrise entity type.
 
 ## Approval
 
-None: a `self_hosted` adapter is never asked about. It still appears on the
+None while you run the analyzer: a `self_hosted` adapter is never asked
+about. If another company runs it for you, say so (`egress: 'external'`, an
+https `baseUrl` and a `jurisdiction`): the runner trusts the declaration, and
+an external one then needs each org's approval at `TENANCY_MODE=multi`. It still appears on the
 settings page's privacy adapters card as "A service you run".
 
 ## The kit test to copy

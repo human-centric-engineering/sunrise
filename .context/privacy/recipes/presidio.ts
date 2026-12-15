@@ -36,6 +36,16 @@ export interface PresidioDetectorConfig {
   id?: string;
   /** The analyzer's base address, e.g. `http://presidio-analyzer:3000`. */
   baseUrl: string;
+  /**
+   * `self_hosted` (the default) when you run the analyzer. `external` when
+   * another company runs it for you: then `jurisdiction` is required, the
+   * address must be https, and at `TENANCY_MODE=multi` each org must approve
+   * it. The runner trusts this declaration, so say `external` for anything
+   * you do not operate.
+   */
+  egress?: 'self_hosted' | 'external';
+  /** Where an `external` analyzer processes data, e.g. `'UK'`. */
+  jurisdiction?: string;
   /** Sent as `language`. Presidio needs one. Default `en`. */
   language?: string;
   /** Spans scoring below this are dropped. Default 0.5. */
@@ -144,6 +154,12 @@ export function createPresidioDetector(config: PresidioDetectorConfig): PrivacyD
   if (base.username !== '' || base.password !== '') {
     throw new Error('presidio detector: baseUrl must not carry credentials');
   }
+  const egress = config.egress ?? 'self_hosted';
+  if (egress === 'external' && (base.protocol !== 'https:' || !config.jurisdiction)) {
+    throw new Error(
+      'presidio detector: an external analyzer needs an https baseUrl and a jurisdiction'
+    );
+  }
   const analyze = new URL('analyze', base.href.endsWith('/') ? base.href : `${base.href}/`);
   const health = new URL('health', analyze);
   const typeMap = config.typeMap ?? PRESIDIO_TYPE_MAP;
@@ -165,7 +181,8 @@ export function createPresidioDetector(config: PresidioDetectorConfig): PrivacyD
 
   return {
     id: config.id ?? 'app.presidio',
-    egress: 'self_hosted',
+    egress,
+    ...(egress === 'external' ? { jurisdiction: config.jurisdiction } : {}),
     entityTypes: [...new Set(Object.values(typeMap))],
     languages: [language],
     async detect({ text }, ctx) {

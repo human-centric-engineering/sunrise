@@ -208,6 +208,29 @@ describe('Presidio recipe', () => {
     expect(() => createPresidioDetector({ baseUrl: 'ftp://presidio' })).toThrow(/http or https/);
     expect(() => createPresidioDetector({ baseUrl: 'http://u:p@presidio' })).toThrow(/credentials/);
   });
+
+  it('is self_hosted by default, and external (so approval-gated) when the app says another company runs it', () => {
+    expect(createPresidioDetector({ baseUrl: 'http://presidio:3000' })).toMatchObject({
+      egress: 'self_hosted',
+    });
+    expect(
+      createPresidioDetector({
+        baseUrl: 'https://presidio.vendor.example',
+        egress: 'external',
+        jurisdiction: 'UK',
+      })
+    ).toMatchObject({ egress: 'external', jurisdiction: 'UK' });
+    expect(() =>
+      createPresidioDetector({ baseUrl: 'https://presidio.vendor.example', egress: 'external' })
+    ).toThrow(/jurisdiction/);
+    expect(() =>
+      createPresidioDetector({
+        baseUrl: 'http://presidio.vendor.example',
+        egress: 'external',
+        jurisdiction: 'UK',
+      })
+    ).toThrow(/https/);
+  });
 });
 
 // ---------------------------------------------------------------------------

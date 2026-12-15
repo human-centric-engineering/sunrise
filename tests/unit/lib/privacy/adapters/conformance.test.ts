@@ -272,11 +272,29 @@ describe('a detector that breaks a rule fails that check', () => {
     const report = await checkPrivacyDetector(codePoints, FAST);
     const offsets = check(report, 'offsets');
     expect(offsets.status).toBe('failed');
-    expect(offsets.detail).toMatch(/moved when emoji came before it/);
+    expect(offsets.detail).toMatch(/changed when emoji came before it/);
+    expect(offsets.detail).toMatch(/The same spans, 5 units early/);
     expect(offsets.detail).toMatch(/UTF-16/);
     // Plain text alone could not have shown it: the answers were well formed.
     expect(check(report, 'well_formed').status).toBe('passed');
     expect(() => assertPrivacyDetectorConforms(report)).toThrow(/offsets: .*emoji/);
+  });
+
+  it('one that misses the value after emoji, or finds it differently, fails offsets and says which', async () => {
+    const misses = detector(async ({ text }) =>
+      /\p{Extended_Pictographic}/u.test(text) ? [] : emails(text)
+    );
+    const missed = await checkPrivacyDetector(misses, FAST);
+    expect(check(missed, 'offsets').detail).toMatch(/missed the value after emoji/);
+
+    const widens = detector(async ({ text }) =>
+      emails(text).map((s) =>
+        /\p{Extended_Pictographic}/u.test(text) ? { ...s, end: s.end + 1 } : s
+      )
+    );
+    const widened = await checkPrivacyDetector(widens, FAST);
+    expect(check(widened, 'offsets')).toMatchObject({ status: 'failed' });
+    expect(check(widened, 'offsets').detail).toMatch(/found the value differently after emoji/);
   });
 
   it('one that ignores its signal fails timeout and abort', async () => {

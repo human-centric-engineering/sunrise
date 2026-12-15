@@ -1748,8 +1748,8 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 
 Each is its own feature, depending on this one: the rest of service adapters
 (the admin list of adapters and their health, the org approval screen; the
-conformance kit and recipes (t-1249), the HTTP detector and
-egress enforcement are built, §128 t-1247); attachments; the optional local NER model;
+HTTP detector and egress enforcement (§128 t-1247) and the conformance kit and
+recipes (t-1249) are built); attachments; the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
 

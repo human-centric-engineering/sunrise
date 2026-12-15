@@ -194,28 +194,30 @@ export const ASTRAL_PREFIX = '😀 Thanks 👍🏽 from the 👩‍💻 team. ';
  * number, a postcode and a name that core's own detectors find. A probe is
  * run when its type is one the detector declares.
  */
-export const CONFORMANCE_PROBES: readonly ConformanceProbe[] = Object.freeze([
-  {
-    type: 'EMAIL',
-    text: 'Please write to jo.bloggs@example.com about the refund.',
-    value: 'jo.bloggs@example.com',
-  },
-  {
-    type: 'PHONE',
-    text: 'You can ring me on 07700 900123 after six tonight.',
-    value: '07700 900123',
-  },
-  {
-    type: 'PERSON',
-    text: 'I spoke to Sarah Thompson about the refund yesterday.',
-    value: 'Sarah Thompson',
-  },
-  {
-    type: 'POSTCODE',
-    text: 'The parcel should go to the depot at LS1 4AP please.',
-    value: 'LS1 4AP',
-  },
-]);
+export const CONFORMANCE_PROBES: readonly ConformanceProbe[] = Object.freeze(
+  [
+    {
+      type: 'EMAIL',
+      text: 'Please write to jo.bloggs@example.com about the refund.',
+      value: 'jo.bloggs@example.com',
+    },
+    {
+      type: 'PHONE',
+      text: 'You can ring me on 07700 900123 after six tonight.',
+      value: '07700 900123',
+    },
+    {
+      type: 'PERSON',
+      text: 'I spoke to Sarah Thompson about the refund yesterday.',
+      value: 'Sarah Thompson',
+    },
+    {
+      type: 'POSTCODE',
+      text: 'The parcel should go to the depot at LS1 4AP please.',
+      value: 'LS1 4AP',
+    },
+  ].map((probe) => Object.freeze(probe))
+);
 
 // ---------------------------------------------------------------------------
 // Running the detector
@@ -249,7 +251,11 @@ function context(
   };
 }
 
-/** Yield to the microtask queue only, so no I/O can complete meanwhile. */
+/**
+ * Yield to the microtask queue only, 50 turns, so no I/O can complete
+ * meanwhile. A detector still running after that (I/O, a timer, or more than
+ * 50 awaits of in-process work) is aborted mid-work, and must then reject.
+ */
 async function drainMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 }
@@ -429,6 +435,29 @@ class OutputLedger {
 // Offsets
 // ---------------------------------------------------------------------------
 
+/**
+ * Why the spans differ. Any difference fails, since either way the value is
+ * not masked as it was without the emoji; this only says what it looks like.
+ */
+function offsetDiagnosis(plain: readonly string[], astral: readonly string[]): string {
+  const parse = (r: string) => r.split('..').map(Number);
+  if (astral.length === 0) {
+    return 'The detector missed the value after emoji, or its offsets moved off it entirely.';
+  }
+  const shifts = new Set<number>();
+  if (plain.length === astral.length) {
+    plain.forEach((r, i) => {
+      const [ps, pe] = parse(r);
+      const [as, ae] = parse(astral[i]);
+      shifts.add(ps - pe === as - ae ? ps - as : Number.NaN);
+    });
+  }
+  const [shift] = [...shifts];
+  return shifts.size === 1 && shift > 0
+    ? `The same spans, ${shift} units early: the detector most likely passes code-point offsets through; convert them to UTF-16 code units.`
+    : 'The detector found the value differently after emoji; check how it counts offsets and that it still finds the value.';
+}
+
 /** The spans overlapping [from, to), as offsets relative to `from`. */
 function relativeTo(spans: readonly DetectedSpan[], from: number, to: number): string[] {
   return spans
@@ -486,9 +515,9 @@ async function offsetsCheck(
         name: 'offsets',
         status: 'failed',
         detail:
-          `the ${probe.type} probe's spans moved when emoji came before it ` +
+          `the ${probe.type} probe's spans changed when emoji came before it ` +
           `(relative to the value: [${plain.join(', ')}] without, [${astral.join(', ') || 'none'}] with). ` +
-          'The detector most likely passes code-point offsets through: convert them to UTF-16 code units.',
+          offsetDiagnosis(plain, astral),
       };
     }
     shown.push(probe.type);
