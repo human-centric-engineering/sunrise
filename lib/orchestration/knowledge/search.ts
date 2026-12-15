@@ -221,10 +221,16 @@ export async function searchKnowledgeWithEmbedding(
   const first = await searchWithModel(forOrg, query, filters, limit, threshold, attribution);
   if (first.results.length > 0 || forOrg.kind === 'switched') return first;
   // The cut-over may have moved this org between the read above and the
-  // query: its old vectors are gone, so the search found nothing. Asked again,
-  // the helper names the new model, and the search runs once more with it.
+  // query: its old vectors are gone, so the search found nothing.
+  // Asked again, the helper names the new model while the switch is still
+  // switching; once the cut-over has finished, it answers the model in use,
+  // which is now the new one: search again when that is not the model the
+  // first query was embedded with.
   const now = await embeddingModelForOrg('knowledge');
-  if (now.kind === 'in-use') return first;
+  if (now.kind === 'in-use') {
+    const inUse = await getActiveEmbeddingModelSummary();
+    if (!inUse || inUse.modelId === first.embedding.model) return first;
+  }
   return searchWithModel(now, query, filters, limit, threshold, attribution);
 }
 

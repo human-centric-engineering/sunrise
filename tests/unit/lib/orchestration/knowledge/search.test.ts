@@ -686,6 +686,42 @@ describe('searchKnowledgeWithEmbedding — a cut-over that moved the org mid-sea
     expect(response.embedding.model).toBe('text-embedding-3-small');
   });
 
+  it('searches again with the model now in use when the cut-over finished between the first query and the second ask', async () => {
+    // The org was moved and the switch finished: the helper answers "in use",
+    // but the model in use is now the new one, not the one the query used.
+    vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
+    vi.mocked(getActiveEmbeddingModelSummary)
+      .mockResolvedValueOnce({ modelId: 'text-embedding-3-small', dimensions: 1536 })
+      .mockResolvedValue({ modelId: 'nomic-embed-text', dimensions: 768 });
+    vi.mocked(embedText)
+      .mockResolvedValueOnce({
+        embedding: new Array(1536).fill(0),
+        model: 'text-embedding-3-small',
+        provider: 'openai',
+        dimensions: 1536,
+        inputTokens: 10,
+        costUsd: 0,
+      })
+      .mockResolvedValueOnce({
+        embedding: new Array(768).fill(0),
+        model: 'nomic-embed-text',
+        provider: 'ollama',
+        dimensions: 768,
+        inputTokens: 4,
+        costUsd: 0,
+      });
+    vi.mocked(prisma.$queryRawUnsafe)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([makeRawRow({ chunkKey: 'after-finish' })] as never);
+
+    const response = await searchKnowledgeWithEmbedding('just after the switch');
+
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    expect(modelBoundAt(0)).toBe('text-embedding-3-small');
+    expect(modelBoundAt(1)).toBe('nomic-embed-text');
+    expect(response.results.map((r) => r.chunk.chunkKey)).toEqual(['after-finish']);
+  });
+
   it('never asks again after a first search that found something', async () => {
     vi.mocked(embeddingModelForOrg).mockResolvedValue({ kind: 'in-use' });
     vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([makeRawRow()] as never);

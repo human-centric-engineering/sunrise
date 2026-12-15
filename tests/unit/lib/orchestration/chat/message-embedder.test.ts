@@ -854,6 +854,8 @@ describe('backfillMissingEmbeddings', () => {
 describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
   const DONE_SWITCH = {
     state: 'done',
+    fromModelId: 'text-embedding-3-small',
+    fromDimensions: 1536,
     toModelId: 'nomic-embed-text',
     toDimensions: 768,
     toProviderModelId: 'pm-nomic',
@@ -946,7 +948,7 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     );
   });
 
-  it('selects rows of another model, another width or no model, at most `limit`, and deletes exactly those ids', async () => {
+  it('selects only rows of the model switched from (and no-model rows of another width), at most `limit`, and deletes exactly those ids', async () => {
     vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
     vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([
       { id: 'e1' },
@@ -956,13 +958,14 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
 
     const removed = await removeSwitchedOutMessageEmbeddings(50);
 
+    // Not "anything but the new model": a vector of a third model (the
+    // embedder's fallback) is the backfill's own and must survive, or the
+    // backfill would re-make what this removes on every run.
     expect(prisma.aiMessageEmbedding.findMany).toHaveBeenCalledWith({
       where: {
         OR: [
-          { embeddingModel: null },
-          { embeddingModel: { not: 'nomic-embed-text' } },
-          { embeddingDimension: null },
-          { embeddingDimension: { not: 768 } },
+          { embeddingModel: 'text-embedding-3-small', embeddingDimension: 1536 },
+          { embeddingModel: null, embeddingDimension: { not: 768 } },
         ],
       },
       select: { id: true },
@@ -974,7 +977,7 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     expect(removed).toBe(2);
     expect(logger.info).toHaveBeenCalledWith(
       'Removed message embeddings of the model switched from',
-      { removed: 2, toModelId: 'nomic-embed-text' }
+      { removed: 2, fromModelId: 'text-embedding-3-small' }
     );
   });
 

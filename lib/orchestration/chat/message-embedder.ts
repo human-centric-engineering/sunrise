@@ -191,8 +191,8 @@ async function clearDeferral(messageId: string): Promise<void> {
 export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
 
 /**
- * After an embedding switch's cut-over, remove message embeddings of any
- * model but the one in use, a batch at a time (ruling 4: messages are
+ * After an embedding switch's cut-over, remove message embeddings of the
+ * model it switched from, a batch at a time (ruling 4: messages are
  * re-embedded after the switch, not before). The backfill then finds those
  * messages with no embedding and embeds them with the model in use. Old
  * vectors are never searched in between: search reads only the model in use.
@@ -209,7 +209,13 @@ export async function removeSwitchedOutMessageEmbeddings(
   const latest = await prisma.aiEmbeddingSwitch.findFirst({
     where: { state: { not: 'cancelled' } },
     orderBy: { startedAt: 'desc' },
-    select: { state: true, toModelId: true, toDimensions: true, toProviderModelId: true },
+    select: {
+      state: true,
+      fromModelId: true,
+      fromDimensions: true,
+      toDimensions: true,
+      toProviderModelId: true,
+    },
   });
   if (latest?.state !== 'done') return 0;
   // Only while the switch's model is still the one in use: should the install
@@ -221,13 +227,15 @@ export async function removeSwitchedOutMessageEmbeddings(
     select: { activeEmbeddingModelId: true },
   });
   if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
+  // The vectors of the model switched FROM (and legacy rows that record no
+  // model, at a width the new model's search cannot read), never "anything
+  // but the new model": should the embedder fall back to another model, the
+  // backfill's own vectors would otherwise be removed and re-made every run.
   const stale = await prisma.aiMessageEmbedding.findMany({
     where: {
       OR: [
-        { embeddingModel: null },
-        { embeddingModel: { not: latest.toModelId } },
-        { embeddingDimension: null },
-        { embeddingDimension: { not: latest.toDimensions } },
+        { embeddingModel: latest.fromModelId, embeddingDimension: latest.fromDimensions },
+        { embeddingModel: null, embeddingDimension: { not: latest.toDimensions } },
       ],
     },
     select: { id: true },
@@ -239,7 +247,7 @@ export async function removeSwitchedOutMessageEmbeddings(
   });
   logger.info('Removed message embeddings of the model switched from', {
     removed: removed.count,
-    toModelId: latest.toModelId,
+    fromModelId: latest.fromModelId,
   });
   return removed.count;
 }
