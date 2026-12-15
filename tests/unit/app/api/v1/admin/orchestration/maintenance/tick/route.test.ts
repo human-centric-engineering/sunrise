@@ -81,6 +81,8 @@ vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({
 
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  // After a switch's cut-over, a batch of the old model's vectors goes first (§132 t-1253).
+  removeSwitchedOutMessageEmbeddings: vi.fn(async () => 0),
 }));
 
 // §108: every platform job now runs inside a tenant scope; the per-org runner
@@ -648,7 +650,8 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
         hookRetries: DEFAULT_HOOK_RETRY_RESULT,
         orphanSweep: DEFAULT_ORPHAN_RESULT,
         zombieReaper: DEFAULT_REAPER_RESULT,
-        embeddingBackfill: DEFAULT_EMBEDDER_RESULT,
+        // The backfill's result plus what the cut-over's removal took (§132 t-1253).
+        embeddingBackfill: { ...DEFAULT_EMBEDDER_RESULT, removedOld: 0 },
         retention: DEFAULT_RETENTION_RESULT,
         pendingExecutionRecovery: DEFAULT_PENDING_RECOVERY_RESULT,
         evaluationRuns: DEFAULT_EVAL_RUN_RESULT,

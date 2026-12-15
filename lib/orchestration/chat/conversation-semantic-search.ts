@@ -19,12 +19,33 @@
  * invisible to it, so the obligation lives here, at the seam, in words.
  */
 import { prisma } from '@/lib/db/client';
+import type { EmbeddingAttribution, EmbedTextResult } from '@/lib/orchestration/knowledge/embedder';
+import {
+  embeddingModelForOrg,
+  embedQueryForOrg,
+} from '@/lib/orchestration/knowledge/embedding-switch/model-for-org';
 import {
   assertQueryEmbeddingMatches,
   assertSearchableEmbeddingModel,
   embeddingSearchSql,
   type EmbeddingSearchModel,
 } from '@/lib/orchestration/knowledge/embedding-dimensions';
+
+/**
+ * Embed a conversation-search query with the model this org's messages are
+ * searched with: "which model for this org" (§132 t-1253), asked of the
+ * message store. Messages are not moved by an embedding switch's cut-over
+ * (ruling 4), so that is the model in use, before, during and after it: after,
+ * the old model's message vectors are removed in batches and the backfill
+ * re-embeds them with the model in use, so until it has, the org's search
+ * finds fewer conversations.
+ */
+export async function embedConversationQuery(
+  text: string,
+  attribution?: EmbeddingAttribution
+): Promise<EmbedTextResult> {
+  return embedQueryForOrg(text, await embeddingModelForOrg('message'), attribution);
+}
 
 export interface ConversationSearchOptions {
   /** The query embedding, as the pgvector literal expects it. */

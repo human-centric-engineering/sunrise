@@ -15,6 +15,7 @@ import {
   listSwitchCandidates,
 } from '@/lib/orchestration/knowledge/embedding-switch/models';
 import {
+  ORG_SWITCHED_STATE,
   SWITCH_STATES,
   type EmbeddingSwitchOrgState,
   type EmbeddingSwitchRun,
@@ -97,8 +98,9 @@ export function switchStateOf(value: string): EmbeddingSwitchState {
   return state;
 }
 
+/** A stored org state as the `Run` answers it: an org the cut-over moved reads as finished. */
 function orgStateOf(value: string): EmbeddingSwitchOrgState {
-  return value === 'ready' ? 'ready' : 'embedding';
+  return value === 'ready' || value === ORG_SWITCHED_STATE ? 'ready' : 'embedding';
 }
 
 function toRun(row: RunRow): EmbeddingSwitchRun {

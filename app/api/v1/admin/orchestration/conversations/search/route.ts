@@ -17,11 +17,14 @@
  */
 
 import { withAdminAuth } from '@/lib/auth/guards';
-import { searchConversationEmbeddings } from '@/lib/orchestration/chat/conversation-semantic-search';
+import {
+  embedConversationQuery,
+  searchConversationEmbeddings,
+} from '@/lib/orchestration/chat/conversation-semantic-search';
 import { successResponse } from '@/lib/api/responses';
 import { ValidationError } from '@/lib/api/errors';
 import { getRouteLogger } from '@/lib/api/context';
-import { embedText, getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import { getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
 import {
   assertSearchableEmbeddingModel,
   EmbeddingWidthNotIndexedError,
@@ -78,7 +81,7 @@ export const GET = withAdminAuth(
     let queryEmbedding: number[];
     let queryModel: { modelId: string; dimensions: number };
     try {
-      const embedResult = await embedText(q, 'query', {
+      const embedResult = await embedConversationQuery(q, {
         userId: session.user.id,
         metadata: { kind: 'conversation_search' },
       });

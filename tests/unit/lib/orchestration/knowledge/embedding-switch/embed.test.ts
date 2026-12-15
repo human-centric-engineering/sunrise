@@ -18,7 +18,10 @@ vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 const mockManager = vi.hoisted(() => ({ getProvider: vi.fn(), usesOrgOwnKey: vi.fn() }));
 vi.mock('@/lib/orchestration/llm/provider-manager', () => mockManager);
 
-import { embedWithSwitchModel } from '@/lib/orchestration/knowledge/embedding-switch/embed';
+import {
+  callSwitchModel,
+  embedWithSwitchModel,
+} from '@/lib/orchestration/knowledge/embedding-switch/embed';
 import { ProviderError } from '@/lib/orchestration/llm/provider';
 import { currentPrivacyScope } from '@/lib/orchestration/privacy/scope';
 
@@ -139,5 +142,70 @@ describe('embedWithSwitchModel', () => {
     await expect(embedWithSwitchModel(['a', 'b'], MODEL)).resolves.toMatchObject({
       embeddings: [[1]],
     });
+  });
+});
+
+describe('callSwitchModel', () => {
+  it.each(['query', 'document'] as const)(
+    'passes inputType %s to the provider, with the model',
+    async (inputType) => {
+      await callSwitchModel(['a'], MODEL, inputType);
+
+      expect(embedMany).toHaveBeenCalledWith(['a'], {
+        model: 'nomic-embed-text',
+        inputType,
+      });
+    }
+  );
+
+  it('sends no inputType when none is given, and the width with it where the vendor takes it', async () => {
+    mockPrisma.aiProviderModel.findUnique.mockResolvedValue({ schemaCompatible: true });
+
+    await callSwitchModel(['a'], MODEL);
+    await callSwitchModel(['b'], MODEL, 'query');
+
+    expect(embedMany).toHaveBeenNthCalledWith(1, ['a'], {
+      model: 'nomic-embed-text',
+      dimensions: 768,
+    });
+    expect(embedMany).toHaveBeenNthCalledWith(2, ['b'], {
+      model: 'nomic-embed-text',
+      dimensions: 768,
+      inputType: 'query',
+    });
+  });
+
+  it('runs in the caller’s privacy scope, not the operator’s', async () => {
+    let scope: unknown = 'unset';
+    embedMany.mockImplementation(async (texts: string[]) => {
+      scope = currentPrivacyScope();
+      return { embeddings: texts.map(() => [1]), inputTokens: 1 };
+    });
+
+    await callSwitchModel(['a'], MODEL, 'query');
+
+    expect(scope).toBeUndefined();
+    // The switch's own call enters the operator-content scope around the same call.
+    await embedWithSwitchModel(['a'], MODEL);
+    expect((scope as { scopeId: string }).scopeId).toContain('knowledge-embedding-switch');
+  });
+
+  it('answers the same shape as the switch’s call', async () => {
+    mockManager.usesOrgOwnKey.mockReturnValue(true);
+
+    await expect(callSwitchModel(['abcde'], MODEL, 'query')).resolves.toEqual({
+      embeddings: [[0.1, 0.2]],
+      inputTokens: 7,
+      ownKey: true,
+      isLocal: true,
+      providerType: 'openai-compatible',
+    });
+  });
+
+  it('refuses a provider that is not active, before any call', async () => {
+    mockPrisma.aiProviderConfig.findFirst.mockResolvedValue(null);
+
+    await expect(callSwitchModel(['a'], MODEL, 'query')).rejects.toThrow('not an active provider');
+    expect(mockManager.getProvider).not.toHaveBeenCalled();
   });
 });

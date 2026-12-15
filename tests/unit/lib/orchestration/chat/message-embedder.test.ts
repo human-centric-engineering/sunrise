@@ -11,6 +11,9 @@ vi.mock('@/lib/db/client', () => ({
     $executeRawUnsafe: vi.fn(),
     $queryRaw: vi.fn(),
     aiMessage: { updateMany: vi.fn() },
+    aiEmbeddingSwitch: { findFirst: vi.fn() },
+    aiOrchestrationSettings: { findUnique: vi.fn() },
+    aiMessageEmbedding: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
 }));
 
@@ -36,6 +39,8 @@ import { PrivacyRefusedError } from '@/lib/orchestration/llm/privacy-stage';
 import {
   queueMessageEmbedding,
   backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+  OLD_MESSAGE_EMBEDDINGS_PER_RUN,
   EMBEDDING_RETRY_MAX_MS,
   embeddingRetryDelayMs,
 } from '@/lib/orchestration/chat/message-embedder';
@@ -843,5 +848,173 @@ describe('backfillMissingEmbeddings', () => {
       expect(attribution).not.toHaveProperty('agentId');
       expect(attribution).not.toHaveProperty('conversationId');
     });
+  });
+});
+
+describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
+  const DONE_SWITCH = {
+    state: 'done',
+    fromModelId: 'text-embedding-3-small',
+    fromDimensions: 1536,
+    toModelId: 'nomic-embed-text',
+    toDimensions: 768,
+    toProviderModelId: 'pm-nomic',
+  };
+
+  beforeEach(() => {
+    // The install's pick is still the switch's model unless a test says otherwise.
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue({
+      activeEmbeddingModelId: 'pm-nomic',
+    } as never);
+  });
+
+  it.each(['switching', 'embedding', 'ready', 'failed'])(
+    'removes nothing while the latest switch is %s, and reads no vectors',
+    async (state) => {
+      vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue({
+        ...DONE_SWITCH,
+        state,
+      } as never);
+
+      const removed = await removeSwitchedOutMessageEmbeddings();
+
+      expect(removed).toBe(0);
+      expect(prisma.aiMessageEmbedding.findMany).not.toHaveBeenCalled();
+      expect(prisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['another model', 'pm-other'],
+    ['no model', null],
+  ])(
+    'removes nothing when the install has moved off the switch model to %s, and reads no vectors',
+    async (_label, active) => {
+      vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+      vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue({
+        activeEmbeddingModelId: active,
+      } as never);
+
+      const removed = await removeSwitchedOutMessageEmbeddings();
+
+      expect(removed).toBe(0);
+      expect(prisma.aiOrchestrationSettings.findUnique).toHaveBeenCalledWith({
+        where: { slug: 'global' },
+        select: { activeEmbeddingModelId: true },
+      });
+      expect(prisma.aiMessageEmbedding.findMany).not.toHaveBeenCalled();
+      expect(prisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('removes nothing when there is no settings row', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue(null);
+
+    expect(await removeSwitchedOutMessageEmbeddings()).toBe(0);
+    expect(prisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('asks only the settings of a done switch', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue({
+      ...DONE_SWITCH,
+      state: 'switching',
+    } as never);
+
+    await removeSwitchedOutMessageEmbeddings();
+
+    expect(prisma.aiOrchestrationSettings.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing when no switch ever ran', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(null);
+
+    const removed = await removeSwitchedOutMessageEmbeddings();
+
+    expect(removed).toBe(0);
+    expect(prisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('judges by the latest switch that was not cancelled', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(null);
+
+    await removeSwitchedOutMessageEmbeddings();
+
+    expect(prisma.aiEmbeddingSwitch.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { state: { not: 'cancelled' } },
+        orderBy: { startedAt: 'desc' },
+      })
+    );
+  });
+
+  it('selects only rows of the model switched from (and legacy rows of no model), at most `limit`, and deletes exactly those ids', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([
+      { id: 'e1' },
+      { id: 'e2' },
+    ] as never);
+    vi.mocked(prisma.aiMessageEmbedding.deleteMany).mockResolvedValue({ count: 2 });
+
+    const removed = await removeSwitchedOutMessageEmbeddings(50);
+
+    // Not "anything but the new model": a vector of a third model (the
+    // embedder's fallback) is the backfill's own and must survive, or the
+    // backfill would re-make what this removes on every run.
+    expect(prisma.aiMessageEmbedding.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { embeddingModel: 'text-embedding-3-small', embeddingDimension: 1536 },
+          // Whatever their width: search reads a row of no model as the model
+          // in use, so one left at the new width would be ranked as the new model's.
+          { embeddingModel: null },
+        ],
+      },
+      select: { id: true },
+      take: 50,
+    });
+    expect(prisma.aiMessageEmbedding.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['e1', 'e2'] } },
+    });
+    expect(removed).toBe(2);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Removed message embeddings of the model switched from',
+      { removed: 2, fromModelId: 'text-embedding-3-small' }
+    );
+  });
+
+  it('defaults to a bounded batch per run', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([]);
+
+    await removeSwitchedOutMessageEmbeddings();
+
+    expect(OLD_MESSAGE_EMBEDDINGS_PER_RUN).toBe(1000);
+    expect(prisma.aiMessageEmbedding.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: OLD_MESSAGE_EMBEDDINGS_PER_RUN })
+    );
+  });
+
+  it('deletes nothing when no row is of another model', async () => {
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([]);
+
+    const removed = await removeSwitchedOutMessageEmbeddings();
+
+    expect(removed).toBe(0);
+    expect(prisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('returns the count the delete reports, not the number it selected', async () => {
+    // A row removed by another runner between the read and the delete.
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([
+      { id: 'e1' },
+      { id: 'e2' },
+      { id: 'e3' },
+    ] as never);
+    vi.mocked(prisma.aiMessageEmbedding.deleteMany).mockResolvedValue({ count: 2 });
+
+    expect(await removeSwitchedOutMessageEmbeddings()).toBe(2);
   });
 });

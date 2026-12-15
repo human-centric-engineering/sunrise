@@ -15,8 +15,13 @@
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
-import { embedText, getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import { getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
 import type { EmbeddingAttribution, EmbedTextResult } from '@/lib/orchestration/knowledge/embedder';
+import {
+  embeddingModelForOrg,
+  embedQueryForOrg,
+  type EmbeddingModelForOrg,
+} from '@/lib/orchestration/knowledge/embedding-switch/model-for-org';
 import {
   assertQueryEmbeddingMatches,
   assertSearchableEmbeddingModel,
@@ -84,8 +89,12 @@ async function resolveSearchWeights(): Promise<ResolvedSearchWeights> {
  * both cases the result is checked: the target the SQL is built from is always
  * the model that embedded the query.
  */
-async function admitPinnedModel(): Promise<EmbeddingSearchTarget | null> {
-  const pinned = await getActiveEmbeddingModelSummary();
+async function admitPinnedModel(
+  forOrg: EmbeddingModelForOrg
+): Promise<EmbeddingSearchTarget | null> {
+  // An org the cut-over already moved searches with the switch's new model
+  // (§132 t-1253): known before the call, like a pin.
+  const pinned = forOrg.kind === 'switched' ? forOrg.model : await getActiveEmbeddingModelSummary();
   return pinned ? assertSearchableEmbeddingModel(pinned) : null;
 }
 
@@ -206,12 +215,48 @@ export async function searchKnowledgeWithEmbedding(
 ): Promise<KnowledgeSearchResponse> {
   logger.info('Knowledge search', { query, filters, limit, threshold });
 
-  const admitted = await admitPinnedModel();
+  // Which model this org's chunks are searched with: the one in use, or,
+  // during a cut-over, the new one once the org has moved (§132 t-1253).
+  const forOrg = await embeddingModelForOrg('knowledge');
+  const first = await searchWithModel(forOrg, query, filters, limit, threshold, attribution);
+  if (first.results.length > 0 || forOrg.kind === 'switched') return first;
+  // The cut-over may have moved this org between the read above and the
+  // query: its old vectors are gone, so the search found nothing.
+  // Asked again, the helper names the new model while the switch is still
+  // switching; once the cut-over has finished, it answers the model in use,
+  // which is now the new one: search again when that is not the model the
+  // first query was embedded with.
+  const now = await embeddingModelForOrg('knowledge');
+  if (now.kind === 'in-use') {
+    const inUse = await getActiveEmbeddingModelSummary();
+    if (!inUse || inUse.modelId === first.embedding.model) return first;
+  }
+  const second = await searchWithModel(now, query, filters, limit, threshold, attribution);
+  // Both query embeddings were paid for: the caller's spend tally counts both.
+  return {
+    ...second,
+    embedding: {
+      ...second.embedding,
+      inputTokens: first.embedding.inputTokens + second.embedding.inputTokens,
+      costUsd: first.embedding.costUsd + second.embedding.costUsd,
+    },
+  };
+}
+
+async function searchWithModel(
+  forOrg: EmbeddingModelForOrg,
+  query: string,
+  filters: SearchFilters | undefined,
+  limit: number,
+  threshold: number,
+  attribution: EmbeddingAttribution | undefined
+): Promise<KnowledgeSearchResponse> {
+  const admitted = await admitPinnedModel(forOrg);
 
   const weights = await resolveSearchWeights();
 
   // Generate query embedding (pass 'query' input type for Voyage optimisation)
-  const embedResult = await embedText(query, 'query', attribution);
+  const embedResult = await embedQueryForOrg(query, forOrg, attribution);
   const target = await admitQueryEmbedding(admitted, embedResult);
   const queryEmbedding = embedResult.embedding;
   const embeddingStr = `[${queryEmbedding.join(',')}]`;

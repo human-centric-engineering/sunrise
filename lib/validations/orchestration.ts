@@ -4673,3 +4673,14 @@ export const embeddingSwitchModelSchema = z.object({
 });
 
 export type EmbeddingSwitchModelInput = z.infer<typeof embeddingSwitchModelSchema>;
+
+/**
+ * `POST .../embeddings/switch/cutover` (§132 t-1253): whether to switch while
+ * documents have not been re-embedded. Absent reads as false: switching
+ * anyway is said, never assumed.
+ */
+export const embeddingSwitchCutoverSchema = z.object({
+  acceptUnfinished: z.boolean().default(false),
+});
+
+export type EmbeddingSwitchCutoverInput = z.infer<typeof embeddingSwitchCutoverSchema>;

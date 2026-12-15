@@ -161,6 +161,9 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   'lib/orchestration/knowledge/embedder.ts | ownKey=ownKey',
   // The embedding switch's re-embedding (§132 t-1252): what the embed call
   // reported from `usesOrgOwnKey(llm)` (embedding-switch/embed.ts).
+  // A search query embedded with the switch's new model during the cut-over
+  // (§132 t-1253): what that call reported from `usesOrgOwnKey(llm)`.
+  'lib/orchestration/knowledge/embedding-switch/model-for-org.ts | ownKey=result.ownKey',
   'lib/orchestration/knowledge/embedding-switch/reembed.ts | ownKey=result.ownKey',
   'lib/orchestration/knowledge/keyword-enricher.ts | ownKey=usesOrgOwnKey(provider)',
 ];

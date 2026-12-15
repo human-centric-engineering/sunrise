@@ -23,9 +23,20 @@ vi.mock('@/lib/db/client', () => ({
 vi.mock('@/lib/orchestration/knowledge/embedder', () => ({
   getActiveEmbeddingModelSummary: vi.fn(),
 }));
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/model-for-org', () => ({
+  embeddingModelForOrg: vi.fn(),
+  embedQueryForOrg: vi.fn(),
+}));
 
 import { prisma } from '@/lib/db/client';
-import { searchConversationEmbeddings } from '@/lib/orchestration/chat/conversation-semantic-search';
+import {
+  embedConversationQuery,
+  searchConversationEmbeddings,
+} from '@/lib/orchestration/chat/conversation-semantic-search';
+import {
+  embeddingModelForOrg,
+  embedQueryForOrg,
+} from '@/lib/orchestration/knowledge/embedding-switch/model-for-org';
 import { EmbeddingWidthNotIndexedError } from '@/lib/orchestration/knowledge/embedding-dimensions';
 import { pgIndexesWith } from '@/tests/helpers/embedding-index-catalog';
 
@@ -136,5 +147,29 @@ describe('searchConversationEmbeddings — the statement', () => {
       '2026-01-01',
       '2026-02-01',
     ]);
+  });
+});
+
+describe('embedConversationQuery (§132 t-1253)', () => {
+  it('asks which model for the message store, and embeds the query with that answer and the caller’s attribution', async () => {
+    const answer = { kind: 'in-use' } as const;
+    const embedded = {
+      embedding: [0.1, 0.2],
+      model: 'm',
+      provider: 'p',
+      dimensions: 2,
+      inputTokens: 3,
+      costUsd: 0,
+    };
+    vi.mocked(embeddingModelForOrg).mockResolvedValue(answer);
+    vi.mocked(embedQueryForOrg).mockResolvedValue(embedded);
+    const attribution = { userId: 'user-1', metadata: { kind: 'conversation_search' } };
+
+    const result = await embedConversationQuery('find me', attribution);
+
+    // Messages are never moved by the cut-over: the store asked about is 'message'.
+    expect(embeddingModelForOrg).toHaveBeenCalledWith('message');
+    expect(embedQueryForOrg).toHaveBeenCalledWith('find me', answer, attribution);
+    expect(result).toBe(embedded);
   });
 });
