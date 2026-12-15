@@ -763,6 +763,14 @@ jobs:
           BILLING_PROVIDER: smoke
           STRIPE_MOCK_URL: 'http://localhost:12111'
         run: npx tsx scripts/smoke/billing-webhook.ts
+      # The embedding switch (§132 t-1252): start, re-embedding beside the old
+      # vectors, a resumed run, who pays, cancel, and that org A reads none of
+      # org B's side vectors with the policies forced.
+      - name: Embedding switch smoke, as the app role
+        env:
+          DATABASE_URL: ${{ env.APP_URL }}
+          TENANCY_MODE: multi
+        run: npx tsx scripts/smoke/embedding-switch.ts
       # Idempotence: the switch reports "no change" and exits 0 either way.
       - name: Enable is idempotent; disable and re-enable round-trip
         env:

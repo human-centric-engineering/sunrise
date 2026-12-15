@@ -144,6 +144,18 @@ const DRIFT_OBJECTS: DriftObject[] = [
     ),
   },
   {
+    // The embedding switch's side table (§132 t-1252): the cut-over copies a
+    // side vector and its width onto the chunk together, so they must agree.
+    name: 'A3d ai_knowledge_chunk_switch_vector_dimension_matches',
+    kind: 'CHECK constraint',
+    table: 'ai_knowledge_chunk_switch_vector',
+    probe: tableConstraintExists(
+      'ai_knowledge_chunk_switch_vector',
+      'ai_knowledge_chunk_switch_vector_dimension_matches',
+      'CHECK (("embeddingDimension" = vector_dims(embedding)))'
+    ),
+  },
+  {
     name: 'A4c ai_message_embedding_dimension_matches',
     kind: 'CHECK constraint',
     table: 'ai_message_embedding',

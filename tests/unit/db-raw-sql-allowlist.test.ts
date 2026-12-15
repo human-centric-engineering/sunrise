@@ -166,6 +166,21 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'pg_indexes catalog read: whether a width has its search index on both vector tables (§132 t-1251). Reads no table row; pg_indexes is not under RLS',
   },
   {
+    file: 'lib/orchestration/knowledge/embedding-switch/estimate.ts',
+    calls: 1,
+    why: 'embedding switch estimate (§132 t-1252): count every org’s chunks and their text length, under runAsSystem on purpose — the estimate is for the whole install',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/reembed.ts',
+    calls: 4,
+    why: 'embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/start.ts',
+    calls: 2,
+    why: 'embedding switch start (§132 t-1252): the transaction-scoped advisory lock that holds the install to one switch, and the per-org chunk counts, under runAsSystem on purpose — the switch seeds every org’s progress row',
+  },
+  {
     file: 'lib/orchestration/knowledge/revisions.ts',
     calls: 1,
     why: 'SELECT … FOR UPDATE row lock on ai_knowledge_document — Prisma has no row-lock API; one row, addressed by id',
