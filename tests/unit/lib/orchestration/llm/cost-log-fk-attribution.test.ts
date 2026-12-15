@@ -335,6 +335,10 @@ const ALLOWED_CALL_SITES: readonly string[] = [
   // The embedding switch re-embeds an org's chunks as maintenance (§132
   // t-1252): no agent, conversation, run or user is behind it. The switch,
   // the org and who pays are on the row's metadata.
+  // A search query embedded with the switch's new model while the cut-over
+  // runs (§132 t-1253): the same attribution, spread the same way, as
+  // `embedText`'s query call above.
+  'lib/orchestration/knowledge/embedding-switch/model-for-org.ts | agentId=spread((attribution?.agentId ? { agentId: attribution.agentId } : {})) | conversationId=spread((attribution?.conversationId ? { conversationId: attribution.conversationId } : {})) | workflowExecutionId=spread((attribution?.workflowExecutionId ? { workflowExecutionId: attribution.workflowExecutionId } : {})) | userId=spread((attribution?.userId ? { userId: attribution.userId } : {}))',
   'lib/orchestration/knowledge/embedding-switch/reembed.ts | agentId=— | conversationId=— | workflowExecutionId=— | userId=—',
   // Keyword enrichment runs post-upload against a document, with no agent,
   // conversation or user in scope. Deliberate — see the doc note above.

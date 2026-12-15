@@ -41,7 +41,7 @@
 import '@/prisma/load-env';
 
 import { prisma } from '@/lib/db/client';
-import { CONFIG_HEALTH_CHECKS } from '@/lib/config-health/checks';
+import { runConfigHealthChecks } from '@/lib/config-health/run';
 import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
 import { getOrCreateDefaultKnowledgeBase } from '@/lib/orchestration/knowledge/document-manager';
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
@@ -648,9 +648,15 @@ async function main(): Promise<void> {
     check(again.processed === 0, 'a further backfill finds nothing to do');
 
     console.log('\n[8] Config health');
-    const mixed = CONFIG_HEALTH_CHECKS.find((c) => c.key === 'embedding_vectors_of_another_model');
-    if (!mixed) throw new Error('the mixed-store check is not registered');
-    check((await mixed.detect()) === true, 'after the switch, the mixed-store check is silent');
+    /** The mixed-store item of the report an admin sees: met (true), unmet (false). */
+    const mixedStoreMet = async (): Promise<boolean | undefined> => {
+      const report = await runConfigHealthChecks();
+      const item = report.checks.find((c) => c.key === 'embedding_vectors_of_another_model');
+      if (!item || item.failed)
+        throw new Error('the mixed-store check is missing or could not run');
+      return item.present;
+    };
+    check((await mixedStoreMet()) === true, 'after the switch, the mixed-store check is silent');
     await runAsOrg(fx.orgA, () =>
       prisma.$executeRawUnsafe(
         `UPDATE ai_knowledge_chunk
@@ -662,7 +668,7 @@ async function main(): Promise<void> {
       )
     );
     check(
-      (await mixed.detect()) === false,
+      (await mixedStoreMet()) === false,
       'with a chunk of the old model stored and no switch running, it names the state'
     );
   } finally {
