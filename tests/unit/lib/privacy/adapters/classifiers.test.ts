@@ -463,6 +463,7 @@ describe('running the classifiers', () => {
     expect(await runSensitivityClassifiers(input, { scopeId: 's' })).toEqual({
       categories: [],
       failures: [],
+      notApproved: [],
     });
   });
 });

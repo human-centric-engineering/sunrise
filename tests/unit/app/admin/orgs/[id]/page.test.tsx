@@ -74,6 +74,7 @@ const POLICY_PATH = `/api/v1/admin/orgs/${ID}/providers`;
 const PROVIDERS_PATH = '/api/v1/admin/orchestration/providers?page=1&limit=100';
 const USAGE_PATH = `/api/v1/admin/orchestration/costs/orgs?orgId=${ID}`;
 const PRIVACY_PATH = `/api/v1/admin/orgs/${ID}/privacy`;
+const PRIVACY_SERVICES_PATH = `/api/v1/admin/orgs/${ID}/privacy-services`;
 const ENTITLEMENTS_PATH = `/api/v1/admin/orgs/${ID}/entitlements`;
 const METERS_PATH = `/api/v1/admin/orgs/${ID}/meters`;
 const PLAN_PATH = `/api/v1/admin/orgs/${ID}/plan`;
@@ -85,6 +86,18 @@ const PRIVACY = {
   unreadable: false,
   minimumMode: null,
   protectedTerms: [],
+};
+
+/** An app with no outside privacy service, as vanilla Sunrise (§128 t-1248). */
+const NO_PRIVACY_SERVICES = {
+  orgId: ID,
+  unrestricted: false,
+  enforced: true,
+  unreadable: false,
+  approved: [],
+  jurisdictions: null,
+  appInitFailed: false,
+  services: [],
 };
 
 /** An install whose app registers no entitlement switch, as vanilla Sunrise (§135 t-1033). */
@@ -135,6 +148,7 @@ const NO_PLANS = {
 /** What each path answers when a test does not name it. */
 const DEFAULTS: Record<string, unknown> = {
   [PRIVACY_PATH]: PRIVACY,
+  [PRIVACY_SERVICES_PATH]: NO_PRIVACY_SERVICES,
   [ENTITLEMENTS_PATH]: NO_SWITCHES,
   [METERS_PATH]: SEATS_ONLY,
   [PLAN_PATH]: NO_PLANS,
@@ -463,6 +477,63 @@ describe('OrgPage', () => {
       expect(screen.queryByTestId('org-privacy-terms')).not.toBeInTheDocument();
       // The rest of the page still renders.
       expect(screen.getByRole('checkbox', { name: /Anthropic/ })).toBeChecked();
+    });
+  });
+
+  describe('Privacy services (§128 t-1248)', () => {
+    it('reads the org’s outside services and shows the card beside the providers', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PRIVACY_SERVICES_PATH]: {
+          ...NO_PRIVACY_SERVICES,
+          approved: ['acme.comprehend'],
+          services: [
+            {
+              id: 'acme.comprehend',
+              kind: 'detector',
+              jurisdiction: 'US',
+              approved: true,
+              permitted: true,
+            },
+          ],
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      const heading = screen.getByRole('heading', { name: 'Privacy services' });
+      // Between the approved providers and the LLM privacy settings.
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+      const at = headings.indexOf('Privacy services');
+      expect(headings[at - 1]).toBe('Approved providers');
+      expect(headings[at + 1]).toBe('LLM privacy');
+      expect(heading).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /acme\.comprehend/ })).toBeChecked();
+    });
+
+    it('says the app has nothing to approve on vanilla Sunrise', async () => {
+      serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
+      render(await OrgPage({ params }));
+      expect(
+        screen.getByText(
+          'This app sends text to no outside privacy service, so there is nothing to approve.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('says the services could not be loaded rather than offer an empty list', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PRIVACY_SERVICES_PATH]: 500,
+      });
+      render(await OrgPage({ params }));
+      expect(
+        screen.getByText('The privacy services could not be loaded. Reload the page to try again.')
+      ).toBeInTheDocument();
     });
   });
 
@@ -930,6 +1001,7 @@ describe('OrgPage', () => {
           PROVIDERS_PATH,
           USAGE_PATH,
           PRIVACY_PATH,
+          PRIVACY_SERVICES_PATH,
           ENTITLEMENTS_PATH,
           METERS_PATH,
           PLAN_PATH,

@@ -2471,6 +2471,60 @@
         "readOnly": "Backups from this organisation cover its own agents, workflows and webhooks. Shared settings apply to every organisation and are backed up from the install organisation.",
         "sharedHelp": "Capabilities, knowledge tags and the orchestration settings. One copy serves every organisation, so exporting or importing them affects all of them.",
         "sharedUntick": "Untick to back up or restore only this organisation's own agents, workflows and webhooks. On import, a backup's shared settings are then skipped with a warning."
+      },
+      "privacyCounts": {
+        "notApproved": "{ids} not approved for this organisation",
+        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that alone is not a fault, since the other classifiers were still asked."
+      },
+      "privacyAdapters": {
+        "title": "Privacy adapters",
+        "description": "Everything that reads text for personal data before an LLM call, and where each one sends that text.",
+        "helpTitle": "Where your users' text is read",
+        "help": "Each adapter reads the text of an LLM call before it is sent: detectors find personal data to mask, classifiers spot confidential content. Sunrise's own run inside this app. An app can add its own, including services run by another company, which then receive that text.",
+        "helpOrgs": "At a multi-organisation install, a service run by another company is sent an organisation's text only once that organisation is approved for it on its own page.",
+        "checkAgain": "Check again",
+        "checking": "Checking…",
+        "checkAgainHelpTitle": "Checking the adapters' health",
+        "checkAgainHelp": "Asks every adapter that has a health check whether it is answering, side by side, each for at most a few seconds. It is asked when this card loads and when you press this, never on a timer.",
+        "loading": "Checking the privacy adapters…",
+        "loadFailed": "The privacy adapters could not be loaded. Press Check again to try again.",
+        "columnAdapter": "Adapter",
+        "columnFrom": "From",
+        "columnSendsTo": "Sends text to",
+        "columnCountry": "Country",
+        "columnIfItFails": "If it fails",
+        "columnHealth": "Health",
+        "fromSunrise": "Sunrise",
+        "fromApp": "This app",
+        "classifier": "confidential-content classifier",
+        "egressInProcess": "Stays in this app",
+        "egressSelfHosted": "A service you run",
+        "egressExternal": "Another company",
+        "noCountry": "–",
+        "required": "Required",
+        "optional": "Optional",
+        "byPolicy": "As the confidential policy says",
+        "withTimeoutMs": "{state} · {ms} ms",
+        "withTimeoutS": "{state} · {s} s",
+        "approvals": "Approved for {approved} of {of, plural, one {# organisation} other {# organisations}}",
+        "healthNoCheck": "No check",
+        "healthResponding": "Responding",
+        "healthNotResponding": "Not responding",
+        "healthTimeout": "Did not answer in time",
+        "healthThrew": "The check failed with an error; see the server log",
+        "healthUnreadable": "The check gave an answer that could not be read",
+        "replacedBy": "Replaced by <code>{id}</code>",
+        "notRunning": "Not running",
+        "replacedHeading": "{count, plural, one {One of Sunrise's own adapters has been replaced.} other {# of Sunrise's own adapters have been replaced.}}",
+        "replacedItem": "<code>{replaced}</code> no longer runs; <code>{by}</code> runs in its place.",
+        "noAppAdapters": "This app has added no adapters of its own. Nothing leaves the app to be checked.",
+        "footer": "Adapters are added in the app's code, not on this page. See the privacy layer guide.",
+        "footerHelpTitle": "Adding an adapter",
+        "footerHelp": "An app registers its adapters in <code>lib/app/privacy-adapters.ts</code>. The guide is <code>.context/privacy/llm-privacy-layer.md</code>.",
+        "appInitFailed": "The app's privacy adapters failed to set up, so every LLM call is refused until this is fixed.",
+        "coreFailed": "One of Sunrise's own privacy adapters failed to install, so every LLM call is refused until this is fixed.",
+        "failureWhat": "What happened:",
+        "failureRemedy": "What to do:"
       }
     },
     "shell": {
@@ -3157,6 +3211,27 @@
             }
           }
         }
+      },
+      "privacyServices": {
+        "heading": "Privacy services",
+        "description": "Outside services this organisation allows to read its text for personal data. A service that is not ticked is never sent this organisation's text.",
+        "listHelpTitle": "Approving an outside privacy service",
+        "listHelp": "A service listed here is run by another company: the app sends it the text of an LLM call to find personal data. This organisation's text is sent to it only once it is ticked and saved.",
+        "listHelpCountries": "If this organisation is held to some countries (Approved providers, above), a ticked service outside them is still refused.",
+        "anotherCompany": "another company",
+        "noCountry": "no country recorded",
+        "outsideCountries": "Outside the countries this organisation allows ({countries}), so still refused",
+        "notListed": "Services the app runs itself, and checks that stay inside the app, need no approval and are not listed.",
+        "nothingToApprove": "This app sends text to no outside privacy service, so there is nothing to approve.",
+        "installOrg": "This organisation runs the install. Every service the app has added is allowed for it.",
+        "notEnforced": "This install runs as a single organisation, so no approval is needed: every service the app has added is allowed for every organisation.",
+        "unreadable": "This organisation's provider policy cannot be read, so no service is approved for it. Save its approved providers above first.",
+        "appInitFailed": "The app's privacy adapters failed to set up, so none of its services can be approved until that is fixed.",
+        "save": "Save",
+        "saving": "Saving…",
+        "saved": "Saved",
+        "saveFailed": "Could not save the privacy services",
+        "loadFailed": "The privacy services could not be loaded. Reload the page to try again."
       }
     }
   }

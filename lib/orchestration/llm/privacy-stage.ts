@@ -369,9 +369,10 @@ interface ClassifyOptions {
  *
  * A fault here never refuses by itself: it is recorded as degraded, and
  * returned as a failure, which a strict policy then counts as flagged
- * ({@link confidentialVerdict}). Records nothing when nothing was found and
- * no classifier failed, so a turn gains a privacy summary only when what its
- * calls carried held something confidential. Each call resends the history,
+ * ({@link confidentialVerdict}). Records nothing when nothing was found, no
+ * classifier failed and none was skipped as not approved for the org, so a
+ * turn gains a privacy summary only when what its calls carried held
+ * something confidential or its checking was degraded. Each call resends the history,
  * so a disclosure from an earlier turn is found again on every later turn
  * that carried it, as the PII counts are.
  */
@@ -412,10 +413,20 @@ async function classifyCall(
     });
     return { groups: new Set(), failedAdapters: [SENSITIVITY_STAGE_FAILURE] };
   }
-  const { categories, failures } = classified;
-  if (categories.length === 0 && failures.length === 0) return NOTHING_CLASSIFIED;
+  const { categories, failures, notApproved } = classified;
+  if (categories.length === 0 && failures.length === 0 && notApproved.length === 0) {
+    return NOTHING_CLASSIFIED;
+  }
   const failedAdapters = failures.map((f) => f.adapterId);
-  recordPrivacySensitivity(scope, { mode, categories, failedAdapters });
+  // An outside classifier the org has not approved, skipped while another
+  // looked (§128 t-1255): the record reads degraded and names it, but it is
+  // not a failure, so a strict policy does not refuse the call for it.
+  recordPrivacySensitivity(scope, {
+    mode,
+    categories,
+    failedAdapters,
+    ...(notApproved.length > 0 ? { notApprovedAdapters: notApproved } : {}),
+  });
   return { groups: new Set(categories.map((c) => c.group)), failedAdapters };
 }
 

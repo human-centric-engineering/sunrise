@@ -241,6 +241,30 @@ describe('PrivacyCounts confidential content', () => {
     expect(line).toHaveTextContent('degraded (acme.classifier)');
     expect(line).not.toHaveTextContent('no call sent');
   });
+
+  it('says an outside classifier skipped as not approved was not approved for the organisation, not that it failed (§128 t-1255)', () => {
+    render(
+      <PrivacyCounts summary={{ ...SUMMARY, degraded: true, notApprovedAdapters: ['app.cloud'] }} />
+    );
+    const line = screen.getByTestId('privacy-counts');
+    expect(line).toHaveTextContent('degraded (app.cloud not approved for this organisation)');
+  });
+
+  it('lists failed adapters first, then those not approved, when both degraded the calls', () => {
+    render(
+      <PrivacyCounts
+        summary={{
+          ...SUMMARY,
+          degraded: true,
+          failedAdapters: ['core.lists'],
+          notApprovedAdapters: ['app.a', 'app.b'],
+        }}
+      />
+    );
+    expect(screen.getByTestId('privacy-counts')).toHaveTextContent(
+      'degraded (core.lists; app.a, app.b not approved for this organisation)'
+    );
+  });
 });
 
 describe('the conversation trace', () => {
@@ -285,6 +309,21 @@ describe('the conversation trace', () => {
       />
     );
     expect(screen.getByTestId('privacy-confidential')).toHaveTextContent('personal: health');
+  });
+
+  it('shows a skipped, not-approved classifier stored on a message, read back through its schema', () => {
+    render(
+      <ConversationTraceViewer
+        messages={[
+          message({
+            privacy: { ...SUMMARY, degraded: true, notApprovedAdapters: ['app.cloud'] },
+          }),
+        ]}
+      />
+    );
+    expect(screen.getByTestId('privacy-counts')).toHaveTextContent(
+      'degraded (app.cloud not approved for this organisation)'
+    );
   });
 
   it('still shows the line when a stored summary names a group this build does not know', () => {

@@ -184,6 +184,14 @@ export const ALWAYS_RUN_TESTS: readonly AlwaysRunEntry[] = [
       'import graph never reaches this test.',
   },
   {
+    path: 'tests/unit/lib/privacy/adapters/conformance-imports.test.ts',
+    reason:
+      'scans lib/, app/, components/, scripts/ and the root entry files for any ' +
+      'module importing the privacy conformance kit or a tests/ fixture. The kit ' +
+      'imports the PII corpus, so one production importer bundles test fixtures, ' +
+      'and that importer lives in a module whose import graph never reaches this test.',
+  },
+  {
     path: 'tests/unit/lib/tenancy/roles.test.ts',
     reason:
       'holds `ORG_ROLES` / `ORG_STATUSES` equal to the generated Prisma ' +

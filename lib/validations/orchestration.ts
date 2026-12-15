@@ -3543,6 +3543,7 @@ export const privacySummarySchema = z.object({
   embeddingCounts: z.record(z.string(), z.number().int().nonnegative()),
   degraded: z.literal(true).optional(),
   failedAdapters: z.array(z.string()).optional(),
+  notApprovedAdapters: z.array(z.string()).optional(),
   refused: z.array(z.string()).optional(),
   unresolved: z.number().int().nonnegative().optional(),
   // Any group name: a summary written with a group this build does not know
