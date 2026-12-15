@@ -111,11 +111,9 @@ All fields use `<FieldHelp>` popovers for contextual help.
 
 `components/admin/orchestration/active-embedding-model-form.tsx`
 
-Renders between `DefaultModelsForm` and `SettingsForm`. Picks `AiOrchestrationSettings.activeEmbeddingModelId` — the FK that drives which model the embedder uses and which dimension the `ai_knowledge_chunk` / `ai_message_embedding` vector columns are sized for.
+Renders between `DefaultModelsForm` and `SettingsForm`. Since §132 t-1254 it is the **embedding switch card** ("Embedding model"): the model in use, a picker, and a change of model that re-embeds beside the old vectors and switches when the admin says so, instead of a pick that empties search. With nothing stored yet, the card still sets `AiOrchestrationSettings.activeEmbeddingModelId` directly. The page passes the matrix rows (`GET /provider-models?capability=embedding&isActive=true`) so a direct change can send a row id. It no longer offers clearing back to the legacy provider-priority fallback. See [Embedding switch (admin)](./orchestration-embedding-switch.md).
 
-Distinct from the `embeddings` slot in `DefaultModelsForm`: that's the per-task default consumed by `getDefaultModelForTask('embeddings')` (chat-only registry view). This picker is FK-driven against the matrix — only rows with `capabilities ∋ 'embedding'`, `isActive: true`, and non-null `dimensions` appear, populated via `GET /provider-models?capability=embedding&isActive=true`.
-
-The form supports clearing back to the legacy provider-priority fallback (Voyage → OpenAI-compatible, 1536-dim; a local provider is used only when its model is picked here). After any save that changes the dimension it renders an inline amber notice instructing the operator to run `npm run embeddings:reset` and re-upload — pgvector locks dimension at the column level so the picker alone doesn't migrate stored vectors. See [Knowledge Base — Active embedding model](../orchestration/knowledge.md#active-embedding-model) for the full switching workflow and the search-side validation that catches drift.
+Distinct from the `embeddings` slot in `DefaultModelsForm`: that's the per-task default consumed by `getDefaultModelForTask('embeddings')` (chat-only registry view).
 
 ### `BackupPanel`
 
