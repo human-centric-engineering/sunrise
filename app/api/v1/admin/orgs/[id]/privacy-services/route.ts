@@ -36,6 +36,7 @@ import { errorResponse, successResponse } from '@/lib/api/responses';
 import { validateQueryParams, validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
+import { isRecord } from '@/lib/utils';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import {
   forgetOrgProviderPolicy,
@@ -91,13 +92,9 @@ function externalServices(): ExternalService[] {
   ];
 }
 
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** Whether the stored provider slice is present and cannot be read (so approves nothing). */
 function sliceUnreadable(settings: unknown): boolean {
-  if (!isJsonObject(settings)) return false;
+  if (!isRecord(settings)) return false;
   const slice = settings[ORG_PROVIDERS_KEY];
   return slice !== undefined && slice !== null && !orgProviderPolicySchema.safeParse(slice).success;
 }

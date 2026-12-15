@@ -399,6 +399,26 @@ describe.each([detectorHarness, classifierHarness])(
       );
     });
 
+    it('is not called when the policy read hangs past the adapter timeout, and the pass is not held', async () => {
+      install(h);
+      await h.run(APPROVED_ORG);
+      expect(requests).toHaveLength(1);
+      requests = [];
+      forgetOrgProviderPolicy();
+      db.findUnique.mockImplementation(() => new Promise(() => undefined));
+
+      const started = Date.now();
+      const result = await h.run(APPROVED_ORG);
+
+      // The default adapter timeout is 1s; the read never answers.
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(requests).toEqual([]);
+      expect(result.failures).toEqual([
+        { adapterId: SERVICE_ID, required: false, reason: 'not_approved' },
+      ]);
+      forgetOrgProviderPolicy();
+    });
+
     it("matches a jurisdiction registered in lower case against the org's upper-case restriction", async () => {
       install(h, { id: 'acme.lower', jurisdiction: 'eu' }, { id: 'acme.us', jurisdiction: 'us' });
       settingsByOrg[APPROVED_ORG] = approving(['acme.lower', 'acme.us'], ['EU']);

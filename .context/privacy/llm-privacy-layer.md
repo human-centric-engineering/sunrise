@@ -738,7 +738,9 @@ registerPrivacyDetector(
 `"language"` when configured. An `external` service is sent that and nothing
 else. Response: `{ "spans": [{ "type", "start", "end", "confidence" }] }`;
 anything else, an answer over `HTTP_DETECTOR_MAX_RESPONSE_BYTES` (1 MiB), or a
-code-point span past the text is a malformed result. Code-point offsets are
+code-point span past the text is a malformed result. A span whose type (after
+`typeMap`) is not in `entityTypes` is dropped, not an error: a service usually
+finds more kinds than an app asks for. Code-point offsets are
 converted to UTF-16 before validation, so the offset mistake above cannot be
 made through it. A non-2xx answer, an unreachable service, or a key variable
 that is not set fails the call (`threw`).

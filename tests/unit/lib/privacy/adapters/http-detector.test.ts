@@ -328,6 +328,31 @@ describe('an answer that is not the contract', () => {
     );
   });
 
+  it('drops a span of a type the config did not declare, and keeps the rest', async () => {
+    answering({
+      spans: [
+        { type: 'LOCATION', start: 0, end: 4, confidence: 0.9 },
+        { type: 'PER', start: 9, end: 14, confidence: 0.8 },
+      ],
+    });
+    const detector = createHttpPrivacyDetector(config({ typeMap: { PER: 'PERSON' } }));
+
+    const spans = await detector.detect({ text: 'York and Priya' }, ctx());
+
+    expect(spans).toEqual([{ type: 'PERSON', start: 9, end: 14, confidence: 0.8 }]);
+  });
+
+  it('fails, not malformed, when the connection drops mid-answer', async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"spans":[');
+      setTimeout(() => res.destroy(), 20);
+    };
+    const err = await thrown(createHttpPrivacyDetector(config()).detect({ text: 'a' }, ctx()));
+    expect(err).toBeInstanceOf(HttpDetectorError);
+    expect((err as Error).message).toContain('cut off');
+  });
+
   it('fails on a non-2xx answer', async () => {
     answering({ error: 'nope' }, 500);
     const err = await thrown(createHttpPrivacyDetector(config()).detect({ text: 'a' }, ctx()));

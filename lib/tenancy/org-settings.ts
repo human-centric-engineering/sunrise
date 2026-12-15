@@ -624,7 +624,11 @@ export async function writeOrgProviderPolicy(
     orgId,
     ORG_PROVIDERS_KEY,
     (settings) => {
-      const { privacyServices } = readOrgProviderPolicy(settings, { orgId });
+      // Parsed, not read: `readOrgProviderPolicy` logs, and this runs inside
+      // the transaction. An unreadable slice has no services to keep.
+      const slice = isJsonObject(settings) ? settings[ORG_PROVIDERS_KEY] : undefined;
+      const parsed = orgProviderPolicySchema.safeParse(slice ?? NO_PROVIDERS);
+      const privacyServices = parsed.success ? parsed.data.privacyServices : undefined;
       // `null` jurisdictions and an absent key say the same thing; store one.
       stored = {
         approved: policy.approved,

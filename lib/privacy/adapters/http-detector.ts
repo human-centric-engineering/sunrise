@@ -13,6 +13,7 @@
  *     egress: 'self_hosted',
  *     entityTypes: ['PERSON', 'EMAIL'],
  *     offsets: 'code_points',
+ *     typeMap: { EMAIL_ADDRESS: 'EMAIL' },
  *   }),
  *   { required: true, timeoutMs: 800 }
  * );
@@ -25,8 +26,9 @@
  * anything else is a malformed result. Offsets are converted from code points
  * when the config says the service counts in them, BEFORE the runner
  * validates them, so the mistake the spec warns every adapter author about
- * cannot be made through this one. A type is renamed through `typeMap` first,
- * and must then be one the config declared.
+ * cannot be made through this one. A type is renamed through `typeMap` first;
+ * a span of a type the config did not declare is dropped, not an error, since
+ * a service usually finds more kinds than an app asks for.
  *
  * **Where it may send.** The address is checked when the factory is called
  * and again at every call: `external` must be a public `https:` address;
@@ -323,11 +325,18 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
         await discard(res.body);
         throw new HttpDetectorError(id, `the service answered HTTP ${res.status}`);
       }
-      let json: unknown;
+      let raw: string;
       try {
-        json = JSON.parse(await readCapped(res, id));
+        raw = await readCapped(res, id);
       } catch (err) {
         if (err instanceof MalformedSpansError) throw err;
+        // The connection failed mid-answer: a fault, not a contract breach.
+        throw new HttpDetectorError(id, 'the answer was cut off');
+      }
+      let json: unknown;
+      try {
+        json = JSON.parse(raw);
+      } catch {
         throw new MalformedSpansError(id, 'the answer is not JSON');
       }
       const answer = responseSchema.safeParse(json);
@@ -338,17 +347,23 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
         );
       }
       const table = offsets === 'code_points' ? codePointIndex(input.text) : null;
-      return answer.data.spans.map(({ type, start, end, confidence }) => {
+      const spans: DetectedSpan[] = [];
+      for (const { type, start, end, confidence } of answer.data.spans) {
         if (table && (start >= table.length || end >= table.length)) {
           throw new MalformedSpansError(id, 'a span ends past the text');
         }
-        return {
-          type: rename(type),
+        const named = rename(type);
+        // A service finds what it finds; the app said which of it it wants.
+        // Rejecting the whole answer for one extra type would lose the rest.
+        if (!declared.has(named)) continue;
+        spans.push({
+          type: named,
           start: table?.[start] ?? start,
           end: table?.[end] ?? end,
           confidence,
-        };
-      });
+        });
+      }
+      return spans;
     },
   };
 

@@ -153,11 +153,15 @@ async function externalApproved(
   adapter: { id: string; jurisdiction: string | undefined },
   orgId: string | undefined,
   required: boolean,
-  kind: 'detector' | 'sensitivity classifier'
+  kind: 'detector' | 'sensitivity classifier',
+  timeoutMs: number,
+  outer: AbortSignal | undefined
 ): Promise<boolean> {
   let approved: boolean;
   try {
-    approved = await isPrivacyServiceApproved(adapter, orgId);
+    // Under the adapter's own timeout and the call's deadline: a slow policy
+    // read must not hold the pass past either, and an unanswered one refuses.
+    approved = await raceAdapter(() => isPrivacyServiceApproved(adapter, orgId), timeoutMs, outer);
   } catch (err) {
     logger.warn(`privacy-adapters: ${kind} refused, the org's approval could not be read`, {
       adapterId: adapter.id,
@@ -230,7 +234,14 @@ export async function runPrivacyDetectors(
     }
     if (
       egress === 'external' &&
-      !(await externalApproved({ id, jurisdiction }, rest.orgId, required, 'detector'))
+      !(await externalApproved(
+        { id, jurisdiction },
+        rest.orgId,
+        required,
+        'detector',
+        timeoutMs,
+        outer
+      ))
     ) {
       failures.push({
         adapterId: id,
@@ -441,7 +452,14 @@ export async function runSensitivityClassifiers(
       }
       if (
         egress === 'external' &&
-        !(await externalApproved({ id, jurisdiction }, rest.orgId, false, 'sensitivity classifier'))
+        !(await externalApproved(
+          { id, jurisdiction },
+          rest.orgId,
+          false,
+          'sensitivity classifier',
+          timeoutMs,
+          outer
+        ))
       ) {
         return {
           id,
