@@ -41,7 +41,7 @@ interface Props {
   onCancel: () => Promise<void>;
   onCutover: (acceptUnfinished: boolean) => Promise<void>;
   /** Re-read the `GET`. The card stops polling at `ready`, so Switch now reads it before asking. */
-  onRefresh: () => Promise<void>;
+  onRefresh: () => Promise<EmbeddingSwitchRun | null>;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -187,7 +187,11 @@ export function RunPanel({
                 onClick={() => {
                   // A ready run can still move (a document added, a retry
                   // that worked): ask with what is true now.
-                  void onRefresh().then(() => setAsking('switch'));
+                  // Asked only when the read worked and the run is still
+                  // ready; otherwise the card now shows what changed.
+                  void onRefresh().then((latest) => {
+                    if (latest?.state === 'ready') setAsking('switch');
+                  });
                 }}
               >
                 {t('switchNow')}

@@ -692,6 +692,29 @@ describe('ready, some not finished', () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it('does not ask when the run read before asking is no longer ready', async () => {
+    get.mockResolvedValueOnce(view({ run: finishedRun() })).mockResolvedValue(view({ run: run() }));
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole('button', { name: 'Switch now' }));
+
+    expect(await screen.findByText('Re-embedding, 62% done.')).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not ask when the read before asking fails', async () => {
+    get
+      .mockResolvedValueOnce(view({ run: finishedRun() }))
+      .mockRejectedValue(new APIClientError('down', 'INTERNAL_ERROR', 500));
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole('button', { name: 'Switch now' }));
+
+    expect(await screen.findByText(/could not be refreshed/)).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('reads the run before asking, so the question says what is true now', async () => {
     // Ready with nothing unfinished when last polled; a document has failed since.
     get

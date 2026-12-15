@@ -120,24 +120,31 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
 
   // `keepOnError`: a read after a change that went through. A failure then
   // keeps what is shown and says so, rather than hiding the card.
-  const reload = React.useCallback(async (keepOnError = false): Promise<void> => {
-    try {
-      const view = await readView();
-      if (!mounted.current) return;
-      setRefreshFailed(false);
-      setLoad({ status: 'ready', view });
-    } catch (err) {
-      if (!mounted.current) return;
-      if (keepOnError) {
-        setRefreshFailed(true);
-        return;
+  // Answers the view it read, or null when the read failed.
+  const reload = React.useCallback(
+    async (keepOnError = false): Promise<EmbeddingSwitchView | null> => {
+      try {
+        const view = await readView();
+        if (!mounted.current) return null;
+        setRefreshFailed(false);
+        setPollFailed(false);
+        setLoad({ status: 'ready', view });
+        return view;
+      } catch (err) {
+        if (!mounted.current) return null;
+        if (keepOnError) {
+          setRefreshFailed(true);
+          return null;
+        }
+        setLoad({
+          status: 'failed',
+          message: err instanceof APIClientError && err.status === 403 ? err.message : null,
+        });
+        return null;
       }
-      setLoad({
-        status: 'failed',
-        message: err instanceof APIClientError && err.status === 403 ? err.message : null,
-      });
-    }
-  }, []);
+    },
+    []
+  );
 
   React.useEffect(() => {
     void reload();
@@ -254,7 +261,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
             pollFailed={pollFailed}
             onCancel={cancel}
             onCutover={cutover}
-            onRefresh={() => reload(true)}
+            onRefresh={async () => (await reload(true))?.run ?? null}
           />
         ) : (
           <>
@@ -265,7 +272,9 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
               options={options}
               readOnly={readOnly}
               onStarted={setRun}
-              onChangedDirectly={() => reload(true)}
+              onChangedDirectly={async () => {
+                await reload(true);
+              }}
             />
           </>
         )}

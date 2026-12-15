@@ -87,7 +87,7 @@ export function unfinished(run: EmbeddingSwitchRun): {
 /** How far the run is, from 0 to 1, rounded down so it never reads 100% before it is. */
 export function progressOf(run: EmbeddingSwitchRun): number {
   if (run.chunksTotal <= 0) return run.state === 'embedding' ? 0 : 1;
-  return Math.floor((run.chunksDone / run.chunksTotal) * 100) / 100;
+  return Math.floor((run.chunksDone * 100) / run.chunksTotal) / 100;
 }
 
 /** The value a model is picked by in the select: provider and id, since an id may be offered twice. */

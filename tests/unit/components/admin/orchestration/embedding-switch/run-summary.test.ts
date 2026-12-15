@@ -138,6 +138,8 @@ describe('progressOf', () => {
     expect(progressOf(run({ chunksDone: 2984, chunksTotal: 4812 }))).toBe(0.62);
     expect(progressOf(run({ chunksDone: 4811, chunksTotal: 4812 }))).toBe(0.99);
     expect(progressOf(run({ chunksDone: 4812, chunksTotal: 4812 }))).toBe(1);
+    // 0.29 * 100 is 28.999… in floating point; the percent must still read 29.
+    expect(progressOf(run({ chunksDone: 29, chunksTotal: 100 }))).toBe(0.29);
   });
   it('with nothing to embed, is empty while embedding and full after', () => {
     expect(progressOf(run({ state: 'embedding' }))).toBe(0);
