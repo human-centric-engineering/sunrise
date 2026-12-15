@@ -12,6 +12,7 @@
  * Python, so its offsets count code points; they are converted here.
  */
 import type { DetectedSpan, PrivacyDetector } from '@/lib/privacy/adapters/types';
+import { isRecord } from '@/lib/utils';
 
 /** Presidio's entity names to Sunrise's. A name not here is dropped. */
 export const PRESIDIO_TYPE_MAP: Readonly<Record<string, string>> = Object.freeze({
@@ -63,10 +64,6 @@ function codePointTable(text: string): number[] {
   }
   table.push(utf16);
   return table;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /**
@@ -159,6 +156,8 @@ export function createPresidioDetector(config: PresidioDetectorConfig): PrivacyD
       // A redirect would send the text somewhere nothing checked.
       return await doFetch(url, { ...init, redirect: 'error' });
     } catch {
+      // A timeout or an abandoned call is that, not an unreachable analyzer.
+      init.signal?.throwIfAborted();
       // Not the cause: it may quote the address.
       throw new PresidioDetectorError('could not reach the analyzer, or it redirected');
     }
@@ -185,6 +184,8 @@ export function createPresidioDetector(config: PresidioDetectorConfig): PrivacyD
         answer = JSON.parse(await readCapped(res));
       } catch (err) {
         if (err instanceof PresidioDetectorError) throw err;
+        // Aborted while reading the answer: the timeout, not a bad answer.
+        ctx.signal.throwIfAborted();
         throw new PresidioDetectorError('the answer is not JSON');
       }
       return mapPresidioResults(answer, text, typeMap, minScore);

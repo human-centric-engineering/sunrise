@@ -403,6 +403,18 @@ describe('what the kit cannot observe', () => {
     expect(check(blind, 'offsets').detail).toMatch(/found none of the probe values/);
   });
 
+  it('gives the offsets probes a generous deadline, not the registration timeout', async () => {
+    // A live service whose first call is slower than its timeout: the
+    // offsets are still right, and the timeout check is what speaks to speed.
+    const slowStart = detector(async ({ text }, ctx) => {
+      await wait(150, ctx.signal);
+      return emails(text);
+    });
+    const report = await checkPrivacyDetector(slowStart, { ...FAST, timeoutMs: 50 });
+    expect(check(report, 'offsets').status).toBe('passed');
+    expect(check(report, 'timeout').status).toBe('passed');
+  });
+
   it('takes the app’s own probes, and checks them after the emoji prefix', async () => {
     const seen: string[] = [];
     const policy: PrivacyDetector = {
@@ -445,6 +457,9 @@ describe('what the kit cannot observe', () => {
     ).rejects.toThrow(/exactly once/);
     await expect(checkPrivacyDetector(goodDetector, { timeoutMs: 0 })).rejects.toThrow(
       /must be positive/
+    );
+    await expect(checkPrivacyDetector(goodDetector, { timeoutMs: 30_001 })).rejects.toThrow(
+      /no registration may use/
     );
   });
 

@@ -14,6 +14,7 @@
  * (text elements, i.e. graphemes) would not.
  */
 import type { DetectedSpan, PrivacyDetector } from '@/lib/privacy/adapters/types';
+import { isRecord } from '@/lib/utils';
 
 /** Azure's PII categories to Sunrise's. A category not here is dropped. */
 export const AZURE_PII_TYPE_MAP: Readonly<Record<string, string>> = Object.freeze({
@@ -105,10 +106,6 @@ export function textPieces(
     if (code >= 0xdc00 && code <= 0xdfff) next--;
     start = Math.max(next, start + 1);
   }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /**
@@ -258,6 +255,8 @@ export function createAzurePiiDetector(config: AzurePiiDetectorConfig): PrivacyD
       answer = JSON.parse(await readCapped(res));
     } catch (err) {
       if (err instanceof AzurePiiDetectorError) throw err;
+      // Aborted while reading the answer: the timeout, not a bad answer.
+      signal.throwIfAborted();
       throw new AzurePiiDetectorError('the answer is not JSON');
     }
     const byId = mapAzurePiiResults(

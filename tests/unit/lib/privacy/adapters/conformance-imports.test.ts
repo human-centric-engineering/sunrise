@@ -20,13 +20,21 @@ import { describe, expect, it } from 'vitest';
 const ROOT = process.cwd();
 /** Everything a route, the proxy or the instrumentation hook can reach, and the scripts. */
 const SCANNED_DIRS = ['lib', 'app', 'components', 'emails', 'scripts', 'hooks', 'types'];
-const SCANNED_ROOT_FILES = ['proxy.ts', 'instrumentation.ts', 'next.config.ts', 'next.config.js'];
+const SCANNED_ROOT_FILES = [
+  'proxy.ts',
+  'middleware.ts',
+  'instrumentation.ts',
+  'instrumentation-client.ts',
+  'next.config.ts',
+  'next.config.js',
+  'next.config.mjs',
+];
 
 const KIT = 'lib/privacy/adapters/conformance.ts';
 const IMPORTS_KIT =
   /['"]@\/lib\/privacy\/adapters\/conformance['"]|privacy\/adapters\/conformance['"]/;
 const IMPORTS_TESTS =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](?:@\/tests\/|(?:\.\.\/)+tests\/)/;
+  /(?:from\s+|import\s+|import\s*\(\s*|require\s*\(\s*)['"](?:@\/tests\/|(?:\.\.\/)+tests\/|\.\/tests\/)/;
 
 function sourceFiles(dir: string): string[] {
   let entries: string[];
@@ -76,6 +84,7 @@ describe('the conformance kit stays out of production code', () => {
             "import baseline from '@/tests/fixtures/privacy/pii-corpus/baseline.json';",
             "const kit = await import('@/lib/privacy/adapters/conformance');",
             "// import { x } from '@/tests/fixtures/y'; — a comment is fine",
+            "import '@/tests/fixtures/privacy/pii-corpus';",
           ].join('\n'),
         },
         {
@@ -92,6 +101,7 @@ describe('the conformance kit stays out of production code', () => {
       'lib/orchestration/llm/privacy-stage.ts:1: imports the conformance kit, which is test code',
       'lib/orchestration/llm/privacy-stage.ts:2: imports from tests/, which the build must not bundle',
       'lib/orchestration/llm/privacy-stage.ts:3: imports the conformance kit, which is test code',
+      'lib/orchestration/llm/privacy-stage.ts:5: imports from tests/, which the build must not bundle',
       'scripts/ci/x.ts:1: imports the conformance kit, which is test code',
     ]);
   });

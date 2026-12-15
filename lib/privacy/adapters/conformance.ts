@@ -62,7 +62,10 @@
  *
  * @see .context/privacy/llm-privacy-layer.md — *Conformance kit and recipes*
  */
-import { DEFAULT_DETECTOR_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
+import {
+  DEFAULT_DETECTOR_TIMEOUT_MS,
+  MAX_DETECTOR_TIMEOUT_MS,
+} from '@/lib/privacy/adapters/registry';
 import { MalformedSpansError, validateSpans } from '@/lib/privacy/adapters/spans';
 import type {
   AttributedSpan,
@@ -180,8 +183,9 @@ export interface PrivacyConformanceReport {
 
 /**
  * Put before each probe's text for the offsets check: a plain emoji, an
- * emoji with a skin-tone modifier and a ZWJ sequence. Seven astral code
- * points, so a detector counting code points is out by seven UTF-16 units.
+ * emoji with a skin-tone modifier and a ZWJ sequence. Five astral code
+ * points (the joiner is not one), so a detector counting code points is out
+ * by five UTF-16 units.
  */
 export const ASTRAL_PREFIX = '😀 Thanks 👍🏽 from the 👩‍💻 team. ';
 
@@ -219,8 +223,12 @@ export const CONFORMANCE_PROBES: readonly ConformanceProbe[] = Object.freeze([
 
 const DEFAULT_GRACE_MS = 250;
 
-/** How long one corpus case may take; generous, since the score is not a timing test. */
-const CORPUS_CASE_TIMEOUT_MS = 30_000;
+/**
+ * How long one offsets probe or corpus case may take: generous, since neither
+ * is a timing test (a live service's first call may be slow). The
+ * registration's timeout is for the timeout and abort checks.
+ */
+const CALL_DEADLINE_MS = 30_000;
 
 type Settled =
   | { kind: 'resolved'; value: unknown; afterAbort: boolean }
@@ -246,8 +254,14 @@ async function drainMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait for `work` or `ms`, whichever comes first, and leave no timer behind. */
+async function raceDelay(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -280,7 +294,7 @@ async function callAndAbort(
   if (abortAt === 'now') {
     await drainMicrotasks();
   } else {
-    await Promise.race([done, delay(abortAt)]);
+    await raceDelay(done, abortAt);
   }
   if (settled.kind === 'pending') {
     aborted = true;
@@ -289,7 +303,7 @@ async function callAndAbort(
         ? new DOMException('aborted by the conformance kit', 'AbortError')
         : new DOMException('timed out (conformance kit)', 'TimeoutError')
     );
-    await Promise.race([done, delay(graceMs)]);
+    await raceDelay(done, graceMs);
   }
   // Whatever it does later must not become an unhandled rejection.
   work.catch(() => undefined);
@@ -426,7 +440,6 @@ function relativeTo(spans: readonly DetectedSpan[], from: number, to: number): s
 async function offsetsCheck(
   detector: PrivacyDetector,
   probes: readonly ConformanceProbe[],
-  timeoutMs: number,
   ledger: OutputLedger
 ): Promise<ConformanceCheck> {
   const declared = new Set(detector.entityTypes);
@@ -445,7 +458,7 @@ async function offsetsCheck(
     ];
     const seen: string[][] = [];
     for (const v of variants) {
-      const answer = await callOnce(detector, v.text, probe.knownValues, timeoutMs);
+      const answer = await callOnce(detector, v.text, probe.knownValues, CALL_DEADLINE_MS);
       if (!answer.ok) {
         return {
           name: 'offsets',
@@ -564,7 +577,7 @@ async function scoreSet(
 ): Promise<CorpusSetReport> {
   const failedCases: string[] = [];
   const score = await scoreCorpus(cases, async (c): Promise<readonly TypedRange[]> => {
-    const answer = await callOnce(detector, c.text, c.knownValues, CORPUS_CASE_TIMEOUT_MS);
+    const answer = await callOnce(detector, c.text, c.knownValues, CALL_DEADLINE_MS);
     const spans = answer.ok ? ledger.accept(answer.value, c.text, `corpus case ${c.id}`) : null;
     if (spans === null) {
       failedCases.push(c.id);
@@ -634,6 +647,11 @@ export async function checkPrivacyDetector(
   if (!(timeoutMs > 0) || !(graceMs > 0)) {
     throw new Error('conformance kit: timeoutMs and graceMs must be positive');
   }
+  if (timeoutMs > MAX_DETECTOR_TIMEOUT_MS) {
+    throw new Error(
+      `conformance kit: timeoutMs is above ${MAX_DETECTOR_TIMEOUT_MS}, which no registration may use`
+    );
+  }
   const probes = options.probes ?? CONFORMANCE_PROBES;
   for (const p of probes) {
     const first = p.text.indexOf(p.value);
@@ -645,7 +663,7 @@ export async function checkPrivacyDetector(
   }
 
   const ledger = new OutputLedger(detector);
-  const offsets = await offsetsCheck(detector, probes, timeoutMs, ledger);
+  const offsets = await offsetsCheck(detector, probes, ledger);
 
   const subject = options.stalled ?? detector;
   const stalled = options.stalled !== undefined;

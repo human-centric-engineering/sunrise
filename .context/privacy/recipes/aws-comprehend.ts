@@ -17,6 +17,7 @@
  * default; run the recipe's live offsets check once to settle it.
  */
 import type { DetectedSpan, PrivacyDetector } from '@/lib/privacy/adapters/types';
+import { isRecord } from '@/lib/utils';
 
 /** Comprehend's PII entity types to Sunrise's. A type not here is dropped. */
 export const COMPREHEND_TYPE_MAP: Readonly<Record<string, string>> = Object.freeze({
@@ -125,10 +126,6 @@ export function textPieces(
     if (code >= 0xdc00 && code <= 0xdfff) next--;
     start = Math.max(next, start + 1);
   }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** Code-point index → UTF-16 index, with one entry past the end. */

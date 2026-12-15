@@ -183,6 +183,16 @@ describe('Presidio recipe', () => {
       expect(bodies[0]).toEqual({ text: expect.any(String), language: 'en' });
     });
 
+    it('reports an abandoned call as aborted, not as an unreachable analyzer', async () => {
+      const controller = new AbortController();
+      const call = presidio('/stalled').detect(
+        { text: 'x' },
+        { signal: controller.signal, scopeId: 's', knownValues: [], priorSpans: [] }
+      );
+      setTimeout(() => controller.abort(new Error('timed out')), 20);
+      await expect(call).rejects.toThrow(/^timed out$/);
+    });
+
     it('reports health, and fails a call the analyzer refuses', async () => {
       await expect(presidio().health?.()).resolves.toEqual({ ok: true });
       await expect(
