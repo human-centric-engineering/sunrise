@@ -124,6 +124,8 @@ export const API = {
     orgProviders: (id: string): string => `/api/v1/admin/orgs/${id}/providers`,
     /** An org's LLM privacy minimum and protected terms (§127) */
     orgPrivacy: (id: string): string => `/api/v1/admin/orgs/${id}/privacy`,
+    /** An org's approved outside privacy services (§128 t-1247). */
+    orgPrivacyServices: (id: string): string => `/api/v1/admin/orgs/${id}/privacy-services`,
     /** An org's entitlement switches (§135) */
     orgEntitlements: (id: string): string => `/api/v1/admin/orgs/${id}/entitlements`,
     /** An org's meters and their limits (§135) */
@@ -395,6 +397,8 @@ export const API = {
       ANALYTICS_FEEDBACK: '/api/v1/admin/orchestration/analytics/feedback',
       MAINTENANCE_TICK: '/api/v1/admin/orchestration/maintenance/tick',
       SETTINGS: '/api/v1/admin/orchestration/settings',
+      /** Every registered privacy adapter, with health and approvals (§128 t-1248). */
+      PRIVACY_ADAPTERS: '/api/v1/admin/orchestration/privacy/adapters',
       EVALUATIONS: '/api/v1/admin/orchestration/evaluations',
       evaluationById: (id: string): string => `/api/v1/admin/orchestration/evaluations/${id}`,
       evaluationComplete: (id: string): string =>

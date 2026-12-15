@@ -25,6 +25,7 @@ import {
 } from '@/components/admin/shared-settings-access';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHelp } from '@/components/ui/field-help';
+import { PrivacyAdaptersCard } from '@/components/admin/orchestration/privacy-adapters-card';
 import { isSafeProviderUrl } from '@/lib/security/safe-url';
 import { costLogsOutliveExecutions } from '@/lib/validations/orchestration';
 import {
@@ -1221,6 +1222,9 @@ export function SettingsForm({
           </div>
         </CardContent>
       </Card>
+
+      {/* ── Privacy adapters (§128): read-only, loads its own data ────── */}
+      <PrivacyAdaptersCard />
 
       {/* ── Organisations' own AI keys (§137) ──────────────────────────── */}
       {showOrgProviderKeys && (

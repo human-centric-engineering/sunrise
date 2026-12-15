@@ -14,6 +14,10 @@ import {
 import { OrgMetersForm, type OrgMetersView } from '@/components/admin/orgs/org-meters-form';
 import { OrgPlanForm, type OrgPlanView } from '@/components/admin/orgs/org-plan-form';
 import { OrgPrivacyForm, type OrgPrivacyView } from '@/components/admin/orgs/org-privacy-form';
+import {
+  OrgPrivacyServicesForm,
+  type OrgPrivacyServicesView,
+} from '@/components/admin/orgs/org-privacy-services-form';
 import { OrgUsageSummary } from '@/components/admin/orgs/org-usage-summary';
 import { OrgAiBalance } from '@/components/admin/orgs/org-ai-balance';
 import { OrgAiPricing, type OrgPricingTermsView } from '@/components/admin/orgs/org-ai-pricing';
@@ -221,8 +225,9 @@ function ledgerHref(id: string, group: EntryGroup | null, cursor: string | null)
  * Admin — one organisation (§120 t-745).
  *
  * Server shell: the org (`GET /api/v1/admin/orgs/[id]`), its provider policy
- * (`GET …/providers`), its LLM privacy settings (`GET …/privacy`, §127
- * t-1010), the provider list and its usage this month against its cap
+ * (`GET …/providers`), the outside privacy services it allows
+ * (`GET …/privacy-services`, §128 t-1248), its LLM privacy settings
+ * (`GET …/privacy`, §127 t-1010), the provider list and its usage this month against its cap
  * (`GET /api/v1/admin/orchestration/costs/orgs?orgId=`) and its entitlement
  * switches (`GET …/entitlements`, §135 t-1033) and its meters against their
  * limits (`GET …/meters`, §135 t-1035) and its billing plan (`GET …/plan`,
@@ -236,7 +241,7 @@ function ledgerHref(id: string, group: EntryGroup | null, cursor: string | null)
  * to register, or when the load failed, so vanilla Sunrise shows nothing new.
  * At `multi`, its subdomains (§140 t-1137), from the staff list narrowed to
  * it, with approve and refuse on a name awaiting review and revoke on a live
- * one. The approved providers, the privacy
+ * one. The approved providers, the privacy services, the privacy
  * settings, the switches and the limits are editable here; rename, suspend and members
  * stay API-only. A
  * missing org is a 404, and any other failure to load it goes to the error
@@ -264,19 +269,31 @@ export default async function OrgPage({
   const rawCursor = query.ledgerBefore;
   const cursor = typeof rawCursor === 'string' && CURSOR_PATTERN.test(rawCursor) ? rawCursor : null;
   const multiTenant = isMultiTenant();
-  const [org, policy, privacy, providers, usage, entitlements, meters, plan, subdomains, ai] =
-    await Promise.all([
-      getOrg(id),
-      loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
-      loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
-      getAllProviders(),
-      getOrgUsage(id),
-      loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
-      loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
-      loadOrNull<OrgPlanView>(API.ADMIN.orgPlan(id)),
-      multiTenant ? getOrgSubdomains(id) : Promise.resolve(null),
-      getOrgAi(id, group, cursor),
-    ]);
+  const [
+    org,
+    policy,
+    privacy,
+    privacyServices,
+    providers,
+    usage,
+    entitlements,
+    meters,
+    plan,
+    subdomains,
+    ai,
+  ] = await Promise.all([
+    getOrg(id),
+    loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
+    loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
+    loadOrNull<OrgPrivacyServicesView>(API.ADMIN.orgPrivacyServices(id)),
+    getAllProviders(),
+    getOrgUsage(id),
+    loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
+    loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
+    loadOrNull<OrgPlanView>(API.ADMIN.orgPlan(id)),
+    multiTenant ? getOrgSubdomains(id) : Promise.resolve(null),
+    getOrgAi(id, group, cursor),
+  ]);
   const rendered = new Date();
   const renderedAt = rendered.toISOString();
   // The export's range ends exclusive: tomorrow takes in everything to now.
@@ -297,6 +314,7 @@ export default async function OrgPage({
   const planVersion = plan?.subscription?.updatedAt ?? 'no-plan';
   const t = await getTranslations('englishOnly.staff.org');
   const tAi = await getTranslations('englishOnly.staff.orgAi');
+  const tServices = await getTranslations('englishOnly.staff.privacyServices');
 
   return (
     <div className="space-y-6">
@@ -450,6 +468,15 @@ export default async function OrgPage({
           <p className="text-destructive text-sm">
             The approved providers could not be loaded. Reload the page to try again.
           </p>
+        )}
+      </section>
+
+      <section className="min-w-0 space-y-3 rounded-md border p-4">
+        <h2 className="text-lg font-medium">{tServices('heading')}</h2>
+        {privacyServices ? (
+          <OrgPrivacyServicesForm orgId={org.id} view={privacyServices} />
+        ) : (
+          <p className="text-destructive text-sm">{tServices('loadFailed')}</p>
         )}
       </section>
 
