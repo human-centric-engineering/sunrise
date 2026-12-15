@@ -615,7 +615,10 @@ than degrade".
   replacement is required unless it says `required: false`, because the core
   detector it stands in for was, and it runs and wins tie-breaks in that
   detector's place. A `replace` naming no registered core detector throws. The
-  admin page shows replaced core detectors (`replacedCoreDetectors`).
+  **Privacy adapters** card on the orchestration settings page names each
+  replaced core detector or classifier (`replacedCoreDetectors`,
+  `replacedCoreClassifiers`) and what runs in its place, in an amber notice,
+  and keeps its row, greyed, as "Not running" (see [Settings](#settings)).
 - **Token strategy**: registering one displaces core's. A second app strategy
   throws.
 - **Order**: `in_process`, then `self_hosted`, then `external`; registration
@@ -708,6 +711,20 @@ An `external` adapter's id must not also be another kind's id (registration
 throws), because an approval names a service by id alone. While the app's init
 has failed, the GET says so (`appInitFailed`) and a PUT that approves anything
 is refused (`PRIVACY_INIT_FAILED`); `{ approved: [] }` still revokes.
+
+On the staff org page (`/admin/orgs/[id]`, §128 t-1248) the **Privacy
+services** card is that endpoint's screen: a tick list of the `external`
+adapters only (id, "another company", country), saved whole. A ticked service
+the route reports as not `permitted` reads "Outside the countries this
+organisation allows (…), so still refused", from the route's answer, not
+worked out in the page. On the install org, and at `single`, the card is one
+sentence and no list: every service the app added is allowed there. With no
+outside service registered it says there is nothing to approve. The
+**Privacy adapters** card on the settings page shows, under each outside
+service at `multi`, "Approved for N of M organisations": of the orgs other
+than the install org (suspended ones included), those whose approval the
+runner would honour (approved and inside the org's countries), counted from
+one read of every org's settings.
 
 ### The HTTP detector
 
@@ -914,6 +931,7 @@ tightening that did nothing) and combined, never trusted to tighten by itself.
 | Embeddings policy                  | global                                               | `allow` \| `local_only`                                         | `allow`                                                                                  | t-992         |
 | Confidential: personal, commercial | global, agent override                               | the five policies globally; the four but `allow` for an agent   | `allow` on upgrade; on a new install `warn` personal, `allow` commercial; agent inherits | t-1037        |
 | Trusted with confidential content  | provider (`AiProviderConfig.trustedForConfidential`) | ticked or not; hidden for a local provider, which always counts | unticked                                                                                 | t-1037        |
+| Approved privacy services          | org (`Org.settings.providers.privacyServices`)       | ids of the app's `external` adapters, ticked on the org page    | none; open at `single` and for the install org                                           | t-1248        |
 
 The global values are columns on `AiOrchestrationSettings` (one row per
 install): `privacyMode`, `privacyIgnoredEntityTypes`,
@@ -933,6 +951,26 @@ provider policy. The agent's mode is the `privacyMode` column on `AiAgent`,
 declared in the core field registry
 (`lib/orchestration/agents/agent-field-registry.ts`). Every field gets a
 `<FieldHelp>`. See _What is built (t-1010)_.
+
+**What the install runs is shown, not set** (§128 t-1248). The settings page's
+LLM privacy area holds a read-only **Privacy adapters** card over
+`GET /api/v1/admin/orchestration/privacy/adapters` (platform staff): one row
+per registered detector and classifier, with where it sends text (Stays in
+this app, A service you run, Another company), its country, what its failure
+does (Required or Optional, with the timeout for an app's adapter; a
+classifier's is the confidential policy's), and its health. Health is asked
+when the card loads and by "Check again", never on a timer: every `health()`
+side by side, each cut off at 6 seconds (a second after the HTTP
+detector's own check gives up, so its own reason shows). An adapter with none reads "No
+check"; one that answers not ok, throws, hangs or answers something that is
+not `{ ok: boolean }` reads "Not responding", with its detail shown as plain
+text (one line, at most 300 characters; a thrown error's message is logged,
+not shown). With no app adapters the card says nothing leaves the app. If the
+app's init failed, or a core adapter's install, the card says so in place of
+the table, each with the registry's message (which registration threw) and the
+remedy the stage logs. Adapters are added in the app's
+code (`lib/app/privacy-adapters.ts`); nothing on the page adds or configures
+one.
 
 ## Detection
 

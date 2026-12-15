@@ -200,12 +200,12 @@ describe('the staff org page against the request caps (t-1227)', () => {
     const requests = await load();
 
     // Every section the page shows at `multi` under a prepaid way, and the
-    // version's tiers (15), and the layout's three: nothing was skipped by a
+    // version's tiers (16), and the layout's three: nothing was skipped by a
     // failed load.
-    expect(requests).toHaveLength(18);
+    expect(requests).toHaveLength(19);
     expect(requests.every((request) => !request.refused)).toBe(true);
 
-    // The org, its seven sections and its two subdomain lists: the page's
+    // The org, its eight sections and its two subdomain lists: the page's
     // own reads, counted under a tier sized for a page.
     expect(
       requests
@@ -221,6 +221,7 @@ describe('the staff org page against the request caps (t-1227)', () => {
         `${ORG}/plan`,
         `${ORG}/pricing-terms`,
         `${ORG}/privacy`,
+        `${ORG}/privacy-services`,
         `${ORG}/providers`,
         `/api/v1/admin/subdomains?orgId=${ID}&status=LIVE&page=1&limit=100`,
         `/api/v1/admin/subdomains?orgId=${ID}&status=HELD_FOR_REVIEW&page=1&limit=100`,

@@ -16,6 +16,7 @@
  */
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +74,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
   const [jurisdictionText, setJurisdictionText] = useState(
     (initial.jurisdictions ?? []).join(', ')
   );
+  const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   // No field shows its own message, so every one the server sends joins the
@@ -131,6 +133,9 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
       setRestricted(updated.jurisdictions !== null);
       setJurisdictionText((updated.jurisdictions ?? []).join(', '));
       setSaved(true);
+      // The privacy services card reads this policy too (its countries, and
+      // whether the slice can be read), so the page is loaded again (§128 t-1248).
+      router.refresh();
     } catch (err) {
       saveFailure.report(err);
     } finally {

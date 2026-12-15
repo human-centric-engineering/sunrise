@@ -462,3 +462,26 @@ describe('the model for confidential messages (§130 t-1038)', () => {
     expect(screen.queryByTestId('privacy-confidential-no-model')).toBeNull();
   });
 });
+
+describe('the privacy adapters card (§128 t-1248)', () => {
+  it('sits in the LLM privacy area and makes the page one request when it loads', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      tenancy: 'single',
+      appInitFailure: null,
+      coreFailure: null,
+      adapters: [],
+      replaced: [],
+      checkedAt: '2026-12-15T12:00:00.000Z',
+    });
+    render(<SettingsForm initialSettings={settings()} />);
+    expect(await screen.findByText('Privacy adapters')).toBeInTheDocument();
+    await screen.findByText(/This app has added no adapters of its own/);
+    // The settings form itself loads nothing on mount: the card's one read is all.
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/admin/orchestration/privacy/adapters');
+    // Its Check again never submits the settings form around it.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+    expect(apiClient.patch).not.toHaveBeenCalled();
+  });
+});

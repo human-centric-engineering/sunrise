@@ -149,8 +149,8 @@ function skipNonCredentialAuthRoutes(request: Request): boolean {
 
 /**
  * The reads the staff org page (`/admin/orgs/[id]`) makes of its own org: the
- * org, and its providers, privacy, entitlements, meters, plan, pricing terms
- * and balance (t-1227). Named one by one, so a section added under an org
+ * org, and its providers, privacy, privacy services (§128 t-1248),
+ * entitlements, meters, plan, pricing terms and balance (t-1227). Named one by one, so a section added under an org
  * later (the org export, say) keeps the admin tier until it is listed here.
  * The orgs list (`/api/v1/admin/orgs`) does not match: an id is required.
  *
@@ -161,7 +161,7 @@ function skipNonCredentialAuthRoutes(request: Request): boolean {
  * tier.
  */
 const ADMIN_ORG_READ_PATTERN =
-  /^\/api\/v1\/admin\/(orgs\/[^/]+(\/(providers|privacy|entitlements|meters|plan|pricing-terms|balance))?|subdomains)\/?$/;
+  /^\/api\/v1\/admin\/(orgs\/[^/]+(\/(providers|privacy|privacy-services|entitlements|meters|plan|pricing-terms|balance))?|subdomains)\/?$/;
 
 /** The staff subdomain list, which is an org page read only when narrowed to one org. */
 const ADMIN_SUBDOMAINS_PATTERN = /^\/api\/v1\/admin\/subdomains\/?$/;
@@ -235,8 +235,8 @@ export const RATE_LIMIT_POLICY: readonly RateLimitRule[] = [
   },
 
   // The staff org page's own reads (t-1227): `GET`/`HEAD` of one org and
-  // the seven sections `/admin/orgs/[id]` loads, and the subdomain list
-  // narrowed to one org. One load spends ten of them and every save on the
+  // the eight sections `/admin/orgs/[id]` loads, and the subdomain list
+  // narrowed to one org. One load spends eleven of them and every save on the
   // page reloads it, so under the admin tier's 30/min a staff member lost
   // the page after two loads and a save. A cap sized for a page (120/min)
   // for these reads only. Every write to them skips this rule and falls

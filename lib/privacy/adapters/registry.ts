@@ -67,8 +67,9 @@ export interface DetectorRegistrationOptions {
   timeoutMs?: number;
   /**
    * The id of a core detector this one replaces. The core detector stops
-   * running and the admin page shows it as replaced. The only way to turn a
-   * core detector off, so it cannot happen by accident.
+   * running, and the settings page's Privacy adapters card shows it as
+   * replaced. The only way to turn a core detector off, so it cannot happen
+   * by accident.
    */
   replace?: string;
 }

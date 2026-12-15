@@ -152,7 +152,10 @@ export interface DetectContext {
   priorSpans: readonly AttributedSpan[];
 }
 
-/** Reported on the admin page. */
+/**
+ * What `health()` reports, shown in the Health column of the Privacy adapters
+ * card on the orchestration settings page (§128 t-1248).
+ */
 export interface AdapterHealth {
   ok: boolean;
   /** Shown to an admin. Must not contain request text. */
