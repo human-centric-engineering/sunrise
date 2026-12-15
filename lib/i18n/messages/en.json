@@ -2470,6 +2470,10 @@
         "sharedHelp": "Capabilities, knowledge tags and the orchestration settings. One copy serves every organisation, so exporting or importing them affects all of them.",
         "sharedUntick": "Untick to back up or restore only this organisation's own agents, workflows and webhooks. On import, a backup's shared settings are then skipped with a warning."
       },
+      "privacyCounts": {
+        "notApproved": "{ids} not approved for this organisation",
+        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that is not a fault, and another classifier still looked at the call."
+      },
       "privacyAdapters": {
         "title": "Privacy adapters",
         "description": "Everything that reads text for personal data before an LLM call, and where each one sends that text.",

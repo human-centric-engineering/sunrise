@@ -326,3 +326,42 @@ describe('confidential-content decisions (§130 t-1037)', () => {
     expect(privacySummary(scope)).not.toHaveProperty('confidential');
   });
 });
+
+describe('outside classifiers skipped as not approved (§128 t-1255)', () => {
+  it('marks the scope and every scope it sits in degraded, naming each once, sorted, apart from failures', () => {
+    const turn = createPrivacyScope({ scopeId: 'turn' });
+    const step = childPrivacyScope(turn, 'step');
+    recordPrivacySensitivity(step, {
+      mode: 'detect',
+      categories: [],
+      failedAdapters: [],
+      notApprovedAdapters: ['app.z', 'app.a'],
+    });
+    recordPrivacySensitivity(step, {
+      mode: 'detect',
+      categories: [],
+      failedAdapters: [],
+      notApprovedAdapters: ['app.a'],
+    });
+
+    for (const scope of [step, turn]) {
+      const summary = privacySummary(scope);
+      expect(summary?.degraded).toBe(true);
+      expect(summary?.notApprovedAdapters).toEqual(['app.a', 'app.z']);
+      expect(summary).not.toHaveProperty('failedAdapters');
+    }
+  });
+
+  it('leaves the summary without the field, and not degraded, when none was skipped', () => {
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    recordPrivacySensitivity(scope, {
+      mode: 'detect',
+      categories: [{ category: 'health', group: 'personal' }],
+      failedAdapters: [],
+      notApprovedAdapters: [],
+    });
+    const summary = privacySummary(scope);
+    expect(summary).not.toHaveProperty('notApprovedAdapters');
+    expect(summary).not.toHaveProperty('degraded');
+  });
+});

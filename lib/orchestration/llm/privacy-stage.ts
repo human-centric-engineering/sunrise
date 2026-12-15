@@ -412,10 +412,20 @@ async function classifyCall(
     });
     return { groups: new Set(), failedAdapters: [SENSITIVITY_STAGE_FAILURE] };
   }
-  const { categories, failures } = classified;
-  if (categories.length === 0 && failures.length === 0) return NOTHING_CLASSIFIED;
+  const { categories, failures, notApproved } = classified;
+  if (categories.length === 0 && failures.length === 0 && notApproved.length === 0) {
+    return NOTHING_CLASSIFIED;
+  }
   const failedAdapters = failures.map((f) => f.adapterId);
-  recordPrivacySensitivity(scope, { mode, categories, failedAdapters });
+  // An outside classifier the org has not approved, skipped while another
+  // looked (§128 t-1255): the record reads degraded and names it, but it is
+  // not a failure, so a strict policy does not refuse the call for it.
+  recordPrivacySensitivity(scope, {
+    mode,
+    categories,
+    failedAdapters,
+    ...(notApproved.length > 0 ? { notApprovedAdapters: notApproved } : {}),
+  });
   return { groups: new Set(categories.map((c) => c.group)), failedAdapters };
 }
 
