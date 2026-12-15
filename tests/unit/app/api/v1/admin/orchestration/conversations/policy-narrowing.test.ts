@@ -57,6 +57,8 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 }));
 
 vi.mock('@/lib/orchestration/knowledge/embedder', () => ({
+  // No pinned model: the search route admits the model embedText reports.
+  getActiveEmbeddingModelSummary: vi.fn(() => Promise.resolve(null)),
   // What embedText reports: the search is admitted for this model and width.
   embedText: vi.fn(() =>
     Promise.resolve({

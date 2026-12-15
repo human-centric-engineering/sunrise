@@ -21,8 +21,11 @@ import { searchConversationEmbeddings } from '@/lib/orchestration/chat/conversat
 import { successResponse } from '@/lib/api/responses';
 import { ValidationError } from '@/lib/api/errors';
 import { getRouteLogger } from '@/lib/api/context';
-import { embedText } from '@/lib/orchestration/knowledge/embedder';
-import { EmbeddingWidthNotIndexedError } from '@/lib/orchestration/knowledge/embedding-dimensions';
+import { embedText, getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import {
+  assertSearchableEmbeddingModel,
+  EmbeddingWidthNotIndexedError,
+} from '@/lib/orchestration/knowledge/embedding-dimensions';
 import { logConversationAccess } from '@/lib/orchestration/audit/admin-audit-logger';
 import { getClientIP } from '@/lib/security/ip';
 import { z } from 'zod';
@@ -56,6 +59,22 @@ export const GET = withAdminAuth(
     // Embed the search query. If no provider is configured or the call
     // fails, signal `semanticAvailable: false` so the caller can fall back
     // to lexical search.
+    // A pinned model whose width has no index is refused before the query is
+    // embedded, so the refusal costs nothing (§132 t-1251). The search below
+    // checks the model that actually embedded the query again.
+    const pinned = await getActiveEmbeddingModelSummary();
+    if (pinned) {
+      try {
+        await assertSearchableEmbeddingModel(pinned);
+      } catch (err: unknown) {
+        if (!(err instanceof EmbeddingWidthNotIndexedError)) throw err;
+        log.warn('Conversation semantic search unavailable — no index for the width', {
+          error: err.message,
+        });
+        return successResponse([], { total: 0, semanticAvailable: false });
+      }
+    }
+
     let queryEmbedding: number[];
     let queryModel: { modelId: string; dimensions: number };
     try {
