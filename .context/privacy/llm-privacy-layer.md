@@ -670,9 +670,106 @@ line of your own is outside that.
 ### Egress
 
 `external` is the case the layer exists to govern: it sends text to another
-processor. In this feature the declaration is recorded and shown. The
-service-adapters feature checks it against the org provider policy, so an org
-that has not approved a service never has text sent to it.
+processor. **It is enforced (§128 t-1247).** Before every call to an
+`external` detector or sensitivity classifier, the runner asks
+`isPrivacyServiceApproved()` (`lib/orchestration/llm/org-provider-policy.ts`)
+whether the call's org may use it:
+
+- `TENANCY_MODE=single`, and the install org: yes. Registering the service in
+  the app's code is the approval, as it is for providers.
+- `multi` with no org in the call: no.
+- Any other org: only when the adapter's id is in the org's approved list
+  (`Org.settings.providers.privacyServices`) **and**, if the org is held to
+  some countries (`providers.jurisdictions`), the adapter's `jurisdiction` is
+  one of them. An adapter with no jurisdiction matches no restriction.
+
+A refused adapter is never called. A detector is reported as a failure with
+reason `not_approved` and its registration's `required` flag, so the stage's
+rules below decide what the call does — the same as for a detector that failed.
+A classifier is, for that org, not registered: it is listed in
+`notApproved`, not in `failures`, unless no other classifier looked at the
+call, when it is a `not_approved` failure and a strict confidential policy
+fails closed. A stored policy that cannot be parsed approves nothing; one that
+cannot be loaded within the adapter's timeout refuses it with the read's own
+reason (`timeout`, `threw`).
+
+`in_process` and `self_hosted` adapters need no approval. `jurisdiction` is
+normalised at registration by the rule a provider's is (trimmed, upper-cased,
+a short code); one that is not a code throws. The policy read is the provider
+grants' 60-second cache, cleared at once by a write through the admin API.
+
+Staff approve services per org with `GET`/`PUT
+/api/v1/admin/orgs/[id]/privacy-services` (`{ approved: string[] }`, adapter
+ids; platform staff only; audited as `org.privacy_services.replace`). Only ids
+of registered `external` adapters are accepted; a write leaves the org's
+provider grants and countries as they were, and the providers route leaves
+the list as it was. The install org has no list (`INSTALL_ORG_IMMUTABLE`).
+An `external` adapter's id must not also be another kind's id (registration
+throws), because an approval names a service by id alone. While the app's init
+has failed, the GET says so (`appInitFailed`) and a PUT that approves anything
+is refused (`PRIVACY_INIT_FAILED`); `{ approved: [] }` still revokes.
+
+### The HTTP detector
+
+An app that sends text to a detection service writes a config, not an
+adapter: `createHttpPrivacyDetector(config)` in
+`lib/privacy/adapters/http-detector.ts`, called inside
+`initAppPrivacyAdapters()` and passed to `registerPrivacyDetector()`.
+
+```typescript
+registerPrivacyDetector(
+  createHttpPrivacyDetector({
+    id: 'app.presidio',
+    url: 'http://presidio:3000/detect',
+    egress: 'self_hosted',
+    entityTypes: ['PERSON', 'EMAIL'],
+    offsets: 'code_points',
+    typeMap: { EMAIL_ADDRESS: 'EMAIL' },
+  }),
+  { required: true, timeoutMs: 800 }
+);
+```
+
+| Field          | Meaning                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------- |
+| `id`           | The detector's id (not `core.`)                                                                          |
+| `url`          | Where the text is POSTed                                                                                 |
+| `egress`       | `self_hosted` or `external`; never `in_process`                                                          |
+| `jurisdiction` | Required for `external`                                                                                  |
+| `entityTypes`  | Every type it may report, after `typeMap`                                                                |
+| `offsets`      | `utf16` or `code_points`: what the service's offsets count. No default                                   |
+| `key`          | Optional `{ env, header, prefix? }`: the NAME of the environment variable holding the key, never the key |
+| `typeMap`      | Optional: the service's type names to Sunrise's; each target must be in `entityTypes`                    |
+| `language`     | Optional: sent as `language` with every request                                                          |
+| `healthUrl`    | Optional: `health()` GETs it and reports ok on a 2xx; its detail never holds request text                |
+
+**The JSON contract.** Request: `POST` with `{ "text": "…" }`, plus
+`"language"` when configured. An `external` service is sent that and nothing
+else. Response: `{ "spans": [{ "type", "start", "end", "confidence" }] }`;
+anything else, an answer over `HTTP_DETECTOR_MAX_RESPONSE_BYTES` (1 MiB), or a
+code-point span past the text is a malformed result. A span whose type (after
+`typeMap`) is not in `entityTypes` is dropped, not an error: a service usually
+finds more kinds than an app asks for. Code-point offsets are
+converted to UTF-16 before validation, so the offset mistake above cannot be
+made through it. A non-2xx answer, an unreachable service, or a key variable
+that is not set fails the call (`threw`).
+
+**Where it may send.** Checked when the factory is called and again at every
+call: `external` must be a public `https:` address; `self_hosted` may be on
+loopback or the private network as well as anywhere public (`egress` is the
+app's declaration, and a public service is `external`); link-local and
+cloud-metadata addresses never.
+Every connection goes through the safe dispatcher, so a hostname is held to the
+same rule by what it resolves to. Redirects are refused, not followed. An
+address carrying credentials is refused. This is the sixth outbound plane in
+`lib/orchestration/http/allowlist.ts`; the `ORCHESTRATION_ALLOWED_HOSTS`
+allowlist does not apply.
+
+**What it never reveals.** The key and the request text appear in no log line
+and no error message; an error names the detector and what went wrong.
+
+The bad config throws at the factory, which inside the init refuses every call
+until it is fixed, as any bad registration does.
 
 ## Spans
 
@@ -734,6 +831,7 @@ when it fires are reported `aborted`.
 | Failure                                                                   | Reported as                            | What the stage does                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An optional detector fails or times out                                   | `failures`, `required: false`          | Carries on; the call is marked degraded                                                                                                                                                                                                                                                                           |
+| An `external` adapter the call's org has not approved (§128)              | `failures`, reason `not_approved`      | Never called. Treated as that adapter failing: a required detector refuses or falls back as above, an optional one is skipped and the call degraded; a classifier as a failed classifier. Logged at debug when optional, warn when required                                                                       |
 | A required detector fails (every core detector is required)               | `failures`, `required: true`           | `onDetectorFailure: 'block'` refuses; `'fallback'` carries on, degraded                                                                                                                                                                                                                                           |
 | A policy resolver fails or returns a non-policy                           | `failures` from `resolvePrivacyPolicy` | Refuses: the resolver may have tightened the policy                                                                                                                                                                                                                                                               |
 | An observer fails                                                         | logged                                 | Nothing; observers are fire-and-forget                                                                                                                                                                                                                                                                            |
@@ -1630,9 +1728,10 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 
 ## Not in this feature
 
-Each is its own feature, depending on this one: service adapters (a generic HTTP
-detector, egress enforcement, the conformance kit, Presidio/Comprehend/Azure
-recipes); attachments; the optional local NER model;
+Each is its own feature, depending on this one: the rest of service adapters
+(the admin list of adapters and their health, the org approval screen, the
+conformance kit, Presidio/Comprehend/Azure recipes; the HTTP detector and
+egress enforcement are built, §128 t-1247); attachments; the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
 

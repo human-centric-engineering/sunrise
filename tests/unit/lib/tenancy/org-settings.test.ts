@@ -56,6 +56,7 @@ import {
   readOrgQuotas,
   readPlatformAgentsMarker,
   writeOrgPrivacy,
+  writeOrgPrivacyServices,
   writeOrgProviderPolicy,
   writeOrgQuotas,
   writePlatformAgentsMarker,
@@ -598,6 +599,205 @@ describe('the provider policy (§120 t-742)', () => {
     expect(isSettingsWriteConflict(clash)).toBe(true);
     expect(isSettingsWriteConflict(unique)).toBe(false);
     expect(isSettingsWriteConflict(new Error('x'))).toBe(false);
+  });
+});
+
+describe('the approved privacy services (§128 t-1247)', () => {
+  /** A `$transaction` over one org row holding `settings` (`undefined` = no such org). */
+  function txOver(settings: unknown) {
+    const tx = {
+      org: {
+        findUnique: vi.fn().mockResolvedValue(settings === undefined ? null : { settings }),
+        update: vi.fn(),
+      },
+    };
+    const $transaction = vi.fn(async (fn: (t: typeof tx) => Promise<unknown>, _opts?: unknown) =>
+      fn(tx)
+    );
+    return { tx, db: { $transaction } as never, $transaction };
+  }
+
+  it('reads a stored list beside the grants', () => {
+    expect(
+      readOrgProviderPolicy({
+        providers: { approved: ['a'], jurisdictions: ['EU'], privacyServices: ['app.x'] },
+      })
+    ).toEqual({ approved: ['a'], jurisdictions: ['EU'], privacyServices: ['app.x'] });
+  });
+
+  it('fails closed on a malformed list: nothing approved, and no list at all', () => {
+    const policy = readOrgProviderPolicy(
+      { providers: { approved: ['a'], privacyServices: 'app.x' } },
+      { orgId: ORG_A },
+      mockLogger as never
+    );
+
+    expect(policy).toEqual({ approved: [] });
+    expect(policy).not.toHaveProperty('privacyServices');
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'Org provider policy is malformed; treating the org as approved for no provider',
+      expect.objectContaining({ orgId: ORG_A })
+    );
+  });
+
+  it('replaces only the list, leaving the grants, the countries and every other key as stored', async () => {
+    const { tx, db, $transaction } = txOver({
+      retention: { webhookRetentionDays: 7 },
+      providers: { approved: ['a', 'b'], jurisdictions: ['EU', 'UK'], privacyServices: ['old'] },
+    });
+
+    const written = await writeOrgPrivacyServices(ORG_A, ['new'], db);
+
+    expect($transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+    expect(written).toEqual({ ok: true, previous: ['old'], stored: ['new'], changed: true });
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: {
+        settings: {
+          retention: { webhookRetentionDays: 7 },
+          providers: {
+            approved: ['a', 'b'],
+            jurisdictions: ['EU', 'UK'],
+            privacyServices: ['new'],
+          },
+        },
+      },
+    });
+  });
+
+  it('adds the list to a slice that had none, keeping the grants', async () => {
+    const { tx, db } = txOver({ providers: { approved: ['a'] } });
+
+    const written = await writeOrgPrivacyServices(ORG_A, ['x'], db);
+
+    expect(written).toEqual({ ok: true, previous: [], stored: ['x'], changed: true });
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: { settings: { providers: { approved: ['a'], privacyServices: ['x'] } } },
+    });
+  });
+
+  it('creates the slice for an org that never had one', async () => {
+    const { tx, db } = txOver({ branding: { logo: 'x' } });
+
+    await writeOrgPrivacyServices(ORG_A, ['x'], db);
+
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: {
+        settings: { branding: { logo: 'x' }, providers: { approved: [], privacyServices: ['x'] } },
+      },
+    });
+  });
+
+  it('drops duplicates and sorts, so one set has one stored form', async () => {
+    const { tx, db } = txOver({ providers: { approved: [] } });
+
+    const written = await writeOrgPrivacyServices(ORG_A, ['b', 'a', 'b'], db);
+
+    expect(written).toMatchObject({ ok: true, stored: ['a', 'b'] });
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: { settings: { providers: { approved: [], privacyServices: ['a', 'b'] } } },
+    });
+  });
+
+  it('writes nothing when the same set arrives in another order', async () => {
+    const { tx, db } = txOver({ providers: { approved: [], privacyServices: ['a', 'b'] } });
+
+    const written = await writeOrgPrivacyServices(ORG_A, ['b', 'a'], db);
+
+    expect(written).toEqual({ ok: true, previous: ['a', 'b'], stored: ['a', 'b'], changed: false });
+    expect(tx.org.update).not.toHaveBeenCalled(); // test-review:accept no_arg_called — nothing changed, nothing written
+  });
+
+  it('removes the key for [], keeping the grants and the countries', async () => {
+    const { tx, db } = txOver({
+      providers: { approved: ['a'], jurisdictions: ['EU'], privacyServices: ['x'] },
+    });
+
+    const written = await writeOrgPrivacyServices(ORG_A, [], db);
+
+    expect(written).toEqual({ ok: true, previous: ['x'], stored: [], changed: true });
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: { settings: { providers: { approved: ['a'], jurisdictions: ['EU'] } } },
+    });
+  });
+
+  it('writes nothing for [] when there is no provider slice to remove a key from', async () => {
+    const { tx, db } = txOver({ branding: { logo: 'x' } });
+
+    const written = await writeOrgPrivacyServices(ORG_A, [], db);
+
+    expect(written).toEqual({ ok: true, previous: [], stored: [], changed: false });
+    expect(tx.org.update).not.toHaveBeenCalled(); // test-review:accept no_arg_called — nothing stored, nothing to remove
+  });
+
+  it.each([
+    ['a grant list that is not a list', { approved: 'a', privacyServices: ['x'] }],
+    ['a country restriction that is not a list', { approved: ['a'], jurisdictions: 'EU' }],
+    ['a key it does not know', { approved: ['a'], somethingNew: true }],
+    ['a slice that is not an object', 'garbage'],
+  ])('refuses %s, writing nothing', async (_label, slice) => {
+    const { tx, db } = txOver({ providers: slice });
+
+    expect(await writeOrgPrivacyServices(ORG_A, ['x'], db)).toEqual({
+      ok: false,
+      reason: 'policy_unreadable',
+    });
+    expect(tx.org.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a slice it cannot read even for [], so a revoke cannot overwrite it either', async () => {
+    const { tx, db } = txOver({ providers: { approved: 'a' } });
+
+    expect(await writeOrgPrivacyServices(ORG_A, [], db)).toEqual({
+      ok: false,
+      reason: 'policy_unreadable',
+    });
+    expect(tx.org.update).not.toHaveBeenCalled();
+  });
+
+  it('answers org_not_found for an org that does not exist, writing nothing', async () => {
+    const { tx, db } = txOver(undefined);
+
+    expect(await writeOrgPrivacyServices(ORG_A, ['x'], db)).toEqual({
+      ok: false,
+      reason: 'org_not_found',
+    });
+    expect(tx.org.update).not.toHaveBeenCalled();
+  });
+
+  it('lets writeOrgProviderPolicy replace the grants and countries while keeping a stored list', async () => {
+    const { tx, db } = txOver({
+      providers: { approved: ['a'], jurisdictions: ['EU'], privacyServices: ['x', 'y'] },
+    });
+
+    const written = await writeOrgProviderPolicy(
+      ORG_A,
+      { approved: ['b'], jurisdictions: null },
+      db
+    );
+
+    expect(written?.stored).toEqual({ approved: ['b'], privacyServices: ['x', 'y'] });
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: { settings: { providers: { approved: ['b'], privacyServices: ['x', 'y'] } } },
+    });
+  });
+
+  it('lets writeOrgProviderPolicy repair an unreadable slice whole, as before', async () => {
+    const { tx, db } = txOver({ providers: { approved: ['a'], privacyServices: 'garbled' } });
+
+    await writeOrgProviderPolicy(ORG_A, { approved: ['b'], jurisdictions: null }, db);
+
+    expect(tx.org.update).toHaveBeenCalledWith({
+      where: { id: ORG_A },
+      data: { settings: { providers: { approved: ['b'] } } },
+    });
   });
 });
 

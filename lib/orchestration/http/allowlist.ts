@@ -12,7 +12,7 @@
  * a reader of a module reasonably trusts what it says about itself, and the
  * error propagated from here.
  *
- * The orchestration layer has FIVE outbound planes. This allowlist governs one:
+ * The orchestration layer has SIX outbound planes. This allowlist governs one:
  *
  * | plane | destination control | applied |
  * | --- | --- | --- |
@@ -21,6 +21,7 @@
  * | webhook subscriptions | `checkSafeProviderUrl` in `attemptWebhookDelivery`, plus `isSafeProviderUrl` on create, update, backup import and `/test`; for a customer org, the resolved address too (`withOutboundDispatcher`) | **point of use** + write time |
  * | event hooks | `isSafeProviderUrl` on the action URL (`hooks/types.ts`); for a customer org, the resolved address too (`withOutboundDispatcher`, #1371) | write **and** dispatch time |
  * | escalation notifier, knowledge URL fetcher | `checkSafeProviderUrl`; the URL fetcher, for a customer org, the resolved address too (`withOutboundDispatcher`) | write **and** call time |
+ * | HTTP privacy detector (`createHttpPrivacyDetector`, §128) | `checkSafeProviderUrl` (`external`: public `https:` only; `self_hosted`: loopback and private allowed), the resolved address always (`createSafeDispatcher`), redirects refused; an `external` one only for an org that approved it | factory **and** every call |
  *
  * The LLM row is the one that carries prompts and documents off-box, and the
  * first version of this table omitted it — while asking readers to add a plane
@@ -53,7 +54,7 @@
  * against today's single-tenant install is judging groundwork by the absence of
  * the thing it is groundwork for.
  *
- * If you add a sixth outbound path, say so here. Nothing enforces that; this
+ * If you add a seventh outbound path, say so here. Nothing enforces that; this
  * table is a convention, which is exactly why the sentence it replaced went
  * unchallenged for so long.
  */

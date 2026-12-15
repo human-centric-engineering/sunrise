@@ -15,6 +15,7 @@
  * @see .context/privacy/llm-privacy-layer.md — *When an adapter fails*
  */
 import { logger } from '@/lib/logging';
+import { isPrivacyServiceApproved } from '@/lib/orchestration/llm/org-provider-policy';
 import {
   privacyPolicyPatchSchema,
   privacyPolicySchema,
@@ -35,8 +36,11 @@ import type {
   SensitivityInput,
 } from '@/lib/privacy/adapters/types';
 
-/** Why an adapter's contribution was lost. */
-export type AdapterFailureReason = 'timeout' | 'threw' | 'malformed' | 'aborted';
+/**
+ * Why an adapter's contribution was lost. `not_approved` (§128 t-1247): an
+ * `external` adapter the call's org has not approved, which was never called.
+ */
+export type AdapterFailureReason = 'timeout' | 'threw' | 'malformed' | 'aborted' | 'not_approved';
 
 export interface AdapterFailure {
   adapterId: string;
@@ -135,6 +139,57 @@ function errorName(err: unknown): string {
 }
 
 /**
+ * May an `external` adapter be sent this call's text (§128 t-1247)? Asked
+ * before every call to one, never after: a refused adapter is not started.
+ * `in_process` and `self_hosted` adapters need no approval and are not asked
+ * about.
+ *
+ * @returns `null` when it may; otherwise why not. `not_approved` when the
+ *   org has not approved it. When the approval could not be read in time —
+ *   the read runs under the adapter's own timeout and the call's deadline —
+ *   the read's own failure (`timeout`, `threw` or `aborted`), so an approved
+ *   service on a slow read is not reported as unapproved. Either way the
+ *   adapter is not called.
+ *
+ * Logged so that the normal state does not flood the log: an optional
+ * service most orgs have not approved is a debug line, a required one a
+ * warning (it changes what happens to the call). A refused detector is a
+ * failure in the result, which reaches the call's record and observers; a
+ * refused classifier is one only when no other classifier looked at the call
+ * (otherwise it is listed in `notApproved`, which the stage does not record).
+ */
+async function externalRefusal(
+  adapter: { id: string; jurisdiction: string | undefined },
+  orgId: string | undefined,
+  required: boolean,
+  kind: 'detector' | 'sensitivity classifier',
+  timeoutMs: number,
+  outer: AbortSignal | undefined
+): Promise<AdapterFailureReason | null> {
+  let approved: boolean;
+  try {
+    approved = await raceAdapter(() => isPrivacyServiceApproved(adapter, orgId), timeoutMs, outer);
+  } catch (err) {
+    const reason = classify(err, outer);
+    if (reason !== 'aborted') {
+      logger.warn(`privacy-adapters: ${kind} refused, the org's approval could not be read`, {
+        adapterId: adapter.id,
+        orgId,
+        required,
+        reason,
+        errorName: errorName(err),
+      });
+    }
+    return reason;
+  }
+  if (approved) return null;
+  const fields = { adapterId: adapter.id, orgId, required };
+  if (required) logger.warn(`privacy-adapters: ${kind} not approved for the org`, fields);
+  else logger.debug(`privacy-adapters: ${kind} not approved for the org`, fields);
+  return 'not_approved';
+}
+
+/**
  * Run every registered detector over `text`, in registry order, and merge
  * what they found.
  *
@@ -148,6 +203,11 @@ function errorName(err: unknown): string {
  * remaining detectors are reported `aborted` without being run. Each
  * detector's timeout bounds that detector only: the caller bounds the whole
  * pass by passing a deadline as `ctx.signal` (`AbortSignal.timeout()`).
+ *
+ * An `external` detector is run only when the call's org (`ctx.orgId`, else
+ * the org in tenant context) has approved it (§128 t-1247); otherwise it is
+ * not called and is listed `not_approved` with its `required` flag, so the
+ * stage treats it as it treats a failed detector.
  */
 export async function runPrivacyDetectors(
   text: string,
@@ -176,10 +236,25 @@ export async function runPrivacyDetectors(
   const externalCtx = { ...callCtx, knownValues: Object.freeze([]) };
 
   for (const registration of detectors) {
-    const { detector, id, egress, required, timeoutMs, entityTypes } = registration;
+    const { detector, id, egress, jurisdiction, required, timeoutMs, entityTypes } = registration;
     const base = egress === 'external' ? externalCtx : callCtx;
     if (outer?.aborted) {
       failures.push({ adapterId: id, required, reason: 'aborted' });
+      continue;
+    }
+    const refused =
+      egress === 'external'
+        ? await externalRefusal(
+            { id, jurisdiction },
+            rest.orgId,
+            required,
+            'detector',
+            timeoutMs,
+            outer
+          )
+        : null;
+    if (refused !== null) {
+      failures.push({ adapterId: id, required, reason: refused });
       continue;
     }
     try {
@@ -312,6 +387,12 @@ export interface ClassificationResult {
   /** Every category any classifier found, once each, sorted by category. */
   categories: ClassifiedCategory[];
   failures: AdapterFailure[];
+  /**
+   * Outside classifiers the call's org has not approved, which were not
+   * called (§128 t-1247). Not failures while another classifier looked at
+   * the call; when none did, they are in `failures` as `not_approved`.
+   */
+  notApproved: string[];
 }
 
 /** Thrown inside the runner when a classifier's answer is not a list of declared findings. */
@@ -352,7 +433,10 @@ function validateFindings(
  * categories it declared contributes nothing and is listed in `failures`. If
  * the call is abandoned (`ctx.signal`), every classifier still running is
  * reported `aborted`. Nothing about where in the call a category was found
- * comes back: policy acts on the whole call.
+ * comes back: policy acts on the whole call. An `external` classifier the
+ * call's org has not approved is not called (§128 t-1247): it is listed in
+ * `notApproved`, and is a `not_approved` failure only when no other
+ * classifier looked at the call.
  */
 export async function runSensitivityClassifiers(
   input: SensitivityInput,
@@ -376,10 +460,22 @@ export async function runSensitivityClassifiers(
     parts: Object.freeze(input.parts.map((p) => Object.freeze({ ...p }))),
   });
   const settled = await Promise.all(
-    classifiers.map(async ({ classifier, id, categories, timeoutMs }) => {
+    classifiers.map(async ({ classifier, id, egress, jurisdiction, categories, timeoutMs }) => {
       if (outer?.aborted) {
         return { id, ok: false as const, reason: 'aborted' as const };
       }
+      const refused =
+        egress === 'external'
+          ? await externalRefusal(
+              { id, jurisdiction },
+              rest.orgId,
+              false,
+              'sensitivity classifier',
+              timeoutMs,
+              outer
+            )
+          : null;
+      if (refused !== null) return { id, ok: false as const, reason: refused };
       try {
         const result: unknown = await raceAdapter(
           (signal) => classifier.classify(frozen, { ...rest, signal }),
@@ -402,8 +498,17 @@ export async function runSensitivityClassifiers(
   );
   const groups = new Map<SensitivityCategory, SensitivityGroup>();
   const failures: AdapterFailure[] = [];
+  const notApproved: string[] = [];
+  // An outside classifier the org has not approved is, for this org, not
+  // registered (ruling 4: skipped) — unless nothing else looked at the call,
+  // when it is a failure, so a strict policy still fails closed.
+  const anotherLooked = settled.some((o) => o.ok || o.reason !== 'not_approved');
   for (const outcome of settled) {
     if (!outcome.ok) {
+      if (outcome.reason === 'not_approved' && anotherLooked) {
+        notApproved.push(outcome.id);
+        continue;
+      }
       failures.push({ adapterId: outcome.id, required: false, reason: outcome.reason });
       continue;
     }
@@ -412,5 +517,5 @@ export async function runSensitivityClassifiers(
   const categories = [...groups]
     .map(([category, group]) => ({ category, group }))
     .sort((a, b) => a.category.localeCompare(b.category));
-  return { categories, failures };
+  return { categories, failures, notApproved };
 }
