@@ -134,6 +134,30 @@ describe('readEmbeddingSwitchRun', () => {
     });
   });
 
+  it('reads an org the cut-over moved (stored switched) as ready, and never answers switched', async () => {
+    mockPrisma.aiEmbeddingSwitch.findUnique.mockResolvedValue({
+      ...ROW,
+      state: 'done',
+      orgs: ROW.orgs.map((org) => ({ ...org, state: 'switched' })),
+    });
+
+    const run = await readEmbeddingSwitchRun('sw1');
+
+    expect(run?.orgs.map((o) => o.state)).toEqual(['ready', 'ready', 'ready']);
+    expect(JSON.stringify(run)).not.toContain('"state":"switched"');
+  });
+
+  it('still reads any state but ready or switched as embedding', async () => {
+    mockPrisma.aiEmbeddingSwitch.findUnique.mockResolvedValue({
+      ...ROW,
+      orgs: ROW.orgs.map((org) => ({ ...org, state: 'embedding' })),
+    });
+
+    const run = await readEmbeddingSwitchRun('sw1');
+
+    expect(run?.orgs.map((o) => o.state)).toEqual(['embedding', 'embedding', 'embedding']);
+  });
+
   it('answers the switch time once switched, and null for who started it once they are erased', async () => {
     mockPrisma.aiEmbeddingSwitch.findUnique.mockResolvedValue({
       ...ROW,
