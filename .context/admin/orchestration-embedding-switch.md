@@ -30,9 +30,11 @@ The card reads one `GET .../embeddings/switch` (`{ current, run, candidates }`) 
 
 **The estimate.** Picking a model posts the estimate once (`{ modelId, provider }`). The cost line reads "about $X, paid by the install, not charged to any organisation"; `estimatedCostUsd: null` reads "not known" (never `$0` or free); `local: true` reads "free". A refused estimate (422) shows through `<SaveError>` and the start stays disabled.
 
-**Nothing stored: no switch.** When `current` is `null`, or the estimate counts `chunks: 0`, there is nothing to re-embed. The card offers "Use this model", which `PATCH`es the settings with the matrix row's id, then reads the `GET` again: a new install picks its model with no switch. If the settings still answer `409 EMBEDDING_SWITCH_REQUIRED` (message vectors stored with no chunk, which `settings-guard.ts` counts), the refusal shows and the card offers "Start re-embedding" instead.
+**Nothing stored: no switch.** When `current` is `null`, or the estimate counts `chunks: 0`, there is nothing to re-embed. The card offers "Use this model", which `PATCH`es the settings with the matrix row's id, then reads the `GET` again: a new install picks its model with no switch. With no model in use the card never offers a start (the server would refuse it, `NO_CURRENT_MODEL`); if the page's matrix list lacks the picked model, it says so instead of saving. If the settings still answer `409 EMBEDDING_SWITCH_REQUIRED` (message vectors stored with no chunk, which `settings-guard.ts` counts), the refusal shows and the card offers "Start re-embedding" instead.
 
-**Cancel and Switch now** each open one dialog. The request is sent only from it, and the dialog stays open while it runs, so a refusal (any 409 or 422, with the server's message) shows inside it through `<SaveError>` (`.context/ui/form-errors.md`). Switch now sends `acceptUnfinished: true` only when documents are unfinished, and the dialog says what that does ("… will drop out of search for … until re-embedded"); with none it sends `false`. After a switch that answers `done`, the card reads the `GET` again for the new model in use.
+**Cancel and Switch now** each open one dialog. The request is sent only from it, and the dialog stays open while it runs, so a refusal (any 409 or 422, with the server's message) shows inside it through `<SaveError>` (`.context/ui/form-errors.md`). Switch now sends `acceptUnfinished: true` only when documents are unfinished, and the dialog says what that does ("… will drop out of search for … until re-embedded"); with none it sends `false`. After a switch that answers `done`, the card reads the `GET` again for the new model in use; after a refused switch it reads it again too, so a run that moved since the card last polled (a document arrived while `ready`, which the card does not poll) is shown as it is. A read that fails after a change that went through keeps the card and says the change went through.
+
+With no embedding model in the matrix, the picker says to add one in Provider Models.
 
 ## The per-org table
 
@@ -61,6 +63,7 @@ The card keeps its heading and shows, in place of its body, the server's message
 - Ready: "They are tried again every 15 minutes" reads "They keep being tried again in the background": the job backs off (15 minutes, doubling, to a day) after three tries.
 - After: the board's "1,204 older messages" reads "older messages": the `Run` carries no message count.
 - The provider is shown by its slug (`openai`, `ollama`), with no "(local)": the `GET` names the slug only.
+- After: the notice stays while the latest run is `done`. Its catching-up sentence names documents only while some are unfinished; the line about messages is a general one, since nothing reports when they are done.
 - Started today, the notice gives the time alone; otherwise the date and time.
 
 ## Testing

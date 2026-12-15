@@ -2557,7 +2557,10 @@
         "switching": "<strong>Switching to {to}.</strong> Each organisation moves in turn, and search keeps answering throughout.",
         "after": "<strong>Switched on {date} at {time}.</strong> Search answers from {to}. The old vectors have been removed.",
         "afterCatchingUp": "{count, plural, one {# document} other {# documents}} in {where} and older messages are still being re-embedded in the background.",
-        "afterMessages": "Older messages are being re-embedded in the background."
+        "afterMessages": "Older messages are re-embedded in the background after a switch.",
+        "noRowForModel": "This model is not in the list of models the settings can set. Reload the page and try again.",
+        "noModels": "No embedding models to choose from. Add an active model with the embedding capability and its dimensions in Provider Models.",
+        "refreshFailed": "The change went through, but the card could not be refreshed. Reload the page to see the latest."
       }
     },
     "shell": {

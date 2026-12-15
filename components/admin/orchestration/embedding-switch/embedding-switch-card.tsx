@@ -101,6 +101,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
   const readOnly = useSharedSettingsReadOnly();
   const [load, setLoad] = React.useState<Load>({ status: 'loading' });
   const [pollFailed, setPollFailed] = React.useState(false);
+  const [refreshFailed, setRefreshFailed] = React.useState(false);
   // Bumped after every poll, answered or not, so the effect schedules the next.
   const [polls, setPolls] = React.useState(0);
   const mounted = React.useRef(true);
@@ -112,12 +113,20 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
     };
   }, []);
 
-  const reload = React.useCallback(async (): Promise<void> => {
+  // `keepOnError`: a read after a change that went through. A failure then
+  // keeps what is shown and says so, rather than hiding the card.
+  const reload = React.useCallback(async (keepOnError = false): Promise<void> => {
     try {
       const view = await readView();
-      if (mounted.current) setLoad({ status: 'ready', view });
+      if (!mounted.current) return;
+      setRefreshFailed(false);
+      setLoad({ status: 'ready', view });
     } catch (err) {
       if (!mounted.current) return;
+      if (keepOnError) {
+        setRefreshFailed(true);
+        return;
+      }
       setLoad({
         status: 'failed',
         message: err instanceof APIClientError && err.status === 403 ? err.message : null,
@@ -175,13 +184,21 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
 
   const cutover = React.useCallback(
     async (acceptUnfinished: boolean) => {
-      const next = await apiClient.post<EmbeddingSwitchRun>(
-        API.ADMIN.ORCHESTRATION.EMBEDDING_SWITCH_CUTOVER,
-        { body: { acceptUnfinished } }
-      );
+      let next: EmbeddingSwitchRun;
+      try {
+        next = await apiClient.post<EmbeddingSwitchRun>(
+          API.ADMIN.ORCHESTRATION.EMBEDDING_SWITCH_CUTOVER,
+          { body: { acceptUnfinished } }
+        );
+      } catch (err) {
+        // A refusal (not ready, documents unfinished) means what the card
+        // shows is out of date: read the run again, then show the refusal.
+        await reload(true);
+        throw err;
+      }
       setRun(next);
       // The model in use changes at the switch: read it again.
-      if (next.state === 'done') await reload();
+      if (next.state === 'done') await reload(true);
     },
     [setRun, reload]
   );
@@ -210,6 +227,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
     const current = load.view.current;
     body = (
       <div className="space-y-3">
+        {refreshFailed && <p className="text-muted-foreground text-xs">{t('refreshFailed')}</p>}
         <Row label={t('inUse')}>
           {current
             ? inProgress
@@ -238,7 +256,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
               options={options}
               readOnly={readOnly}
               onStarted={setRun}
-              onChangedDirectly={reload}
+              onChangedDirectly={() => reload(true)}
             />
           </>
         )}

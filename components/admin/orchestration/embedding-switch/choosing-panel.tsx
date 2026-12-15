@@ -83,11 +83,7 @@ export function ChoosingPanel({
     candidate &&
     options.find((o) => o.modelId === candidate.modelId && o.providerSlug === candidate.provider);
   const direct =
-    !mustSwitch &&
-    estimate !== null &&
-    (view.current === null || estimate.chunks === 0) &&
-    directOption !== undefined &&
-    directOption !== null;
+    !mustSwitch && estimate !== null && (view.current === null || estimate.chunks === 0);
 
   async function pick(key: string): Promise<void> {
     setPicked(key);
@@ -96,7 +92,10 @@ export function ChoosingPanel({
     setMustSwitch(false);
     save.clear();
     const chosen = view.candidates.find((c) => candidateKey(c) === key);
-    if (!chosen) return;
+    if (!chosen) {
+      setEstimating(false);
+      return;
+    }
     setEstimating(true);
     try {
       const answer = await apiClient.post<EmbeddingSwitchEstimate>(
@@ -129,8 +128,12 @@ export function ChoosingPanel({
   }
 
   async function changeDirectly(): Promise<void> {
-    if (!directOption) return;
     save.clear();
+    if (!directOption) {
+      // The page's matrix list lacks this model: the settings take a row id.
+      save.show(t('noRowForModel'));
+      return;
+    }
     setSubmitting(true);
     try {
       await apiClient.patch(API.ADMIN.ORCHESTRATION.SETTINGS, {
@@ -193,6 +196,9 @@ export function ChoosingPanel({
             </option>
           ))}
         </select>
+        {view.candidates.length === 0 && (
+          <p className="text-muted-foreground text-xs">{t('noModels')}</p>
+        )}
       </div>
 
       {estimating && <p className="text-muted-foreground text-sm">{t('estimating')}</p>}
