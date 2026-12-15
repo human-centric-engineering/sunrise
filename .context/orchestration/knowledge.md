@@ -57,6 +57,8 @@ CREATE INDEX "idx_message_embedding_384"
     WHERE "embeddingDimension" = 384;
 ```
 
+**Upgrading an install already on such a width** (its columns sized by the old `embeddings:reset`): the width-free migration keeps the vectors and records their width, but core builds no index for it, so ship this migration with the upgrade or search refuses the model. `SELECT DISTINCT "embeddingDimension" FROM ai_knowledge_chunk` shows the widths stored.
+
 The names, the cast and the `WHERE` must be exactly these: search finds the index by name and checks the definition, and the planner uses it only when the cast and predicate match the query. Widths up to 2,000 only. Add a drift probe for each in `lib/app/db-drift.ts` (`indexExists('idx_knowledge_embedding_384', 'WHERE ("embeddingDimension" = 384)')`), and strip any `DROP INDEX` for them from a generated migration.
 
 ### Running a local embedding model
