@@ -957,7 +957,7 @@ Returns chunk metadata plus a 2D UMAP projection of each chunk's 1,536-dimension
 }
 ```
 
-**Edge cases.** Below `minUsefulPoints` (10) chunks, the route returns the chunks with `x: 0, y: 0` and `stats.projectable: false` — UMAP is skipped because the percentile of one or two adjacent-distance pairs is meaningless. Reads the pgvector column via raw SQL (the `Unsupported("vector(1536)")` Prisma type can't be selected via the typed client). Malformed vector rows are dropped defensively, logged with `logger.warn`, and counted in `stats.droppedMalformed` — one bad row never blocks the rest of the projection.
+**Edge cases.** Below `minUsefulPoints` (10) chunks, the route returns the chunks with `x: 0, y: 0` and `stats.projectable: false` — UMAP is skipped because the percentile of one or two adjacent-distance pairs is meaningless. Reads the pgvector column via raw SQL (the `Unsupported("vector")` Prisma type can't be selected via the typed client). The column holds vectors of any width (§132 t-1251), and UMAP cannot compare vectors of different lengths, so only the most common width in scope is projected: `stats.dimension` names it and `stats.otherWidthsOmitted` counts the embedded chunks left out. Malformed vector rows are dropped defensively, logged with `logger.warn`, and counted in `stats.droppedMalformed` — one bad row never blocks the rest of the projection.
 
 **Auth:** `withAdminAuth` + `adminLimiter` (UMAP compute is non-trivial — a request per few seconds is fine, hammering it isn't).
 

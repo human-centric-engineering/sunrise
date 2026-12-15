@@ -101,16 +101,17 @@ async function main(): Promise<void> {
     const embStr = `[${embedding.join(',')}]`;
     await prisma.$executeRawUnsafe(
       `INSERT INTO ai_knowledge_chunk (
-        id, "chunkKey", "documentId", content, embedding,
+        id, "chunkKey", "documentId", content, embedding, "embeddingDimension",
         "chunkType", "embeddedAt", "orgId"
       ) VALUES (
-        gen_random_uuid()::text, $1, $2, $3, $4::vector,
+        gen_random_uuid()::text, $1, $2, $3, $4::vector, $5,
         'smoke', NOW(), (SELECT "orgId" FROM ai_knowledge_document WHERE id = $2)
       )`,
       chunkKey,
       doc.id,
       content,
-      embStr
+      embStr,
+      embedding.length
     );
   };
 

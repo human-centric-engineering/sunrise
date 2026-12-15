@@ -12,17 +12,54 @@ Two related concepts that determine where vectors live and how they're sized.
 
 `AiOrchestrationSettings.activeEmbeddingModelId` is a nullable FK to `AiProviderModel`. When set, it's the single source of truth for which model the embedder uses and which dimension it produces; when null, the legacy provider-priority resolver runs (Voyage → OpenAI-compatible, each asked for 1536-dimension vectors). It never picks a local provider, because no local model makes vectors that wide: see [Running a local embedding model](#running-a-local-embedding-model).
 
-`resolveActiveEmbeddingConfig()` in `embedder.ts` reads this FK, loads the matrix row, and validates six gates: model row exists, `isActive: true`, `capabilities ∋ 'embedding'`, `dimensions > 0`, a matching active `AiProviderConfig` exists, and that config has a usable `baseUrl` (Voyage gets a canonical URL when missing). Failing any gate falls back to the legacy chain with a warning log naming the gate — the picked model isn't usable, so we don't break embeddings outright. **Except a pick whose recorded width is not 1536 and whose provider is the problem** (t-1011). `embeddings:reset` sizes the columns from `getActiveEmbeddingModelSummary()`, which checks the model row only (active, `embedding`, a width), so such a pick is one the columns were sized for, and the chain's 1536-dimension vectors cannot be stored there. Failing the provider or base-URL gate throws `EmbeddingSetupError`, naming the model and the missing step (for a provider-slug mismatch, the slug it needs), rather than send the text to the chain's provider for nothing. A pick that fails one of the summary's own gates (inactive, no `embedding`, no width) falls back as before, because a reset sizes the columns to 1536 for it; until that reset, upload reaches pgvector's width error and search refuses first. A failed provider read also falls back.
+`resolveActiveEmbeddingConfig()` in `embedder.ts` reads this FK, loads the matrix row, and validates six gates: model row exists, `isActive: true`, `capabilities ∋ 'embedding'`, `dimensions > 0`, a matching active `AiProviderConfig` exists, and that config has a usable `baseUrl` (Voyage gets a canonical URL when missing). Failing any gate falls back to the legacy chain with a warning log naming the gate — the picked model isn't usable, so we don't break embeddings outright. **Except a pick whose recorded width is not 1536 and whose provider is the problem** (t-1011). `getActiveEmbeddingModelSummary()` checks the model row only (active, `embedding`, a width), and such a pick is the model the corpus is being embedded with: the chain's 1536-dimension vectors from another model would be stored beside it and never match its searches. Failing the provider or base-URL gate throws `EmbeddingSetupError`, naming the model and the missing step (for a provider-slug mismatch, the slug it needs), rather than send the text to the chain's provider for nothing. A pick that fails one of the summary's own gates (inactive, no `embedding`, no width) falls back as before. A failed provider read also falls back. (The error's wording still says `embeddings:reset` sizes the columns; it no longer does — see below. The switch, §132 t-1252 to t-1254, rewrites that guidance.)
 
-**Switching models is a multi-step operation.** pgvector locks dimension at the column level, so:
+**Switching models.** The vector columns hold any width (§132 t-1251), and search reads only rows of the model in use, so a new pick never breaks a query: until the corpus is embedded again with it, search answers from the rows of that model, which at first are none. Until the switch lands (§132 t-1252 to t-1254), the steps are:
 
-1. Admin picks a new active model on the orchestration settings page.
-2. Operator runs `npm run embeddings:reset` (drops + recreates the vector columns at the new dim, truncates `ai_knowledge_chunk` / `ai_knowledge_document` / `ai_message_embedding`, rebuilds HNSW indexes — **only those three tables**, never `db:reset`).
+1. Admin picks a new active model on the orchestration settings page. Its width must have a search index ([Embedding widths and their indexes](#embedding-widths-and-their-indexes)); search refuses one that has none.
+2. Operator runs `npm run embeddings:reset` (truncates `ai_knowledge_chunk` / `ai_knowledge_document` / `ai_message_embedding` — **only those three tables**, never `db:reset`). It resizes nothing, but until the switch lands it is still the way back to a searchable corpus: nothing re-embeds the old model's rows (Generate Embeddings and the message backfill embed only what has no vector), and re-uploading an unchanged file is refused as a duplicate while its old document stands.
 3. Operator re-uploads documents through the admin UI.
 
-Skipping step 2 doesn't silently produce wrong results — search calls `assertActiveModelMatchesStoredVectors()` first, which `groupBy`'s the corpus by `embeddingDimension` and throws a directive error pointing at the reset script when any group disagrees with the active model. The error names each mismatched dimension with its chunk count and one exemplar model id, so a partially-re-embedded corpus (some chunks at the old dim, some at the new) is caught — not just the single-sample-row case. The settings form surfaces the same notice inline after a dim-changing save.
+**A model whose vectors are not the width it was resolved at is refused before anything is stored** (`embedding_dimension_mismatch`, a `ProviderError` thrown by `embedText()` and `embedBatch()` after the call's cost is logged, since the vendor billed it). The message names the model, both widths and the remedy. It compares the vectors with the model the embedder resolved.
 
-**A model whose vectors are not the width it was resolved at is refused before anything is stored** (`embedding_dimension_mismatch`, a `ProviderError` thrown by `embedText()` and `embedBatch()` after the call's cost is logged, since the vendor billed it). The message names the model, both widths and the remedy. It compares the vectors with the model, not with the columns: a pick changed without step 2 still reaches pgvector on upload (`expected 1536 dimensions, not 768`), and search refuses it first, as above.
+### Embedding widths and their indexes
+
+`ai_knowledge_chunk.embedding` and `ai_message_embedding.embedding` are plain `vector` columns: rows of any width sit side by side, each recording the `embeddingModel`, `embeddingProvider` and `embeddingDimension` that made it. A CHECK on each table (`ai_knowledge_chunk_embedding_dimension_matches`, `ai_message_embedding_dimension_matches`) keeps `embeddingDimension` equal to the vector's own width, so a writer must record it.
+
+An HNSW index serves one width, so each table has one **partial expression index per width**: `idx_knowledge_embedding_<N>` and `idx_message_embedding_<N>`, on `embedding::vector(N)` where `"embeddingDimension" = N`. **Core ships 768, 1024 and 1536** (`CORE_EMBEDDING_INDEX_WIDTHS` in `embedding-dimensions.ts`, the one list; drift probes A3 and A4 derive from it). No 3072 (`halfvec`) index: search refuses models wider than 2,000 (t-1251's recorded call).
+
+**Both searches ask by model.** Before it queries, a search calls `assertSearchableEmbeddingModel({ modelId, dimensions })`, which refuses a width with no index on both tables (`EmbeddingWidthNotIndexedError`, naming the width and this recipe) — never a sequential scan in its place. Whether a width has an index is read from `pg_indexes` (`isEmbeddingWidthSupported(width)`), so an app's own index counts with no code change. Knowledge search checks a pinned model before it embeds the query, so a refusal costs nothing. The SQL the guard admits (`embeddingSearchSql`) is the one both searches use:
+
+```sql
+WHERE (c."embeddingModel" = $model OR c."embeddingModel" IS NULL) AND c."embeddingDimension" = N
+  AND (CASE WHEN c."embeddingDimension" = N THEN (c.embedding::vector(N) <=> $query::vector(N)) END) < $threshold
+ORDER BY (c.embedding::vector(N) <=> $query::vector(N))
+```
+
+A row of another model is never compared, whatever its width; two models of the same width do not see each other's rows. Rows with no recorded model (from before the column existed) count as the model in use, as they always were. `N` is written into the SQL, never bound: a cast's width cannot be a parameter, and the planner proves a partial index's predicate only against a constant.
+
+**What the indexes serve.** Conversation search orders by the distance alone, so its width's index serves it. Knowledge search's default ranking orders by distance plus a keyword boost, and hybrid by a blended score; no HNSW index can serve either order, so knowledge search scans the model's rows at its width and sorts them, exactly as before (the old single index served it no better). Whether to make it approximate for scale is an open call on t-1251.
+
+#### Adding an index for another width
+
+A model whose width core does not index (say `nomic-embed-text` truncated to 512, or a 384-wide local model) needs one index on each table, in **your app's own migration** — never an edit to Sunrise's:
+
+```sql
+-- prisma/migrations/<timestamp>_embedding_width_384/migration.sql
+CREATE INDEX "idx_knowledge_embedding_384"
+    ON "ai_knowledge_chunk" USING hnsw (("embedding"::vector(384)) vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64)
+    WHERE "embeddingDimension" = 384;
+
+CREATE INDEX "idx_message_embedding_384"
+    ON "ai_message_embedding" USING hnsw (("embedding"::vector(384)) vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64)
+    WHERE "embeddingDimension" = 384;
+```
+
+**Upgrading an install already on such a width** (its columns sized by the old `embeddings:reset`): the width-free migration keeps the vectors and records their width, but core builds no index for it, so ship this migration with the upgrade or search refuses the model. `SELECT DISTINCT "embeddingDimension" FROM ai_knowledge_chunk` shows the widths stored.
+
+The names, the cast and the `WHERE` must be exactly these: search finds the index by name and checks the definition, and the planner uses it only when the cast and predicate match the query. Widths up to 2,000 only. Add a drift probe for each in `lib/app/db-drift.ts` (`indexExists('idx_knowledge_embedding_384', 'WHERE ("embeddingDimension" = 384)')`), and strip any `DROP INDEX` for them from a generated migration.
 
 ### Running a local embedding model
 
@@ -33,10 +70,10 @@ A local model keeps document and reply text on infrastructure you run. It is the
 1. **Run the model.** Install Ollama, start it, and pull the model: `ollama pull nomic-embed-text` (about 275 MB; 768 dimensions). `mxbai-embed-large` (1,024) is the other seeded choice.
 2. **Add the provider** under Orchestration → Providers → **Ollama**. Keep the preset slug, `ollama-local`. The base URL is `http://localhost:11434/v1`, **Local** is on, and no key is needed.
 3. **Pick the model** on Orchestration → Settings → Active embedding model. A picked model is used only through an active provider whose slug is the model's provider slug, and the seeded Ollama rows are filed under `ollama-local`. A model you add yourself needs its real `dimensions` and the `embedding` capability.
-4. **Run `npm run embeddings:reset`.** It sizes the vector columns for the model, and empties `ai_knowledge_chunk`, `ai_knowledge_document` (with its tags, agent grants and revisions) and `ai_message_embedding`.
+4. **Run `npm run embeddings:reset`.** It empties `ai_knowledge_chunk`, `ai_knowledge_document` (with its tags, agent grants and revisions) and `ai_message_embedding`. It no longer resizes anything — search reads only the picked model's rows, so old rows are ignored, not broken — but nothing re-embeds them either, so until the switch lands (§132 t-1252) emptying and re-uploading is how the corpus comes back. `nomic-embed-text` (768) and `mxbai-embed-large` (1,024) have core indexes.
 5. **Put the corpus back.** Re-upload every document. The patterns knowledge comes back from the knowledge page's manage tab: **Load Patterns**, then **Generate Embeddings**. Chat replies are embedded again by the backfill, newest first, 25 per org per 15-minute tick.
 
-**The switching cost** is step 4 and step 5. The stored vectors were made by a different model and cannot be searched with this one, so every change of model, either way, empties those tables and needs the corpus uploaded and embedded again. Back up the tables first if you may switch back: `pg_dump --data-only` of the tables above, restored after a reset at the old width, brings the old vectors back without paying to embed them again.
+**The switching cost** is step 4 and step 5. The stored vectors were made by a different model and cannot be searched with this one, so every change of model, either way, needs the corpus uploaded and embedded again. Back up the tables first if you may switch back: `pg_dump --data-only` of the tables above, restored after a reset, brings the old vectors back without paying to embed them again.
 
 **Adding Ollama changes nothing until its model is picked.** An install that relied on a bare `OPENAI_API_KEY` is told to add OpenAI as a provider first, not to pick the local model and empty its knowledge base. With no model picked, the chain never picks a local provider (t-1011), so an install that adds Ollama to try a local chat model keeps embedding with its OpenAI-compatible provider. An install whose only provider is local is told to pick its model (`EmbeddingSetupError`, a `NoProviderConfiguredError`). The embedding status reports `none_configured` with the step in `providerSetupMessage`, and the knowledge page's banner shows it in place of "add a provider", which would send the operator to a cloud vendor, even when every chunk is embedded (a search still embeds its query). An org whose policy refuses every provider the fallback could use is told the same when a local provider is set up: the pick is not filtered by the rule. An install that added Ollama to keep text local, and forgot step 3, keeps using the provider it had: under the `local_only` policy the privacy layer refuses that call (`EMBEDDINGS_LOCAL_ONLY`), and the privacy settings page warns that the embedder is not local.
 
@@ -426,9 +463,11 @@ Both surfaces mirror the runtime resolver in `lib/orchestration/knowledge/resolv
 
 **Don't** import from `next/*` inside `lib/orchestration/knowledge/` — keep it platform-agnostic. HTTP wrapping lives in `app/api/v1/admin/orchestration/knowledge/*`.
 
-**Don't** change `activeEmbeddingModelId` and skip `npm run embeddings:reset`. Search will refuse to run (`assertActiveModelMatchesStoredVectors` throws) and the message-embedder will crash on the `::vector` cast; both are intentional fail-fast paths, not bugs.
+**Don't** pick a model whose width has no index without adding one ([recipe](#adding-an-index-for-another-width)). Search refuses it (`EmbeddingWidthNotIndexedError`); that is the intended fail-fast path, not a bug.
 
-**Don't** run `npm run db:reset` to "fix" a dim mismatch — it wipes users, sessions, settings, providers, and every other table. `npm run embeddings:reset` is narrowly scoped to the three embedding/chunk/document tables.
+**Don't** write a vector without its `embeddingDimension`. The CHECK refuses the row, and search could not find it.
+
+**Don't** run `npm run db:reset` to "fix" a width problem — it wipes users, sessions, settings, providers, and every other table. `npm run embeddings:reset` is narrowly scoped to the three embedding/chunk/document tables.
 
 ## Forks with their own vector table
 
@@ -436,15 +475,18 @@ The platform knowledge base is a **global** asset, and per-user scoping inside i
 is an anti-pattern (above). A fork that needs user-scoped embeddings therefore
 adds its own `vector(...)` table — that is the intended path, not a workaround.
 
-It inherits the dimension trap with it. `pgvector` fixes dimension at the column
-level, so an operator changing the active embedding model without re-embedding
-breaks every query against that table with a cast error, after paying for the
-embedding round trip. The cause (a settings change, possibly weeks earlier) is
+It inherits the dimension trap with it when its column is `vector(N)`: `pgvector`
+fixes dimension at the column level, so an operator changing the active
+embedding model without re-embedding breaks every query against that table with
+a cast error, after paying for the embedding round trip. (Core's own tables
+no longer have the trap: see [Embedding widths and their indexes](#embedding-widths-and-their-indexes).
+A fork table can follow the same shape, and filter by model as core does.) The cause (a settings change, possibly weeks earlier) is
 far from the symptom, which is what makes it expensive rather than merely broken.
 
 Use `assertStoredVectorDimensions()` from
-`lib/orchestration/knowledge/embedding-dimensions.ts` — the same guard the
-knowledge corpus uses, with the storage passed in as two closures:
+`lib/orchestration/knowledge/embedding-dimensions.ts` — the width guard the
+knowledge corpus used before its columns held any width, with the storage
+passed in as two closures:
 
 ```typescript
 import { assertStoredVectorDimensions } from '@/lib/orchestration/knowledge/embedding-dimensions';
@@ -490,5 +532,6 @@ that is not a Prisma model at all.
 - [Streaming Chat](./chat.md) — `buildContext` uses `getPatternDetail` for locked-context injection
 - [Knowledge Base UI](../admin/orchestration-knowledge-ui.md) — admin interface documentation
 - `prisma/schema/` — `AiKnowledgeBase`, `AiKnowledgeDocument`, `AiKnowledgeChunk`, `AiMessageEmbedding` models
-- `scripts/embeddings-reset.ts` — narrowly-scoped reset script invoked by `npm run embeddings:reset`
+- `scripts/embeddings-reset.ts` — narrowly-scoped reset script invoked by `npm run embeddings:reset` (empties; resizes nothing)
+- `scripts/smoke/embedding-widths.ts` — `npm run smoke:embedding-widths`: four models, three widths, the model filter, the refusal and each index's `EXPLAIN` on a real database
 - `lib/validations/orchestration.ts` — `knowledgeSearchSchema`, `listDocumentsQuerySchema`, `confirmDocumentPreviewSchema`

@@ -2,20 +2,23 @@
  * Tests for `scripts/embeddings-reset.ts` (`npm run embeddings:reset`).
  *
  * The script's top-level `main()` fires at import time, so each test mocks
- * the dependencies and dynamically imports it. What matters: the destructive
- * steps run in an order the database accepts, at the active model's
- * dimension; every reply's embedding retry time and count are cleared, so
- * none waits out a back-off earned under the old model (§127 t-1016); and a
- * refusal at the prompt changes nothing.
+ * the dependencies and dynamically imports it. What matters: it empties the
+ * three tables and resizes nothing — no `ALTER TABLE`, no index dropped or
+ * built, since the columns hold any width (§132 t-1251); it warns when the
+ * active model's width has no search index; every reply's embedding retry time
+ * and count are cleared, so none waits out a back-off earned under the old
+ * model (§127 t-1016); and a refusal at the prompt changes nothing.
  *
  * @see scripts/embeddings-reset.ts
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { pgIndexesWith } from '@/tests/helpers/embedding-index-catalog';
 
 const mockExecute = vi.fn();
 const mockLoggerInfo = vi.fn();
 const mockLoggerError = vi.fn();
+const mockLoggerWarn = vi.fn();
 const mockActiveModel = vi.fn();
 const mockAnswer = vi.fn();
 
@@ -27,6 +30,9 @@ vi.mock('@/lib/db/client', () => ({
     aiKnowledgeDocument: { count: vi.fn(async () => 1) },
     aiMessageEmbedding: { count: vi.fn(async () => 7) },
     $executeRawUnsafe: (...args: unknown[]) => mockExecute(...args),
+    // The pg_indexes read behind isEmbeddingWidthSupported: core widths only.
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      pgIndexes(strings, ...values),
     $disconnect: vi.fn(async () => undefined),
   },
 }));
@@ -40,8 +46,10 @@ vi.mock('readline/promises', () => ({
 }));
 
 vi.mock('@/lib/logging', () => ({
-  logger: { info: mockLoggerInfo, error: mockLoggerError, debug: vi.fn(), warn: vi.fn() },
+  logger: { info: mockLoggerInfo, error: mockLoggerError, debug: vi.fn(), warn: mockLoggerWarn },
 }));
+
+const pgIndexes = pgIndexesWith();
 
 async function runScript(): Promise<void> {
   await import('@/scripts/embeddings-reset');
@@ -69,41 +77,51 @@ describe('scripts/embeddings-reset', () => {
     process.argv = argv;
   });
 
-  it('with --yes: truncates, clears every reply’s retry time, then rebuilds at the active dimension', async () => {
+  it('with --yes: truncates, then clears every reply’s retry time, and resizes nothing', async () => {
     process.argv = [...argv, '--yes'];
 
     await runScript();
 
     const sent = statements();
-    const at = (pattern: RegExp) => sent.findIndex((s) => pattern.test(s));
-    const truncate = at(
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatch(
       /^TRUNCATE TABLE "ai_knowledge_chunk", "ai_knowledge_document", "ai_message_embedding"/
     );
-    const clear = at(/^UPDATE "ai_message" SET "embeddingRetryAt" = NULL, "embeddingFailures" = 0/);
-    const rebuild = at(/ADD COLUMN "embedding" vector\(1024\) NOT NULL/);
-    expect(truncate).toBeGreaterThan(-1);
-    expect(clear).toBeGreaterThan(truncate);
-    expect(rebuild).toBeGreaterThan(clear);
-    // Only the rows that have one: a reply that never failed is left alone.
-    expect(sent[clear]).toMatch(
-      /WHERE "embeddingRetryAt" IS NOT NULL OR "embeddingFailures" <> 0$/
+    expect(sent[1]).toMatch(
+      /^UPDATE "ai_message" SET "embeddingRetryAt" = NULL, "embeddingFailures" = 0/
     );
-    expect(at(/^CREATE INDEX "idx_message_embedding"/)).toBeGreaterThan(rebuild);
+    // Only the rows that have one: a reply that never failed is left alone.
+    expect(sent[1]).toMatch(/WHERE "embeddingRetryAt" IS NOT NULL OR "embeddingFailures" <> 0$/);
+    // The columns hold any width (§132 t-1251): no DDL on them or their indexes.
+    expect(sent.join('\n')).not.toMatch(/ALTER TABLE|DROP INDEX|CREATE INDEX|ADD COLUMN/);
     expect(mockLoggerInfo).toHaveBeenCalledWith('✅ Embeddings reset complete', {
       dimensions: 1024,
     });
+    expect(mockLoggerWarn).not.toHaveBeenCalled();
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
-  it('falls back to 1536 dimensions when no embedding model is active', async () => {
+  it('reports 1536 dimensions when no embedding model is active', async () => {
     process.argv = [...argv, '--yes'];
     mockActiveModel.mockResolvedValue(null);
 
     await runScript();
 
-    expect(statements()).toContain(
-      'ALTER TABLE "ai_message_embedding" ADD COLUMN "embedding" vector(1536) NOT NULL'
+    expect(mockLoggerInfo).toHaveBeenCalledWith('   target dimension: 1536');
+    expect(statements().join('\n')).not.toMatch(/ALTER TABLE/);
+  });
+
+  it('warns when the active model’s width has no search index', async () => {
+    process.argv = [...argv, '--yes'];
+    mockActiveModel.mockResolvedValue({ modelId: 'all-minilm', dimensions: 384 });
+
+    await runScript();
+
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      expect.stringMatching(/no search index serves 384 dimensions/)
     );
+    // A warning, not a refusal: emptying the tables is still the operator's call.
+    expect(statements()).toHaveLength(2);
   });
 
   it('changes nothing when the operator does not answer yes', async () => {

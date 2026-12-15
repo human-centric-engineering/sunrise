@@ -1,14 +1,18 @@
 /**
- * Reset embedding storage to match the currently-active embedding model.
+ * Throw every stored embedding away, to start again with the active model.
  *
- * Use when you've changed `AiOrchestrationSettings.activeEmbeddingModelId`
- * to a model with a different output dimension, or when you want to
- * forcibly re-embed the corpus from scratch with the configured model.
+ * The vector columns hold any width (§132 t-1251), so a change of model no
+ * longer needs this: search reads only rows of the model in use. It stays for
+ * an operator who wants to discard everything and re-upload. It resizes
+ * nothing and issues no `ALTER TABLE`: the columns and their per-width
+ * indexes are the migrations' business, and at `TENANCY_MODE=multi` the app's
+ * role does not own the tables. It warns when the active model's width has no
+ * search index, since search refuses such a model.
  *
  * SCOPE — touches three tables only:
- *   - `ai_knowledge_chunk`           (vector column resized + table truncated)
+ *   - `ai_knowledge_chunk`           (truncated)
  *   - `ai_knowledge_document`        (truncated; cascades to tags + agent grants)
- *   - `ai_message_embedding`         (vector column resized + table truncated)
+ *   - `ai_message_embedding`         (truncated)
  *
  * Never touches `user`, `session`, `account`, `ai_orchestration_settings`,
  * provider configs, models, agents, capabilities, workflows, conversations,
@@ -27,6 +31,7 @@ dotenv.config({ path: '.env' });
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import { isEmbeddingWidthSupported } from '@/lib/orchestration/knowledge/embedding-dimensions';
 
 const FALLBACK_DIMENSIONS = 1536;
 
@@ -78,9 +83,15 @@ async function main(): Promise<void> {
   logger.info(`     • TRUNCATE ai_knowledge_chunk            (${chunkCount} rows)`);
   logger.info(`     • TRUNCATE ai_knowledge_document         (${docCount} rows)`);
   logger.info(`     • TRUNCATE ai_message_embedding          (${msgEmbedCount} rows)`);
-  logger.info(`     • DROP+RECREATE vector(${target.dimensions}) on both tables`);
-  logger.info(`     • REBUILD HNSW indexes on both tables`);
   logger.info('   untouched: users, settings, providers, models, agents, workflows, …');
+  logger.info('   the vector columns and their indexes are left as they are');
+  if (!(await isEmbeddingWidthSupported(target.dimensions))) {
+    logger.warn(
+      `   ⚠ no search index serves ${target.dimensions} dimensions: search will refuse this ` +
+        'model until one exists (.context/orchestration/knowledge.md, "Adding an index for ' +
+        'another width")'
+    );
+  }
 
   if (!skipConfirm) {
     const ok = await confirm(`\n   Continue? Type "yes" to proceed (anything else aborts): `);
@@ -90,14 +101,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const dim = target.dimensions;
-
-  // 1) Drop dependent HNSW indexes — they reference the embedding columns
-  // we're about to drop, so they have to go first.
-  await prisma.$executeRawUnsafe(`DROP INDEX IF EXISTS "idx_knowledge_embedding"`);
-  await prisma.$executeRawUnsafe(`DROP INDEX IF EXISTS "idx_message_embedding"`);
-
-  // 2) Truncate the data. Documents cascade to chunks via ON DELETE
+  // 1) Truncate the data. Documents cascade to chunks via ON DELETE
   // CASCADE; we also list chunks explicitly to be defensive. Message
   // embeddings are independent.
   await prisma.$executeRawUnsafe(
@@ -110,37 +114,7 @@ async function main(): Promise<void> {
       `WHERE "embeddingRetryAt" IS NOT NULL OR "embeddingFailures" <> 0`
   );
 
-  // 3) Rebuild the embedding columns at the target dimension. Chunks
-  // use a nullable column (seeder writes content first, embeds later);
-  // message embeddings require NOT NULL because they're always inserted
-  // alongside a generated vector.
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "ai_knowledge_chunk" DROP COLUMN IF EXISTS "embedding"`
-  );
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "ai_knowledge_chunk" ADD COLUMN "embedding" vector(${dim})`
-  );
-
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "ai_message_embedding" DROP COLUMN IF EXISTS "embedding"`
-  );
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "ai_message_embedding" ADD COLUMN "embedding" vector(${dim}) NOT NULL`
-  );
-
-  // 4) Rebuild the HNSW indexes. m=16 / ef_construction=64 mirrors the
-  // values in the original migrations so re-created indexes have the
-  // same performance characteristics.
-  await prisma.$executeRawUnsafe(
-    `CREATE INDEX "idx_knowledge_embedding" ON "ai_knowledge_chunk" ` +
-      `USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)`
-  );
-  await prisma.$executeRawUnsafe(
-    `CREATE INDEX "idx_message_embedding" ON "ai_message_embedding" ` +
-      `USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)`
-  );
-
-  logger.info('✅ Embeddings reset complete', { dimensions: dim });
+  logger.info('✅ Embeddings reset complete', { dimensions: target.dimensions });
   logger.info('   Next steps:');
   logger.info('     1. Re-upload documents via the admin UI (knowledge tab), or');
   logger.info('     2. Run `npm run db:seed:embeddings` if you have a seeder set up.');

@@ -4,7 +4,10 @@
  * GET /api/v1/admin/orchestration/knowledge/embeddings
  *
  * Returns chunk metadata plus a 2D UMAP projection of each chunk's
- * 1,536-dimension embedding vector. Drives the "Embedding space" view
+ * embedding vector, for the width most of the stored vectors have: the
+ * column holds vectors of any width side by side (§132 t-1251), and UMAP
+ * cannot compare vectors of different lengths. `stats.dimension` names the
+ * width projected and `stats.otherWidthsOmitted` counts the chunks left out. Drives the "Embedding space" view
  * in `components/admin/orchestration/knowledge/embedding-projection-view.tsx`,
  * where points cluster by semantic similarity (UMAP preserves local
  * neighbour structure during the dimensionality reduction).
@@ -132,18 +135,23 @@ export const GET = withAdminAuth(
     const { searchParams } = new URL(request.url);
     const { scope, limit, nNeighbors } = validateQueryParams(searchParams, querySchema);
 
-    // Count embedded chunks first so we can decide whether to sample.
-    // The scope filter joins on the document table; we keep the join in
-    // raw SQL because the chunk table's `embedding` column is pgvector
-    // (Unsupported in the typed Prisma client).
-    const totalEmbeddedRows = await prisma.$queryRaw<Array<{ count: bigint }>>`
-    SELECT COUNT(c.id)::bigint AS count
+    // Count embedded chunks per width first, so we can pick the width to
+    // project and decide whether to sample. The scope filter joins on the
+    // document table; we keep the join in raw SQL because the chunk table's
+    // `embedding` column is pgvector (Unsupported in the typed Prisma client).
+    // One width only (§132 t-1251): the most common, ties to the wider.
+    const widthRows = await prisma.$queryRaw<Array<{ dimension: number | null; count: bigint }>>`
+    SELECT c."embeddingDimension" AS dimension, COUNT(c.id)::bigint AS count
       FROM ai_knowledge_chunk c
       JOIN ai_knowledge_document d ON d.id = c."documentId"
      WHERE c.embedding IS NOT NULL
        AND (${scope ?? null}::text IS NULL OR d.scope = ${scope ?? null}::text)
+     GROUP BY c."embeddingDimension"
+     ORDER BY count DESC, dimension DESC NULLS LAST
   `;
-    const totalEmbedded = Number(totalEmbeddedRows[0]?.count ?? 0);
+    const dimension = widthRows[0]?.dimension ?? null;
+    const totalEmbedded = Number(widthRows[0]?.count ?? 0);
+    const otherWidthsOmitted = widthRows.slice(1).reduce((sum, row) => sum + Number(row.count), 0);
     const truncated = totalEmbedded > limit;
 
     // Uniform sampling: when totalEmbedded > limit, take every (totalEmbedded / limit)-th
@@ -172,6 +180,7 @@ export const GET = withAdminAuth(
       FROM ai_knowledge_chunk c
       JOIN ai_knowledge_document d ON d.id = c."documentId"
       WHERE c.embedding IS NOT NULL
+        AND c."embeddingDimension" IS NOT DISTINCT FROM ${dimension}::int
         AND (${scope ?? null}::text IS NULL OR d.scope = ${scope ?? null}::text)
     )
     SELECT id, "documentId", "documentName", "documentStatus", "chunkType",
@@ -251,6 +260,8 @@ export const GET = withAdminAuth(
       truncated,
       droppedMalformed,
       projectable,
+      dimension,
+      otherWidthsOmitted,
       nNeighbors,
       scope: scope ?? 'all',
     });
@@ -265,6 +276,8 @@ export const GET = withAdminAuth(
         projectable,
         maxChunks: limit,
         minUsefulPoints: MIN_USEFUL_POINTS,
+        dimension,
+        otherWidthsOmitted,
       },
     });
   },

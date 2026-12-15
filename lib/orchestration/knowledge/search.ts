@@ -15,9 +15,15 @@
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
-import { embedText } from '@/lib/orchestration/knowledge/embedder';
-import type { EmbeddingAttribution } from '@/lib/orchestration/knowledge/embedder';
-import { assertStoredVectorDimensions } from '@/lib/orchestration/knowledge/embedding-dimensions';
+import { embedText, getActiveEmbeddingModelSummary } from '@/lib/orchestration/knowledge/embedder';
+import type { EmbeddingAttribution, EmbedTextResult } from '@/lib/orchestration/knowledge/embedder';
+import {
+  assertQueryEmbeddingMatches,
+  assertSearchableEmbeddingModel,
+  embeddingSearchSql,
+  type EmbeddingSearchSql,
+  type EmbeddingSearchTarget,
+} from '@/lib/orchestration/knowledge/embedding-dimensions';
 import type { KnowledgeSearchResult, PatternSummary, SearchConfig } from '@/types/orchestration';
 import type { AiKnowledgeChunk } from '@/types/prisma';
 
@@ -68,50 +74,36 @@ async function resolveSearchWeights(): Promise<ResolvedSearchWeights> {
 }
 
 /**
- * Fail fast when the operator has picked a new active embedding model
- * (changing dim) but hasn't re-embedded the corpus yet. Without this
- * check, the search would still call out to the embedder, spend a
- * round-trip, then crash on the SQL cast — a confusing failure mode.
+ * Admit the model the query will be embedded with, before paying for the
+ * embedding where it can be known first (§132 t-1251).
  *
- * Skips silently when:
- *   - no active model is set (legacy fallback path; stored vectors
- *     are 1536 by construction and the embedder produces 1536),
- *   - the corpus is empty (no chunks to compare against),
- *   - stored chunks have no `embeddingDimension` recorded yet (rows
- *     pre-dating Phase 1 — they were 1536, by construction).
- *
- * Uses `groupBy(embeddingDimension)` rather than a single-row sample so
- * a partially-re-embedded corpus (some chunks at the old dim, some at
- * the new) is caught even when the `findFirst` happens to land on a
- * matching row. The query is cheap — at most one row per distinct
- * dimension in the corpus — and the aggregated counts feed a clearer
- * error message when there's drift.
+ * A pinned model (`activeEmbeddingModelId`) is known before the call, so a
+ * pin of a width with no index is refused here, with no embedding and no
+ * query. With no pin, the embedder's fallback chain picks the model at 1536,
+ * a core width, and the model is known only from the embedding's result. In
+ * both cases the result is checked: the target the SQL is built from is always
+ * the model that embedded the query.
  */
-async function assertActiveModelMatchesStoredVectors(): Promise<void> {
-  await assertStoredVectorDimensions({
-    label: 'chunk',
-    remediation: 'Run `npm run embeddings:reset` and re-upload documents to apply the new model.',
-    // `embeddingDimension: { not: null }` excludes rows predating Phase 1 —
-    // they were 1536 by construction, so counting them as an unknown dimension
-    // would report a mismatch that isn't one.
-    groupByDimension: async () => {
-      const groups = await prisma.aiKnowledgeChunk.groupBy({
-        by: ['embeddingDimension'],
-        where: { embeddingDimension: { not: null } },
-        _count: { _all: true },
-      });
-      return groups.map((g) => ({ dimension: g.embeddingDimension, count: g._count._all }));
-    },
-    // `embeddingModel` can be null on legacy rows; the guard renders that as
-    // 'unknown' rather than dropping the group.
-    exemplarModel: async (dimension) => {
-      const row = await prisma.aiKnowledgeChunk.findFirst({
-        where: { embeddingDimension: dimension },
-        select: { embeddingModel: true },
-      });
-      return row?.embeddingModel ?? null;
-    },
-  });
+async function admitPinnedModel(): Promise<EmbeddingSearchTarget | null> {
+  const pinned = await getActiveEmbeddingModelSummary();
+  return pinned ? assertSearchableEmbeddingModel(pinned) : null;
+}
+
+async function admitQueryEmbedding(
+  admitted: EmbeddingSearchTarget | null,
+  embedResult: EmbedTextResult
+): Promise<EmbeddingSearchTarget> {
+  const target =
+    admitted &&
+    admitted.modelId === embedResult.model &&
+    admitted.dimensions === embedResult.dimensions
+      ? admitted
+      : await assertSearchableEmbeddingModel({
+          modelId: embedResult.model,
+          dimensions: embedResult.dimensions,
+        });
+  assertQueryEmbeddingMatches(target, embedResult);
+  return target;
 }
 
 /** Search filter options */
@@ -214,19 +206,24 @@ export async function searchKnowledgeWithEmbedding(
 ): Promise<KnowledgeSearchResponse> {
   logger.info('Knowledge search', { query, filters, limit, threshold });
 
-  await assertActiveModelMatchesStoredVectors();
+  const admitted = await admitPinnedModel();
 
   const weights = await resolveSearchWeights();
 
   // Generate query embedding (pass 'query' input type for Voyage optimisation)
   const embedResult = await embedText(query, 'query', attribution);
+  const target = await admitQueryEmbedding(admitted, embedResult);
   const queryEmbedding = embedResult.embedding;
   const embeddingStr = `[${queryEmbedding.join(',')}]`;
 
+  // The model and its width: only rows of the model that embedded the query
+  // are compared with it, by the expression the width's index is built on.
+  const vector = embeddingSearchSql(target, { alias: 'c', queryParam: '$1', modelParam: '$4' });
+
   // Build WHERE clauses for metadata filters
-  const conditions: string[] = ['c.embedding IS NOT NULL'];
-  const params: unknown[] = [embeddingStr, threshold, limit];
-  let paramIdx = 4; // $1=embedding, $2=threshold, $3=limit
+  const conditions: string[] = ['c.embedding IS NOT NULL', vector.where];
+  const params: unknown[] = [embeddingStr, threshold, limit, target.modelId];
+  let paramIdx = 5; // $1=embedding, $2=threshold, $3=limit, $4=model
 
   if (filters?.chunkType) {
     conditions.push(`c."chunkType" = $${paramIdx}`);
@@ -279,8 +276,8 @@ export async function searchKnowledgeWithEmbedding(
   const whereClause = conditions.join(' AND ');
 
   const results = weights.hybridEnabled
-    ? await runHybridSearch({ query, weights, params, paramIdx, whereClause })
-    : await runVectorOnlySearch({ query, weights, params, paramIdx, whereClause });
+    ? await runHybridSearch({ query, weights, params, paramIdx, whereClause, vector })
+    : await runVectorOnlySearch({ query, weights, params, paramIdx, whereClause, vector });
 
   return {
     results,
@@ -300,12 +297,18 @@ interface SearchBranchInput {
   params: unknown[];
   paramIdx: number;
   whereClause: string;
+  vector: EmbeddingSearchSql;
 }
 
 /**
- * Vector-only search path (default). Byte-for-byte the legacy behaviour:
- * cosine distance ranking with an additive keyword boost for chunks whose
- * keywords or content match `plainto_tsquery(query)`.
+ * Vector-only search path (default). The legacy ranking: cosine distance
+ * with an additive keyword boost for chunks whose keywords or content match
+ * `plainto_tsquery(query)`, over the rows of the model in use (§132 t-1251).
+ *
+ * Exact, not index-served: it orders by distance plus the boost, which no
+ * HNSW index can order by, so the planner scans the rows of the model and
+ * width and sorts them, as it did before the columns held any width. The
+ * width's index serves the plain-distance order conversation search uses.
  */
 async function runVectorOnlySearch({
   query,
@@ -313,6 +316,7 @@ async function runVectorOnlySearch({
   params,
   paramIdx,
   whereClause,
+  vector,
 }: SearchBranchInput): Promise<KnowledgeSearchResult[]> {
   const queryParamIdx = paramIdx;
   const boostStrongParamIdx = paramIdx + 1;
@@ -339,7 +343,7 @@ async function runVectorOnlySearch({
       c.position,
       d.name AS "documentName",
       d."fileHash" AS "documentContentHash",
-      (c.embedding <=> $1::vector) AS distance,
+      ${vector.distance} AS distance,
       CASE
         WHEN c.keywords IS NOT NULL
           AND plainto_tsquery('english', $${queryParamIdx}) @@ to_tsvector('english', c.keywords)
@@ -352,8 +356,8 @@ async function runVectorOnlySearch({
     FROM ai_knowledge_chunk c
     JOIN ai_knowledge_document d ON d.id = c."documentId"
     WHERE ${whereClause}
-      AND (c.embedding <=> $1::vector) < $2
-    ORDER BY (c.embedding <=> $1::vector) + (
+      AND ${vector.withinDistance('$2')}
+    ORDER BY ${vector.distance} + (
       CASE
         WHEN c.keywords IS NOT NULL
           AND plainto_tsquery('english', $${queryParamIdx}) @@ to_tsvector('english', c.keywords)
@@ -415,6 +419,7 @@ async function runHybridSearch({
   params,
   paramIdx,
   whereClause,
+  vector,
 }: SearchBranchInput): Promise<KnowledgeSearchResult[]> {
   const queryParamIdx = paramIdx;
   const vectorWeightParamIdx = paramIdx + 1;
@@ -442,8 +447,8 @@ async function runHybridSearch({
         c.position,
         d.name AS "documentName",
         d."fileHash" AS "documentContentHash",
-        (c.embedding <=> $1::vector) AS distance,
-        GREATEST(0.0, 1.0 - (c.embedding <=> $1::vector)) AS vector_score,
+        ${vector.distance} AS distance,
+        GREATEST(0.0, 1.0 - ${vector.distance}) AS vector_score,
         COALESCE(
           ts_rank_cd(c."searchVector", plainto_tsquery('english', $${queryParamIdx}), 32),
           0.0
@@ -451,7 +456,7 @@ async function runHybridSearch({
       FROM ai_knowledge_chunk c
       JOIN ai_knowledge_document d ON d.id = c."documentId"
       WHERE ${whereClause}
-        AND (c.embedding <=> $1::vector) < $2
+        AND ${vector.withinDistance('$2')}
     )
     SELECT
       *,

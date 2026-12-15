@@ -19,10 +19,22 @@
  * invisible to it, so the obligation lives here, at the seam, in words.
  */
 import { prisma } from '@/lib/db/client';
+import {
+  assertQueryEmbeddingMatches,
+  assertSearchableEmbeddingModel,
+  embeddingSearchSql,
+  type EmbeddingSearchModel,
+} from '@/lib/orchestration/knowledge/embedding-dimensions';
 
 export interface ConversationSearchOptions {
   /** The query embedding, as the pgvector literal expects it. */
   embedding: readonly number[];
+  /**
+   * The model that made `embedding`, as `embedText` reports it (`model`,
+   * `dimensions`). Only messages embedded by this model are compared with it,
+   * and a width with no index is refused before any query (§132 t-1251).
+   */
+  model: EmbeddingSearchModel;
   /** Cosine distance below which a message matches. */
   threshold: number;
   limit: number;
@@ -62,11 +74,23 @@ export interface ConversationSearchRow {
 /**
  * Rank messages by cosine distance to `embedding`, one row per matching
  * message, nearest first. Grouping by conversation is the caller's.
+ *
+ * Guarded (§132 t-1251): `assertSearchableEmbeddingModel` refuses a model whose
+ * width has no index, with `EmbeddingWidthNotIndexedError` and no query, and
+ * the SQL it admits reads only messages of `opts.model` at its width, ordered
+ * by the expression that width's partial index is built on.
  */
 export async function searchConversationEmbeddings(
   opts: ConversationSearchOptions
 ): Promise<ConversationSearchRow[]> {
   const { threshold, limit, callerUserId, agentId, isActive, dateFrom, dateTo } = opts;
+  const target = await assertSearchableEmbeddingModel(opts.model);
+  assertQueryEmbeddingMatches(target, {
+    model: opts.model.modelId,
+    dimensions: opts.model.dimensions,
+    embedding: opts.embedding,
+  });
+  const vector = embeddingSearchSql(target, { alias: 'e', queryParam: '$1', modelParam: '$5' });
   const embeddingStr = `[${opts.embedding.join(',')}]`;
 
   // Build dynamic WHERE conditions.
@@ -98,8 +122,8 @@ export async function searchConversationEmbeddings(
          AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
      )))`,
   ];
-  const params: unknown[] = [embeddingStr, threshold, limit, callerUserId];
-  let paramIdx = 5;
+  const params: unknown[] = [embeddingStr, threshold, limit, callerUserId, target.modelId];
+  let paramIdx = 6;
 
   if (agentId) {
     conditions.push(`c."agentId" = $${paramIdx}`);
@@ -141,14 +165,15 @@ export async function searchConversationEmbeddings(
       m."createdAt"     AS "messageCreatedAt",
       a.name            AS "agentName",
       a.slug            AS "agentSlug",
-      (e.embedding <=> $1::vector) AS distance
+      ${vector.distance} AS distance
     FROM ai_message_embedding e
     JOIN ai_message m        ON m.id = e."messageId"
     JOIN ai_conversation c   ON c.id = m."conversationId"
     LEFT JOIN ai_agent a     ON a.id = c."agentId"
-    WHERE (e.embedding <=> $1::vector) < $2
+    WHERE ${vector.where}
+      AND ${vector.withinDistance('$2')}
       ${whereClause}
-    ORDER BY (e.embedding <=> $1::vector) ASC
+    ORDER BY ${vector.distance} ASC
     LIMIT $3
   `;
 
