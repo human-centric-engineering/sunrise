@@ -31,7 +31,7 @@ export function initAppPrivacyAdapters(): void {
     createPresidioDetector({
       baseUrl: process.env.PRESIDIO_ANALYZER_URL ?? 'http://presidio-analyzer:3000',
       language: 'en',
-      minScore: 0.5,
+      minScore: 0.3,
     }),
     { required: false, timeoutMs: 1500 }
   );
@@ -49,12 +49,12 @@ presidio-analyzer:
 Add `PRESIDIO_ANALYZER_URL` to your app's env schema (`lib/app/env.ts`) if you
 read it from the environment.
 
-| Setting     | Recipe default | Why                                                                                          |
-| ----------- | -------------- | -------------------------------------------------------------------------------------------- |
-| `required`  | `false`        | Core's detectors still run; an outage degrades the call instead of refusing it               |
-| `timeoutMs` | `1500`         | spaCy NER over a long prompt takes hundreds of milliseconds; under the 30 s maximum          |
-| `minScore`  | `0.5`          | Presidio's low-confidence pattern matches (a bare `DATE_TIME`, a weak `PERSON`) cost context |
-| `egress`    | `self_hosted`  | Your container. Set `external` (with `jurisdiction`) if another company runs it              |
+| Setting     | Recipe default | Why                                                                                                                     |
+| ----------- | -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `required`  | `false`        | Core's detectors still run; an outage degrades the call instead of refusing it                                          |
+| `timeoutMs` | `1500`         | spaCy NER over a long prompt takes hundreds of milliseconds; under the 30 s maximum                                     |
+| `minScore`  | `0.3`          | Low, on purpose: a bare phone match scores about 0.4 (unverified); a missed value is a leak, an extra one costs context |
+| `egress`    | `self_hosted`  | Your container. Set `external` (with `jurisdiction`) if another company runs it                                         |
 
 ## The request and the answer
 
@@ -67,6 +67,11 @@ is a bare JSON list:
 
 `GET {baseUrl}/health` is `health()`: ok on a 2xx. Redirects are refused, the
 answer is read up to 1 MiB, and no error carries the text or the address.
+It uses `fetch` directly, not Sunrise's safe dispatcher, so it does not check
+what the address resolves to: the address is yours, fixed in config. For an
+outside analyzer, prefer a shim that speaks the HTTP detector's contract and
+`createHttpPrivacyDetector()`, which refuses any address that is not public
+https.
 
 ## Offsets: code points
 
@@ -167,7 +172,11 @@ it('Presidio conforms', async () => {
 });
 ```
 
-Sunrise runs the same test in `tests/unit/lib/privacy/adapters/recipes.test.ts`.
+Sunrise runs this adapter through the kit in
+`tests/unit/lib/privacy/adapters/recipes.test.ts`, with the same stub shape,
+a shorter timeout and the corpus left out. That proves your adapter against
+your stub; run the offsets check once against your own analyzer to prove the
+service.
 
 ## Vendor facts: what was checked
 

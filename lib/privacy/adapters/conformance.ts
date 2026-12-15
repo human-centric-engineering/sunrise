@@ -227,10 +227,12 @@ const DEFAULT_GRACE_MS = 250;
 
 /**
  * How long one offsets probe or corpus case may take: generous, since neither
- * is a timing test (a live service's first call may be slow). The
- * registration's timeout is for the timeout and abort checks.
+ * is a timing test (a live service's first call may be slow), and well under
+ * vitest's default 30 s test timeout, so a service that never answers is a
+ * failed check, not a killed test. The registration's timeout is for the
+ * timeout and abort checks.
  */
-const CALL_DEADLINE_MS = 30_000;
+const CALL_DEADLINE_MS = 10_000;
 
 type Settled =
   | { kind: 'resolved'; value: unknown; afterAbort: boolean }
@@ -378,7 +380,8 @@ class OutputLedger {
     // undeclared type is told apart from a broken span.
     const named = new Set<string>();
     if (Array.isArray(result)) {
-      for (const s of result as unknown[]) {
+      const items: unknown[] = result;
+      for (const s of items) {
         if (s !== null && typeof s === 'object' && 'type' in s && typeof s.type === 'string') {
           named.add(s.type);
         }
@@ -558,6 +561,13 @@ function signalCheck(
       detail: `still running ${limit} after its signal aborted: it does not honour the signal`,
     };
   }
+  if (!settled.afterAbort && settled.kind === 'rejected') {
+    return {
+      name,
+      status: stalled ? 'failed' : 'not_shown',
+      detail: `it failed (${errorName(settled.error)}) before its signal aborted, so honouring the signal was not observed`,
+    };
+  }
   if (!settled.afterAbort) {
     return stalled
       ? {
@@ -676,6 +686,11 @@ export async function checkPrivacyDetector(
   if (!(timeoutMs > 0) || !(graceMs > 0)) {
     throw new Error('conformance kit: timeoutMs and graceMs must be positive');
   }
+  if (!Number.isFinite(graceMs) || graceMs > MAX_DETECTOR_TIMEOUT_MS) {
+    throw new Error(
+      `conformance kit: graceMs must be finite and at most ${MAX_DETECTOR_TIMEOUT_MS}`
+    );
+  }
   if (timeoutMs > MAX_DETECTOR_TIMEOUT_MS) {
     throw new Error(
       `conformance kit: timeoutMs is above ${MAX_DETECTOR_TIMEOUT_MS}, which no registration may use`
@@ -698,18 +713,19 @@ export async function checkPrivacyDetector(
   const stalled = options.stalled !== undefined;
   // Any text will do for a stalled service; a probe keeps a real one busy.
   const sample = probes[0]?.text ?? CONFORMANCE_PROBES[0].text;
-  const timeout = signalCheck(
-    'timeout',
-    await callAndAbort(subject, sample, undefined, timeoutMs, graceMs),
-    stalled,
-    `${graceMs} ms`
-  );
-  const abort = signalCheck(
-    'abort',
-    await callAndAbort(subject, sample, undefined, 'now', graceMs),
-    stalled,
-    `${graceMs} ms`
-  );
+  const timed = await callAndAbort(subject, sample, undefined, timeoutMs, graceMs);
+  const aborted = await callAndAbort(subject, sample, undefined, 'now', graceMs);
+  // The detector's own answers from these calls are answers like any other.
+  for (const [settled, label] of [
+    [timed, 'timeout call'],
+    [aborted, 'abort call'],
+  ] as const) {
+    if (!stalled && settled.kind === 'resolved' && !settled.afterAbort) {
+      ledger.accept(settled.value, sample, label);
+    }
+  }
+  const timeout = signalCheck('timeout', timed, stalled, `${graceMs} ms`);
+  const abort = signalCheck('abort', aborted, stalled, `${graceMs} ms`);
 
   const corpus = options.corpus === false ? null : await scoreWithLedger(detector, ledger);
   const checks = [offsets, timeout, abort, ...ledger.checks()];

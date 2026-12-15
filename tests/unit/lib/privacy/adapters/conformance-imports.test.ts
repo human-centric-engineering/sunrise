@@ -31,8 +31,9 @@ const SCANNED_ROOT_FILES = [
 ];
 
 const KIT = 'lib/privacy/adapters/conformance.ts';
+// Any specifier naming the kit: by alias, or relatively (`./conformance`, `../adapters/conformance`).
 const IMPORTS_KIT =
-  /['"]@\/lib\/privacy\/adapters\/conformance['"]|privacy\/adapters\/conformance['"]/;
+  /['"](?:@\/lib\/privacy\/adapters\/|(?:\.{1,2}\/)+(?:[\w-]+\/)*)conformance['"]/;
 const IMPORTS_TESTS =
   /(?:from\s+|import\s+|import\s*\(\s*|require\s*\(\s*)['"](?:@\/tests\/|(?:\.\.\/)+tests\/|\.\/tests\/)/;
 
@@ -85,6 +86,7 @@ describe('the conformance kit stays out of production code', () => {
             "const kit = await import('@/lib/privacy/adapters/conformance');",
             "// import { x } from '@/tests/fixtures/y'; — a comment is fine",
             "import '@/tests/fixtures/privacy/pii-corpus';",
+            "import { checkPrivacyDetector } from './conformance';",
           ].join('\n'),
         },
         {
@@ -102,6 +104,7 @@ describe('the conformance kit stays out of production code', () => {
       'lib/orchestration/llm/privacy-stage.ts:2: imports from tests/, which the build must not bundle',
       'lib/orchestration/llm/privacy-stage.ts:3: imports the conformance kit, which is test code',
       'lib/orchestration/llm/privacy-stage.ts:5: imports from tests/, which the build must not bundle',
+      'lib/orchestration/llm/privacy-stage.ts:6: imports the conformance kit, which is test code',
       'scripts/ci/x.ts:1: imports the conformance kit, which is test code',
     ]);
   });

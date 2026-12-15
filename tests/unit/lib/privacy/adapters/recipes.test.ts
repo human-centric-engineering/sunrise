@@ -107,6 +107,10 @@ describe('Presidio recipe', () => {
 
   it('refuses an answer that is not its shape, or outside the text', () => {
     expect(() => mapPresidioResults({ spans: [] }, text)).toThrow(/not a list/);
+    // A bare phone match scores about 0.4: kept by the default floor.
+    expect(
+      mapPresidioResults([{ entity_type: 'PHONE_NUMBER', start: 3, end: 5, score: 0.4 }], text)
+    ).toHaveLength(1);
     expect(() => mapPresidioResults([{ type: 'PERSON', start: 0, end: 1 }], text)).toThrow(
       /entity_type/
     );

@@ -357,6 +357,19 @@ describe('a detector that breaks a rule fails that check', () => {
     expect(check(report, 'well_formed').status).toBe('passed');
   });
 
+  it('checks the answers of the timeout and abort calls too', async () => {
+    // Two offsets calls answer well; the third (the timeout call) does not.
+    let calls = 0;
+    const third = detector(async ({ text }) => {
+      calls++;
+      return calls === 3 ? [{ type: 'EMAIL', start: 0, end: 9999, confidence: 1 }] : emails(text);
+    });
+    const report = await checkPrivacyDetector(third, FAST);
+    expect(check(report, 'offsets').status).toBe('passed');
+    expect(check(report, 'well_formed')).toMatchObject({ status: 'failed' });
+    expect(check(report, 'well_formed').detail).toMatch(/timeout call: span 0 is out of range/);
+  });
+
   it('counts malformed corpus answers as failed cases, not as findings', async () => {
     let calls = 0;
     const sometimes = detector(async ({ text }) => {
@@ -476,6 +489,9 @@ describe('what the kit cannot observe', () => {
     await expect(checkPrivacyDetector(goodDetector, { timeoutMs: 0 })).rejects.toThrow(
       /must be positive/
     );
+    await expect(checkPrivacyDetector(goodDetector, { graceMs: Infinity })).rejects.toThrow(
+      /graceMs must be finite/
+    );
     await expect(checkPrivacyDetector(goodDetector, { timeoutMs: 30_001 })).rejects.toThrow(
       /no registration may use/
     );
@@ -490,5 +506,6 @@ describe('what the kit cannot observe', () => {
     );
     expect(check(report, 'offsets').status).toBe('failed');
     expect(check(report, 'abort').status).toBe('not_shown');
+    expect(check(report, 'abort').detail).toMatch(/it failed \(Error\) before its signal aborted/);
   });
 });

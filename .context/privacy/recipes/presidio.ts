@@ -48,7 +48,11 @@ export interface PresidioDetectorConfig {
   jurisdiction?: string;
   /** Sent as `language`. Presidio needs one. Default `en`. */
   language?: string;
-  /** Spans scoring below this are dropped. Default 0.5. */
+  /**
+   * Spans scoring below this are dropped. Default 0.3: Presidio scores a bare
+   * phone-number match at about 0.4 and raises it only with a context word
+   * nearby (from memory, unverified), so a higher floor would drop phones.
+   */
   minScore?: number;
   /** Override the type map (each value must be a Sunrise entity type). */
   typeMap?: Readonly<Record<string, string>>;
@@ -85,7 +89,7 @@ export function mapPresidioResults(
   answer: unknown,
   text: string,
   typeMap: Readonly<Record<string, string>> = PRESIDIO_TYPE_MAP,
-  minScore = 0.5
+  minScore = 0.3
 ): DetectedSpan[] {
   if (!Array.isArray(answer)) throw new PresidioDetectorError('the answer is not a list');
   const table = codePointTable(text);
@@ -164,7 +168,7 @@ export function createPresidioDetector(config: PresidioDetectorConfig): PrivacyD
   const health = new URL('health', analyze);
   const typeMap = config.typeMap ?? PRESIDIO_TYPE_MAP;
   const language = config.language ?? 'en';
-  const minScore = config.minScore ?? 0.5;
+  const minScore = config.minScore ?? 0.3;
   const doFetch = config.fetch ?? ((input, init) => fetch(input, init));
 
   async function send(url: URL, init: RequestInit): Promise<Response> {
