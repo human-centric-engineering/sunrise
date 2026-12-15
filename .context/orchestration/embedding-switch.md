@@ -138,7 +138,7 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 ## The cut-over
 
-`POST /api/v1/admin/orchestration/embeddings/switch/cutover` with `{ "acceptUnfinished": boolean }` (absent reads as `false`). Platform admins at the install org (`writesSharedSettings`). Logic in `cutover.ts`; it makes **no embed call**.
+`POST /api/v1/admin/orchestration/embeddings/switch/cutover` with `{ "acceptUnfinished": boolean }` (a body of `{}` reads as `false`). Platform admins at the install org (`writesSharedSettings`). Logic in `cutover.ts`; it makes **no embed call**.
 
 | Answer | Code                   | When                                                                                                                                                                                                                       |
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
