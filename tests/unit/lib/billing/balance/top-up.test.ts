@@ -629,7 +629,7 @@ describe('setTopUp', () => {
     expect(result.endedConsentId).toBeNull();
     expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
       where: { orgId: ORG, endedAt: null },
-      select: { id: true, currency: true },
+      select: { id: true },
     });
   });
 
@@ -736,6 +736,12 @@ describe('setTopUp', () => {
     });
     mockPrisma.topUpConsent.findFirst.mockResolvedValue({ id: 'consent_gbp', currency: 'gbp' });
     await set();
+    // Compared with the newest consent, open or ended (review round 2).
+    expect(mockPrisma.topUpConsent.findFirst).toHaveBeenCalledWith({
+      where: { orgId: ORG },
+      orderBy: { agreedAt: 'desc' },
+      select: { currency: true },
+    });
     const moved = mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
       data: Record<string, unknown>;
     };
@@ -748,6 +754,26 @@ describe('setTopUp', () => {
       data: Record<string, unknown>;
     };
     expect(same.data).not.toHaveProperty('topUpMaximumNotifiedAt');
+  });
+
+  it('clears the notice when top-up was turned off and is turned on again in another currency (review round 2)', async () => {
+    mockPrisma.billingPayment.findFirst.mockResolvedValue({ id: 'pay_1' });
+    mockPrisma.orgBillingAccount.findUnique.mockResolvedValue({
+      topUpPausedAt: null,
+      topUpMonthlyMaximumMinor: SETTINGS.monthlyMaximumMinor + 1n,
+    });
+    // No open consent; the last one, ended, was in GBP.
+    mockPrisma.topUpConsent.findFirst.mockImplementation(
+      async (args: { where: { endedAt?: null } }) =>
+        'endedAt' in args.where ? null : { currency: 'gbp' }
+    );
+    await set();
+    const data = (
+      mockPrisma.orgBillingAccount.update.mock.calls.at(-1)?.[0] as {
+        data: Record<string, unknown>;
+      }
+    ).data;
+    expect(data.topUpMaximumNotifiedAt).toBeNull();
   });
 
   it('refuses ORG_NOT_FOUND when the billing lock finds no org, writing nothing', async () => {

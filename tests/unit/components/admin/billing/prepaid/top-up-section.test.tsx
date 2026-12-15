@@ -933,6 +933,21 @@ describe('PrepaidTopUpSection: the currency changed, before the job has paused (
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('with a top-up in flight, still shows the maximum and the month in the currency agreed (review round 2)', () => {
+    const on = makeTopUpOn();
+    renderSection(
+      makeTopUpOn({
+        state: 'in_flight',
+        inFlight: { paymentId: 'pay_1', status: 'PENDING', createdAt: '2026-12-10T00:00:00.000Z' },
+        currency: 'usd',
+        month: { ...on.month, currency: 'gbp' },
+      })
+    );
+    const card = screen.getByTestId('prepaid-top-up');
+    expect(card).toHaveTextContent('£50.00');
+    expect(card.textContent).not.toContain('$50.00');
+  });
+
   it('shows the maximum and the month in the currency agreed', () => {
     renderSection(makeTopUpOn({ state: 'price_rose', priceRise: NOT_YET, currency: 'usd' }));
     const card = screen.getByTestId('prepaid-top-up');

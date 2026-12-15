@@ -177,6 +177,7 @@ function view(over: Record<string, unknown> = {}) {
       to: new Date('2027-01-01T00:00:00.000Z'),
       chargedMinor: 1200n,
       maximumMinor: null,
+      currency: 'usd',
     },
     consent: null,
     packs: [
@@ -248,6 +249,7 @@ describe('GET: the owner reads where top-up stands', () => {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '1200',
       maximumMinor: null,
+      currency: 'usd',
     });
     expect(body.data?.packs).toEqual([
       {

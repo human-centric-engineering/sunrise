@@ -187,8 +187,10 @@ counts only top-ups in the open consent's currency, read by one function
 the page's "this month" alike: **a currency change starts the month's
 count again in the new currency** (a return to an earlier currency in the
 same month counts that currency's top-ups again), and agreeing to terms in
-another currency clears the month's maximum notice, so those told can be
-told again in it. No conversion: Sunrise holds no exchange rates. The
+another currency than the newest consent's (open, or ended by turning
+top-up off) clears the month's maximum notice, so those told can be told
+again in it. `TopUpView.month.currency` names the currency the maximum and
+the count are in, and both screens format them in it, in every state. No conversion: Sunrise holds no exchange rates. The
 staff org page's top-up line says a currency pause is one, and gives the
 maximum in the currency it was agreed in. No migration. Left as it is: a currency changed back while
 paused reads as a price rise. Calls recorded on t-1246.

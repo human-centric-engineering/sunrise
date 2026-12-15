@@ -527,7 +527,14 @@ export async function setTopUp(input: {
       });
       const open = await tx.topUpConsent.findFirst({
         where: { orgId: input.orgId, endedAt: null },
-        select: { id: true, currency: true },
+        select: { id: true },
+      });
+      // The newest consent, open or ended (turned off keeps the maximum and
+      // its notice): the currency the account's maximum was agreed in.
+      const last = await tx.topUpConsent.findFirst({
+        where: { orgId: input.orgId },
+        orderBy: { agreedAt: 'desc' },
+        select: { currency: true },
       });
       if (open) {
         await tx.topUpConsent.update({ where: { id: open.id }, data: { endedAt: now } });
@@ -563,7 +570,7 @@ export async function setTopUp(input: {
       const previousMaximum = current?.topUpMonthlyMaximumMinor ?? null;
       const raised =
         previousMaximum === null ||
-        (open !== null && open.currency !== terms.currency) ||
+        (last !== null && last.currency !== terms.currency) ||
         input.settings.monthlyMaximumMinor > previousMaximum;
       await tx.orgBillingAccount.update({
         where: { id: account.id },
@@ -787,7 +794,18 @@ export interface TopUpView {
    * This UTC month's top-ups against the maximum: only those in the open
    * consent's currency (else the org's), which the maximum is in (t-1246).
    */
-  month: { from: Date; to: Date; chargedMinor: bigint; maximumMinor: bigint | null };
+  month: {
+    from: Date;
+    to: Date;
+    chargedMinor: bigint;
+    maximumMinor: bigint | null;
+    /**
+     * The currency the maximum and `chargedMinor` are in: the open
+     * consent's, else the org's (t-1246); `null` with neither. It differs
+     * from the view's `currency` while the org's has changed since.
+     */
+    currency: string | null;
+  };
   /** The consent in force, as agreed. */
   consent: {
     id: string;
@@ -967,6 +985,7 @@ export async function topUpView(orgId: string, now: Date = new Date()): Promise<
         to,
         chargedMinor: month.chargedMinor,
         maximumMinor: account?.topUpMonthlyMaximumMinor ?? null,
+        currency: monthCurrency,
       },
       consent: consent
         ? {

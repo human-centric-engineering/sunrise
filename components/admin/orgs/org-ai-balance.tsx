@@ -172,9 +172,7 @@ export function OrgAiBalance({ orgId, balance, topUp, group, links }: OrgAiBalan
                       locale,
                       topUp.settings.monthlyMaximumMinor,
                       // In the currency it was agreed in, not the org's now (t-1246).
-                      topUp.priceRise?.cause === 'currency'
-                        ? topUp.priceRise.currency
-                        : topUp.currency
+                      topUp.month.currency ?? topUp.currency
                     )
                   : '—',
               })}

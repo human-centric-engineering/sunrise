@@ -187,14 +187,10 @@ export function PrepaidTopUpSection({
   const amount = (micros: string) => balanceAmount(locale, micros, measure);
   const money = (minor: string) => moneyAmount(locale, minor, view.currency);
   // The maximum and the month's top-ups are in the currency the terms were
-  // agreed in, which a currency pause says is not the org's now (t-1245,
-  // review round 2).
+  // agreed in, which may not be the org's now (t-1245, review round 2), in
+  // every state: the server says which (t-1246).
   const agreedMoney = (minor: string) =>
-    moneyAmount(
-      locale,
-      minor,
-      view.priceRise?.cause === 'currency' ? view.priceRise.currency : view.currency
-    );
+    moneyAmount(locale, minor, view.month.currency ?? view.currency);
   const date = (iso: string) => format.dateTime(new Date(iso), 'short');
   const pack = view.packs.find((p) => p.key === view.settings.packKey) ?? null;
   const mayChange = view.mayChange && view.available;
@@ -693,8 +689,17 @@ function StateBox({ view, pack, amount, money, date, buyHref, onAgreeAgain }: St
       return (
         <p role="status" data-testid="top-up-state">
           {t(buyer ? 'atMaximum' : 'atMaximumViewer', {
-            charged: money(view.month.chargedMinor),
-            maximum: money(view.month.maximumMinor ?? '0'),
+            // In the currency the maximum was agreed in (t-1246).
+            charged: moneyAmount(
+              locale,
+              view.month.chargedMinor,
+              view.month.currency ?? view.currency
+            ),
+            maximum: moneyAmount(
+              locale,
+              view.month.maximumMinor ?? '0',
+              view.month.currency ?? view.currency
+            ),
           })}
         </p>
       );

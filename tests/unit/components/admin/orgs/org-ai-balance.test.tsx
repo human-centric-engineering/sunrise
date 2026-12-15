@@ -149,6 +149,7 @@ function topUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '0',
       maximumMinor: '5000',
+      currency: 'gbp',
     },
     consent: {
       id: 'c1',

@@ -115,6 +115,7 @@ export function makeTopUp(overrides: Partial<TopUpJson> = {}): TopUpJson {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '0',
       maximumMinor: null,
+      currency: 'gbp',
     },
     consent: null,
     priceRise: null,
@@ -163,6 +164,7 @@ export function makeTopUpOn(overrides: Partial<TopUpJson> = {}): TopUpJson {
       to: '2027-01-01T00:00:00.000Z',
       chargedMinor: '2500',
       maximumMinor: '5000',
+      currency: 'gbp',
     },
     ...overrides,
   });
