@@ -189,16 +189,20 @@ model AiKnowledgeDocumentPendingChange {
 // THREE Postgres objects on this model are managed via raw SQL in
 // migrations because Prisma cannot model them natively:
 //
-//   1. HNSW index `idx_knowledge_embedding` on `embedding`
-//      (vector_cosine_ops, m=16, ef_construction=64) — Prisma cannot
-//      model pgvector HNSW indexes.
-//      Source of truth: prisma/migrations/00000000000000_baseline/migration.sql
-//      (originally added by 20260409214649_add_hnsw_vector_index,
-//      accidentally dropped by 20260411133126_add_orchestration_settings,
-//      restored by 20260529120000_restore_knowledge_embedding_hnsw_index,
-//      then absorbed into the baseline by the 2026-05-29 squash. The
-//      restore migration's SQL file no longer exists on disk — its
-//      incident write-up was lifted into the squash baseline header.)
+//   1. HNSW indexes `idx_knowledge_embedding_768`, `_1024` and `_1536`:
+//      one partial expression index per width core supports, on
+//      `embedding::vector(N)` WHERE `"embeddingDimension" = N`
+//      (vector_cosine_ops, m=16, ef_construction=64). `embedding` is a plain
+//      `vector` of any width (§132 t-1251); the list of widths is
+//      CORE_EMBEDDING_INDEX_WIDTHS in
+//      lib/orchestration/knowledge/embedding-dimensions.ts. With them, the
+//      CHECK `ai_knowledge_chunk_embedding_dimension_matches` keeps
+//      `embeddingDimension` equal to the vector's own width.
+//      Source of truth: prisma/migrations/20261216100000_embedding_width_free_columns
+//      (replaced the baseline's single `idx_knowledge_embedding`, whose
+//      history — dropped by accident and silently absent for 7 weeks — is
+//      in the baseline header). Prisma ignores expression indexes, so
+//      `migrate diff` does not list them today; inspect anyway.
 //
 //   2. GIN index `idx_ai_knowledge_chunk_search_vector` on
 //      `searchVector`.
@@ -211,28 +215,27 @@ model AiKnowledgeDocumentPendingChange {
 //
 // `npx prisma migrate dev` WILL try to add DROP statements for ALL THREE
 // on every schema-diff run. Always inspect generated migration SQL and
-// remove any lines touching `idx_knowledge_embedding`,
+// remove any lines touching `idx_knowledge_embedding_*`, the CHECK above,
 // `idx_ai_knowledge_chunk_search_vector`, or the `searchVector` DEFAULT
 // before applying. The drops would silently degrade vector/hybrid search
-// to seq-scan with no error — exactly the incident that motivated entry
-// #1 above.
+// to seq-scan with no error — exactly the incident behind entry #1.
 model AiKnowledgeChunk {
-  id                 String                       @id @default(cuid())
+  id                 String                   @id @default(cuid())
   chunkKey           String // unique per org (§116 t-726) — @@unique([orgId, chunkKey]) below; the seeded patterns keys are fixed, and any org that loads a copy holds them
   documentId         String
   // 0-based place in the document's chunk list, i.e. document order (t-1106). The chunkKey's
   // `-N` suffix restarts in each section, so it cannot order a whole document. Null on rows
   // written before the column; `rebuildTextFromChunks` then falls back to that suffix.
   position           Int?
-  content            String                       @db.Text
-  embedding          Unsupported("vector(1536)")?
+  content            String                   @db.Text
+  embedding          Unsupported("vector")?
   // GENERATED ALWAYS AS (to_tsvector('english', content || keywords)) STORED — managed by migration, populated by Postgres.
   searchVector       Unsupported("tsvector")?
   chunkType          String // "pattern_section", "pattern_overview", "glossary", etc.
   patternNumber      Int?
   patternName        String?
   section            String?
-  keywords           String?                      @db.Text
+  keywords           String?                  @db.Text
   estimatedTokens    Int?
   embeddingModel     String? // e.g. "voyage-3", "text-embedding-3-small"
   embeddingProvider  String? // e.g. "voyage", "openai-compatible", "ollama"
