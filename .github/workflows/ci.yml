@@ -771,6 +771,14 @@ jobs:
           DATABASE_URL: ${{ env.APP_URL }}
           TENANCY_MODE: multi
         run: npx tsx scripts/smoke/embedding-switch.ts
+      # The cut-over (§132 t-1253): org by org with a search between two orgs'
+      # moves, a stopped cut-over resumed, unfinished documents re-embedded
+      # after it, old message vectors removed, all as the app role.
+      - name: Embedding switch cut-over smoke, as the app role
+        env:
+          DATABASE_URL: ${{ env.APP_URL }}
+          TENANCY_MODE: multi
+        run: npx tsx scripts/smoke/embedding-switch-cutover.ts
       # Idempotence: the switch reports "no change" and exits 0 either way.
       - name: Enable is idempotent; disable and re-enable round-trip
         env:
