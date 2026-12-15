@@ -282,9 +282,12 @@ export function createHttpPrivacyDetector(config: HttpPrivacyDetectorConfig): Pr
     if (refuseAddress(url, egress) !== null) {
       throw new HttpDetectorError(id, 'its address is not one it may send to');
     }
-    const request = { ...init, redirect: 'error' as const, dispatcher: connect() };
     try {
-      return await fetch(url, request);
+      // Redirects refused: a hop would be an address nothing checked.
+      return await fetch(
+        url,
+        Object.assign({ ...init, redirect: 'error' as const }, { dispatcher: connect() })
+      );
     } catch {
       // Not the cause: it may quote the address. A timeout or an abandoned
       // call lands here too; the runner has already settled it as such.

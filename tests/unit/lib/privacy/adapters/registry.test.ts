@@ -32,10 +32,12 @@ import {
   registerPrivacyObserver,
   registerPrivacyPolicyResolver,
   registerPrivacyTokenStrategy,
+  registerSensitivityClassifier,
   MAX_DETECTOR_TIMEOUT_MS,
 } from '@/lib/privacy/adapters/registry';
 import type {
   PrivacyDetector,
+  SensitivityClassifier,
   PrivacyTokenStrategy,
   AdapterEgress,
 } from '@/lib/privacy/adapters/types';
@@ -632,5 +634,88 @@ describe('validation of what an app registers', () => {
 
     expect(adapters.appInitFailure).toBeNull();
     expect(adapters.tokenStrategy).toBe(vault);
+  });
+});
+
+describe('jurisdiction normalisation (§128 t-1247)', () => {
+  function classifier(id: string, overrides: Partial<SensitivityClassifier> = {}) {
+    return {
+      id,
+      egress: 'external',
+      categories: { health: 'personal' },
+      classify: () => Promise.resolve([]),
+      ...overrides,
+    } satisfies SensitivityClassifier;
+  }
+
+  /** A jurisdiction a type-checked caller could not write. */
+  const notAString = 42 as unknown as string;
+
+  it('registers a detector jurisdiction trimmed and upper-cased', () => {
+    registerPrivacyDetector(detector('acme.cloud', { egress: 'external', jurisdiction: ' eu ' }));
+
+    const registered = getPrivacyAdapters().detectors.find((d) => d.id === 'acme.cloud');
+
+    expect(registered?.jurisdiction).toBe('EU');
+  });
+
+  it('registers a classifier jurisdiction trimmed and upper-cased', () => {
+    registerSensitivityClassifier(classifier('acme.cloud', { jurisdiction: ' eu-de ' }));
+
+    const registered = getPrivacyAdapters().classifiers.find((c) => c.id === 'acme.cloud');
+
+    expect(registered?.jurisdiction).toBe('EU-DE');
+  });
+
+  it('keeps the normalised form, not the adapter own field, which can change later', () => {
+    const adapter = detector('acme.cloud', { egress: 'external', jurisdiction: 'eu' });
+    registerPrivacyDetector(adapter);
+    adapter.jurisdiction = 'US';
+
+    const registered = getPrivacyAdapters().detectors.find((d) => d.id === 'acme.cloud');
+
+    expect(registered?.jurisdiction).toBe('EU');
+  });
+
+  it('leaves an absent jurisdiction undefined', () => {
+    registerPrivacyDetector(detector('acme.d'));
+    registerSensitivityClassifier(classifier('acme.c'));
+
+    const adapters = getPrivacyAdapters();
+
+    expect(adapters.detectors.find((d) => d.id === 'acme.d')?.jurisdiction).toBeUndefined();
+    expect(adapters.classifiers.find((c) => c.id === 'acme.c')?.jurisdiction).toBeUndefined();
+  });
+
+  it.each(['not a code!', '', '   ', '1EU', 'EU_DE', 'E'.repeat(33)])(
+    'refuses a detector or classifier jurisdiction of %j',
+    (bad) => {
+      expect(() => registerPrivacyDetector(detector('acme.d', { jurisdiction: bad }))).toThrow(
+        /jurisdiction must be a short code/
+      );
+      expect(() =>
+        registerSensitivityClassifier(classifier('acme.c', { jurisdiction: bad }))
+      ).toThrow(/jurisdiction must be a short code/);
+      // Neither half-registered.
+      expect(getPrivacyAdapters().detectors.map((d) => d.id)).not.toContain('acme.d');
+      expect(getPrivacyAdapters().classifiers.map((c) => c.id)).not.toContain('acme.c');
+    }
+  );
+
+  it('refuses a jurisdiction that is not a string', () => {
+    expect(() => registerPrivacyDetector(detector('acme.d', { jurisdiction: notAString }))).toThrow(
+      /jurisdiction must be a short code/
+    );
+    expect(() =>
+      registerSensitivityClassifier(classifier('acme.c', { jurisdiction: notAString }))
+    ).toThrow(/jurisdiction must be a short code/);
+  });
+
+  it('accepts the same codes it normalises, so a valid code is not refused', () => {
+    // Positive control for the refusals above: the same call, a valid code.
+    expect(() => registerPrivacyDetector(detector('acme.d', { jurisdiction: 'EU' }))).not.toThrow();
+    expect(() =>
+      registerSensitivityClassifier(classifier('acme.c', { jurisdiction: 'EU' }))
+    ).not.toThrow();
   });
 });
