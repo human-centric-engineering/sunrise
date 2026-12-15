@@ -40,6 +40,10 @@ describe('assertSwitchReadFromInstallOrg', () => {
     expect((err as APIError).details).toEqual({ reason: SHARED_SETTINGS_REFUSAL_CODE });
   });
 
+  it('refuses a call stack that entered no org at multi', () => {
+    expect(() => assertSwitchReadFromInstallOrg({ credential: 'session' })).toThrow(APIError);
+  });
+
   it('lets an admin API key read, which enters no org', () => {
     expect(() => assertSwitchReadFromInstallOrg({ credential: 'api-key' })).not.toThrow();
   });
