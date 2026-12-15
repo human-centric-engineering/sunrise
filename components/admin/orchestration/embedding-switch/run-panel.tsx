@@ -40,6 +40,8 @@ interface Props {
   pollFailed: boolean;
   onCancel: () => Promise<void>;
   onCutover: (acceptUnfinished: boolean) => Promise<void>;
+  /** Re-read the `GET`. The card stops polling at `ready`, so Switch now reads it before asking. */
+  onRefresh: () => Promise<void>;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -70,6 +72,7 @@ export function RunPanel({
   pollFailed,
   onCancel,
   onCutover,
+  onRefresh,
 }: Props): React.ReactElement {
   const t = useTranslations(T);
   const format = useFormatter();
@@ -181,7 +184,11 @@ export function RunPanel({
               <Button
                 type="button"
                 disabled={!canAct || run.state !== 'ready'}
-                onClick={() => setAsking('switch')}
+                onClick={() => {
+                  // A ready run can still move (a document added, a retry
+                  // that worked): ask with what is true now.
+                  void onRefresh().then(() => setAsking('switch'));
+                }}
               >
                 {t('switchNow')}
               </Button>

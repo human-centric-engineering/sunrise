@@ -72,7 +72,7 @@ function AfterNotice({ run }: { run: EmbeddingSwitchRun }): React.ReactElement {
   const format = useFormatter();
   const nameOf = useOrgName();
   const left = unfinished(run);
-  const at = new Date(run.switchedAt ?? run.startedAt);
+  const at = run.switchedAt ? new Date(run.switchedAt) : null;
   let where = '';
   if (left.orgs.length === 1) {
     const [only] = left.orgs;
@@ -85,12 +85,17 @@ function AfterNotice({ run }: { run: EmbeddingSwitchRun }): React.ReactElement {
       role="status"
       className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900 dark:border-green-800 dark:bg-green-950 dark:text-green-200"
     >
-      {t.rich('after', {
-        strong: (chunks) => <strong>{chunks}</strong>,
-        date: format.dateTime(at, 'short'),
-        time: format.dateTime(at, 'time'),
-        to: run.toModelId,
-      })}{' '}
+      {at
+        ? t.rich('after', {
+            strong: (chunks) => <strong>{chunks}</strong>,
+            date: format.dateTime(at, 'short'),
+            time: format.dateTime(at, 'time'),
+            to: run.toModelId,
+          })
+        : t.rich('afterNoTime', {
+            strong: (chunks) => <strong>{chunks}</strong>,
+            to: run.toModelId,
+          })}{' '}
       {left.count > 0 ? t('afterCatchingUp', { count: left.count, where }) : t('afterMessages')}
     </div>
   );
@@ -153,6 +158,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
         (next) => {
           if (!live) return;
           setPollFailed(false);
+          setRefreshFailed(false);
           setLoad({ status: 'ready', view: next });
           setPolls((n) => n + 1);
         },
@@ -170,6 +176,8 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
   }, [run, polls]);
 
   const setRun = React.useCallback((next: EmbeddingSwitchRun) => {
+    setPollFailed(false);
+    setRefreshFailed(false);
     setLoad((prev) =>
       prev.status === 'ready' ? { status: 'ready', view: { ...prev.view, run: next } } : prev
     );
@@ -246,6 +254,7 @@ export function EmbeddingSwitchCard({ options }: Props): React.ReactElement {
             pollFailed={pollFailed}
             onCancel={cancel}
             onCutover={cutover}
+            onRefresh={() => reload(true)}
           />
         ) : (
           <>

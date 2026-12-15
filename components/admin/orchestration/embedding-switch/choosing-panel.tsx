@@ -236,7 +236,9 @@ export function ChoosingPanel({
             >
               {submitting ? t('saving') : t('useModel')}
             </Button>
-          ) : (
+          ) : view.current === null ? null : (
+            // With no model in use there is nothing to switch from: the
+            // server refuses a start (NO_CURRENT_MODEL), so none is offered.
             <Button
               type="button"
               disabled={readOnly || submitting || estimate === null}

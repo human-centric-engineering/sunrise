@@ -2560,7 +2560,8 @@
         "afterMessages": "Older messages are re-embedded in the background after a switch.",
         "noRowForModel": "This model is not in the list of models the settings can set. Reload the page and try again.",
         "noModels": "No embedding models to choose from. Add an active model with the embedding capability and its dimensions in Provider Models.",
-        "refreshFailed": "The change went through, but the card could not be refreshed. Reload the page to see the latest."
+        "refreshFailed": "The change went through, but the card could not be refreshed. Reload the page to see the latest.",
+        "afterNoTime": "<strong>Switched.</strong> Search answers from {to}. The old vectors have been removed."
       }
     },
     "shell": {

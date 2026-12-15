@@ -377,6 +377,21 @@ describe('choosing with nothing stored', () => {
     expect(picker()).toBeInTheDocument();
   });
 
+  it('offers no start with no model in use, even when the settings refuse the direct change', async () => {
+    get.mockResolvedValue(view({ current: null }));
+    post.mockResolvedValue({ ...ESTIMATE, chunks: 0, orgs: 0 });
+    patch.mockRejectedValue(
+      new APIClientError('Vectors are stored.', 'EMBEDDING_SWITCH_REQUIRED', 409)
+    );
+    const user = userEvent.setup();
+    renderCard();
+    await user.selectOptions(await screen.findByRole('combobox'), 'ollama::nomic-embed-text');
+    await user.click(await screen.findByRole('button', { name: 'Use this model' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Vectors are stored.');
+    expect(screen.queryByRole('button', { name: 'Start re-embedding' })).not.toBeInTheDocument();
+  });
+
   it('sets it directly when a model is in use but no chunk is stored', async () => {
     get.mockResolvedValue(view());
     post.mockResolvedValue({ ...ESTIMATE, chunks: 0, orgs: 0 });
@@ -636,6 +651,7 @@ describe('ready, some not finished', () => {
     // The card thought nothing was unfinished; a document arrived meanwhile.
     get
       .mockResolvedValueOnce(view({ run: finishedRun() }))
+      .mockResolvedValueOnce(view({ run: finishedRun() }))
       .mockResolvedValue(view({ run: readyRun() }));
     post.mockRejectedValue(
       new APIClientError('2 documents are unfinished.', 'DOCUMENTS_UNFINISHED', 422)
@@ -649,17 +665,21 @@ describe('ready, some not finished', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       '2 documents are unfinished.'
     );
-    expect(get).toHaveBeenCalledTimes(2);
+    // Once on load, once before asking, once after the refusal.
+    expect(get).toHaveBeenCalledTimes(3);
     expect(screen.getByText('Ready to switch, with 2 documents not finished.')).toBeInTheDocument();
   });
 
   it('reads the model in use again once the switch answers done', async () => {
-    get.mockResolvedValueOnce(view({ run: finishedRun() })).mockResolvedValue(
-      view({
-        current: { modelId: 'nomic-embed-text', provider: 'ollama', dimensions: 768 },
-        run: { ...finishedRun('done'), switchedAt: '2026-12-15T15:40:00.000Z' },
-      })
-    );
+    get
+      .mockResolvedValueOnce(view({ run: finishedRun() }))
+      .mockResolvedValueOnce(view({ run: finishedRun() }))
+      .mockResolvedValue(
+        view({
+          current: { modelId: 'nomic-embed-text', provider: 'ollama', dimensions: 768 },
+          run: { ...finishedRun('done'), switchedAt: '2026-12-15T15:40:00.000Z' },
+        })
+      );
     post.mockResolvedValue({ ...finishedRun('done'), switchedAt: '2026-12-15T15:40:00.000Z' });
     const user = userEvent.setup();
     renderCard();
@@ -669,7 +689,27 @@ describe('ready, some not finished', () => {
     );
 
     await waitFor(() => expect(inUse()).toHaveTextContent('nomic-embed-text · ollama · 768 wide'));
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads the run before asking, so the question says what is true now', async () => {
+    // Ready with nothing unfinished when last polled; a document has failed since.
+    get
+      .mockResolvedValueOnce(view({ run: finishedRun() }))
+      .mockResolvedValue(view({ run: readyRun() }));
+    post.mockResolvedValue(readyRun({ state: 'switching' }));
+    const user = userEvent.setup();
+    renderCard();
+    expect(await screen.findByText('Ready to switch.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Switch now' }));
+
+    const dialog = await screen.findByRole('alertdialog');
     expect(get).toHaveBeenCalledTimes(2);
+    expect(dialog).toHaveTextContent('2 documents are not finished');
+    await user.click(within(dialog).getByRole('button', { name: 'Switch now' }));
+    expect(post).toHaveBeenCalledWith(API.ADMIN.ORCHESTRATION.EMBEDDING_SWITCH_CUTOVER, {
+      body: { acceptUnfinished: true },
+    });
   });
 });
 
@@ -757,6 +797,14 @@ describe('after', () => {
     expect(
       await screen.findByText(/Older messages are re-embedded in the background after a switch\./)
     ).toBeInTheDocument();
+  });
+
+  it('gives no time when the switch time was not recorded', async () => {
+    get.mockResolvedValue(view({ run: { ...finishedRun('done'), switchedAt: null } }));
+    renderCard();
+    const notice = (await screen.findByText('Switched.')).closest('[role="status"]');
+    expect(notice).toHaveTextContent('Search answers from nomic-embed-text.');
+    expect(notice).not.toHaveTextContent(/Switched on/);
   });
 
   it('shows the picker alone after a cancelled run', async () => {
