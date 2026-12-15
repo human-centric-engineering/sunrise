@@ -9,7 +9,7 @@
  *
  * - only `lib/privacy/adapters/core-defaults.ts` may import a tier's detector
  *   module (outside `lib/privacy/pii/` itself);
- * - only `lib/privacy/adapters/run.ts` may call `.detect(`;
+ * - only `lib/privacy/adapters/run.ts` (and the test-only conformance kit) may call `.detect(`;
  * - only `core-defaults.ts` may build core's token strategy, so an app's
  *   replacement (`registerPrivacyTokenStrategy()`) cannot be bypassed.
  *
@@ -48,8 +48,16 @@ const NOT_A_PRIVACY_DETECTOR: Readonly<Record<string, string>> = {
   // `ConfigHealthCheck.detect()`: whether a setting is present (#865).
   'lib/config-health/run.ts': 'config-health presence check',
 };
+/**
+ * The conformance kit (§128 t-1249) calls the detector it is handed, on
+ * purpose: it is test code an app runs against its own adapter, never reached
+ * from a request (`conformance-imports.test.ts` holds that).
+ */
+const CONFORMANCE_KIT = 'lib/privacy/adapters/conformance.ts';
 const MAY_CALL_DETECT = (file: string) =>
-  file === 'lib/privacy/adapters/run.ts' || Object.hasOwn(NOT_A_PRIVACY_DETECTOR, file);
+  file === 'lib/privacy/adapters/run.ts' ||
+  file === CONFORMANCE_KIT ||
+  Object.hasOwn(NOT_A_PRIVACY_DETECTOR, file);
 const MAY_BUILD_STRATEGY = (file: string) =>
   file === 'lib/privacy/adapters/core-defaults.ts' || file === 'lib/privacy/pii/token-strategy.ts';
 
