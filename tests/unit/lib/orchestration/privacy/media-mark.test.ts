@@ -1,0 +1,142 @@
+/**
+ * Tests: the mark preparation puts on an `image` or `document` part
+ * (`lib/orchestration/privacy/media-mark.ts`, §129).
+ */
+import { describe, expect, it } from 'vitest';
+
+import type { ContentPart } from '@/lib/orchestration/llm/types';
+import {
+  markPrepared,
+  MEDIA_PREPARATIONS,
+  mayGoUnderProtection,
+  preparationOf,
+} from '@/lib/orchestration/privacy/media-mark';
+
+type ImagePart = Extract<ContentPart, { type: 'image' }>;
+type DocumentPart = Extract<ContentPart, { type: 'document' }>;
+
+function imagePart(): ImagePart {
+  return { type: 'image', source: { type: 'base64', mediaType: 'image/png', data: 'AAAA' } };
+}
+
+function documentPart(): DocumentPart {
+  return {
+    type: 'document',
+    name: 'a.pdf',
+    source: { type: 'base64', mediaType: 'application/pdf', data: 'AAAA' },
+  };
+}
+
+describe('markPrepared and preparationOf', () => {
+  it('returns the same object, now marked', () => {
+    const part = imagePart();
+
+    const marked = markPrepared(part, 'checked');
+
+    expect(marked).toBe(part);
+    expect(preparationOf(part)).toBe('checked');
+  });
+
+  it('leaves an unmarked part reading undefined', () => {
+    expect(preparationOf(imagePart())).toBeUndefined();
+    expect(preparationOf({ type: 'text', text: 'hi' })).toBeUndefined();
+  });
+
+  it.each(MEDIA_PREPARATIONS)('reads back %s', (how) => {
+    expect(preparationOf(markPrepared(documentPart(), how))).toBe(how);
+  });
+
+  it('survives an object spread of the part', () => {
+    const marked = markPrepared(imagePart(), 'unchecked');
+
+    const copy = { ...marked };
+
+    expect(copy).not.toBe(marked);
+    expect(preparationOf(copy)).toBe('unchecked');
+  });
+
+  it('is dropped by a JSON round trip', () => {
+    const marked = markPrepared(imagePart(), 'checked');
+    // Positive control: the mark is there before the round trip.
+    expect(preparationOf(marked)).toBe('checked');
+
+    const revived = JSON.parse(JSON.stringify(marked)) as ContentPart;
+
+    expect(revived).toEqual({
+      type: 'image',
+      source: { type: 'base64', mediaType: 'image/png', data: 'AAAA' },
+    });
+    expect(preparationOf(revived)).toBeUndefined();
+  });
+
+  it('puts nothing in the part JSON carries', () => {
+    const marked = markPrepared(documentPart(), 'checked');
+
+    expect(JSON.stringify(marked)).not.toContain('checked');
+    expect(Object.keys(marked)).toEqual(['type', 'name', 'source']);
+  });
+
+  it("is not forged by a string property named like the mark's key", () => {
+    const forged = { ...imagePart(), 'sunrise.privacy.media-prepared': 'checked' };
+
+    expect(preparationOf(forged)).toBeUndefined();
+    expect(mayGoUnderProtection(forged)).toBe(false);
+  });
+
+  it('is not forged by a symbol-keyed value holding something that is not a preparation', () => {
+    const part: ContentPart = imagePart();
+    Object.defineProperty(part, Symbol.for('sunrise.privacy.media-prepared'), {
+      value: 'bogus',
+      enumerable: true,
+    });
+
+    expect(preparationOf(part)).toBeUndefined();
+    expect(mayGoUnderProtection(part)).toBe(false);
+  });
+
+  it('is read by a second copy of the module through Symbol.for', () => {
+    const part = markPrepared(imagePart(), 'as_uploaded');
+
+    expect(Reflect.get(part, Symbol.for('sunrise.privacy.media-prepared'))).toBe('as_uploaded');
+  });
+});
+
+describe('mayGoUnderProtection', () => {
+  it('lets a text part through', () => {
+    expect(mayGoUnderProtection({ type: 'text', text: 'hello' })).toBe(true);
+  });
+
+  it.each([
+    ['image', imagePart],
+    ['document', documentPart],
+  ])('refuses an unmarked %s part', (_type, make) => {
+    expect(mayGoUnderProtection(make())).toBe(false);
+  });
+
+  it.each([
+    ['image', imagePart],
+    ['document', documentPart],
+  ])('refuses a %s part marked as_uploaded', (_type, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'as_uploaded'))).toBe(false);
+  });
+
+  it.each([
+    ['image', imagePart],
+    ['document', documentPart],
+  ])('lets a %s part marked checked through', (_type, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'checked'))).toBe(true);
+  });
+
+  it.each([
+    ['image', imagePart],
+    ['document', documentPart],
+  ])('lets a %s part marked unchecked through', (_type, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'unchecked'))).toBe(true);
+  });
+
+  it('refuses a marked part once the mark is lost to a JSON round trip', () => {
+    const revived = JSON.parse(JSON.stringify(markPrepared(imagePart(), 'checked'))) as ContentPart;
+
+    expect(mayGoUnderProtection(revived)).toBe(false);
+  });
+});

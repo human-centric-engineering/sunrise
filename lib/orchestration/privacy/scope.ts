@@ -78,6 +78,11 @@ export interface PrivacyTally {
    */
   unresolved: number;
   /**
+   * Attachments sent as uploaded although nothing could read them (§129):
+   * under `detect`, which changes nothing sent, so nothing in them was counted.
+   */
+  unreadableAttachments: number;
+  /**
    * Confidential content the classifiers found in any call here, by category,
    * with the group of each (§130). Categories only: never text, never where.
    */
@@ -171,6 +176,7 @@ function emptyTally(): PrivacyTally {
     notApprovedAdapters: new Set(),
     refusals: new Set(),
     unresolved: 0,
+    unreadableAttachments: 0,
     sensitivity: new Map(),
     confidential: new Map(),
   };
@@ -433,6 +439,42 @@ export function recordConfidentialDecision(
   }
 }
 
+/**
+ * What a turn's attachment preparation found (§129), into this scope and
+ * every scope above it: the PII found in text read from an attachment that
+ * goes as the file (a PDF under `detect`), counted with what the calls found
+ * in text, by type; and how many attachments went as uploaded although
+ * nothing could read them. Text read from an attachment that goes as a
+ * `text` part is not recorded here: the stage counts it on every call that
+ * carries it, as any text.
+ *
+ * Records the mode, so a turn whose only finding was in an attachment still
+ * has a privacy record. Task 3 of §129 adds the attachments an agent sent
+ * unchecked here.
+ */
+export interface PrivacyAttachmentRecord {
+  mode: PrivacyMode;
+  counts: Readonly<Record<EntityType, number>>;
+  unreadable: number;
+  /** Detectors that failed on an attachment's text. */
+  failedAdapters: readonly string[];
+}
+
+export function recordPrivacyAttachments(
+  scope: PrivacyScope,
+  record: PrivacyAttachmentRecord
+): void {
+  for (let s: PrivacyScope | undefined = scope; s; s = s.parent) {
+    raiseMode(s.tally, record.mode);
+    for (const [type, n] of Object.entries(record.counts)) {
+      s.tally.counts[type] = (s.tally.counts[type] ?? 0) + n;
+    }
+    s.tally.unreadableAttachments += record.unreadable;
+    if (record.failedAdapters.length > 0) s.tally.degraded = true;
+    for (const id of record.failedAdapters) s.tally.failedAdapters.add(id);
+  }
+}
+
 /** Record placeholders a reply wrote that no session issued, left visible. */
 export function recordPrivacyUnresolved(scope: PrivacyScope, unresolved: number): void {
   if (unresolved <= 0) return;
@@ -471,6 +513,7 @@ export function privacySummary(scope: PrivacyScope): PrivacySummary | undefined 
       : {}),
     ...(t.refusals.size > 0 ? { refused: [...t.refusals].sort() } : {}),
     ...(t.unresolved > 0 ? { unresolved: t.unresolved } : {}),
+    ...(t.unreadableAttachments > 0 ? { unreadableAttachments: t.unreadableAttachments } : {}),
     ...(sensitivity ? { sensitivity } : {}),
     ...(t.confidential.size > 0
       ? {

@@ -133,6 +133,14 @@ describe('getUserFacingError', () => {
     expect(memory.action).not.toMatch(/administrator|new conversation/i);
   });
 
+  it('tells the reader a file could not be checked and the message was not sent (§129)', () => {
+    const result = getUserFacingError('ATTACHMENT_UNREADABLE');
+    expect(result.message).toBe(
+      'An attached file could not be checked for personal details, so your message was not sent.'
+    );
+    expect(result).not.toEqual(getUserFacingError('internal_error'));
+  });
+
   it('returns distinct messages for input_blocked vs output_blocked', () => {
     const input = getUserFacingError('input_blocked');
     const output = getUserFacingError('output_blocked');

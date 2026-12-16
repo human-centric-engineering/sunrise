@@ -845,6 +845,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'observers',
       'classifiers',
       'replacedCoreClassifiers',
+      'mediaProcessors',
       'tokenStrategySlot',
       'coreInstalled',
       'coreFailure',
@@ -853,7 +854,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'appInit',
     ],
     posture: 'no-tenant-data',
-    why: "Privacy adapters registered from code, core's and the fork's (sensitivity classifiers included), plus the install latch, whether the init is on the stack, and the core and init failure messages. Per-call state (a token session's placeholder map, the privacy scope) is created per call and never held here; a persistent token strategy keeps its map in its own tables.",
+    why: "Privacy adapters registered from code, core's and the fork's (sensitivity classifiers and media processors included), plus the install latch, whether the init is on the stack, and the core and init failure messages. Per-call state (a token session's placeholder map, the privacy scope) is created per call and never held here; a persistent token strategy keeps its map in its own tables.",
   },
   {
     file: 'lib/privacy/sensitivity/classifier.ts',

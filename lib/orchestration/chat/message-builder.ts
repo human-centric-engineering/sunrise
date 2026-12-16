@@ -94,6 +94,14 @@ export interface BuildMessagesArgs {
   openingTurn?: string;
   /** File attachments (images, documents) to include with the user message. */
   attachments?: ChatAttachment[];
+  /**
+   * The turn's attachments as attachment preparation made them (§129,
+   * `prepareAttachments()`): a document read to a `text` part headed with
+   * its name, or a file marked prepared. Sent after the user's text, in
+   * place of `attachments`, which are then ignored. Nothing in them is
+   * written to the breakdown but their estimated tokens.
+   */
+  attachmentParts?: ContentPart[];
   /** Rolling summary of messages older than the truncation window. */
   conversationSummary?: string;
   /** Per-user-per-agent memories to inject into context. */
@@ -312,9 +320,12 @@ export function buildMessagesAndBreakdown(args: BuildMessagesArgs): BuildMessage
       [{ role: isOpeningTurn ? 'system' : 'user', content: turnText }],
       args.modelId
     );
-    const attachmentTokens = (args.attachments?.length ?? 0) * ATTACHMENT_OVERHEAD_TOKENS;
     const historyBudget =
-      args.contextWindowTokens - reserveTokens - systemTokens - userTokens - attachmentTokens;
+      args.contextWindowTokens -
+      reserveTokens -
+      systemTokens -
+      userTokens -
+      attachmentTokens(args, args.modelId);
 
     if (historyBudget > 0) {
       const historyMessages: LlmMessage[] = truncated.map((row) => ({
@@ -493,7 +504,17 @@ export function buildMessagesAndBreakdown(args: BuildMessagesArgs): BuildMessage
   if (isOpeningTurn) {
     messages.push({ role: 'system', content: turnText, turnInstruction: true });
     sources.push({ kind: 'opening_turn' });
-  } else if (args.attachments && args.attachments.length > 0) {
+  } else if (args.attachmentParts && args.attachmentParts.length > 0) {
+    messages.push({
+      role: 'user',
+      content: [{ type: 'text', text: args.newUserMessage }, ...args.attachmentParts],
+    });
+    sources.push({ kind: 'user_message' });
+    breakdown.attachments = {
+      tokens: attachmentTokens(args, modelId),
+      count: args.attachmentParts.length,
+    };
+  } else if (!args.attachmentParts && args.attachments && args.attachments.length > 0) {
     const parts: ContentPart[] = [{ type: 'text', text: args.newUserMessage }];
     for (const attachment of args.attachments) {
       if (attachment.mediaType.startsWith('image/')) {
@@ -538,6 +559,23 @@ export function buildMessagesAndBreakdown(args: BuildMessagesArgs): BuildMessage
     breakdown.userMessage.tokens;
 
   return { messages, sources, breakdown };
+}
+
+/**
+ * What the turn's attachments are estimated to cost: a document sent as text
+ * by its length, and a file sent as a file at the flat overhead.
+ */
+function attachmentTokens(
+  args: Pick<BuildMessagesArgs, 'attachments' | 'attachmentParts'>,
+  modelId: string | undefined
+): number {
+  if (!args.attachmentParts) return (args.attachments?.length ?? 0) * ATTACHMENT_OVERHEAD_TOKENS;
+  let tokens = 0;
+  for (const part of args.attachmentParts) {
+    tokens +=
+      part.type === 'text' ? estimateTokens(part.text, modelId) : ATTACHMENT_OVERHEAD_TOKENS;
+  }
+  return tokens;
 }
 
 /** Build a breakdown part for a single text chunk. Includes the raw text. */

@@ -6,8 +6,9 @@ tool-call arguments. It also spots confidential content (a health disclosure,
 an unannounced launch) and records it, so policy can decide which provider may
 see it. It runs locally, with no external service and no per-use
 cost. Every stage is an adapter an app can add to or replace. This is the
-binding spec for §127 (`f-llm-privacy-layer`) and §130
-(`f-sensitive-content-routing`); tasks point here.
+binding spec for §127 (`f-llm-privacy-layer`), §130
+(`f-sensitive-content-routing`) and §129 (`f-attachment-privacy`); tasks
+point here.
 
 **It lowers exposure. It is not anonymisation.** Pseudonymised data is still
 personal data under UK GDPR, so provider data processing agreements are still
@@ -34,6 +35,9 @@ has merged; this table says what exists.
 | Confidential content: the classifier slot, core's phrase list, recorded on the trace   | t-1036 | **Built** |
 | Confidential content: per-group policy, trusted providers, warn, block, the backstop   | t-1037 | **Built** |
 | Confidential content: answering a flagged conversation on the confidential model       | t-1038 | **Built** |
+| Attachments: the media processor slot, documents as masked text, the stage's guard     | t-1257 | **Built** |
+| Attachments: images read and painted over                                              | task 2 | Not built |
+| Attachments: the agent's switch for files that cannot be read, and what people see     | task 3 | Not built |
 
 ## Quick Reference
 
@@ -65,6 +69,10 @@ has merged; this table says what exists.
 | Add a sensitivity classifier   | `registerSensitivityClassifier(classifier, { timeoutMs?, replace? })`               |
 | Classify a call's parts        | `runSensitivityClassifiers({ parts }, ctx)` — `lib/privacy/adapters/run.ts`         |
 | Core's phrase list             | `lib/privacy/sensitivity/phrases.ts` (`classifier.ts` matches it)                   |
+| Add a media processor          | `registerMediaProcessor(processor, { timeoutMs? })`                                 |
+| Read one attachment            | `readMedia(input, ctx)` — `lib/privacy/adapters/run.ts`                             |
+| Prepare a turn's attachments   | `prepareAttachments()` — `lib/orchestration/privacy/attachments.ts`                 |
+| Mark a part prepared           | `markPrepared()`, `preparationOf()` — `lib/orchestration/privacy/media-mark.ts`     |
 
 ## What it protects
 
@@ -74,7 +82,7 @@ A turn can carry three kinds of risk, and they need different treatment:
 | -------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- | ---------------------------------------------------- |
 | Identifiers          | names, emails, phones, addresses, NI and NHS numbers, bank details, keys | Replaced with placeholders                                     | **This feature**                                     |
 | Confidential content | "signed off with depression", "30 redundancies in March"                 | Detected and routed to a local provider, or warned, or blocked | [Confidential content](#confidential-content) (§130) |
-| Media                | screenshots, scanned letters, PDFs                                       | Read locally, then masked or refused                           | Attachments feature                                  |
+| Media                | screenshots, scanned letters, PDFs                                       | Read locally, then masked or refused                           | [Images and documents](#images-and-documents) (§129) |
 
 Replacing identifiers already helps with confidential content: "PERSON_1 has
 been signed off" tells a provider much less than the original.
@@ -97,6 +105,12 @@ State these plainly in the admin UI and in `llm-providers.md`:
 - **Names without a cue, a list entry or a suffix are missed** by tiers A–C
   ("we're switching from Acme to Globex"). The optional local model is a
   separate feature.
+- **Images are not read yet** (§129 task 2). Under `off` and `detect` an
+  image goes as uploaded; under `pseudonymise`, `redact` and `block` a turn
+  carrying one ends before anything is sent. A PDF goes as the file under
+  `off` and `detect`, unmasked. A PDF with no text layer (a scan) is never
+  read, and pages of a PDF that carry no text are left out of what is sent.
+  See [Images and documents](#images-and-documents).
 
 ## How a call flows
 
@@ -580,12 +594,12 @@ something through an adapter, neither can core.
 | `PrivacyPolicyResolver` | tightens the policy for a call                     | many; strictest wins | `core.scope-settings`: agent mode, org floor (t-1010)        |
 | `PrivacyObserver`       | receives counts and ids per call                   | many                 | none: core's counts reach metadata through the scope (t-991) |
 | `SensitivityClassifier` | says what kinds of confidential content a call has | many; unioned        | `core.sensitivity-phrases` (§130, t-1036)                    |
+| `MediaProcessor`        | reads a chat attachment to text or words           | many; first to read  | `core.media`: PDF text layer, DOCX, text (§129, t-1257)      |
 
 A fifth slot, `SensitivityClassifier`, arrived with the feature that consumes
-it (§130): see [Confidential content](#confidential-content). One more,
-`MediaProcessor`, arrives with attachments. It is not defined yet on purpose:
-an interface forks build on is public surface, and one defined before anything
-consumes it is the one that turns out wrong.
+it (§130): see [Confidential content](#confidential-content). The sixth,
+`MediaProcessor`, arrived with attachments (§129): see [Images and
+documents](#images-and-documents).
 
 ### Loading
 
@@ -885,6 +899,7 @@ when it fires are reported `aborted`.
 | Confidential content, and the group's policy does not permit the provider                                    | `confidential_not_permitted`           | Refuses with code `privacy_confidential`; placed as above                                                                                                                                                                                                                                                         |
 | A sensitivity classifier fails under a strict group policy                                                   | `confidential_unchecked`               | Counts as flagged in every group whose policy is `approved_only`, `local_only` or `block` and refuses where that policy would; nothing was found, so it carries `privacy_refused`, the reader is not told their message held anything, and nothing is placed or left out. Under `allow` and `warn`, degraded only |
 | An agent's mode or an org's privacy settings cannot be read                                                  | `policy_resolver_failed`               | Refuses every call for it; the log names the agent or org, not the value                                                                                                                                                                                                                                          |
+| An `image` or `document` part preparation did not mark, under `pseudonymise`, `redact` or `block` (§129)     | `media_unprepared`                     | Refuses before anything is scanned; code `privacy_refused`, the generic reader message. See [Images and documents](#images-and-documents)                                                                                                                                                                         |
 | A bug throws inside the stage, or settings cannot be read                                                    | `stage_error`                          | Refuses. Never sends unmasked. The opposite of guard-floor, on purpose                                                                                                                                                                                                                                            |
 | The model mangles a placeholder                                                                              | —                                      | Lenient restore; anything unresolved is left visible and counted                                                                                                                                                                                                                                                  |
 
@@ -1759,6 +1774,270 @@ guarantee. An agent whose whole job is health, HR or a client's unannounced
 plans belongs on a local or trusted provider from the start, where it costs
 nothing to flag it. The optional local model (§131) can score more subtly.
 
+## Images and documents
+
+The binding spec for §129 (`f-attachment-privacy`), built in three tasks:
+t-1257 (the slot, documents as text, the stage's guard), task 2 (images read
+and painted over) and task 3 (the agent's switch for files that cannot be
+read, and what people see). The owner's rulings of 16 Dec 2026 are marked as
+such; the Hub document `attachment-privacy-design` holds the agreed design.
+
+**The problem.** The stage masks and classifies `text` parts only. Before
+§129 a chat attachment went out as an `image` or `document` part in every
+mode, `block` included, and the provider adapters decoded text, CSV and
+markdown files to text after the stage had run, so that text was never
+masked. A DOCX reached the provider as bytes it could not read.
+
+**What is core and what an app adds.** Core owns the slot, its default
+processor `core.media`, preparation, the policy by mode, the one decision on
+files nothing can read, and the stage's guard. An app adds only processors,
+through `registerMediaProcessor()` from `initAppPrivacyAdapters()` in
+`lib/app/privacy-adapters.ts`; it changes no Sunrise file. An app that reads
+scanned PDFs, or images in another language, registers a processor for those
+media types and core then uses what it reads.
+
+### The slot
+
+`MediaProcessor` (`lib/privacy/adapters/types.ts`), registered with
+`registerMediaProcessor(processor, { timeoutMs? })`:
+
+```typescript
+interface MediaProcessor {
+  id: string; // unique; core's are `core.*`
+  egress: AdapterEgress; // in_process | self_hosted | external
+  jurisdiction?: string; // for `external`, as for detectors
+  mediaTypes: readonly string[]; // lower case `type/subtype`, e.g. 'application/pdf'
+  read(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult>;
+  health?(): Promise<AdapterHealth>;
+}
+// input: { mediaType, bytes } (a copy; never the file's name)
+// ctx: { signal, scopeId, orgId?, agentId? }
+type MediaReadResult =
+  | { kind: 'document'; text: string; pagesWithoutText?: readonly number[] }
+  | { kind: 'image'; width: number; height: number; words: readonly MediaWord[] }
+  | { kind: 'unreadable'; reason: MediaUnreadableReason; detail?: string };
+// MediaWord: { text, box: { x, y, width, height }, confidence 0–1 }
+// reasons: no_text_layer | unsupported | corrupt | too_large | low_confidence | other
+```
+
+- **A processor only reads.** It returns a document's text, an image's words
+  with their boxes, or that it could not read the file and why. Core does the
+  detecting, masking, painting and policy, so an app's processor stays small.
+- **Boxes** are in pixels of the image as stored (before any EXIF rotation),
+  from its top-left corner, `x` to the right and `y` down, and must lie inside
+  `width` × `height`. An image is read to words, never to plain text, and any
+  other file to text; anything else is a malformed answer.
+- **Order.** For a media type, the app's processors that declare it are asked
+  first, in registration order, then core's (`getPrivacyAdapters().mediaProcessors`
+  lists them in that order). The first that reads the file wins. One that
+  says it could not, fails, times out, answers something malformed, or is
+  `external` and not approved for the org (never called) hands the file to
+  the next. When none reads it, the first "could not" answer stands, or
+  `other` when every one failed. There is no `replace`: an app's processor
+  is already asked first for its types.
+- **Timeouts.** Each read has its own, default 15 s
+  (`DEFAULT_MEDIA_TIMEOUT_MS`), at most 60 s (`MAX_MEDIA_TIMEOUT_MS`), much
+  longer than a detector's: reading a 5 MB PDF takes seconds.
+- **Egress** as for detectors: an `external` processor is asked only for an
+  org that approved it (`isPrivacyServiceApproved()`, see [Egress](#egress));
+  for any other org the next processor reads the file. Its id must be unique
+  across detectors, classifiers and processors, since an approval names it,
+  and the staff route `…/orgs/[id]/privacy-services` accepts it like a
+  detector's. It is sent the file's bytes and media type and nothing else,
+  and **not for a call the layer forwards untouched** (mode `off`, or a local
+  provider it skips): there it would be the one place the file went beyond
+  the provider the operator chose, so only in-house processors read it
+  (`readMedia(…, { inHouseOnly })`), as for classifiers.
+- **The org** a processor is told is the one the stage names for the call:
+  the scope's, else the tenant context's, or the install org at `single`.
+- **Rolled back** with everything else when the app's init throws.
+- **The settings card** lists each processor ("reads attachments"); what its
+  failure does reads "The next reader tries the file". The adapters route
+  returns its `mediaTypes`.
+- **The runner** is `readMedia(input, ctx)` (`lib/privacy/adapters/run.ts`).
+  Nothing in it logs the file or its text.
+
+```typescript
+// lib/app/privacy-adapters.ts — an app that reads scanned PDFs with its own service
+registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
+```
+
+### Core's processor
+
+`core.media` (`lib/privacy/media/core-processor.ts`), in process, no network:
+
+| Media type                                | Read by                                                 |
+| ----------------------------------------- | ------------------------------------------------------- |
+| `application/pdf`                         | the knowledge parser's text layer (`parseDocument`)     |
+| DOCX                                      | the knowledge parser (`mammoth`, to markdown)           |
+| `text/plain`, `text/csv`, `text/markdown` | UTF-8, as uploaded                                      |
+| `image/*`                                 | not yet: `unsupported` until task 2 fills `readImage()` |
+
+- **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
+  before it is parsed by inflating each entry with zlib's `maxOutputLength`
+  (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can
+  lie; one whose ZIP directory cannot be followed is `corrupt`. The parser
+  inflates the whole archive in this process, and a chat file is untrusted.
+- **A PDF with no text layer is unreadable** (`no_text_layer`; owner ruling 2:
+  a scanned PDF counts as unreadable, and its pages are not turned into images
+  and read). The test is the knowledge parser's own: no page with 50
+  characters of text and under 50 in all.
+- **A PDF with a text layer where some pages carry none** is read; those
+  pages are listed in `pagesWithoutText`, and the text part says they were not
+  sent.
+- Text, CSV and markdown are decoded as they are, not through the knowledge
+  parsers, which restructure text for chunking: the model reads what was
+  uploaded.
+- The parser is given a name made from the media type, never the upload's
+  name: it logs the name, and the name chooses the parser.
+- The parsers are imported on the first read, not with the registry, which
+  every provider call imports.
+
+### Preparation
+
+`prepareAttachments()` (`lib/orchestration/privacy/attachments.ts`), called
+by the chat handler **before the message is built, and before the user's
+message or a new conversation is saved**: after the agent's and the
+platform's image and PDF switches, before the model capability check,
+confidential routing and the conversation. It is outside the stage because
+reading a file takes seconds and the stage's pass deadline is five.
+
+- **Under what policy.** `attachmentPolicyFor(provider)` (`privacy-stage.ts`)
+  resolves the policy exactly as the stage will for the turn's first call to
+  the agent's provider: the settings' base, every resolver, in the turn's
+  scope (agent mode, org floor, app resolvers). It also says whether the
+  stage would forward the call untouched (`off`, or a local provider it
+  skips). `null` when the stage would refuse every call whatever it carried;
+  preparation then acts as under `off` and the stage refuses with its own
+  reason.
+- **By mode** (the design's table):
+
+  | Mode                     | Documents                                                                                 | Images                                    |
+  | ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------- |
+  | `off`                    | Text, CSV, markdown and DOCX as text parts. A PDF as the file, unread.                    | As uploaded, unread                       |
+  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted (below)              |
+  | `pseudonymise`, `redact` | As text parts, masked by the stage. A PDF with a text layer goes as text, not the file.   | Unreadable (task 2 reads and paints them) |
+  | `block`                  | As text; the stage refuses the call if it holds personal data                             | Unreadable                                |
+
+  A local provider the stage skips counts as `off` here.
+
+- **A document read to text** becomes one `text` part, after the user's
+  text, in upload order: `[Document: <name>]`, the text, then any note. The
+  stage then masks and classifies it exactly as typed text: the placeholders
+  agree between the message and the document, the reply's are put back, and
+  `block` refuses a call whose document holds personal data. There is no
+  second masking path. The file name is part of the text and is masked with
+  it.
+- **At most 100,000 characters** of one document (`MAX_DOCUMENT_TEXT_CHARS`),
+  in every mode. Past it the text is cut, at the last space before the
+  limit when there is one within 1,000 characters of it, so no identifier is
+  left half-sent where the detectors cannot match it, and the part ends "[Only the first
+  100,000 of N characters of this document were sent.]". Ten documents at the
+  limit are about 1 MB, which the detectors scan inside their one-second
+  timeout (see Detection, Timing); more would make the stage refuse the call
+  under a masking mode.
+- **Time.** Files are read side by side, each read under its processor's
+  timeout, and preparation as a whole stops at 75 s
+  (`PREPARATION_DEADLINE_MS`: the longest timeout an app's processor may ask
+  for, then core's default, so an app's processor can use all its time and
+  core's can still read the file after it). A file whose reading runs out of time is one
+  nothing could read (`failed`).
+- **Read once a turn** (owner ruling 3). The parts are built once, in memory,
+  and every request of the turn's tool loop sends the same parts. Nothing read
+  from a file is stored: the user's message is saved with what they typed,
+  and the breakdown records the parts' estimated tokens only.
+- **Routing sees it.** Confidential routing (§130 t-1038) classifies the
+  document text with the message, so a disclosure in a document moves the
+  turn as one in the message would.
+- **The capability check** runs after preparation, on what is sent:
+  `vision` for an image sent as a file, `documents` for a PDF sent as a file.
+  A PDF sent as text needs neither, and the vision cost row counts only files
+  sent as files.
+- **Counted under `detect`.** What the detectors find in text read from a
+  file that still goes as the file (a PDF, or an image an app's processor
+  read, an approved outside one included, as outside detectors run under
+  `detect`; core reads no image)
+  is counted once a turn with what the calls find in text
+  (`recordPrivacyAttachments()`), with the detectors the stage runs and its
+  inputs (`detectInAttachmentText()`). A file that goes unread is counted in
+  `PrivacySummary.unreadableAttachments` ("N attachments sent unread" on the
+  trace). Text sent as a `text` part is counted by the stage on every call
+  that carries it, as any text.
+- **The log** has one line a turn: the mode, how many files went as text, as
+  files and unread, and the reasons. Never a file's name or text.
+
+### Images
+
+_Task 2._ Every image is unreadable until then: under `pseudonymise`, `redact`
+and `block` a turn carrying one ends as below, and the image is not read at
+all, so no processor, an outside one included, is sent it for nothing (task 2
+removes that early return in `prepareOne()`). Under `detect` an image an app's
+processor can read is read, and what its words hold is counted. Task 2 fills `readImage()` in
+`core-processor.ts` with OCR (words, boxes, confidence), maps each span the
+detectors find in the words (`detectInAttachmentText()`) to the boxes that
+hold it, paints them over, and sends the painted image marked `checked`.
+
+### What cannot be read
+
+A file nothing could read is decided in one place, `decideUnreadable({ mode,
+forwardedUntouched, sendUnchecked? })` (`attachments.ts`): under
+`pseudonymise`, `redact` and `block` on a call the stage acts on, the turn
+ends (owner ruling 1); under `off` and `detect` it goes as uploaded.
+
+- **The turn ends before anything is saved or sent**: no conversation is
+  created, no message saved, no provider called, and no error marker written,
+  since nothing was saved for it to answer. The reader gets an SSE `error`
+  with code `ATTACHMENT_UNREADABLE` and one sentence naming the files: `"scanned
+form.pdf" could not be checked for personal details, so your message was not
+sent.` (`unreadableMessage()`). The names are the reader's own uploads,
+  shown back to them only.
+
+_Task 3_ adds the agent's switch, "Send attachments that cannot be checked",
+passed as `sendUnchecked`: such a file then goes as uploaded, marked
+`unchecked`, and the turn's privacy record names it. It also shows the
+sentence naming the file where chat shows other attachment errors: until
+then admin chat shows its own generic words for the code ("An attached file
+could not be checked for personal details, so your message was not sent.",
+`chat/error-messages.ts`), and the embed widget its fixed words for every
+error.
+
+### The stage's guard
+
+Under a mode that changes what is sent (`pseudonymise`, `redact`, `block`),
+on a chat call the stage acts on, an `image` or `document` part is refused
+(`media_unprepared`) unless preparation marked it `checked` (task 2's painted
+image) or `unchecked` (task 3's switch). It runs right after the policy is
+resolved, before anything is classified or scanned. It is the guard for any
+path that builds such a part without preparation, and for a failover: a file
+sent under `off` or `detect` is marked `as_uploaded`, which a protecting
+policy at another provider refuses.
+
+- **The mark** is a property under `Symbol.for('sunrise.privacy.media-prepared')`
+  (`markPrepared()`, `preparationOf()`, `media-mark.ts`). JSON never carries a
+  symbol, so no request body, stored row or tool result can arrive marked, and
+  no provider adapter sends it on; an object spread keeps it.
+- **Producers.** The chat message builder is the only code that builds
+  `image` or `document` parts for a provider. MCP tool results
+  (`lib/orchestration/mcp/tool-registry.ts`) are Sunrise's MCP server
+  answering an outside MCP client and never reach a provider; inside chat and
+  workflows every tool result goes as a JSON string, scanned as text. A
+  producer added later is refused under the protecting modes until it
+  prepares its parts.
+- **The adapters' decode** of text, CSV and markdown documents after the
+  stage is left in place and unreachable for chat: preparation sends every
+  such file as a `text` part in every mode.
+
+### Where to extend (tasks 2 and 3)
+
+| Need                                    | Where                                                                                    |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Read an image                           | `readImage()` in `lib/privacy/media/core-processor.ts`                                   |
+| Paint an image and send it              | `prepareOne()`'s `result.kind === 'image'` branch in `attachments.ts`; mark it `checked` |
+| Run the detectors over text from a file | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                      |
+| Decide a file nothing could read        | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`       |
+| Let a part through the guard            | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                         |
+| Add to the turn's privacy record        | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`   |
+
 ## Testing
 
 - Detection and mask/restore are pure: unit and property tests
@@ -1788,15 +2067,31 @@ nothing to flag it. The optional local model (§131) can score more subtly.
   (global, agent, org) mode combination through the real stage and expects
   the strictest, by `PRIVACY_MODES_BY_STRICTNESS`, the one ordering; it fails
   if the floor replaces the mode instead of raising it.
+- `npm run smoke:attachment-privacy` (`scripts/smoke/attachment-privacy.ts`)
+  runs chat turns carrying generated files (a PDF with and without a text
+  layer, a DOCX, a CSV, a text and a markdown file, a PNG;
+  `tests/helpers/attachment-files.ts`) against the dev DB through a recording
+  fake provider: under `pseudonymise` none of the seeded values is anywhere
+  in the whole of what the provider received, across a tool loop, and the
+  reply is restored; `off` sends a DOCX as text and a PDF as the file;
+  `block` refuses a document holding personal data; `detect` sends what `off`
+  sends and counts the documents; a scan and an image end the turn naming
+  the file with nothing saved; an app's processor is asked first; and an
+  `external` one an org has not approved is not called. It runs at
+  `TENANCY_MODE=multi` for that last case.
 - The registry and runner tests (`tests/unit/lib/privacy/adapters/`) mock both
   the app seam and core's defaults: their subject is the registry and the
   runner, not core's detectors, which have their own tests.
 
 ## Not in this feature
 
-Each is its own feature, depending on this one: attachments; the optional local NER model;
+Each is its own feature, depending on this one: the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
+
+Not in §129 (attachments): routing an unreadable image to a local vision
+model; reading scanned PDFs page by page; any stored cache of what was read;
+faces, signatures and anything else in an image that is not text.
 
 ## Related Documentation
 

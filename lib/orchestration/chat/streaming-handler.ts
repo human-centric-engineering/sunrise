@@ -38,6 +38,7 @@ import type {
 } from '@/types/orchestration';
 import { CostOperation } from '@/types/orchestration';
 import type {
+  ContentPart,
   LlmFinishReason,
   LlmMessage,
   LlmReasoningBlock,
@@ -137,7 +138,12 @@ import {
   buildMessagesAndBreakdown,
   isLeftOutOfHistory,
 } from '@/lib/orchestration/chat/message-builder';
-import { PrivacyRefusedError } from '@/lib/orchestration/llm/privacy-stage';
+import { attachmentPolicyFor, PrivacyRefusedError } from '@/lib/orchestration/llm/privacy-stage';
+import {
+  ATTACHMENT_UNREADABLE,
+  prepareAttachments,
+  unreadableMessage,
+} from '@/lib/orchestration/privacy/attachments';
 import {
   placePrivacyRefusal,
   privacyRefusalKind,
@@ -1005,22 +1011,57 @@ export class StreamingChatHandler {
             return;
           }
         }
+      }
 
-        // Capability gate — the resolved chat model must carry every
-        // attachment capability the request needs. Vision and documents
-        // are intrinsic chat-model capabilities (no fallback model), so
-        // a mismatch is a configuration error the user must resolve.
-        const unsupported = await attachmentGateError(
-          resolvedBinding.providerSlug,
-          resolvedModel,
-          hasImageAttachments,
-          hasPdfAttachments,
-          "This agent's model"
-        );
-        if (unsupported) {
-          yield unsupported;
+      // Attachment preparation (§129): each file is read before the message
+      // is built, and before the user's message or a new conversation is
+      // saved, under the policy the privacy stage will run the turn's call to
+      // the agent's provider under. A document read to text goes as a text
+      // part the stage masks; a file nothing can read, under a mode that
+      // changes what is sent, ends the turn here naming it, with nothing
+      // saved or sent. Held for this turn only, reused by every request of
+      // its tool loop, and never stored (owner ruling 3). After the switches
+      // above, which refuse a kind of file outright, and before routing, so
+      // routing classifies what a document says.
+      let attachmentParts: ContentPart[] | undefined;
+      let sendsImage = false;
+      let sendsDocumentFile = false;
+      if (attachments.length > 0 && !isOpeningTurn) {
+        const prepared = await prepareAttachments(attachments, {
+          policy: await attachmentPolicyFor(
+            {
+              slug: resolvedBinding.providerSlug,
+              isLocal: await isLocalProvider(resolvedBinding.providerSlug),
+            },
+            request.signal
+          ),
+          ...(request.signal ? { signal: request.signal } : {}),
+        });
+        if (prepared.unreadable.length > 0) {
+          yield errorEvent(ATTACHMENT_UNREADABLE, unreadableMessage(prepared.unreadable));
           return;
         }
+        attachmentParts = prepared.parts;
+        sendsImage = prepared.sendsImage;
+        sendsDocumentFile = prepared.sendsDocumentFile;
+      }
+
+      // Capability gate — the resolved chat model must carry every
+      // attachment capability what the turn sends needs: `vision` for an
+      // image sent as a file, `documents` for a PDF sent as a file. A
+      // document sent as text needs neither (§129). Vision and documents are
+      // intrinsic chat-model capabilities (no fallback model), so a mismatch
+      // is a configuration error the user must resolve.
+      const unsupported = await attachmentGateError(
+        resolvedBinding.providerSlug,
+        resolvedModel,
+        sendsImage,
+        sendsDocumentFile,
+        "This agent's model"
+      );
+      if (unsupported) {
+        yield unsupported;
+        return;
       }
 
       // The model for confidential messages (§130 t-1038). A turn whose
@@ -1042,7 +1083,13 @@ export class StreamingChatHandler {
           binding: resolvedBinding,
           messages: [
             ...history.map((m) => ({ role: m.role, content: m.content })),
-            { role: isOpeningTurn ? 'system' : 'user', content: turnText },
+            {
+              role: isOpeningTurn ? 'system' : 'user',
+              // A document read to text is classified with the message it came with.
+              content: attachmentParts
+                ? [{ type: 'text', text: turnText }, ...attachmentParts]
+                : turnText,
+            },
           ],
           sticky: readFlaggedGroups(metadata),
           ...(request.signal ? { signal: request.signal } : {}),
@@ -1052,8 +1099,8 @@ export class StreamingChatHandler {
             ? await attachmentGateError(
                 routed.binding.providerSlug,
                 routed.binding.model,
-                hasImageAttachments,
-                hasPdfAttachments,
+                sendsImage,
+                sendsDocumentFile,
                 'The model for confidential messages'
               )
             : null;
@@ -1690,7 +1737,7 @@ export class StreamingChatHandler {
         history: historyRows,
         newUserMessage: isOpeningTurn ? '' : turnText,
         ...(isOpeningTurn ? { openingTurn: turnText } : {}),
-        attachments: request.attachments,
+        ...(attachmentParts ? { attachmentParts } : {}),
         conversationSummary,
         userMemories: memoryRows.length > 0 ? memoryRows : undefined,
         persona: resolvedPrompt.persona,
@@ -1801,9 +1848,14 @@ export class StreamingChatHandler {
       // ends (success / error / tool-call iteration), because the platform
       // overhead is per-attachment, not per-completion. Per-token chat cost
       // still rolls up under the `chat` rows downstream.
-      if (hasImageAttachments || hasPdfAttachments) {
-        const imageCount = attachments.filter((a) => a.mediaType.startsWith('image/')).length;
-        const pdfCount = attachments.filter((a) => a.mediaType === 'application/pdf').length;
+      // Counted from what is sent as a file: a PDF read to text costs no
+      // document overhead (§129).
+      if (sendsImage || sendsDocumentFile) {
+        const sentFiles = attachmentParts ?? [];
+        const imageCount = sentFiles.filter((p) => p.type === 'image').length;
+        const pdfCount = sentFiles.filter(
+          (p) => p.type === 'document' && p.source.mediaType === 'application/pdf'
+        ).length;
         void logCost({
           agentId: agent.id,
           conversationId: conversation.id,

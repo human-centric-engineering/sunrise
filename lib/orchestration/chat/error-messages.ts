@@ -249,6 +249,15 @@ const ERROR_MAP: Record<string, UserFacingError> = {
   // conversation. Also the code when the handler could not tell where the
   // details were (t-1017), so an administrator is still named as the other
   // way out.
+  // §129: a file nothing could read, under a mode that changes what is sent.
+  // The SSE message names the file; task 3 shows that sentence in place of
+  // this generic one.
+  ATTACHMENT_UNREADABLE: {
+    title: 'File Not Sent',
+    message:
+      'An attached file could not be checked for personal details, so your message was not sent.',
+    action: 'Paste the text you need instead, or send a file that has text in it.',
+  },
   privacy_blocked: {
     title: 'Personal Details Not Sent',
     message:

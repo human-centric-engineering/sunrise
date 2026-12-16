@@ -633,6 +633,25 @@ small and conflict-free.)
 > it from your own tests before real text goes through it. See
 > [`llm-privacy-layer.md`](./.context/privacy/llm-privacy-layer.md#conformance-kit-and-recipes).
 
+> **Reading attachments your own way** (`lib/app/privacy-adapters.ts`). Sunrise
+> reads a chat's PDFs (text layer only), DOCX, text, CSV and markdown files
+> itself and masks what they say. To read more (scanned PDFs, images in
+> another language), register a media processor for those media types; it is
+> asked before Sunrise's own, and only reads: Sunrise checks, masks and
+> refuses what it returns. One that sends files to another company declares
+> `egress: 'external'` and is used only for an org that approved it.
+>
+> ```ts
+> import { registerMediaProcessor } from '@/lib/privacy/adapters/registry';
+> import { scannedPdfReader } from '@/lib/app/privacy/scanned-pdf';
+>
+> export function initAppPrivacyAdapters(): void {
+>   registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
+> }
+> ```
+>
+> See [`llm-privacy-layer.md`](./.context/privacy/llm-privacy-layer.md#images-and-documents).
+
 > **Filling a seam is expected to fail one row of a core test.**
 > `tests/unit/lib/app/defaults.test.ts` asserts every seam ships empty — that
 > contract is what stops a stray default from applying to every install. When you
