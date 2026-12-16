@@ -104,9 +104,23 @@ describe('EvaluationDetailPage (server component)', () => {
     // Act
     render(await EvaluationDetailPage({ params: Promise.resolve({ id: 'eval-edit-id' }) }));
 
-    // Assert: evaluation title rendered as heading, fetched by id
+    // Assert: no title of its own, the description in the header, fetched by id
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByText('Checks the tone of responses')).toBeInTheDocument();
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toContain('eval-edit-id');
+  });
+
+  it('draws an empty header line for an evaluation with no description', async () => {
+    const { serverFetch } = await import('@/lib/api/server-fetch');
+    vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ ...MOCK_EVALUATION, description: null }));
+
+    const { default: EvaluationDetailPage } =
+      await import('@/app/admin/orchestration/evaluations/[id]/page');
+
+    render(await EvaluationDetailPage({ params: Promise.resolve({ id: 'eval-edit-id' }) }));
+
+    expect(screen.queryByText('Checks the tone of responses')).not.toBeInTheDocument();
+    expect(screen.queryByText('null')).not.toBeInTheDocument();
   });
 
   it('calls notFound() when the evaluation does not exist', async () => {

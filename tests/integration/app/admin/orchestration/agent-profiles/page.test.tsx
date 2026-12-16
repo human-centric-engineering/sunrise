@@ -105,6 +105,14 @@ describe('AgentProfilesListPage (server component)', () => {
     expect(screen.getByText('1')).toBeInTheDocument();
   });
 
+  it('shows a dash for a profile with no description', async () => {
+    await renderPage([makeProfile({ id: 'p3', name: 'Bare', slug: 'bare', description: null })]);
+
+    const row = screen.getByRole('link', { name: 'Bare' }).closest('tr');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent('Shared persona');
+  });
+
   it('renders the "+ New profile" CTA link to the create page', async () => {
     await renderPage();
     const cta = screen.getByRole('link', { name: /new profile/i });

@@ -220,6 +220,36 @@ describe('ConversationDetailPage', () => {
     expect(screen.getByText(/Outbound dispatches refused/)).toBeInTheDocument();
   });
 
+  it('shows a dash for each inbound detail the channel has not recorded', async () => {
+    route(
+      apiSuccess({
+        ...conversationFixture,
+        channel: 'email',
+        provider: null,
+        fromAddress: null,
+        lastInboundAt: null,
+        smsOptedOut: false,
+      })
+    );
+
+    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+
+    expect(screen.getByText('email')).toBeInTheDocument();
+    const dd = (term: string) => screen.getByText(term).nextElementSibling;
+    expect(dd('Provider')).toHaveTextContent('—');
+    expect(dd('From')).toHaveTextContent('—');
+    expect(dd('Last inbound')).toHaveTextContent('—');
+  });
+
+  it('counts the messages loaded when the conversation carries no count', async () => {
+    const { _count: _omitted, ...withoutCount } = conversationFixture;
+    route(apiSuccess(withoutCount), apiSuccess({ messages: messagesFixture }));
+
+    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+
+    expect(screen.getByText('2 messages')).toBeInTheDocument();
+  });
+
   it('does NOT render the Inbound channel card when channel is missing (web/admin chat)', async () => {
     // Existing fixture has no channel field — verify the conditional omits the card.
     route(apiSuccess(conversationFixture));
