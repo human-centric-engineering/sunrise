@@ -1865,7 +1865,7 @@ export function AgentForm({
               <div className="space-y-0.5">
                 <Label htmlFor="sendUncheckedAttachments">
                   {tEn('sendUncheckedLabel')}{' '}
-                  <FieldHelp title={tEn('sendUncheckedHelpTitle')}>
+                  <FieldHelp title={tEn('sendUncheckedHelpTitle')} contentClassName="sm:w-96">
                     {tEn('sendUncheckedHelpOff')}
                     <br />
                     <br />
