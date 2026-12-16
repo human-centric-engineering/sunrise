@@ -204,16 +204,14 @@ describe('EditAgentPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders agent name as heading in edit mode', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await mockApi();
 
     const { default: EditAgentPage } = await import('@/app/admin/orchestration/agents/[id]/page');
 
     render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-edit-id' }) }));
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /my edit agent/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('shows "Save changes" button in edit mode', async () => {
@@ -387,9 +385,7 @@ describe('EditAgentPage (server component)', () => {
 
       render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-edit-id' }) }));
 
-      await waitFor(() => {
-        expect(screen.getByRole('heading', { name: /my edit agent/i })).toBeInTheDocument();
-      });
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 
     it('renders with null providers when provider fetch answers 500', async () => {
@@ -399,9 +395,7 @@ describe('EditAgentPage (server component)', () => {
 
       render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-edit-id' }) }));
 
-      await waitFor(() => {
-        expect(screen.getByRole('heading', { name: /my edit agent/i })).toBeInTheDocument();
-      });
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 
     it('renders with null models when the model fetch answers success=false', async () => {
@@ -411,9 +405,7 @@ describe('EditAgentPage (server component)', () => {
 
       render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-edit-id' }) }));
 
-      await waitFor(() => {
-        expect(screen.getByRole('heading', { name: /my edit agent/i })).toBeInTheDocument();
-      });
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
   });
 });

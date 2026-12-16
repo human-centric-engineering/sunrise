@@ -53,11 +53,11 @@ describe('RunsTable', () => {
 
   describe('status badges', () => {
     const statuses: Array<{ status: RunListItem['status']; className: string }> = [
-      { status: 'queued', className: 'bg-slate-100' },
-      { status: 'running', className: 'bg-blue-100' },
-      { status: 'completed', className: 'bg-green-100' },
-      { status: 'failed', className: 'bg-red-100' },
-      { status: 'cancelled', className: 'bg-amber-100' },
+      { status: 'queued', className: 'bg-muted' },
+      { status: 'running', className: 'bg-tone-info' },
+      { status: 'completed', className: 'bg-tone-success' },
+      { status: 'failed', className: 'bg-tone-danger' },
+      { status: 'cancelled', className: 'bg-tone-warning' },
     ];
 
     for (const { status, className } of statuses) {

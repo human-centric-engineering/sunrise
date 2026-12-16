@@ -35,6 +35,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { API } from '@/lib/api/endpoints';
+import { useThemeColours } from '@/lib/hooks/use-theme-colours';
 
 const ReactECharts = dynamic(() => import('echarts-for-react'), { ssr: false });
 
@@ -79,30 +80,22 @@ type ProjectionChunk = z.infer<typeof projectionChunkSchema>;
 type ProjectionStats = z.infer<typeof projectionStatsSchema>;
 
 /**
- * Categorical palette for colouring points by document. Twelve
- * colours is enough to keep the first dozen documents visually
- * distinguishable; documents past that wrap and reuse colours, which
- * is OK — it's a soft affordance, not a guarantee. The palette is
- * tuned to read on both light and dark backgrounds.
+ * The colours points are told apart by document: the theme's nine category
+ * colours, read as plain strings because ECharts draws on a canvas (#1444).
+ * Documents past the ninth reuse them, which is OK: it's a soft affordance,
+ * not a guarantee.
  */
-const DOCUMENT_PALETTE = [
-  '#6366f1', // indigo
-  '#22c55e', // green
-  '#f59e0b', // amber
-  '#ec4899', // pink
-  '#06b6d4', // cyan
-  '#a855f7', // purple
-  '#f97316', // orange
-  '#14b8a6', // teal
-  '#84cc16', // lime
-  '#ef4444', // red
-  '#3b82f6', // blue
-  '#eab308', // yellow
-];
-
-function colourForIndex(i: number): string {
-  return DOCUMENT_PALETTE[i % DOCUMENT_PALETTE.length] ?? '#94a3b8';
-}
+const THEME_COLOURS = {
+  c1: '--color-category-1',
+  c2: '--color-category-2',
+  c3: '--color-category-3',
+  c4: '--color-category-4',
+  c5: '--color-category-5',
+  c6: '--color-category-6',
+  c7: '--color-category-7',
+  c8: '--color-category-8',
+  c9: '--color-category-9',
+} as const;
 
 interface EmbeddingProjectionViewProps {
   scope?: string;
@@ -110,6 +103,8 @@ interface EmbeddingProjectionViewProps {
 
 export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps): ReactElement {
   const [chunks, setChunks] = useState<ProjectionChunk[] | null>(null);
+  const colours = useThemeColours(THEME_COLOURS);
+  const palette = useMemo(() => Object.values(colours), [colours]);
   const [stats, setStats] = useState<ProjectionStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,10 +165,10 @@ export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps)
     return Array.from(byDoc.entries()).map(([documentId, { name, points }], i) => ({
       documentId,
       name,
-      colour: colourForIndex(i),
+      colour: palette[i % palette.length] ?? colours.c1,
       points,
     }));
-  }, [chunks]);
+  }, [chunks, colours.c1, palette]);
 
   const chartOption = useMemo(() => {
     if (seriesByDocument.length === 0) return {};
@@ -195,8 +190,8 @@ export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps)
             : 'unknown provider';
           return `<div style="max-width:300px;font-size:12px">
             <div style="font-weight:600">${escapeHtml(name)}</div>
-            <div style="color:#888;margin:2px 0">${escapeHtml(chunk.documentName)} · ${chunk.estimatedTokens} tok</div>
-            <div style="color:#888;font-size:11px">${escapeHtml(embedding)}</div>
+            <div style="color:var(--color-muted-foreground);margin:2px 0">${escapeHtml(chunk.documentName)} · ${chunk.estimatedTokens} tok</div>
+            <div style="color:var(--color-muted-foreground);font-size:11px">${escapeHtml(embedding)}</div>
             <div style="margin-top:6px;font-size:11px;max-height:90px;overflow:hidden">
               ${escapeHtml(chunk.contentPreview).slice(0, 180)}…
             </div>
@@ -233,11 +228,11 @@ export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps)
         type: 'scatter' as const,
         symbolSize: 8,
         itemStyle: { color: s.colour, opacity: 0.85 },
-        emphasis: { itemStyle: { borderColor: '#facc15', borderWidth: 2 } },
+        emphasis: { itemStyle: { borderColor: colours.c9, borderWidth: 2 } },
         data: s.points.map((p) => ({ value: [p.x, p.y], chunk: p })),
       })),
     };
-  }, [seriesByDocument]);
+  }, [seriesByDocument, colours.c9]);
 
   const handleClick = useCallback((params: { data?: { chunk?: ProjectionChunk } }) => {
     const chunk = params.data?.chunk;
@@ -283,7 +278,7 @@ export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps)
   return (
     <div className="space-y-3">
       {stats?.truncated && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground flex items-start gap-2 rounded-md border p-3 text-xs">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <div>
             Showing a uniform sample of <strong>{stats.returned.toLocaleString()}</strong> chunks
@@ -295,7 +290,7 @@ export function EmbeddingProjectionView({ scope }: EmbeddingProjectionViewProps)
       )}
 
       {subMinimum && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground flex items-start gap-2 rounded-md border p-3 text-xs">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <div>
             UMAP needs at least <strong>{stats?.minUsefulPoints}</strong> embedded chunks to produce

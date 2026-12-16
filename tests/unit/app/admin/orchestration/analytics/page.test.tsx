@@ -292,14 +292,13 @@ describe('AnalyticsPage', () => {
     });
   });
 
-  // 9. Heading and subtitle
-  it('renders the <h1>Analytics</h1> heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     setupHappyPath();
 
     const searchParams = Promise.resolve({});
     render(await AnalyticsPage({ searchParams }));
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders the subtitle text', async () => {

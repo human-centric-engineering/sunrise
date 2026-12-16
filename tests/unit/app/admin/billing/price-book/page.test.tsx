@@ -27,6 +27,7 @@ import type {
 } from '@/components/admin/billing/price-book/price-book-view';
 import { loadServerData, type LoadFailure, type LoadResult } from '@/lib/api/server-load';
 import { chargingView, fullContent } from '@/tests/helpers/price-book-fixtures';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 const LIST_PATH = '/api/v1/admin/billing/price-book';
 
@@ -88,11 +89,12 @@ describe('PriceBookPage', () => {
   it('reads the list once, expecting a 403 or 409 as a state to word, and shows the versions', async () => {
     answer({ [LIST_PATH]: ok(list([V1, V2])) });
 
-    render(await PriceBookPage());
+    renderWithStrip(await PriceBookPage());
 
     expect(loadServerData).toHaveBeenCalledTimes(1);
     expect(loadServerData).toHaveBeenCalledWith(LIST_PATH, { expected: [403, 409] });
-    expect(screen.getByRole('heading', { name: 'Price list' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()['price-book']).toBe('Price list');
     expect(screen.getByRole('link', { name: 'Version 2' })).toHaveAttribute(
       'href',
       '/admin/billing/price-book/v-2'

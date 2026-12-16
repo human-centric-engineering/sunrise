@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
-import Link from 'next/link';
 
 import { McpResourcesList } from '@/components/admin/orchestration/mcp/mcp-resources-list';
-import { McpInfoModal } from '@/components/admin/orchestration/mcp/mcp-info-modal';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'MCP Resources · AI Orchestration',
@@ -35,48 +34,40 @@ export default async function McpResourcesPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/mcp" className="hover:underline">
-          MCP Server
-        </Link>
-        {' / '}
-        <span>Resources</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold">
-          Resources
-          <McpInfoModal title="MCP Resources">
-            <p>
-              Resources are read-only data endpoints that MCP clients can browse and read. They
-              return data from your knowledge base, agent configs, and workflows.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Resources vs Tools</p>
-            <p>
-              <strong className="text-foreground">Tools</strong> execute actions (send email, run
-              query). <strong className="text-foreground">Resources</strong> just return data (list
-              agents, search knowledge). Clients typically read resources first for context, then
-              call tools to take action.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How clients use them</p>
-            <p>
-              An MCP client like Cursor calls <code className="text-xs">resources/list</code> to
-              discover available resources, then <code className="text-xs">resources/read</code>{' '}
-              with a URI to fetch data. The client needs a key with{' '}
-              <code className="text-xs">resources:read</code> scope.
-            </p>
-          </McpInfoModal>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Read-only data endpoints that MCP clients can browse — your knowledge base, agents, and
-          workflows exposed via the <code>sunrise://</code> URI scheme, plus any resource types this
-          app registered in <code>lib/app/mcp-resources.ts</code> under their own scheme.
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>
+            Read-only data endpoints that MCP clients can browse — your knowledge base, agents, and
+            workflows exposed via the <code>sunrise://</code> URI scheme, plus any resource types
+            this app registered in <code>lib/app/mcp-resources.ts</code> under their own scheme.
+          </>
+        }
+        help={{
+          title: 'MCP Resources',
+          body: (
+            <>
+              <p>
+                Resources are read-only data endpoints that MCP clients can browse and read. They
+                return data from your knowledge base, agent configs, and workflows.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Resources vs Tools</p>
+              <p>
+                <strong className="text-foreground">Tools</strong> execute actions (send email, run
+                query). <strong className="text-foreground">Resources</strong> just return data
+                (list agents, search knowledge). Clients typically read resources first for context,
+                then call tools to take action.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How clients use them</p>
+              <p>
+                An MCP client like Cursor calls <code className="text-xs">resources/list</code> to
+                discover available resources, then <code className="text-xs">resources/read</code>{' '}
+                with a URI to fetch data. The client needs a key with{' '}
+                <code className="text-xs">resources:read</code> scope.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <SharedSettingsReadOnlyNotice />
 

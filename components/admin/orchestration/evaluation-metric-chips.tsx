@@ -44,9 +44,9 @@ interface MetricRowProps {
 
 function scoreColour(score: number | null): string {
   if (score === null) return 'bg-muted text-muted-foreground';
-  if (score >= 0.85) return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
-  if (score >= 0.6) return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
-  return 'bg-red-500/15 text-red-700 dark:text-red-300';
+  if (score >= 0.85) return 'bg-tone-success text-tone-success-foreground';
+  if (score >= 0.6) return 'bg-tone-warning text-tone-warning-foreground';
+  return 'bg-tone-danger text-tone-danger-foreground';
 }
 
 function formatScore(score: number | null): string {

@@ -347,7 +347,7 @@ function splitCitations(
           'mx-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-sm px-1 align-super text-[0.65rem] leading-none font-medium no-underline transition-colors',
           isValid
             ? 'bg-primary/10 text-primary hover:bg-primary/20'
-            : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+            : 'bg-tone-warning text-tone-warning-foreground',
           !isValid && 'cursor-help'
         )}
         title={

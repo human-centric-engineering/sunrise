@@ -517,7 +517,7 @@ function AssistantMetaStrip({
               </span>
               {toolSummary.failed > 0 && (
                 <span
-                  className="text-amber-700 dark:text-amber-300"
+                  className="text-tone-warning-foreground"
                   title={`${toolSummary.failed} call${toolSummary.failed === 1 ? '' : 's'} failed`}
                 >
                   · {toolSummary.failed} failed
@@ -1647,7 +1647,7 @@ export function ChatInterface({
 
       {/* Warning (reconnecting) */}
       {warning && (
-        <div className="flex items-center gap-2 px-3 py-1 text-sm text-amber-700 dark:text-amber-300">
+        <div className="text-tone-warning-foreground flex items-center gap-2 px-3 py-1 text-sm">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{warning}</span>
         </div>
@@ -1658,7 +1658,7 @@ export function ChatInterface({
           key={note}
           role="note"
           data-testid="confidential-notice"
-          className="flex items-center gap-2 px-3 py-1 text-sm text-amber-700 dark:text-amber-300"
+          className="text-tone-warning-foreground flex items-center gap-2 px-3 py-1 text-sm"
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{note}</span>

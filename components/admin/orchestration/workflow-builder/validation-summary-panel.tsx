@@ -103,9 +103,7 @@ export function ValidationSummaryPanel({ errors, onFocusNode }: ValidationSummar
       aria-live="polite"
       className={cn(
         'bg-background border-b',
-        hasErrors
-          ? 'border-red-200 dark:border-red-900'
-          : 'border-emerald-200 dark:border-emerald-900'
+        hasErrors ? 'border-tone-danger-foreground/30' : 'border-tone-success-foreground/30'
       )}
     >
       <button
@@ -116,9 +114,9 @@ export function ValidationSummaryPanel({ errors, onFocusNode }: ValidationSummar
       >
         <span className="flex items-center gap-2">
           {hasErrors ? (
-            <AlertCircle className="h-4 w-4 text-red-600" />
+            <AlertCircle className="text-tone-danger-foreground h-4 w-4" />
           ) : (
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <CheckCircle2 className="text-tone-success-foreground h-4 w-4" />
           )}
           <span className="font-medium">
             {hasErrors
@@ -151,7 +149,7 @@ export function ValidationSummaryPanel({ errors, onFocusNode }: ValidationSummar
                   disabled={!stepId}
                 >
                   <span className="flex-1">
-                    <span className="font-medium text-red-700 dark:text-red-300">{heading}</span>
+                    <span className="text-tone-danger-foreground font-medium">{heading}</span>
                     <span className="text-muted-foreground ml-2">
                       {CODE_EXPLANATIONS[error.code] ?? error.message}
                     </span>

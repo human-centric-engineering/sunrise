@@ -116,10 +116,10 @@ function FailureSynopsis({
   return (
     <section
       data-testid="execution-synopsis-failure"
-      className="rounded-md border border-red-200 bg-red-50 text-red-950 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100"
+      className="border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground rounded-md border"
     >
       <header className="flex items-start gap-3 p-4">
-        <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
+        <XCircle className="text-tone-danger-foreground mt-0.5 h-5 w-5 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold">{headlineText}</h3>
@@ -184,7 +184,7 @@ function FailureSynopsis({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-8 gap-1 border-red-300 text-red-900 hover:bg-red-100 dark:border-red-800 dark:text-red-100 dark:hover:bg-red-900/40"
+                  className="border-tone-danger-foreground/30 text-tone-danger-foreground hover:bg-tone-danger h-8 gap-1"
                   onClick={() => onJumpToStep(headlineStep.stepId)}
                   data-testid="execution-synopsis-jump"
                 >
@@ -196,7 +196,7 @@ function FailureSynopsis({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-8 gap-1 border-red-300 text-red-900 hover:bg-red-100 dark:border-red-800 dark:text-red-100 dark:hover:bg-red-900/40"
+                  className="border-tone-danger-foreground/30 text-tone-danger-foreground hover:bg-tone-danger h-8 gap-1"
                   onClick={() => onRetry(headlineStep.stepId)}
                   data-testid="execution-synopsis-retry"
                 >
@@ -285,10 +285,10 @@ function SkipSynopsis({
   return (
     <section
       data-testid="execution-synopsis-skips"
-      className="rounded-md border border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
+      className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border"
     >
       <header className="flex items-start gap-3 p-4">
-        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <AlertCircle className="text-tone-warning-foreground mt-0.5 h-5 w-5 shrink-0" />
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold">Completed with skipped steps</h3>
           <p className="text-foreground/80 mt-0.5 text-xs">{summary}</p>
@@ -333,9 +333,9 @@ function ToggleButton({
 }) {
   const colour =
     variant === 'failure'
-      ? 'text-red-700 hover:bg-red-100 dark:text-red-200 dark:hover:bg-red-900/40'
+      ? 'text-tone-danger-foreground hover:bg-tone-danger'
       : variant === 'amber'
-        ? 'text-amber-700 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-900/40'
+        ? 'text-tone-warning-foreground hover:bg-tone-warning'
         : 'text-muted-foreground hover:bg-muted';
   return (
     <button
@@ -398,7 +398,7 @@ function ReasonBlock({ reason, tone = 'failure' }: { reason: string; tone?: 'fai
       <pre
         className={cn(
           'overflow-x-auto rounded p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap',
-          tone === 'failure' ? 'bg-red-100/70 dark:bg-red-950/40' : 'bg-muted/70 dark:bg-muted/30'
+          tone === 'failure' ? 'bg-tone-danger/70' : 'bg-muted/70 dark:bg-muted/30'
         )}
         data-testid="execution-synopsis-reason"
       >
@@ -421,16 +421,14 @@ function RetryTimeline({ retries }: { retries: NonNullable<ExecutionTraceEntry['
             className={cn(
               'flex items-start gap-2 rounded border border-dashed px-2 py-1.5 text-xs',
               r.exhausted
-                ? 'border-red-300 bg-red-100/70 dark:border-red-700 dark:bg-red-950/40'
-                : 'border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/30'
+                ? 'border-tone-danger-foreground/30 bg-tone-danger/70'
+                : 'border-tone-warning-foreground/30 bg-tone-warning/70'
             )}
           >
             <RotateCcw
               className={cn(
                 'mt-0.5 h-3.5 w-3.5 shrink-0',
-                r.exhausted
-                  ? 'text-red-700 dark:text-red-300'
-                  : 'text-amber-700 dark:text-amber-300'
+                r.exhausted ? 'text-tone-danger-foreground' : 'text-tone-warning-foreground'
               )}
             />
             <div className="min-w-0 flex-1">
@@ -502,8 +500,8 @@ function SkippedStepRow({
         className={cn(
           'shrink-0 text-[10px]',
           tone === 'expected'
-            ? 'border-amber-300/60 bg-amber-100/40 text-amber-900/80 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200/80'
-            : 'border-amber-400 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100'
+            ? 'border-tone-warning-foreground/60 bg-tone-warning/40 text-tone-warning-foreground/80'
+            : 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground'
         )}
       >
         {tone === 'expected' ? 'expected' : 'unexpected'}

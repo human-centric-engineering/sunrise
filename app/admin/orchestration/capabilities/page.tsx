@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
-import Link from 'next/link';
 
 import { CapabilitiesTable } from '@/components/admin/orchestration/capabilities-table';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { AiCapabilityListItem } from '@/types/orchestration';
 import type { PaginationMeta } from '@/types/api';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Capabilities · AI Orchestration',
@@ -53,61 +52,56 @@ export default async function CapabilitiesListPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Capabilities</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Capabilities{' '}
-          <FieldHelp
-            title="What are capabilities?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              On their own, AI agents can only read and write text. Capabilities are the real-world
-              actions you give them — actual pieces of code that run on the server when the agent
-              decides it needs to do something. For example, searching your knowledge base, calling
-              an external API, sending an email, or looking up a database record.
-            </p>
-            <p className="text-foreground mt-2 font-medium">A concrete example</p>
-            <p>
-              Imagine an agent that helps with customer support. You could give it a{' '}
-              <em>search_knowledge_base</em> capability that searches your help docs, and a{' '}
-              <em>create_ticket</em> capability that calls your ticketing API. During a conversation
-              the AI decides which capabilities to use, fills in the parameters, and the system
-              executes the code and feeds the result back so the AI can continue the conversation
-              with real data.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Three execution modes</p>
-            <p>
-              <strong>Internal</strong> — a function built into this app (e.g. knowledge search).
-              <br />
-              <strong>API</strong> — calls an external HTTP endpoint and waits for the response.
-              <br />
-              <strong>Webhook</strong> — fires a request to a URL without waiting (fire-and-forget).
-            </p>
-            <p className="text-foreground mt-2 font-medium">Safety controls</p>
-            <p>
-              You can require human approval before a capability executes (useful for sensitive
-              actions like payments or deletions) and set rate limits to prevent runaway usage.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              Browse, create, and manage capabilities. Filter by category and see which agents use
-              each one.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Actions your agents can perform — searching data, calling APIs, sending notifications, and
-          more. Each is a piece of server-side code the AI triggers during a conversation.
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>
+            Actions your agents can perform — searching data, calling APIs, sending notifications,
+            and more. Each is a piece of server-side code the AI triggers during a conversation.
+          </>
+        }
+        help={{
+          title: 'What are capabilities?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                On their own, AI agents can only read and write text. Capabilities are the
+                real-world actions you give them — actual pieces of code that run on the server when
+                the agent decides it needs to do something. For example, searching your knowledge
+                base, calling an external API, sending an email, or looking up a database record.
+              </p>
+              <p className="text-foreground mt-2 font-medium">A concrete example</p>
+              <p>
+                Imagine an agent that helps with customer support. You could give it a{' '}
+                <em>search_knowledge_base</em> capability that searches your help docs, and a{' '}
+                <em>create_ticket</em> capability that calls your ticketing API. During a
+                conversation the AI decides which capabilities to use, fills in the parameters, and
+                the system executes the code and feeds the result back so the AI can continue the
+                conversation with real data.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Three execution modes</p>
+              <p>
+                <strong>Internal</strong> — a function built into this app (e.g. knowledge search).
+                <br />
+                <strong>API</strong> — calls an external HTTP endpoint and waits for the response.
+                <br />
+                <strong>Webhook</strong> — fires a request to a URL without waiting
+                (fire-and-forget).
+              </p>
+              <p className="text-foreground mt-2 font-medium">Safety controls</p>
+              <p>
+                You can require human approval before a capability executes (useful for sensitive
+                actions like payments or deletions) and set rate limits to prevent runaway usage.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                Browse, create, and manage capabilities. Filter by category and see which agents use
+                each one.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <SharedSettingsReadOnlyNotice />
 

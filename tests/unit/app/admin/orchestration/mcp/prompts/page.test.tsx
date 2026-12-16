@@ -133,34 +133,28 @@ describe('McpPromptsPage', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.any(String), fetchError, expect.any(Object));
   });
 
-  it('renders the Prompts heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpPromptsPage());
 
-    expect(screen.getByRole('heading', { name: /Prompts/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  it('renders breadcrumb links with correct hrefs', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpPromptsPage());
 
-    expect(screen.getByRole('link', { name: /AI Orchestration/i })).toHaveAttribute(
-      'href',
-      '/admin/orchestration'
-    );
-    expect(screen.getByRole('link', { name: /MCP Server/i })).toHaveAttribute(
-      'href',
-      '/admin/orchestration/mcp'
-    );
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /MCP Server/i })).not.toBeInTheDocument();
   });
 
-  it('renders McpInfoModal with title "MCP Prompts"', async () => {
+  it('keeps the help behind the ⓘ in the header row (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpPromptsPage());
 
-    expect(screen.getByTestId('mcp-info-modal')).toHaveAttribute('data-title', 'MCP Prompts');
+    expect(screen.getByRole('button', { name: /^About / })).toBeInTheDocument();
   });
 });

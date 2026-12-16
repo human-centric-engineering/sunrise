@@ -107,27 +107,23 @@ describe('McpToolsPage', () => {
     expect(metadata.description).toBe('Manage which capabilities are exposed to MCP clients.');
   });
 
-  // 2. Renders heading and description paragraph
-  it('renders "Exposed Tools" heading and description paragraph', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     makeServerFetchMock();
 
     render(await McpToolsPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Exposed Tools');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/Pick which of your orchestration capabilities/i)).toBeInTheDocument();
   });
 
-  // 3. Renders breadcrumbs
-  it('renders breadcrumb links to /admin/orchestration and /admin/orchestration/mcp', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     makeServerFetchMock();
 
     render(await McpToolsPage());
 
-    const orchestrationLink = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(orchestrationLink).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
 
-    const mcpLink = screen.getByRole('link', { name: /MCP Server/i });
-    expect(mcpLink).toHaveAttribute('href', '/admin/orchestration/mcp');
+    expect(screen.queryByRole('link', { name: /MCP Server/i })).not.toBeInTheDocument();
   });
 
   // 4. Happy path: tools passed to McpToolsList
@@ -202,13 +198,11 @@ describe('McpToolsPage', () => {
     expect(calls.some((url) => url.includes(API.ADMIN.ORCHESTRATION.CAPABILITIES))).toBe(true); // test-review:accept tobe_true — structural boolean/predicate assertion;
   });
 
-  // 13. McpInfoModal rendered with title="MCP Tools"
-  it('renders McpInfoModal with title="MCP Tools"', async () => {
+  it('keeps the help behind the ⓘ in the header row (#1444)', async () => {
     makeServerFetchMock();
 
     render(await McpToolsPage());
 
-    const modal = screen.getByTestId('mcp-info-modal');
-    expect(modal).toHaveAttribute('data-title', 'MCP Tools');
+    expect(screen.getByRole('button', { name: /^About / })).toBeInTheDocument();
   });
 });

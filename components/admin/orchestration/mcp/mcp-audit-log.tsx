@@ -52,6 +52,7 @@ import {
   type AuditMeta,
 } from '@/lib/validations/mcp';
 import { z } from 'zod';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface McpAuditLogProps {
   initialEntries: AuditEntry[];
@@ -255,47 +256,78 @@ export function McpAuditLog({ initialEntries, initialMeta }: McpAuditLogProps) {
       {error && <p className="text-destructive text-sm">{error}</p>}
 
       {/* Purge + info */}
-      <div className="flex items-center gap-3">
-        <AlertDialog open={purgeOpen} onOpenChange={purgeDialog.onOpenChange}>
-          <AlertDialogTrigger asChild>
-            <Button variant="outline" size="sm" disabled={purging}>
-              {purging ? 'Purging...' : 'Purge Old Logs'}
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Purge old audit logs?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This will permanently delete audit log entries older than the configured retention
-                period. This action cannot be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <SaveError failure={purgeFailure.failure} />
-            <AlertDialogFooter>
-              <AlertDialogCancel {...purgeDialog.cancelProps}>Cancel</AlertDialogCancel>
-              {/* Closes only on success, so a failure stays readable here. */}
-              <AlertDialogAction
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                {...purgeDialog.actionProps()}
-                onClick={(e) => purgeDialog.confirm(e, handlePurge)}
-              >
-                Purge
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-        <FieldHelp title="Purge Old Logs">
-          Deletes audit log entries older than the retention period configured in Settings. This
-          action is irreversible.
-        </FieldHelp>
-        {purgeResult && <span className="text-muted-foreground text-xs">{purgeResult}</span>}
-        {meta && (
-          <span className="text-muted-foreground ml-auto text-xs">{meta.total} total entries</span>
-        )}
-      </div>
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="MCP audit log"
+        toolbar={
+          <div className="flex items-center gap-3">
+            <AlertDialog open={purgeOpen} onOpenChange={purgeDialog.onOpenChange}>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" disabled={purging}>
+                  {purging ? 'Purging...' : 'Purge Old Logs'}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Purge old audit logs?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This will permanently delete audit log entries older than the configured
+                    retention period. This action cannot be undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <SaveError failure={purgeFailure.failure} />
+                <AlertDialogFooter>
+                  <AlertDialogCancel {...purgeDialog.cancelProps}>Cancel</AlertDialogCancel>
+                  {/* Closes only on success, so a failure stays readable here. */}
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    {...purgeDialog.actionProps()}
+                    onClick={(e) => purgeDialog.confirm(e, handlePurge)}
+                  >
+                    Purge
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+            <FieldHelp title="Purge Old Logs">
+              Deletes audit log entries older than the retention period configured in Settings. This
+              action is irreversible.
+            </FieldHelp>
+            {purgeResult && <span className="text-muted-foreground text-xs">{purgeResult}</span>}
+            {meta && (
+              <span className="text-muted-foreground ml-auto text-xs">
+                {meta.total} total entries
+              </span>
+            )}
+          </div>
+        }
+        footer={
+          meta && meta.totalPages > 1 ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={meta.page <= 1 || loading}
+                onClick={() => void fetchEntries(meta.page - 1)}
+              >
+                Previous
+              </Button>
+              <span className="text-muted-foreground text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={meta.page >= meta.totalPages || loading}
+                onClick={() => void fetchEntries(meta.page + 1)}
+              >
+                Next
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -386,32 +418,9 @@ export function McpAuditLog({ initialEntries, initialMeta }: McpAuditLogProps) {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      {meta && meta.totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={meta.page <= 1 || loading}
-            onClick={() => void fetchEntries(meta.page - 1)}
-          >
-            Previous
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={meta.page >= meta.totalPages || loading}
-            onClick={() => void fetchEntries(meta.page + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

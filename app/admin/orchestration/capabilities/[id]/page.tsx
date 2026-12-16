@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   CapabilityForm,
@@ -13,6 +12,7 @@ import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { resolveQuarantineState } from '@/lib/orchestration/capabilities/dispatcher';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
 import type { AiCapability } from '@/types/prisma';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 interface QuarantineAttribution {
   /** ISO 8601 timestamp of the most recent quarantine write. */
@@ -142,17 +142,7 @@ export default async function EditCapabilityPage({ params }: { params: Promise<{
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/capabilities" className="hover:underline">
-          Capabilities
-        </Link>
-        {' / '}
-        <span>{capability.name}</span>
-      </nav>
+      <BreadcrumbLabel segment={id} label={capability.name} />
 
       <CapabilityStatsPanel capabilityId={id} />
 

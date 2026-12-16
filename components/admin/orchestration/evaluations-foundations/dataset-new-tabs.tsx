@@ -22,6 +22,7 @@ import {
   GenerateFromDescriptionForm,
   type AgentOption,
 } from '@/components/admin/orchestration/evaluations-foundations/generate-from-description-form';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 interface DatasetNewTabsProps {
   /**
@@ -47,14 +48,18 @@ export function DatasetNewTabs({ agents }: DatasetNewTabsProps): React.ReactElem
         </TabsTrigger>
       </TabsList>
       <TabsContent value="upload" className="mt-0">
-        <DatasetUploadForm />
+        <SectionCard as="div">
+          <DatasetUploadForm />
+        </SectionCard>
       </TabsContent>
       <TabsContent value="generate" className="mt-0">
-        {agents ? (
-          <GenerateFromDescriptionForm agents={agents} />
-        ) : (
-          <LoadFailedNotice what="the agents" />
-        )}
+        <SectionCard as="div">
+          {agents ? (
+            <GenerateFromDescriptionForm agents={agents} />
+          ) : (
+            <LoadFailedNotice what="the agents" />
+          )}
+        </SectionCard>
       </TabsContent>
     </Tabs>
   );

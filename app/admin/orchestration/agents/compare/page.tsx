@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { AgentComparisonView } from '@/components/admin/orchestration/agent-comparison-view';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Compare Agents · AI Orchestration',
@@ -26,49 +27,26 @@ export default async function CompareAgentsPage({
   if (!a || !b) {
     return (
       <div className="space-y-6">
-        <nav className="text-muted-foreground text-xs">
-          <Link href="/admin/orchestration" className="hover:underline">
-            AI Orchestration
-          </Link>
-          {' / '}
-          <Link href="/admin/orchestration/agents" className="hover:underline">
-            Agents
-          </Link>
-          {' / '}
-          <span>Compare</span>
-        </nav>
-        <p className="text-muted-foreground">
-          Select exactly two agents from the{' '}
-          <Link href="/admin/orchestration/agents" className="underline">
-            agents list
-          </Link>{' '}
-          to compare.
-        </p>
+        <BreadcrumbLabel segment="compare" label="Compare agents" />
+        <PageHeader
+          description="Select exactly two agents from the agents list to compare them."
+          links={[{ label: 'Agents list', href: '/admin/orchestration/agents' }]}
+        />
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/agents" className="hover:underline">
-          Agents
-        </Link>
-        {' / '}
-        <span>Compare</span>
-      </nav>
-
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Compare Agents</h1>
-        <p className="text-muted-foreground text-sm">
-          Side-by-side comparison of configuration, usage stats, and cost. Select two agents from
-          the list to compare their model, instructions, capabilities, and spend.
-        </p>
-      </div>
+      <BreadcrumbLabel segment="compare" label="Compare agents" />
+      <PageHeader
+        description={
+          <>
+            Side-by-side comparison of configuration, usage stats, and cost. Select two agents from
+            the list to compare their model, instructions, capabilities, and spend.
+          </>
+        }
+      />
 
       <AgentComparisonView agentIdA={a} agentIdB={b} />
     </div>

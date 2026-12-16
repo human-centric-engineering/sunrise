@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { EvaluationForm } from '@/components/admin/orchestration/evaluation-form';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'New Evaluation · AI Orchestration',
@@ -24,22 +25,9 @@ export default async function NewEvaluationPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/evaluations" className="hover:underline">
-          Evaluations
-        </Link>
-        {' / '}
-        <span>New</span>
-      </nav>
+      <BreadcrumbLabel segment="new" label="New evaluation" />
 
-      <h1 className="text-2xl font-semibold">New Evaluation</h1>
-      <p className="text-muted-foreground text-sm">
-        Create an evaluation session to test and annotate an agent&apos;s responses.
-      </p>
+      <PageHeader description="Create an evaluation session to test and annotate an agent’s responses." />
 
       <EvaluationForm agents={agents} />
     </div>

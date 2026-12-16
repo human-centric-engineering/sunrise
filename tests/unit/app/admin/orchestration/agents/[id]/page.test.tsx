@@ -394,30 +394,21 @@ describe('EditAgentPage', () => {
   // ── Breadcrumb navigation ─────────────────────────────────────────────────
 
   describe('breadcrumb navigation', () => {
-    it('renders link to /admin/orchestration in breadcrumb', async () => {
+    it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
       mockApi({ agent: ok(createMockAgent({ name: 'Support Bot' })) });
 
       render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-123' }) }));
 
-      const orchLink = screen.getByRole('link', { name: 'AI Orchestration' });
-      expect(orchLink).toHaveAttribute('href', '/admin/orchestration');
+      expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Agents' })).not.toBeInTheDocument();
     });
 
-    it('renders link to /admin/orchestration/agents in breadcrumb', async () => {
+    it('draws no title of its own: the header strip names the page (#1444)', async () => {
       mockApi({ agent: ok(createMockAgent({ name: 'Support Bot' })) });
 
       render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-123' }) }));
 
-      const agentsLink = screen.getByRole('link', { name: 'Agents' });
-      expect(agentsLink).toHaveAttribute('href', '/admin/orchestration/agents');
-    });
-
-    it('renders the agent name as the last breadcrumb segment', async () => {
-      mockApi({ agent: ok(createMockAgent({ name: 'Support Bot' })) });
-
-      render(await EditAgentPage({ params: Promise.resolve({ id: 'agent-123' }) }));
-
-      expect(screen.getByText('Support Bot')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
   });
 

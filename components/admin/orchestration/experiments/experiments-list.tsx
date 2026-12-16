@@ -46,6 +46,7 @@ import { SaveError } from '@/components/forms/form-error';
 import { apiClient, APIClientError } from '@/lib/api/client';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -237,9 +238,11 @@ function CreateExperimentForm({
             {loadingAgents ? (
               <p className="text-muted-foreground text-xs">Loading agents...</p>
             ) : agentFetchError ? (
-              <p className="text-xs text-red-600">Failed to load agents. Please try again.</p>
+              <p className="text-tone-danger-foreground text-xs">
+                Failed to load agents. Please try again.
+              </p>
             ) : agents.length === 0 ? (
-              <p className="text-xs text-amber-600">
+              <p className="text-tone-warning-foreground text-xs">
                 No agents found. Create an agent first under Build &rarr; Agents.
               </p>
             ) : (
@@ -430,7 +433,7 @@ export function ExperimentsList(): React.ReactElement {
 
   return (
     <div className="space-y-4">
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p className="text-tone-danger-foreground text-sm">{error}</p>}
 
       {/* Create form or button */}
       {showCreate ? (
@@ -453,22 +456,26 @@ export function ExperimentsList(): React.ReactElement {
       )}
 
       {/* Status filter */}
-      <div className="flex gap-1" role="group" aria-label="Filter by status">
-        {(['all', 'draft', 'running', 'completed'] as const).map((status) => (
-          <Button
-            key={status}
-            variant={statusFilter === status ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter(status)}
-          >
-            {status === 'all' ? 'All' : status.charAt(0).toUpperCase() + status.slice(1)}
-          </Button>
-        ))}
-      </div>
 
       {/* Experiment table */}
       <SaveError failure={rowSave.failure} />
-      <div className="rounded-md border">
+      <TableCard
+        label="Experiments"
+        toolbar={
+          <div className="flex gap-1" role="group" aria-label="Filter by status">
+            {(['all', 'draft', 'running', 'completed'] as const).map((status) => (
+              <Button
+                key={status}
+                variant={statusFilter === status ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setStatusFilter(status)}
+              >
+                {status === 'all' ? 'All' : status.charAt(0).toUpperCase() + status.slice(1)}
+              </Button>
+            ))}
+          </div>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -527,7 +534,7 @@ export function ExperimentsList(): React.ReactElement {
                             <span
                               className={
                                 v.evaluationSession?.status === 'completed'
-                                  ? 'text-green-600'
+                                  ? 'text-tone-success-foreground'
                                   : 'text-muted-foreground'
                               }
                             >
@@ -599,7 +606,7 @@ export function ExperimentsList(): React.ReactElement {
                           {deletingId === exp.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                            <Trash2 className="text-tone-danger-foreground h-3.5 w-3.5" />
                           )}
                         </Button>
                       )}
@@ -610,7 +617,7 @@ export function ExperimentsList(): React.ReactElement {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={deleteDialog.onOpenChange}>
@@ -631,7 +638,7 @@ export function ExperimentsList(): React.ReactElement {
               onClick={(e) =>
                 deleteDialog.confirm(e, () => deleteTarget && handleDelete(deleteTarget.id))
               }
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {deletingId ? 'Deleting\u2026' : 'Delete'}
             </AlertDialogAction>

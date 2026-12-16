@@ -74,6 +74,7 @@ import { parseApiResponse } from '@/lib/api/parse-response';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
 import { agentCount, OtherOrgUsage } from '@/components/admin/orchestration/other-org-usage';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 export interface CapabilitiesTableProps {
   initialCapabilities: AiCapabilityListItem[];
@@ -88,10 +89,10 @@ const ALL_CATEGORIES = '__all__';
 function ExecutionTypeBadge({ type }: { type: string }) {
   const classes =
     type === 'internal'
-      ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+      ? 'bg-tone-info text-tone-info-foreground border-tone-info-foreground/30'
       : type === 'api'
-        ? 'bg-green-500/10 text-green-700 dark:text-green-300 border-green-500/30'
-        : 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30';
+        ? 'bg-tone-success text-tone-success-foreground border-tone-success-foreground/30'
+        : 'bg-category-2/15 text-category-2 border-category-2/30';
   return (
     <Badge variant="outline" className={classes}>
       {type}
@@ -317,58 +318,6 @@ export function CapabilitiesTable({
   return (
     <div className="space-y-4">
       {/* Header / toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-1 flex-wrap items-center gap-3">
-          <div className="relative max-w-sm flex-1">
-            <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-            <Input
-              placeholder="Search capabilities..."
-              value={search}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <Select value={category} onValueChange={handleCategoryChange}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="Category" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_CATEGORIES}>All categories</SelectItem>
-              {availableCategories.map((c) => (
-                <SelectItem key={c} value={c}>
-                  {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {quarantinedCount > 0 && (
-            <Button
-              type="button"
-              variant={showOnlyQuarantined ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setShowOnlyQuarantined((v) => !v)}
-              className={
-                showOnlyQuarantined
-                  ? 'gap-1.5 bg-amber-500 text-white hover:bg-amber-600'
-                  : 'gap-1.5 border-amber-500/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
-              }
-              aria-pressed={showOnlyQuarantined}
-            >
-              <Shield className="h-3 w-3" />
-              {quarantinedCount} quarantined
-              {showOnlyQuarantined && <span aria-hidden>×</span>}
-            </Button>
-          )}
-        </div>
-        {!readOnly && (
-          <Button asChild size="sm">
-            <Link href="/admin/orchestration/capabilities/new">
-              <Plus className="mr-2 h-4 w-4" />
-              New capability
-            </Link>
-          </Button>
-        )}
-      </div>
 
       {listError && (
         <div className="border-destructive/50 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
@@ -379,7 +328,94 @@ export function CapabilitiesTable({
       <SaveError failure={listSave.failure} />
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Capabilities"
+        toolbar={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-1 flex-wrap items-center gap-3">
+              <div className="relative max-w-sm flex-1">
+                <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                <Input
+                  placeholder="Search capabilities..."
+                  value={search}
+                  onChange={(e) => handleSearch(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+              <Select value={category} onValueChange={handleCategoryChange}>
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="Category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_CATEGORIES}>All categories</SelectItem>
+                  {availableCategories.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {quarantinedCount > 0 && (
+                <Button
+                  type="button"
+                  variant={showOnlyQuarantined ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setShowOnlyQuarantined((v) => !v)}
+                  className={
+                    showOnlyQuarantined
+                      ? 'bg-tone-warning-foreground text-tone-warning gap-1.5'
+                      : 'border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground gap-1.5'
+                  }
+                  aria-pressed={showOnlyQuarantined}
+                >
+                  <Shield className="h-3 w-3" />
+                  {quarantinedCount} quarantined
+                  {showOnlyQuarantined && <span aria-hidden>×</span>}
+                </Button>
+              )}
+            </div>
+            {!readOnly && (
+              <Button asChild size="sm">
+                <Link href="/admin/orchestration/capabilities/new">
+                  <Plus className="mr-2 h-4 w-4" />
+                  New capability
+                </Link>
+              </Button>
+            )}
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              Showing {capabilities.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
+              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} capabilities
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page + 1)}
+                disabled={meta.page >= meta.totalPages || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -472,7 +508,7 @@ export function CapabilitiesTable({
                               variant={q === 'quarantined-hard' ? 'destructive' : 'secondary'}
                               className={
                                 q === 'quarantined-soft'
-                                  ? 'border-amber-500/50 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-300'
+                                  ? 'border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground px-1.5 py-0 text-[10px] font-medium'
                                   : 'px-1.5 py-0 text-[10px] font-medium'
                               }
                             >
@@ -494,7 +530,7 @@ export function CapabilitiesTable({
                     {cap.requiresApproval ? (
                       <Badge
                         variant="outline"
-                        className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground"
                       >
                         Approval
                       </Badge>
@@ -577,7 +613,7 @@ export function CapabilitiesTable({
                         </DropdownMenuItem>
                         {!cap.isSystem && !readOnly && (
                           <DropdownMenuItem
-                            className="text-red-600"
+                            className="text-tone-danger-foreground"
                             onClick={() => setDeleteTarget(cap)}
                           >
                             <Trash2 className="mr-2 h-4 w-4" />
@@ -592,38 +628,9 @@ export function CapabilitiesTable({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Showing {capabilities.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
-          {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} capabilities
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page + 1)}
-            disabled={meta.page >= meta.totalPages || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
 
       <DeleteCapabilityDialog
         target={deleteTarget}

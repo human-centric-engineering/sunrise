@@ -44,7 +44,7 @@ describe('PerAgentCostTable', () => {
   });
 
   describe('utilisation bar colour thresholds', () => {
-    it('renders green (bg-emerald-500) class for utilisation <= 0.5', () => {
+    it('renders green (bg-tone-success-foreground) class for utilisation <= 0.5', () => {
       // Arrange
       const row = makeRow({ agentId: 'a1', name: 'Green Agent', utilisation: 0.3 });
 
@@ -52,11 +52,11 @@ describe('PerAgentCostTable', () => {
       const { container } = render(<PerAgentCostTable rows={[row]} />);
 
       // Assert: the filled div inside the progressbar has emerald class
-      const bar = container.querySelector('[role="progressbar"] .bg-emerald-500');
+      const bar = container.querySelector('[role="progressbar"] .bg-tone-success-foreground');
       expect(bar).not.toBeNull();
     });
 
-    it('renders amber (bg-amber-500) class for utilisation > 0.5 and <= 0.8', () => {
+    it('renders amber (bg-tone-warning-foreground) class for utilisation > 0.5 and <= 0.8', () => {
       // Arrange
       const row = makeRow({ agentId: 'a2', name: 'Amber Agent', utilisation: 0.7 });
 
@@ -64,11 +64,11 @@ describe('PerAgentCostTable', () => {
       const { container } = render(<PerAgentCostTable rows={[row]} />);
 
       // Assert
-      const bar = container.querySelector('[role="progressbar"] .bg-amber-500');
+      const bar = container.querySelector('[role="progressbar"] .bg-tone-warning-foreground');
       expect(bar).not.toBeNull();
     });
 
-    it('renders red (bg-red-500) class for utilisation > 0.8', () => {
+    it('renders red (bg-destructive) class for utilisation > 0.8', () => {
       // Arrange
       const row = makeRow({ agentId: 'a3', name: 'Red Agent', utilisation: 0.9 });
 
@@ -76,7 +76,7 @@ describe('PerAgentCostTable', () => {
       const { container } = render(<PerAgentCostTable rows={[row]} />);
 
       // Assert
-      const bar = container.querySelector('[role="progressbar"] .bg-red-500');
+      const bar = container.querySelector('[role="progressbar"] .bg-destructive');
       expect(bar).not.toBeNull();
     });
 

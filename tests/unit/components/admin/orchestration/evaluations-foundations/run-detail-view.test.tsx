@@ -194,11 +194,12 @@ describe('RunDetailView', () => {
       expect(screen.getByText(/Loading/i)).toBeInTheDocument();
     });
 
-    it('renders the run header with name + status badge after load', async () => {
+    it('renders the run header with its description and status badge after load', async () => {
       makeFetchMock(() => buildRun({ status: 'completed' }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
-      expect(screen.getByText('Smoke run')).toBeInTheDocument();
+      await screen.findByText('After refactor');
+      // The header strip names the run (#1444): the view draws no title.
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       // Status badge text appears
       expect(screen.getByText('completed')).toBeInTheDocument();
     });
@@ -208,7 +209,7 @@ describe('RunDetailView', () => {
         buildRun({ status: 'running', progress: { casesTotal: 10, casesDone: 7, casesFailed: 0 } })
       );
       const { container } = render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       // "7 / 10 (70%)" appears in the progress card
       expect(screen.getByText(/7\s*\/\s*10\s*\(70%\)/)).toBeInTheDocument();
       // Inner progress bar width is set to 70%
@@ -222,7 +223,7 @@ describe('RunDetailView', () => {
         buildRun({ status: 'queued', progress: { casesTotal: 0, casesDone: 0, casesFailed: 0 } })
       );
       const { container } = render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       const filledBar = container.querySelector<HTMLElement>('div.bg-primary.h-3');
       expect(filledBar?.style.width).toBe('0%');
     });
@@ -251,7 +252,7 @@ describe('RunDetailView', () => {
     it('does not render the summary card when summary is null', async () => {
       makeFetchMock(() => buildRun({ status: 'queued', summary: null }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.queryByText(/^Summary$/)).not.toBeInTheDocument();
     });
   });
@@ -383,14 +384,14 @@ describe('RunDetailView', () => {
     it('is visible while status is queued or running', async () => {
       makeFetchMock(() => buildRun({ status: 'running' }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByRole('button', { name: /Cancel run/i })).toBeInTheDocument();
     });
 
     it('is hidden for terminal statuses', async () => {
       makeFetchMock(() => buildRun({ status: 'completed' }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.queryByRole('button', { name: /Cancel run/i })).not.toBeInTheDocument();
     });
 
@@ -398,7 +399,7 @@ describe('RunDetailView', () => {
       const fetchMock = makeFetchMock(() => buildRun({ status: 'running' }));
       const user = userEvent.setup();
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
 
       await user.click(screen.getByRole('button', { name: /Cancel run/i }));
 
@@ -490,7 +491,7 @@ describe('RunDetailView', () => {
         })
       );
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByText('workflow')).toBeInTheDocument();
       expect(screen.getByText('Pipeline X')).toBeInTheDocument();
     });
@@ -498,7 +499,7 @@ describe('RunDetailView', () => {
     it('renders "—" when neither agent nor workflow is present', async () => {
       makeFetchMock(() => buildRun({ subjectKind: 'agent', agent: null, workflow: null }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       // The Subject card body renders an em-dash placeholder
       expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     });
@@ -506,7 +507,7 @@ describe('RunDetailView', () => {
     it('renders "—" for the dataset card when dataset is null', async () => {
       makeFetchMock(() => buildRun({ dataset: null }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     });
 
@@ -518,14 +519,14 @@ describe('RunDetailView', () => {
         })
       );
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByText('3 failed')).toBeInTheDocument();
     });
 
     it('shows the "Refreshing every 3 seconds" hint while running', async () => {
       makeFetchMock(() => buildRun({ status: 'running' }));
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByText(/Refreshing every 3 seconds/i)).toBeInTheDocument();
     });
 
@@ -609,7 +610,7 @@ describe('RunDetailView', () => {
         () => []
       );
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByText(/No case results recorded/i)).toBeInTheDocument();
     });
 
@@ -761,7 +762,7 @@ describe('RunDetailView', () => {
       });
       vi.stubGlobal('fetch', fn);
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       // No case rows; the empty-state hint shows
       expect(screen.getByText(/No case results recorded/i)).toBeInTheDocument();
     });
@@ -783,7 +784,7 @@ describe('RunDetailView', () => {
       });
       vi.stubGlobal('fetch', fn);
       render(<RunDetailView runId="run-1" />);
-      await screen.findByText('Smoke run');
+      await screen.findByText('After refactor');
       expect(screen.getByText(/No case results recorded/i)).toBeInTheDocument();
     });
 

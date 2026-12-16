@@ -42,6 +42,7 @@ import { API } from '@/lib/api/endpoints';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -240,72 +241,6 @@ export function ConversationsTable({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-3">
-          <div className="relative max-w-xs flex-1">
-            <Search className="text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4" />
-            <Input
-              placeholder={searchMessages ? 'Search message content…' : 'Search by title…'}
-              value={search}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="pl-8"
-            />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Checkbox
-              id="msg-search"
-              checked={searchMessages}
-              onCheckedChange={(v) => handleToggleMessageSearch(!!v)}
-            />
-            <Label htmlFor="msg-search" className="text-xs font-normal">
-              Search messages
-            </Label>
-          </div>
-          <Select value={agentFilter} onValueChange={handleAgentFilter}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All agents" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All agents</SelectItem>
-              {agents.map((a) => (
-                <SelectItem key={a.id} value={a.id}>
-                  {a.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={activeFilter} onValueChange={handleActiveFilter}>
-            <SelectTrigger className="w-[140px]">
-              <SelectValue placeholder="All" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="true">Active</SelectItem>
-              <SelectItem value="false">Inactive</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const params = new URLSearchParams({ format: 'json' });
-              if (agentFilter && agentFilter !== 'all') params.set('agentId', agentFilter);
-              if (activeFilter && activeFilter !== 'all') params.set('isActive', activeFilter);
-              if (search) {
-                if (searchMessages) {
-                  params.set('messageSearch', search);
-                } else {
-                  params.set('q', search);
-                }
-              }
-              window.location.href = `${API.ADMIN.ORCHESTRATION.CONVERSATIONS_EXPORT}?${params}`;
-            }}
-            title="Export conversations as JSON"
-          >
-            <Download className="mr-1 h-4 w-4" /> Export
-          </Button>
-        </div>
-      </div>
 
       {/* Error banner */}
       {listError && (
@@ -315,7 +250,106 @@ export function ConversationsTable({
       )}
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Conversations"
+        toolbar={
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-1 flex-wrap items-center gap-3">
+              <div className="relative max-w-xs flex-1">
+                <Search className="text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4" />
+                <Input
+                  placeholder={searchMessages ? 'Search message content…' : 'Search by title…'}
+                  value={search}
+                  onChange={(e) => handleSearch(e.target.value)}
+                  className="pl-8"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Checkbox
+                  id="msg-search"
+                  checked={searchMessages}
+                  onCheckedChange={(v) => handleToggleMessageSearch(!!v)}
+                />
+                <Label htmlFor="msg-search" className="text-xs font-normal">
+                  Search messages
+                </Label>
+              </div>
+              <Select value={agentFilter} onValueChange={handleAgentFilter}>
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All agents" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All agents</SelectItem>
+                  {agents.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={activeFilter} onValueChange={handleActiveFilter}>
+                <SelectTrigger className="w-[140px]">
+                  <SelectValue placeholder="All" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All</SelectItem>
+                  <SelectItem value="true">Active</SelectItem>
+                  <SelectItem value="false">Inactive</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const params = new URLSearchParams({ format: 'json' });
+                  if (agentFilter && agentFilter !== 'all') params.set('agentId', agentFilter);
+                  if (activeFilter && activeFilter !== 'all') params.set('isActive', activeFilter);
+                  if (search) {
+                    if (searchMessages) {
+                      params.set('messageSearch', search);
+                    } else {
+                      params.set('q', search);
+                    }
+                  }
+                  window.location.href = `${API.ADMIN.ORCHESTRATION.CONVERSATIONS_EXPORT}?${params}`;
+                }}
+                title="Export conversations as JSON"
+              >
+                <Download className="mr-1 h-4 w-4" /> Export
+              </Button>
+            </div>
+          </div>
+        }
+        footer={
+          meta.totalPages > 1 ? (
+            <>
+              <p className="text-muted-foreground text-sm">
+                Page {meta.page} of {meta.totalPages} ({meta.total} total)
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page <= 1 || isLoading}
+                  onClick={() => void fetchConversations(meta.page - 1)}
+                >
+                  <ChevronLeft className="mr-1 h-4 w-4" />
+                  Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page >= meta.totalPages || isLoading}
+                  onClick={() => void fetchConversations(meta.page + 1)}
+                >
+                  Next
+                  <ChevronRight className="ml-1 h-4 w-4" />
+                </Button>
+              </div>
+            </>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -404,36 +438,9 @@ export function ConversationsTable({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <p className="text-muted-foreground text-sm">
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
-          </p>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page <= 1 || isLoading}
-              onClick={() => void fetchConversations(meta.page - 1)}
-            >
-              <ChevronLeft className="mr-1 h-4 w-4" />
-              Previous
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page >= meta.totalPages || isLoading}
-              onClick={() => void fetchConversations(meta.page + 1)}
-            >
-              Next
-              <ChevronRight className="ml-1 h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

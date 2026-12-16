@@ -41,6 +41,7 @@ import { parsePaginationMeta } from '@/lib/validations/common';
 import { logger } from '@/lib/logging';
 import type { PaginationMeta } from '@/types/api';
 import type { ApprovalHistoryEntry } from '@/types/orchestration';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Filter state ──────────────────────────────────────────────────────────
 
@@ -216,118 +217,156 @@ export function ApprovalsHistoryTable(): ReactElement {
   return (
     <div className="space-y-4">
       {/* Filter bar */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto_auto_auto]">
-        <div className="space-y-1">
-          <Label htmlFor="approval-history-q" className="text-xs">
-            Search
-          </Label>
-          <Input
-            id="approval-history-q"
-            type="search"
-            placeholder="Workflow, step, or approver"
-            value={filters.q}
-            onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Decision</Label>
-          <Select
-            value={filters.decision}
-            onValueChange={(v) => setFilters((f) => ({ ...f, decision: v as DecisionFilter }))}
-          >
-            <SelectTrigger className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="approved">Approved</SelectItem>
-              <SelectItem value="rejected">Rejected</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Medium</Label>
-          <Select
-            value={filters.medium}
-            onValueChange={(v) => setFilters((f) => ({ ...f, medium: v as MediumFilter }))}
-          >
-            <SelectTrigger className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="admin">Admin UI</SelectItem>
-              <SelectItem value="token">Token</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="approval-history-from" className="text-xs">
-            From
-          </Label>
-          <DatePicker
-            id="approval-history-from"
-            value={filters.dateFrom}
-            onChange={(v) => setFilters((f) => ({ ...f, dateFrom: v }))}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="approval-history-to" className="text-xs">
-            To
-          </Label>
-          <DatePicker
-            id="approval-history-to"
-            value={filters.dateTo}
-            onChange={(v) => setFilters((f) => ({ ...f, dateTo: v }))}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-muted-foreground text-xs">
-          {isLoading ? (
-            <span className="inline-flex items-center gap-1">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Loading…
-            </span>
-          ) : (
-            `${meta.total.toLocaleString()} ${meta.total === 1 ? 'decision' : 'decisions'}`
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {hasActiveFilters && (
-            <Button type="button" size="sm" variant="ghost" onClick={handleResetFilters}>
-              <RotateCcw className="mr-1 h-3.5 w-3.5" />
-              Reset
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void handleExportCsv()}
-            disabled={exporting || meta.total === 0}
-          >
-            {exporting ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="mr-1 h-3.5 w-3.5" />
-            )}
-            Export CSV
-          </Button>
-        </div>
-      </div>
 
       {error && (
         <div
           role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+          className="border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground rounded-md border px-3 py-2 text-sm"
         >
           {error}
         </div>
       )}
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Approval history"
+        toolbar={
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto_auto_auto]">
+              <div className="space-y-1">
+                <Label htmlFor="approval-history-q" className="text-xs">
+                  Search
+                </Label>
+                <Input
+                  id="approval-history-q"
+                  type="search"
+                  placeholder="Workflow, step, or approver"
+                  value={filters.q}
+                  onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Decision</Label>
+                <Select
+                  value={filters.decision}
+                  onValueChange={(v) =>
+                    setFilters((f) => ({ ...f, decision: v as DecisionFilter }))
+                  }
+                >
+                  <SelectTrigger className="w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="approved">Approved</SelectItem>
+                    <SelectItem value="rejected">Rejected</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Medium</Label>
+                <Select
+                  value={filters.medium}
+                  onValueChange={(v) => setFilters((f) => ({ ...f, medium: v as MediumFilter }))}
+                >
+                  <SelectTrigger className="w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="admin">Admin UI</SelectItem>
+                    <SelectItem value="token">Token</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="approval-history-from" className="text-xs">
+                  From
+                </Label>
+                <DatePicker
+                  id="approval-history-from"
+                  value={filters.dateFrom}
+                  onChange={(v) => setFilters((f) => ({ ...f, dateFrom: v }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="approval-history-to" className="text-xs">
+                  To
+                </Label>
+                <DatePicker
+                  id="approval-history-to"
+                  value={filters.dateTo}
+                  onChange={(v) => setFilters((f) => ({ ...f, dateTo: v }))}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-muted-foreground text-xs">
+                {isLoading ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Loading…
+                  </span>
+                ) : (
+                  `${meta.total.toLocaleString()} ${meta.total === 1 ? 'decision' : 'decisions'}`
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {hasActiveFilters && (
+                  <Button type="button" size="sm" variant="ghost" onClick={handleResetFilters}>
+                    <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                    Reset
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleExportCsv()}
+                  disabled={exporting || meta.total === 0}
+                >
+                  {exporting ? (
+                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="mr-1 h-3.5 w-3.5" />
+                  )}
+                  Export CSV
+                </Button>
+              </div>
+            </div>
+          </div>
+        }
+        footer={
+          meta.totalPages > 1 ? (
+            <>
+              <span className="text-muted-foreground">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <div className="flex gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handlePrev}
+                  disabled={meta.page <= 1 || isLoading}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleNext}
+                  disabled={meta.page >= meta.totalPages || isLoading}
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -401,38 +440,9 @@ export function ApprovalsHistoryTable(): ReactElement {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <div className="flex gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handlePrev}
-              disabled={meta.page <= 1 || isLoading}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              Prev
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handleNext}
-              disabled={meta.page >= meta.totalPages || isLoading}
-            >
-              Next
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -119,14 +119,14 @@ export function WorkflowCanvas({
         proOptions={{ hideAttribution: true }}
         aria-label="Workflow canvas"
       >
-        <Background gap={16} color={isDark ? '#3f3f46' : undefined} />
-        <Controls className="dark:!border-zinc-700 dark:!bg-zinc-800 dark:!shadow-lg [&>button]:dark:!border-zinc-700 [&>button]:dark:!bg-zinc-800 [&>button]:dark:!fill-zinc-300 [&>button:hover]:dark:!bg-zinc-700" />
+        <Background gap={16} color="var(--color-border)" />
+        <Controls className="!border-border !bg-card [&>button]:!border-border [&>button]:!bg-card [&>button]:!fill-foreground [&>button:hover]:!bg-accent !shadow-lg" />
         <MiniMap
           zoomable
           pannable
-          className="dark:!bg-zinc-800"
-          maskColor="rgba(0, 0, 0, 0.3)"
-          nodeColor="rgba(148, 163, 184, 0.6)"
+          className="!bg-card"
+          maskColor="color-mix(in srgb, var(--color-foreground) 30%, transparent)"
+          nodeColor="color-mix(in srgb, var(--color-muted-foreground) 60%, transparent)"
         />
       </ReactFlow>
     </div>

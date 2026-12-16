@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   ProviderModelForm,
@@ -16,6 +15,8 @@ import {
   type ProviderModelLifecycleData,
   type ProviderModelUsesData,
 } from '@/components/admin/orchestration/provider-model-uses';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 /** The model route's answer: the row, plus its lifecycle and uses (§136 t-1065). */
 type EditModelData = ProviderModelData & {
@@ -47,34 +48,25 @@ export default async function EditProviderModelPage({ params, searchParams }: Pr
   return (
     <div className="space-y-6">
       {justCreated && (
-        <div className="rounded-md border border-emerald-500/50 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="border-tone-success-foreground/50 bg-tone-success text-tone-success-foreground rounded-md border p-3 text-sm">
           Model created successfully. You can now edit its details below.
         </div>
       )}
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/providers?tab=models" className="hover:underline">
-          Provider Models
-        </Link>
-        {' / '}
-        <span>{model.name}</span>
-      </nav>
 
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">Edit: {model.name}</h1>
-        <p className="text-muted-foreground text-sm">
-          Update this model&apos;s characteristics.{' '}
-          {model.isDefault && (
-            <span className="text-amber-600 dark:text-amber-400">
-              This is a seed-managed model — editing it will make it admin-managed and future
-              re-seeds will skip this row.
-            </span>
-          )}
-        </p>
-      </header>
+      <BreadcrumbLabel segment={id} label={model.name} />
+      <PageHeader
+        description={
+          <>
+            Update this model&apos;s characteristics.{' '}
+            {model.isDefault && (
+              <span className="text-tone-warning-foreground">
+                This is a seed-managed model — editing it will make it admin-managed and future
+                re-seeds will skip this row.
+              </span>
+            )}
+          </>
+        }
+      />
 
       <SharedSettingsReadOnlyNotice />
 

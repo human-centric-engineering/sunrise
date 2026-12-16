@@ -253,8 +253,8 @@ export function AgentCapabilitiesTab({
 
     const ratio = calls / limit;
     let colorClass = 'text-muted-foreground';
-    if (ratio >= 1) colorClass = 'text-red-600';
-    else if (ratio >= 0.8) colorClass = 'text-amber-600';
+    if (ratio >= 1) colorClass = 'text-tone-danger-foreground';
+    else if (ratio >= 0.8) colorClass = 'text-tone-warning-foreground';
 
     return (
       <Badge variant="outline" className={`text-xs font-normal ${colorClass}`}>
@@ -345,7 +345,7 @@ export function AgentCapabilitiesTab({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="text-red-600"
+                        className="text-tone-danger-foreground"
                         onClick={() => void handleDetach(link)}
                         aria-label={`Detach ${link.capability.name}`}
                       >
@@ -633,20 +633,20 @@ function ConfigureDialog({ link, agentId, onOpenChange, onSaved }: ConfigureDial
           {unavailableEnvVars.names.length > 0 && (
             <div
               role="status"
-              className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950"
+              className="border-tone-warning-foreground/30 bg-tone-warning rounded-md border p-3 text-sm"
               data-testid="unavailable-env-vars-warning"
             >
-              <p className="font-medium text-amber-900 dark:text-amber-100">
+              <p className="text-tone-warning-foreground font-medium">
                 {tEn('unavailableTitle', { count: unavailableEnvVars.names.length })}
               </p>
-              <ul className="mt-1 list-disc pl-5 text-amber-900 dark:text-amber-100">
+              <ul className="text-tone-warning-foreground mt-1 list-disc pl-5">
                 {unavailableEnvVars.names.map((name) => (
                   <li key={name}>
                     <code>{name}</code>
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-amber-900 dark:text-amber-100">
+              <p className="text-tone-warning-foreground mt-2">
                 {tEn.rich('unavailableFix', {
                   prefix: unavailableEnvVars.prefix ?? tEn('prefixFallback'),
                   code: (chunks) => <code>{chunks}</code>,
@@ -657,21 +657,21 @@ function ConfigureDialog({ link, agentId, onOpenChange, onSaved }: ConfigureDial
           {missingEnvVars.length > 0 && (
             <div
               role="status"
-              className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950"
+              className="border-tone-warning-foreground/30 bg-tone-warning rounded-md border p-3 text-sm"
               data-testid="missing-env-vars-warning"
             >
-              <p className="font-medium text-amber-900 dark:text-amber-100">
+              <p className="text-tone-warning-foreground font-medium">
                 Saved — but {missingEnvVars.length === 1 ? 'an env var is' : 'env vars are'} not set
                 in the running process:
               </p>
-              <ul className="mt-1 list-disc pl-5 text-amber-900 dark:text-amber-100">
+              <ul className="text-tone-warning-foreground mt-1 list-disc pl-5">
                 {missingEnvVars.map((name) => (
                   <li key={name}>
                     <code>{name}</code>
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-amber-900 dark:text-amber-100">
+              <p className="text-tone-warning-foreground mt-2">
                 The binding is saved, but calls will fail closed until you set{' '}
                 {missingEnvVars.length === 1 ? 'this var' : 'these vars'} on the host and restart
                 (or hot-reload, if your runtime supports it).

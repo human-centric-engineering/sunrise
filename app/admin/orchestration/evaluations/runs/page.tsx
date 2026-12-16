@@ -7,7 +7,6 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronLeft } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -18,6 +17,7 @@ import {
 } from '@/components/admin/orchestration/evaluations-foundations/runs-table';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Batch runs · AI Orchestration',
@@ -32,21 +32,9 @@ export default async function RunsListPage(): Promise<React.ReactElement> {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href="/admin/orchestration/evaluations">
-            <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />
-            Testing
-          </Link>
-        </Button>
-      </div>
-
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Batch runs</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Dataset × subject × graders. The worker processes runs in the background.
-        </p>
-      </div>
+      <PageHeader
+        description={<>Dataset × subject × graders. The worker processes runs in the background.</>}
+      />
 
       {runs.length === 0 ? (
         <div className="grid gap-6 lg:grid-cols-[1fr_360px]">

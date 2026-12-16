@@ -32,7 +32,14 @@ release process.
   surface in `app/brand-theme.css` restyles those pages without editing them.
   The guide lists which variable colours what. Field errors use
   `--color-destructive` and checkboxes `--color-input`. The orchestration
-  pages follow in t-1260.
+  and price list pages follow suit (t-1260), with nine category variables,
+  `--color-category-1` to `--color-category-9`, for things told apart by
+  colour rather than judged by it (step types, model capabilities, chart
+  series, document clusters).
+- **`useThemeColours(names, fallback?)`** (`lib/hooks/use-theme-colours.ts`,
+  t-1260): the current values of theme colour variables, for a canvas chart
+  that is handed colours as strings. It reads them again when the theme or
+  surface changes.
 - **`StatusPage` takes `headingLevel`** (`'h1'` by default, or `'h2'`), for a
   page that shows the status as one section under a title of its own.
 - **§132 embedding switch admin screens** (t-1254): the "Active embedding model" picker on the orchestration settings page is replaced by the "Embedding model" card (`ActiveEmbeddingModelForm`, same props): choose a model and see what switching will do, watch the re-embedding per org, cancel or switch (asked once each), and see what is still catching up afterwards. It polls `GET .../embeddings/switch` every 5 seconds while a switch is embedding or switching. With nothing stored it still sets `activeEmbeddingModelId` directly; it no longer offers clearing back to the legacy fallback. New endpoint constants `API.ADMIN.ORCHESTRATION.EMBEDDING_SWITCH`, `EMBEDDING_SWITCH_ESTIMATE`, `EMBEDDING_SWITCH_CANCEL` and `EMBEDDING_SWITCH_CUTOVER`; new catalogue keys under `englishOnly.orchestration.embeddingSwitch`. See `.context/admin/orchestration-embedding-switch.md`.
@@ -290,6 +297,19 @@ release process.
   (`admin.billing.titleFor` and the like) for forks that read them, but
   Sunrise's pages no longer show them, so rewording one changes nothing on
   those pages.
+- **The AI orchestration and price list pages are built from the page parts**
+  (t-1260). They no longer draw a heading or a breadcrumb of their own under
+  the header strip; their lists sit in table cards and their forms, tabs and
+  sections in cards. The header strip names every Sunrise admin segment (a
+  test fails on one it cannot name) and each record page's record, and
+  shows a folder with no page of its own as text rather than a link to a
+  404 (Sunrise's are listed in `PAGELESS_ROUTES` in
+  `components/admin/admin-header.tsx`; a fork's own still link). The
+  price list's status badges and the draft's Save and Publish buttons move
+  into the page header, and its two title strings
+  (`englishOnly.staff.priceBook.editor.title` and `.published.title`) are
+  gone. A fork's test that finds one of these pages by its `<h1>` needs
+  another anchor.
 - **The users table has no ⋯ row menu.** Each row shows Edit as a link button
   and Delete as a button; View Profile went, as the name already links to the
   profile. The Invite User button moved from the tabs row to the Users page

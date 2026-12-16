@@ -146,15 +146,15 @@ describe('NewProviderPage (server component)', () => {
     expect(submit.closest('form')).not.toBeNull();
   });
 
-  it('renders breadcrumb navigation links', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     mockSetupState(false);
     const { default: NewProviderPage } =
       await import('@/app/admin/orchestration/providers/new/page');
 
     render(await NewProviderPage());
 
-    expect(screen.getByRole('link', { name: /ai orchestration/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /providers/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /ai orchestration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /providers/i })).not.toBeInTheDocument();
   });
 
   it('shows the first-time hint when no providers exist', async () => {

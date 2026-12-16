@@ -194,7 +194,7 @@ describe('DashboardStatsCards', () => {
       );
 
       const errorValue = screen.getByText('10.0%');
-      expect(errorValue.className).toContain('text-red-600');
+      expect(errorValue.className).toContain('text-tone-danger-foreground');
     });
 
     it('does not apply red text when error rate is at 5% threshold', () => {
@@ -208,7 +208,7 @@ describe('DashboardStatsCards', () => {
       );
 
       const errorValue = screen.getByText('5.0%');
-      expect(errorValue.className).not.toContain('text-red-600');
+      expect(errorValue.className).not.toContain('text-tone-danger-foreground');
     });
 
     it('does not apply red text when error rate is below 5%', () => {
@@ -222,7 +222,7 @@ describe('DashboardStatsCards', () => {
       );
 
       const errorValue = screen.getByText('2.0%');
-      expect(errorValue.className).not.toContain('text-red-600');
+      expect(errorValue.className).not.toContain('text-tone-danger-foreground');
     });
   });
 

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { WebhookForm } from '@/components/admin/orchestration/webhook-form';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'New Event Subscription · AI Orchestration',
@@ -11,17 +11,7 @@ export const metadata: Metadata = {
 export default function NewWebhookPage() {
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/event-subscriptions" className="hover:underline">
-          Event Subscriptions
-        </Link>
-        {' / '}
-        <span>New</span>
-      </nav>
+      <BreadcrumbLabel segment="new" label="New subscription" />
 
       <WebhookForm mode="create" />
     </div>

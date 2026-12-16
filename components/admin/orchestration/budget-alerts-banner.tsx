@@ -31,10 +31,7 @@ export function BudgetAlertsBanner({ alerts }: BudgetAlertsBannerProps) {
     <Card data-testid="budget-alerts-banner">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <AlertTriangle
-            className="h-4 w-4 text-amber-600 dark:text-amber-400"
-            aria-hidden="true"
-          />
+          <AlertTriangle className="text-tone-warning-foreground h-4 w-4" aria-hidden="true" />
           Budget alerts
         </CardTitle>
       </CardHeader>
@@ -57,8 +54,7 @@ export function BudgetAlertsBanner({ alerts }: BudgetAlertsBannerProps) {
                 variant={alert.severity === 'critical' ? 'destructive' : 'secondary'}
                 className={cn(
                   'ml-4',
-                  alert.severity === 'warning' &&
-                    'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200'
+                  alert.severity === 'warning' && 'bg-tone-warning text-tone-warning-foreground'
                 )}
               >
                 {formatPercent(alert.utilisation)}

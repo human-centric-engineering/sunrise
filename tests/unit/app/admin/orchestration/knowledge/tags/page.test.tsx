@@ -137,26 +137,20 @@ describe('KnowledgeTagsPage', () => {
     );
   });
 
-  it('renders the "Knowledge tags" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await KnowledgeTagsPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Knowledge tags');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  it('renders the breadcrumb links back to AI Orchestration and Knowledge', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await KnowledgeTagsPage());
 
-    expect(screen.getByRole('link', { name: 'AI Orchestration' })).toHaveAttribute(
-      'href',
-      '/admin/orchestration'
-    );
-    expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute(
-      'href',
-      '/admin/orchestration/knowledge'
-    );
+    expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Knowledge' })).not.toBeInTheDocument();
   });
 });

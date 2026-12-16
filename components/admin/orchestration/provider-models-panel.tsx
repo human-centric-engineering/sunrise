@@ -167,44 +167,44 @@ const FILTER_BUCKETS: Array<{
   {
     id: 'chat',
     label: 'Chat',
-    activeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200',
-    dotClass: 'bg-sky-500',
+    activeClass: 'bg-category-1/15 text-category-1',
+    dotClass: 'bg-category-1',
   },
   {
     id: 'reasoning',
     label: 'Reasoning',
-    activeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
-    dotClass: 'bg-purple-500',
+    activeClass: 'bg-category-2/15 text-category-2',
+    dotClass: 'bg-category-2',
   },
   {
     id: 'embedding',
     label: 'Embedding',
-    activeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200',
-    dotClass: 'bg-amber-500',
+    activeClass: 'bg-category-7/15 text-category-7',
+    dotClass: 'bg-category-7',
   },
   {
     id: 'image',
     label: 'Image',
-    activeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-200',
-    dotClass: 'bg-rose-500',
+    activeClass: 'bg-category-4/15 text-category-4',
+    dotClass: 'bg-category-4',
   },
   {
     id: 'audio',
     label: 'Audio',
-    activeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200',
-    dotClass: 'bg-teal-500',
+    activeClass: 'bg-category-3/15 text-category-3',
+    dotClass: 'bg-category-3',
   },
   {
     id: 'moderation',
     label: 'Moderation',
-    activeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
-    dotClass: 'bg-orange-500',
+    activeClass: 'bg-category-5/15 text-category-5',
+    dotClass: 'bg-category-5',
   },
   {
     id: 'unknown',
     label: 'Unknown',
-    activeClass: 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200',
-    dotClass: 'bg-slate-400',
+    activeClass: 'bg-muted text-muted-foreground',
+    dotClass: 'bg-muted-foreground',
   },
 ];
 
@@ -471,7 +471,7 @@ export function ProviderModelsPanel({
       )}
 
       {error && (
-        <div className="rounded-md border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
+        <div className="border-tone-danger-foreground/50 bg-tone-danger text-tone-danger-foreground rounded-md border p-3 text-sm">
           {error}
         </div>
       )}
@@ -549,7 +549,7 @@ export function ProviderModelsPanel({
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
                   inUseOnly
-                    ? 'border-transparent bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400'
+                    ? 'bg-category-6 text-background border-transparent shadow-sm'
                     : 'border-input bg-background text-foreground hover:bg-muted'
                 )}
               >
@@ -651,7 +651,7 @@ export function ProviderModelsPanel({
                           {m.inMatrix ? (
                             <Badge
                               variant="outline"
-                              className="border-green-600/40 text-[10px] text-green-700 dark:text-green-400"
+                              className="border-tone-success-foreground/40 text-tone-success-foreground text-[10px]"
                             >
                               In matrix
                             </Badge>
@@ -784,7 +784,9 @@ export function ProviderModelsPanel({
                                 `$${m.inputCostPerMillion.toFixed(2)}`
                               ) : m.tier === 'local' ? (
                                 <Tip label={FREE_MODEL_REASON}>
-                                  <span className="cursor-help text-green-600">Free</span>
+                                  <span className="text-tone-success-foreground cursor-help">
+                                    Free
+                                  </span>
                                 </Tip>
                               ) : (
                                 <Tip label={UNKNOWN_FIELD_REASON_REMOTE}>
@@ -797,7 +799,9 @@ export function ProviderModelsPanel({
                                 `$${m.outputCostPerMillion.toFixed(2)}`
                               ) : m.tier === 'local' ? (
                                 <Tip label={FREE_MODEL_REASON}>
-                                  <span className="cursor-help text-green-600">Free</span>
+                                  <span className="text-tone-success-foreground cursor-help">
+                                    Free
+                                  </span>
                                 </Tip>
                               ) : (
                                 <Tip label={UNKNOWN_FIELD_REASON_REMOTE}>
@@ -811,7 +815,7 @@ export function ProviderModelsPanel({
                           {m.available === false ? (
                             <span className="text-muted-foreground text-xs">—</span>
                           ) : (
-                            <span className="text-xs text-green-600">✓</span>
+                            <span className="text-tone-success-foreground text-xs">✓</span>
                           )}
                         </TableCell>
                         <TableCell className="text-right">
@@ -819,7 +823,7 @@ export function ProviderModelsPanel({
                             <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin" />
                           ) : result ? (
                             <span
-                              className={`text-xs ${result.ok ? 'text-green-600' : 'text-red-600'}`}
+                              className={`text-xs ${result.ok ? 'text-tone-success-foreground' : 'text-tone-danger-foreground'}`}
                             >
                               {result.ok
                                 ? `${result.latencyMs} ms`

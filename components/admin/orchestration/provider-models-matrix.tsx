@@ -70,6 +70,7 @@ import {
   agentsInEveryOrg,
   OtherOrgUsage,
 } from '@/components/admin/orchestration/other-org-usage';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // Short human labels for the four `TaskType` slots resolved via
 // `OrchestrationSettings.defaultModels`. Surfaced as per-row badges
@@ -101,43 +102,43 @@ const CAPABILITY_DISPLAY: Record<
 > = {
   chat: {
     label: 'Chat',
-    badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200',
-    dotClass: 'bg-sky-500',
+    badgeClass: 'bg-category-1/15 text-category-1',
+    dotClass: 'bg-category-1',
   },
   reasoning: {
     label: 'Reasoning',
-    badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
-    dotClass: 'bg-purple-500',
+    badgeClass: 'bg-category-2/15 text-category-2',
+    dotClass: 'bg-category-2',
   },
   embedding: {
     label: 'Embedding',
-    badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200',
-    dotClass: 'bg-amber-500',
+    badgeClass: 'bg-category-7/15 text-category-7',
+    dotClass: 'bg-category-7',
   },
   audio: {
     label: 'Audio',
-    badgeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200',
-    dotClass: 'bg-teal-500',
+    badgeClass: 'bg-category-3/15 text-category-3',
+    dotClass: 'bg-category-3',
   },
   image: {
     label: 'Image',
-    badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-200',
-    dotClass: 'bg-rose-500',
+    badgeClass: 'bg-category-4/15 text-category-4',
+    dotClass: 'bg-category-4',
   },
   moderation: {
     label: 'Moderation',
-    badgeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
-    dotClass: 'bg-orange-500',
+    badgeClass: 'bg-category-5/15 text-category-5',
+    dotClass: 'bg-category-5',
   },
   vision: {
     label: 'Vision',
-    badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200',
-    dotClass: 'bg-emerald-500',
+    badgeClass: 'bg-category-8/15 text-category-8',
+    dotClass: 'bg-category-8',
   },
   documents: {
     label: 'Documents',
-    badgeClass: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
-    dotClass: 'bg-yellow-500',
+    badgeClass: 'bg-category-9/15 text-category-9',
+    dotClass: 'bg-category-9',
   },
 };
 
@@ -275,7 +276,7 @@ function RetirementBadge({
   ) : (
     <Badge
       variant="outline"
-      className="border-amber-500/60 text-[10px] text-amber-700 dark:text-amber-300"
+      className="border-tone-warning-foreground/60 text-tone-warning-foreground text-[10px]"
       title={`Retiring on ${day}`}
     >
       Retiring {day}
@@ -285,15 +286,15 @@ function RetirementBadge({
 
 function ratingBadge(value: string) {
   const colorMap: Record<string, string> = {
-    very_high: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200',
-    very_fast: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200',
-    high: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-    fast: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-    strong: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-    medium: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
-    moderate: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
-    none: 'bg-gray-50 text-gray-400 dark:bg-gray-900 dark:text-gray-600',
-    n_a: 'bg-gray-50 text-gray-400 dark:bg-gray-900 dark:text-gray-600',
+    very_high: 'bg-category-8/15 text-category-8',
+    very_fast: 'bg-category-8/15 text-category-8',
+    high: 'bg-tone-info text-tone-info-foreground',
+    fast: 'bg-tone-info text-tone-info-foreground',
+    strong: 'bg-tone-info text-tone-info-foreground',
+    medium: 'bg-muted text-muted-foreground',
+    moderate: 'bg-muted text-muted-foreground',
+    none: 'bg-muted text-muted-foreground',
+    n_a: 'bg-muted text-muted-foreground',
   };
   const label = value === 'n_a' ? 'N/A' : value.replace(/_/g, ' ');
   return (
@@ -310,10 +311,7 @@ function capabilityBadges(capabilities: string[]): React.ReactElement {
   // full set instead.
   if (capabilities.length === 0) {
     return (
-      <Badge
-        variant="outline"
-        className="bg-red-100 text-xs text-red-800 dark:bg-red-900 dark:text-red-200"
-      >
+      <Badge variant="outline" className="bg-tone-danger text-tone-danger-foreground text-xs">
         None
       </Badge>
     );
@@ -606,201 +604,210 @@ export function ProviderModelsMatrix({
           Provider <Select> dropdown so the configured-vs-not state is
           legible at a glance (the dropdown only listed slugs, with no
           status indicator). */}
-      <div
-        className="bg-muted/30 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
-        role="group"
-        aria-label="Provider filter"
-      >
-        <span className="text-muted-foreground text-xs font-medium">Providers</span>
-        <span className="text-muted-foreground/70 text-xs">
-          {configuredActiveCount} active · {providerMeta.length} total
-        </span>
-
-        <button
-          type="button"
-          onClick={() => setConfiguredOnly((v) => !v)}
-          aria-pressed={configuredOnly}
-          title="Hide rows from providers without an active AiProviderConfig — i.e. providers you haven't wired up yet, or have intentionally deactivated."
-          className={cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
-            configuredOnly
-              ? 'border-transparent bg-emerald-600 text-white shadow-sm dark:bg-emerald-500'
-              : 'border-input bg-background text-muted-foreground hover:bg-muted'
-          )}
-        >
-          <span
-            className={cn(
-              'h-1.5 w-1.5 rounded-full',
-              configuredOnly ? 'bg-white' : 'bg-emerald-500'
-            )}
-            aria-hidden
-          />
-          Configured only
-        </button>
-
-        <div className="bg-border h-5 w-px" aria-hidden />
-
-        {/* All-providers chip — clears the per-provider drill-down. */}
-        <button
-          type="button"
-          onClick={() => setProviderFilter('all')}
-          aria-pressed={providerFilter === 'all'}
-          className={cn(
-            'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
-            providerFilter === 'all'
-              ? 'border-transparent bg-slate-700 text-white shadow-sm dark:bg-slate-300 dark:text-slate-900'
-              : 'border-input bg-background text-muted-foreground hover:bg-muted'
-          )}
-        >
-          All
-        </button>
-
-        {providerMeta
-          // When the master toggle is on, the chips for un-configured
-          // providers are dropped from the strip too — they can't
-          // match anything in the filtered matrix, so keeping them
-          // around would be pure noise.
-          .filter((p) => !configuredOnly || (p.configured && p.configuredActive))
-          .map((p) => {
-            const isActive = providerFilter === p.slug;
-            const dotClass =
-              p.configured && p.configuredActive
-                ? 'bg-green-500'
-                : p.configured
-                  ? 'bg-yellow-500'
-                  : 'bg-gray-300';
-            const dotTitle =
-              p.configured && p.configuredActive
-                ? 'Provider configured and active'
-                : p.configured
-                  ? 'Provider configured but inactive'
-                  : 'Provider not configured';
-            return (
-              <button
-                key={p.slug}
-                type="button"
-                onClick={() => setProviderFilter(isActive ? 'all' : p.slug)}
-                aria-pressed={isActive}
-                aria-label={`Filter to ${p.slug} models — ${dotTitle.toLowerCase()}`}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs capitalize transition-colors',
-                  isActive
-                    ? 'border-transparent bg-slate-700 text-white shadow-sm dark:bg-slate-300 dark:text-slate-900'
-                    : 'border-input bg-background hover:bg-muted'
-                )}
-              >
-                <span
-                  className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
-                  title={dotTitle}
-                  aria-hidden
-                />
-                {p.slug}
-                <span
-                  className={cn(
-                    'tabular-nums',
-                    isActive ? 'text-white/80 dark:text-slate-700' : 'text-muted-foreground/70'
-                  )}
-                >
-                  {p.modelCount}
-                </span>
-              </button>
-            );
-          })}
-      </div>
 
       {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <Select value={tierFilter} onValueChange={setTierFilter}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Tier" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All tiers</SelectItem>
-            {tiers.map((t) => (
-              <SelectItem key={t} value={t}>
-                {TIER_ROLE_META[t as TierRole]?.label ?? t}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
 
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name, model id, slug…"
-          aria-label="Search models"
-          className="w-[240px]"
-        />
+      {/* Table */}
+      <TableCard
+        label="Provider models"
+        toolbar={
+          <div className="space-y-3">
+            <div
+              className="bg-muted/30 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
+              role="group"
+              aria-label="Provider filter"
+            >
+              <span className="text-muted-foreground text-xs font-medium">Providers</span>
+              <span className="text-muted-foreground/70 text-xs">
+                {configuredActiveCount} active · {providerMeta.length} total
+              </span>
 
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by capability">
-          {MODEL_CAPABILITIES.map((cap) => {
-            const active = activeCapabilities.has(cap);
-            const display = CAPABILITY_DISPLAY[cap];
-            return (
               <button
-                key={cap}
                 type="button"
-                onClick={() => toggleCapability(cap)}
-                aria-pressed={active}
+                onClick={() => setConfiguredOnly((v) => !v)}
+                aria-pressed={configuredOnly}
+                title="Hide rows from providers without an active AiProviderConfig — i.e. providers you haven't wired up yet, or have intentionally deactivated."
                 className={cn(
-                  'inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs transition-colors',
-                  active
-                    ? cn(display.badgeClass, 'border-transparent shadow-sm')
+                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
+                  configuredOnly
+                    ? 'bg-tone-success-foreground text-tone-success border-transparent shadow-sm'
                     : 'border-input bg-background text-muted-foreground hover:bg-muted'
                 )}
               >
-                <span className={cn('h-1.5 w-1.5 rounded-full', display.dotClass)} aria-hidden />
-                {display.label}
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    configuredOnly ? 'bg-tone-success' : 'bg-tone-success-foreground'
+                  )}
+                  aria-hidden
+                />
+                Configured only
               </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setInUseOnly((v) => !v)}
-            aria-pressed={inUseOnly}
-            aria-label="Show only models with at least one bound agent"
-            title="Show only models that at least one active agent is directly assigned to. Models that only serve as a default-settings fallback are hidden."
-            className={cn(
-              'inline-flex h-6 items-center rounded-full border px-2 text-xs transition-colors',
-              inUseOnly
-                ? 'border-transparent bg-slate-700 text-white shadow-sm dark:bg-slate-300 dark:text-slate-900'
-                : 'border-input bg-background text-muted-foreground hover:bg-muted'
-            )}
-          >
-            Has agent
-          </button>
-        </div>
 
-        <div className="ml-auto flex items-center gap-3">
-          <p className="text-muted-foreground text-sm">
-            {filtered.length} model{filtered.length !== 1 ? 's' : ''}
-          </p>
-          {canAuditModels && (
-            <>
-              <Button variant="outline" onClick={() => setAuditOpen(true)}>
-                <ClipboardCheck className="mr-2 h-4 w-4" />
-                Audit Models
-              </Button>
-              <FieldHelp title="AI-Powered Model Audit">
-                Triggers the Provider Model Audit workflow — a real orchestration workflow execution
-                via <code>POST /workflows/:id/execute</code>. The audit evaluates your model entries
-                for accuracy, proposes changes, and pauses for your approval before applying them.
-                This also serves as a framework reference implementation, exercising 10 of 15 step
-                types end-to-end.
-              </FieldHelp>
-            </>
-          )}
-          {!readOnly && (
-            <Button onClick={() => setDiscoverOpen(true)}>
-              <Sparkles className="mr-2 h-4 w-4" />
-              Discover models
-            </Button>
-          )}
-        </div>
-      </div>
+              <div className="bg-border h-5 w-px" aria-hidden />
 
-      {/* Table */}
-      <div className="overflow-x-auto rounded-md border">
+              {/* All-providers chip — clears the per-provider drill-down. */}
+              <button
+                type="button"
+                onClick={() => setProviderFilter('all')}
+                aria-pressed={providerFilter === 'all'}
+                className={cn(
+                  'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
+                  providerFilter === 'all'
+                    ? 'bg-foreground text-background border-transparent shadow-sm'
+                    : 'border-input bg-background text-muted-foreground hover:bg-muted'
+                )}
+              >
+                All
+              </button>
+
+              {providerMeta
+                // When the master toggle is on, the chips for un-configured
+                // providers are dropped from the strip too — they can't
+                // match anything in the filtered matrix, so keeping them
+                // around would be pure noise.
+                .filter((p) => !configuredOnly || (p.configured && p.configuredActive))
+                .map((p) => {
+                  const isActive = providerFilter === p.slug;
+                  const dotClass =
+                    p.configured && p.configuredActive
+                      ? 'bg-tone-success-foreground'
+                      : p.configured
+                        ? 'bg-tone-warning-foreground'
+                        : 'bg-muted-foreground';
+                  const dotTitle =
+                    p.configured && p.configuredActive
+                      ? 'Provider configured and active'
+                      : p.configured
+                        ? 'Provider configured but inactive'
+                        : 'Provider not configured';
+                  return (
+                    <button
+                      key={p.slug}
+                      type="button"
+                      onClick={() => setProviderFilter(isActive ? 'all' : p.slug)}
+                      aria-pressed={isActive}
+                      aria-label={`Filter to ${p.slug} models — ${dotTitle.toLowerCase()}`}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs capitalize transition-colors',
+                        isActive
+                          ? 'bg-foreground text-background border-transparent shadow-sm'
+                          : 'border-input bg-background hover:bg-muted'
+                      )}
+                    >
+                      <span
+                        className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)}
+                        title={dotTitle}
+                        aria-hidden
+                      />
+                      {p.slug}
+                      <span
+                        className={cn(
+                          'tabular-nums',
+                          isActive ? 'text-background/80' : 'text-muted-foreground/70'
+                        )}
+                      >
+                        {p.modelCount}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Select value={tierFilter} onValueChange={setTierFilter}>
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="Tier" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All tiers</SelectItem>
+                  {tiers.map((t) => (
+                    <SelectItem key={t} value={t}>
+                      {TIER_ROLE_META[t as TierRole]?.label ?? t}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search name, model id, slug…"
+                aria-label="Search models"
+                className="w-[240px]"
+              />
+
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by capability">
+                {MODEL_CAPABILITIES.map((cap) => {
+                  const active = activeCapabilities.has(cap);
+                  const display = CAPABILITY_DISPLAY[cap];
+                  return (
+                    <button
+                      key={cap}
+                      type="button"
+                      onClick={() => toggleCapability(cap)}
+                      aria-pressed={active}
+                      className={cn(
+                        'inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs transition-colors',
+                        active
+                          ? cn(display.badgeClass, 'border-transparent shadow-sm')
+                          : 'border-input bg-background text-muted-foreground hover:bg-muted'
+                      )}
+                    >
+                      <span
+                        className={cn('h-1.5 w-1.5 rounded-full', display.dotClass)}
+                        aria-hidden
+                      />
+                      {display.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setInUseOnly((v) => !v)}
+                  aria-pressed={inUseOnly}
+                  aria-label="Show only models with at least one bound agent"
+                  title="Show only models that at least one active agent is directly assigned to. Models that only serve as a default-settings fallback are hidden."
+                  className={cn(
+                    'inline-flex h-6 items-center rounded-full border px-2 text-xs transition-colors',
+                    inUseOnly
+                      ? 'bg-foreground text-background border-transparent shadow-sm'
+                      : 'border-input bg-background text-muted-foreground hover:bg-muted'
+                  )}
+                >
+                  Has agent
+                </button>
+              </div>
+
+              <div className="ml-auto flex items-center gap-3">
+                <p className="text-muted-foreground text-sm">
+                  {filtered.length} model{filtered.length !== 1 ? 's' : ''}
+                </p>
+                {canAuditModels && (
+                  <>
+                    <Button variant="outline" onClick={() => setAuditOpen(true)}>
+                      <ClipboardCheck className="mr-2 h-4 w-4" />
+                      Audit Models
+                    </Button>
+                    <FieldHelp title="AI-Powered Model Audit">
+                      Triggers the Provider Model Audit workflow — a real orchestration workflow
+                      execution via <code>POST /workflows/:id/execute</code>. The audit evaluates
+                      your model entries for accuracy, proposes changes, and pauses for your
+                      approval before applying them. This also serves as a framework reference
+                      implementation, exercising 10 of 15 step types end-to-end.
+                    </FieldHelp>
+                  </>
+                )}
+                {!readOnly && (
+                  <Button onClick={() => setDiscoverOpen(true)}>
+                    <Sparkles className="mr-2 h-4 w-4" />
+                    Discover models
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -898,10 +905,10 @@ export function ProviderModelsMatrix({
                         className={cn(
                           'inline-block h-2 w-2 shrink-0 rounded-full',
                           model.configured && model.configuredActive
-                            ? 'bg-green-500'
+                            ? 'bg-tone-success-foreground'
                             : model.configured
-                              ? 'bg-yellow-500'
-                              : 'bg-gray-300'
+                              ? 'bg-tone-warning-foreground'
+                              : 'bg-muted-foreground'
                         )}
                         title={
                           model.configured && model.configuredActive
@@ -1096,7 +1103,7 @@ export function ProviderModelsMatrix({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Audit dialog */}
       {canAuditModels && (
@@ -1125,7 +1132,7 @@ export function ProviderModelsMatrix({
           </AlertDialogHeader>
 
           {deleteBlockedAgents.length > 0 && (
-            <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
               <p className="font-medium">
                 {deleteBlockedAgents.length} agent
                 {deleteBlockedAgents.length === 1 ? '' : 's'} still{' '}
@@ -1149,7 +1156,7 @@ export function ProviderModelsMatrix({
           )}
 
           {deleteBlockedWorkflows.length > 0 && (
-            <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
               <p className="font-medium">
                 {deleteBlockedWorkflows.length} workflow
                 {deleteBlockedWorkflows.length === 1 ? '' : 's'} pin
@@ -1177,7 +1184,7 @@ export function ProviderModelsMatrix({
           )}
 
           {deleteBlockedElsewhere > 0 && (
-            <p className="text-sm text-amber-700 dark:text-amber-400">
+            <p className="text-tone-warning-foreground text-sm">
               {tEn('blockedElsewhere', { count: deleteBlockedElsewhere })}
             </p>
           )}
@@ -1190,7 +1197,7 @@ export function ProviderModelsMatrix({
               // Stays open on a 409, whose bound refs the operator must act on first.
               {...deleteDialog.actionProps({ disabled: deleteBlocked })}
               onClick={(e) => deleteDialog.confirm(e, handleConfirmDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {deleting ? (
                 <>
@@ -1206,14 +1213,11 @@ export function ProviderModelsMatrix({
       </AlertDialog>
 
       {/* Decision heuristic */}
-      <div className="rounded-md border">
-        <div className="bg-muted/30 border-b px-4 py-2.5">
-          <h3 className="text-sm font-medium">Model Selection Heuristic</h3>
-          <p className="text-muted-foreground text-xs">
-            Use the task characteristics below to determine the appropriate tier for your agent
-            configuration.
-          </p>
-        </div>
+      <TableCard
+        label="Model selection heuristic"
+        title="Model Selection Heuristic"
+        description="Use the task characteristics below to determine the appropriate tier for your agent configuration."
+      >
         <table className="w-full text-sm">
           <colgroup>
             <col className="w-[30%]" />
@@ -1280,7 +1284,7 @@ export function ProviderModelsMatrix({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableCard>
     </div>
   );
 }

@@ -23,7 +23,8 @@ A page built from the parts:
   fork's `lib/app/admin-breadcrumbs.ts`. A record page names its record with
   `<BreadcrumbLabel segment={id} label={name} />`
   (`components/admin/breadcrumb-context.tsx`); without it, the strip shows the
-  raw id.
+  raw id. A test (`tests/unit/components/admin/admin-header.test.tsx`) walks
+  `app/admin` and fails on a Sunrise segment the strip cannot name.
 - **starts with a `<PageHeader>`**: one line on what the page is for, in
   plain words, and an ⓘ for anything longer.
 - **puts nothing on the canvas but the header row.** Everything else goes in a
@@ -60,7 +61,7 @@ variable, so `app/brand-theme.css` restyles them all and a fork edits no
 Sunrise file (see [surface-theming.md](./surface-theming.md)). No colour is
 written into a class: never `bg-red-50`, `text-amber-600` or a hex value. A
 test (`tests/unit/components/admin/page-parts/colour-tokens.test.ts`) fails on
-one in a part.
+one in a part, or anywhere in the orchestration and price list pages.
 
 Added for the admin in `app/globals.css`, light and dark:
 
@@ -71,6 +72,7 @@ Added for the admin in `app/globals.css`, light and dark:
 | `--color-tone-success`, `--color-tone-success-foreground` | A success message, a verified badge, a live dot, a healthy bar                          |
 | `--color-tone-warning`, `--color-tone-warning-foreground` | A warning note; an expiring invitation, a pending badge, a high reading                 |
 | `--color-tone-danger`, `--color-tone-danger-foreground`   | An error band or message; a danger reading                                              |
+| `--color-category-1` to `--color-category-9`              | Things told apart by colour, not judged by it: step types, chart series, clusters       |
 
 A tone's plain variable is the band; its `-foreground` is the text or icon on
 the band or on a card, and the solid colour of a dot or bar
@@ -86,6 +88,17 @@ The rest come from the shared shadcn variables:
 | The sidebar's current page; a row on hover | `--color-primary`; `--color-accent`                      |
 | A tag (`Badge`)                            | `--color-secondary`, `--color-primary`, `--color-border` |
 | A delete button                            | `--color-destructive`, `--color-destructive-foreground`  |
+
+A category colour is one colour, drawn solid (`bg-category-1`), as text
+(`text-category-1`) or as a band (`bg-category-1/15`). Their order is their
+default hue (blue, purple, teal, rose, orange, indigo, amber, emerald, yellow);
+a fork reorders or recolours them.
+
+A canvas chart (ECharts) cannot read a CSS variable: it is handed colours as
+strings. It reads them with `useThemeColours({ key: '--color-…' })`
+(`lib/hooks/use-theme-colours.ts`), which reads the current values from
+`<html>` and reads them again when the theme or surface changes. An SVG chart
+or a class takes `var(--color-…)` directly and needs no hook.
 
 To change one only on the admin, set it under `[data-surface='admin']`, so the
 consumer pages keep theirs.
@@ -104,8 +117,15 @@ example, a fork that wants a grey admin with white cards:
 
 Overview, Users, a user, Logs, Feature flags, Organisations, an organisation,
 Subdomains, Members, Options, AI keys, Support access, Domains, Billing,
-Waitlist and Roles and access. The AI orchestration pages are not on the parts
-yet; they sit on the canvas as they are.
+Waitlist and Roles and access; every AI orchestration page (t-1260); and the
+price list, a draft and a published version, whose status badges and Save and
+Publish buttons sit in the page header.
+
+A list page's table is a `TableCard` with its search and filters as the
+toolbar and its paging as the footer. A form's fields sit in a `SectionCard`
+under its sticky save bar, and each tab's body in a `SectionCard as="div"`.
+The workflow builder fills the page, so it is one card of its own; the
+evaluation runner's two panels are a card each.
 
 ## Not here
 

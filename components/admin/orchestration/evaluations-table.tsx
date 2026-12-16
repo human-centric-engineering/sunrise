@@ -58,6 +58,7 @@ import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -260,50 +261,6 @@ export function EvaluationsTable({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 items-center gap-3">
-          <div className="relative max-w-xs flex-1">
-            <Search className="text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4" />
-            <Input
-              placeholder="Search evaluations…"
-              value={search}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="pl-8"
-            />
-          </div>
-          <Select value={agentFilter} onValueChange={handleAgentFilter}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All agents" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All agents</SelectItem>
-              {agents.map((a) => (
-                <SelectItem key={a.id} value={a.id}>
-                  {a.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={statusFilter} onValueChange={handleStatusFilter}>
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="All statuses" />
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Button asChild>
-          <Link href="/admin/orchestration/evaluations/new">
-            <Plus className="mr-2 h-4 w-4" />
-            New Evaluation
-          </Link>
-        </Button>
-      </div>
 
       {/* Error banner */}
       {listError && (
@@ -313,7 +270,82 @@ export function EvaluationsTable({
       )}
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Evaluations"
+        toolbar={
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-1 items-center gap-3">
+              <div className="relative max-w-xs flex-1">
+                <Search className="text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4" />
+                <Input
+                  placeholder="Search evaluations…"
+                  value={search}
+                  onChange={(e) => handleSearch(e.target.value)}
+                  className="pl-8"
+                />
+              </div>
+              <Select value={agentFilter} onValueChange={handleAgentFilter}>
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All agents" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All agents</SelectItem>
+                  {agents.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={statusFilter} onValueChange={handleStatusFilter}>
+                <SelectTrigger className="w-[160px]">
+                  <SelectValue placeholder="All statuses" />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button asChild>
+              <Link href="/admin/orchestration/evaluations/new">
+                <Plus className="mr-2 h-4 w-4" />
+                New Evaluation
+              </Link>
+            </Button>
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              Page {meta.page} of {meta.totalPages} ({meta.total} total)
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={meta.page <= 1 || isLoading}
+                onClick={() => void fetchEvaluations(meta.page - 1)}
+              >
+                <ChevronLeft className="mr-1 h-4 w-4" />
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={meta.page >= meta.totalPages || isLoading}
+                onClick={() => void fetchEvaluations(meta.page + 1)}
+              >
+                Next
+                <ChevronRight className="ml-1 h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -402,34 +434,9 @@ export function EvaluationsTable({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Page {meta.page} of {meta.totalPages} ({meta.total} total)
-        </p>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={meta.page <= 1 || isLoading}
-            onClick={() => void fetchEvaluations(meta.page - 1)}
-          >
-            <ChevronLeft className="mr-1 h-4 w-4" />
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={meta.page >= meta.totalPages || isLoading}
-            onClick={() => void fetchEvaluations(meta.page + 1)}
-          >
-            Next
-            <ChevronRight className="ml-1 h-4 w-4" />
-          </Button>
-        </div>
-      </div>
 
       {/* Archive confirmation dialog */}
       <AlertDialog open={!!archiveTarget} onOpenChange={archiveDialog.onOpenChange}>

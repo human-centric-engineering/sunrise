@@ -170,7 +170,7 @@ export function ProviderTestButton({
         // aria-label) so we don't crowd the footer with a duplicate
         // "N models available" string.
         <span
-          className="flex items-center gap-1 text-sm text-green-600"
+          className="text-tone-success-foreground flex items-center gap-1 text-sm"
           aria-label={`Connection succeeded — ${display.modelCount} models available`}
           title={`${display.modelCount} models available`}
         >
@@ -178,7 +178,7 @@ export function ProviderTestButton({
         </span>
       )}
       {display && !display.ok && (
-        <span className="flex items-center gap-1 text-sm text-red-600">
+        <span className="text-tone-danger-foreground flex items-center gap-1 text-sm">
           <X className="h-4 w-4 shrink-0" aria-hidden="true" />
           {inlineMessage && <span>{display.message}</span>}
         </span>

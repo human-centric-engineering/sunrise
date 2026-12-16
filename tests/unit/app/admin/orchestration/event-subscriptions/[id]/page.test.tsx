@@ -75,6 +75,7 @@ import { ServerLoadError } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import { notFound } from 'next/navigation';
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 const webhookFixture = {
   id: 'wh_1',
@@ -109,6 +110,31 @@ describe('EventSubscriptionDetailPage', () => {
     expect(form.getAttribute('data-webhook')).toBe(JSON.stringify(webhookFixture));
     expect(screen.getByTestId('webhook-test-button').getAttribute('data-id')).toBe('wh_1');
     expect(screen.getByTestId('webhook-deliveries').getAttribute('data-id')).toBe('wh_1');
+  });
+
+  it.each([
+    ['its description', webhookFixture, 'Demo hook'],
+    [
+      'its URL when it has no description',
+      { ...webhookFixture, description: null },
+      'https://example.com/hook',
+    ],
+    [
+      'its email address when it has neither',
+      { ...webhookFixture, description: null, url: null, emailAddress: 'ops@example.com' },
+      'ops@example.com',
+    ],
+    [
+      '"Subscription" when it has none of them',
+      { ...webhookFixture, description: '', url: null },
+      'Subscription',
+    ],
+  ])('names the subscription in the header strip by %s', async (_case, webhook, label) => {
+    vi.mocked(serverFetch).mockResolvedValue(apiSuccess(webhook));
+
+    renderWithStrip(await EventSubscriptionDetailPage({ params: Promise.resolve({ id: 'wh_1' }) }));
+
+    expect(stripLabels()['wh_1']).toBe(label);
   });
 
   it('calls notFound() when the subscription does not exist', async () => {

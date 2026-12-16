@@ -106,7 +106,7 @@ export function VariantCompareTable({
                   ))}
                   <td className="px-4 py-3">
                     {overallWinner ? (
-                      <Badge className="gap-1 bg-emerald-600 text-white hover:bg-emerald-600/90">
+                      <Badge className="bg-tone-success-foreground text-tone-success hover:bg-tone-success-foreground/90 gap-1">
                         <Award className="h-3 w-3" aria-hidden />
                         {overallWinner}
                       </Badge>

@@ -49,9 +49,9 @@ export function PatternNode({ data, selected }: NodeProps<PatternNodeType>) {
         colours.border,
         colours.text,
         selected && !hasError && !costBand && 'ring-primary shadow-md ring-2',
-        hasError && 'shadow-md ring-2 ring-red-500 dark:ring-red-400',
-        costBand === 'warn' && 'shadow-md ring-2 ring-amber-500 dark:ring-amber-400',
-        costBand === 'over' && 'shadow-md ring-2 ring-red-500 dark:ring-red-400'
+        hasError && 'ring-tone-danger-foreground shadow-md ring-2',
+        costBand === 'warn' && 'ring-tone-warning-foreground shadow-md ring-2',
+        costBand === 'over' && 'ring-tone-danger-foreground shadow-md ring-2'
       )}
     >
       {hasError && <span className="sr-only">Step has validation errors</span>}
@@ -71,7 +71,7 @@ export function PatternNode({ data, selected }: NodeProps<PatternNodeType>) {
           style={{
             top: inputs === 1 ? '50%' : `${((i + 1) * 100) / (inputs + 1)}%`,
           }}
-          className="!h-2 !w-2 !border-2 !border-current !bg-white dark:!bg-zinc-800"
+          className="!bg-card !h-2 !w-2 !border-2 !border-current"
         />
       ))}
 
@@ -99,7 +99,7 @@ export function PatternNode({ data, selected }: NodeProps<PatternNodeType>) {
             position={Position.Right}
             style={{ top: topPct }}
             title={label}
-            className="!h-2 !w-2 !border-2 !border-current !bg-white dark:!bg-zinc-800"
+            className="!bg-card !h-2 !w-2 !border-2 !border-current"
           />
         );
       })}

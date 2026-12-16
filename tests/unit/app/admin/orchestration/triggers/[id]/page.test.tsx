@@ -36,7 +36,7 @@ vi.mock('@/lib/logging', () => ({
 vi.mock('@/components/admin/orchestration/trigger-form', () => ({
   TriggerForm: (props: {
     mode: string;
-    initial?: { id: string; name: string };
+    initial?: { id: string; name: string; metadata: unknown };
     workflows: Array<{ id: string }>;
     agents: unknown[];
     enabledChannels: string[];
@@ -45,6 +45,7 @@ vi.mock('@/components/admin/orchestration/trigger-form', () => ({
       data-testid="trigger-form"
       data-mode={props.mode}
       data-trigger-id={props.initial?.id}
+      data-metadata={JSON.stringify(props.initial?.metadata)}
       data-workflow-ids={props.workflows.map((w) => w.id).join(',')}
       data-agents={String(props.agents.length)}
       data-channels={props.enabledChannels.join(',')}
@@ -124,6 +125,20 @@ describe('EditTriggerPage', () => {
     expect(form).toHaveAttribute('data-workflow-ids', 'wf-1');
     expect(form).toHaveAttribute('data-agents', '1');
     expect(form).toHaveAttribute('data-channels', 'twilio');
+  });
+
+  it('hands the form the trigger metadata, or an empty object when it has none', async () => {
+    routeFetch();
+    const { unmount } = render(await EditTriggerPage(params()));
+    expect(screen.getByTestId('trigger-form')).toHaveAttribute(
+      'data-metadata',
+      JSON.stringify({ conversationAgentId: 'ag-1' })
+    );
+    unmount();
+
+    routeFetch({ trigger: () => apiSuccess({ ...TRIGGER, metadata: null }) });
+    render(await EditTriggerPage(params()));
+    expect(screen.getByTestId('trigger-form')).toHaveAttribute('data-metadata', '{}');
   });
 
   it('calls notFound() when the trigger does not exist', async () => {

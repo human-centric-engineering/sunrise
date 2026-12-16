@@ -782,7 +782,7 @@ describe('CapabilitiesTable', () => {
       );
 
       // The Approval badge renders with amber styling (distinguishable from the tooltip span)
-      const approvalBadge = container.querySelector('.border-amber-500\\/50');
+      const approvalBadge = container.querySelector('.border-tone-warning-foreground\\/50');
       expect(approvalBadge).toBeInTheDocument();
       expect(approvalBadge?.textContent).toBe('Approval');
     });

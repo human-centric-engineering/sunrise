@@ -95,7 +95,7 @@ describe('ProviderTestButton', () => {
         const success = screen.getByLabelText(/5 models available/i);
         expect(success).toBeInTheDocument();
         expect(success.getAttribute('title')).toBe('5 models available');
-        expect(success.className).toContain('text-green-600');
+        expect(success.className).toContain('text-tone-success-foreground');
       });
     });
 
@@ -200,7 +200,7 @@ describe('ProviderTestButton', () => {
       expect(document.body.textContent ?? '').not.toContain(RAW_SDK_LEAK_SECRET);
     });
 
-    it('renders red text (text-red-600 class present) on failure', async () => {
+    it('renders red text (text-tone-danger-foreground class present) on failure', async () => {
       const { apiClient } = await import('@/lib/api/client');
       vi.mocked(apiClient.post).mockRejectedValue(new Error('Network error'));
 
@@ -210,7 +210,7 @@ describe('ProviderTestButton', () => {
       await user.click(screen.getByRole('button', { name: /test connection/i }));
 
       await waitFor(() => {
-        const redEl = document.querySelector('.text-red-600');
+        const redEl = document.querySelector('.text-tone-danger-foreground');
         expect(redEl).toBeTruthy();
       });
     });

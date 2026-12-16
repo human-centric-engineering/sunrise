@@ -54,7 +54,7 @@ describe('VersionDiffViewer', () => {
       render(<VersionDiffViewer before={{}} after={{ tag: 'v2' }} />);
 
       const addedSpan = screen.getByText(/\+ tag: v2/);
-      expect(addedSpan.className).toContain('text-emerald');
+      expect(addedSpan.className).toContain('text-tone-success');
     });
   });
 
@@ -70,7 +70,7 @@ describe('VersionDiffViewer', () => {
       render(<VersionDiffViewer before={{ tag: 'v1' }} after={{}} />);
 
       const removedSpan = screen.getByText(/- tag: v1/);
-      expect(removedSpan.className).toContain('text-red');
+      expect(removedSpan.className).toContain('text-tone-danger');
     });
   });
 

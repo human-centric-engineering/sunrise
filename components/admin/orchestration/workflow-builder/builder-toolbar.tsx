@@ -138,10 +138,10 @@ export function BuilderToolbar({
           className={
             'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ' +
             (hasDraft
-              ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200'
+              ? 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground'
               : publishedVersion === null
                 ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200')
+                : 'border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground')
           }
           title={
             hasDraft

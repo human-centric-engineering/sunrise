@@ -99,7 +99,7 @@ describe('WorkflowsListPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the Workflows heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_WORKFLOWS, MOCK_META));
 
@@ -107,7 +107,7 @@ describe('WorkflowsListPage (server component)', () => {
 
     render(await WorkflowsListPage());
 
-    expect(screen.getByRole('heading', { name: /^workflows$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders 3 workflow names from the pre-fetched data', async () => {
@@ -145,7 +145,7 @@ describe('WorkflowsListPage (server component)', () => {
 
     render(await WorkflowsListPage());
 
-    expect(screen.getByRole('heading', { name: /^workflows$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText('Failed to load workflows')).toBeInTheDocument();
   });
 

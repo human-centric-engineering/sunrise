@@ -216,7 +216,7 @@ export function AgentInviteTokensTab({ agentId }: AgentInviteTokensTabProps) {
       </div>
 
       {error && (
-        <div className="rounded-md bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/20 dark:text-red-400">
+        <div className="bg-tone-danger text-tone-danger-foreground rounded-md p-3 text-sm">
           {error}
         </div>
       )}
@@ -259,7 +259,9 @@ export function AgentInviteTokensTab({ agentId }: AgentInviteTokensTabProps) {
                         >
                           <Copy className="h-3 w-3" />
                         </button>
-                        {copied === t.id && <span className="text-xs text-green-600">Copied</span>}
+                        {copied === t.id && (
+                          <span className="text-tone-success-foreground text-xs">Copied</span>
+                        )}
                       </div>
                     </td>
                     <td className="px-3 py-2">
@@ -287,7 +289,7 @@ export function AgentInviteTokensTab({ agentId }: AgentInviteTokensTabProps) {
                           size="sm"
                           onClick={() => void handleRevoke(t)}
                           disabled={revoking === t.id}
-                          className="text-destructive hover:text-destructive h-7 px-2"
+                          className="text-destructive h-7 px-2"
                           aria-label={`Revoke token ${t.label || t.token.slice(0, 8)}`}
                         >
                           {revoking === t.id ? (

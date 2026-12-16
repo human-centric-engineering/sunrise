@@ -39,9 +39,9 @@ type SortKey = 'spend' | 'utilisation';
 
 function utilisationColour(utilisation: number | null): string {
   if (utilisation === null) return 'bg-muted';
-  if (utilisation > 0.8) return 'bg-red-500 dark:bg-red-600';
-  if (utilisation > 0.5) return 'bg-amber-500 dark:bg-amber-600';
-  return 'bg-emerald-500 dark:bg-emerald-600';
+  if (utilisation > 0.8) return 'bg-destructive';
+  if (utilisation > 0.5) return 'bg-tone-warning-foreground';
+  return 'bg-tone-success-foreground';
 }
 
 export function UtilisationBar({ utilisation }: { utilisation: number | null }) {

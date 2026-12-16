@@ -29,6 +29,7 @@ import {
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
 import { useUrlTabs } from '@/lib/hooks/use-url-tabs';
 import type { PaginationMeta } from '@/types/api';
+import { Note } from '@/components/admin/page-parts/note';
 
 interface DlqSubscriptionOption {
   id: string;
@@ -96,37 +97,39 @@ export function EventSubscriptionsTabs({
       </TabsContent>
 
       <TabsContent value="dlq">
-        <p className="text-muted-foreground mb-4 flex items-center gap-1.5 text-sm">
-          <span>
-            Exhausted webhook deliveries across all subscriptions you own, and those kept after
-            their subscription was deleted. Retry once the receiver is fixed, or discard rows
-            you&apos;ve already reviewed.
-          </span>
-          <FieldHelp title="Dead letter queue overview" contentClassName="w-96">
-            <p>
-              When a webhook delivery fails enough times to hit the subscription&apos;s{' '}
-              <code>maxAttempts</code> limit, Sunrise stops retrying and parks it here. Nothing is
-              dropped — the row stays until you retry it, discard it, or the retention sweep removes
-              it.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Common actions</p>
-            <ul className="mt-1 list-disc space-y-1 pl-4">
-              <li>
-                <span className="font-medium">Retry</span> — re-dispatch a single delivery once
-                you&apos;ve fixed the receiver.
-              </li>
-              <li>
-                <span className="font-medium">Discard</span> — delete a delivery you&apos;ve already
-                reviewed and don&apos;t need to keep.
-              </li>
-              <li>
-                <span className="font-medium">Bulk replay</span> — re-dispatch every exhausted row
-                for the selected subscription (or every row on the current page whose subscription
-                still exists).
-              </li>
-            </ul>
-          </FieldHelp>
-        </p>
+        <Note className="mb-4">
+          <p className="flex items-center gap-1.5">
+            <span>
+              Exhausted webhook deliveries across all subscriptions you own, and those kept after
+              their subscription was deleted. Retry once the receiver is fixed, or discard rows
+              you&apos;ve already reviewed.
+            </span>
+            <FieldHelp title="Dead letter queue overview" contentClassName="w-96">
+              <p>
+                When a webhook delivery fails enough times to hit the subscription&apos;s{' '}
+                <code>maxAttempts</code> limit, Sunrise stops retrying and parks it here. Nothing is
+                dropped — the row stays until you retry it, discard it, or the retention sweep
+                removes it.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Common actions</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                <li>
+                  <span className="font-medium">Retry</span> — re-dispatch a single delivery once
+                  you&apos;ve fixed the receiver.
+                </li>
+                <li>
+                  <span className="font-medium">Discard</span> — delete a delivery you&apos;ve
+                  already reviewed and don&apos;t need to keep.
+                </li>
+                <li>
+                  <span className="font-medium">Bulk replay</span> — re-dispatch every exhausted row
+                  for the selected subscription (or every row on the current page whose subscription
+                  still exists).
+                </li>
+              </ul>
+            </FieldHelp>
+          </p>
+        </Note>
         {dlqDeliveries === null ? (
           <LoadFailedNotice what="the dead-letter queue" />
         ) : (

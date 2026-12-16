@@ -80,7 +80,7 @@ export function DeleteProviderDialog({
             // The parent flips `target` to null on success.
             {...dialog.actionProps()}
             onClick={(e) => dialog.confirm(e, onConfirm)}
-            className="bg-amber-600 hover:bg-amber-700"
+            className="bg-tone-warning-foreground"
           >
             {isDeleting ? 'Deactivating…' : 'Deactivate'}
           </AlertDialogAction>

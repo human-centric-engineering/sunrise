@@ -136,22 +136,22 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
       <ShieldCheck className="h-3 w-3" aria-hidden="true" />
       <span>{summaryText(summary)}</span>
       {confidential && (
-        <span className="text-amber-700 dark:text-amber-400" data-testid="privacy-confidential">
+        <span className="text-tone-warning-foreground" data-testid="privacy-confidential">
           · confidential, {confidential}
         </span>
       )}
       {summary.degraded && (
-        <span className="text-amber-700 dark:text-amber-400">
+        <span className="text-tone-warning-foreground">
           · degraded{degradedBy.length > 0 ? ` (${degradedBy.join('; ')})` : ''}
         </span>
       )}
       {summary.refused && summary.refused.length > 0 && (
-        <span className="text-red-700 dark:text-red-400" data-testid="privacy-refused">
+        <span className="text-tone-danger-foreground" data-testid="privacy-refused">
           · refused: {summary.refused.map((r) => refusalText(r)).join('; ')}
         </span>
       )}
       {summary.unresolved !== undefined && summary.unresolved > 0 && (
-        <span className="text-amber-700 dark:text-amber-400">
+        <span className="text-tone-warning-foreground">
           · {summary.unresolved} placeholder{summary.unresolved === 1 ? '' : 's'} left unrestored
         </span>
       )}

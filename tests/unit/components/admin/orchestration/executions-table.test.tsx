@@ -358,11 +358,11 @@ describe('ExecutionsTable', () => {
       );
 
       // Act + Assert: the <tr> for this row carries the amber class
-      // The component sets className="bg-amber-50 dark:bg-amber-950/30" on stuck rows.
+      // The component sets className="bg-tone-warning" on stuck rows.
       const rows = screen.getAllByRole('row');
       // First row is the header row; the first data row is index 1.
       const dataRow = rows[1];
-      expect(dataRow).toHaveClass('bg-amber-50');
+      expect(dataRow).toHaveClass('bg-tone-warning');
     });
 
     it('does not apply amber background when step age is below the threshold', () => {
@@ -378,7 +378,7 @@ describe('ExecutionsTable', () => {
 
       const rows = screen.getAllByRole('row');
       const dataRow = rows[1];
-      expect(dataRow).not.toHaveClass('bg-amber-50');
+      expect(dataRow).not.toHaveClass('bg-tone-warning');
     });
   });
 

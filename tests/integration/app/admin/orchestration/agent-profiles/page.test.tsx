@@ -83,9 +83,9 @@ describe('AgentProfilesListPage (server component)', () => {
     render(await Page());
   }
 
-  it('renders the "Agent Profiles" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await renderPage();
-    expect(screen.getByRole('heading', { name: /agent profiles/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders each profile name as a link and shows its slug + agent count', async () => {
@@ -103,6 +103,14 @@ describe('AgentProfilesListPage (server component)', () => {
     // Agent counts render in their own cells.
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(screen.getByText('1')).toBeInTheDocument();
+  });
+
+  it('shows a dash for a profile with no description', async () => {
+    await renderPage([makeProfile({ id: 'p3', name: 'Bare', slug: 'bare', description: null })]);
+
+    const row = screen.getByRole('link', { name: 'Bare' }).closest('tr');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent('Shared persona');
   });
 
   it('renders the "+ New profile" CTA link to the create page', async () => {

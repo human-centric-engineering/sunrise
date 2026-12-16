@@ -11,10 +11,7 @@
  */
 
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { ChevronLeft } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
 import {
   type AgentOption,
   type DatasetOption,
@@ -25,6 +22,7 @@ import {
 } from '@/components/admin/orchestration/evaluations-foundations/run-create-form';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'New run · AI Orchestration',
@@ -122,22 +120,14 @@ export default async function NewRunPage(): Promise<React.ReactElement> {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href="/admin/orchestration/evaluations/runs">
-            <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />
-            Batch runs
-          </Link>
-        </Button>
-      </div>
-
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">New batch run</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Pair a dataset with an agent or workflow and one or more graders. The worker drains it on
-          the next maintenance tick.
-        </p>
-      </div>
+      <PageHeader
+        description={
+          <>
+            Pair a dataset with an agent or workflow and one or more graders. The worker drains it
+            on the next maintenance tick.
+          </>
+        }
+      />
 
       <RunCreateForm
         agents={agents}

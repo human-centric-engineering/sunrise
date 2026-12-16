@@ -255,7 +255,7 @@ export function BackupPanel() {
 
         {/* Export error */}
         {error && (
-          <div className="flex items-start gap-2 rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-400">
+          <div className="bg-tone-danger text-tone-danger-foreground flex items-start gap-2 rounded-md p-3 text-sm">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -263,8 +263,8 @@ export function BackupPanel() {
 
         {/* Import Result */}
         {importResult && (
-          <div className="space-y-2 rounded-md bg-green-50 p-3 text-sm dark:bg-green-950/30">
-            <div className="flex items-center gap-2 font-medium text-green-700 dark:text-green-400">
+          <div className="bg-tone-success space-y-2 rounded-md p-3 text-sm">
+            <div className="text-tone-success-foreground flex items-center gap-2 font-medium">
               <CheckCircle2 className="h-4 w-4" />
               Import successful
             </div>
@@ -294,7 +294,7 @@ export function BackupPanel() {
                 {importResult.warnings.map((w, i) => (
                   <div
                     key={i}
-                    className="flex items-start gap-1 text-xs text-amber-600 dark:text-amber-400"
+                    className="text-tone-warning-foreground flex items-start gap-1 text-xs"
                   >
                     <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                     <span>{w}</span>

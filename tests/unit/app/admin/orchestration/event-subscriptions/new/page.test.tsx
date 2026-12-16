@@ -41,10 +41,9 @@ describe('NewEventSubscriptionPage', () => {
     expect(form.getAttribute('data-mode')).toBe('create');
   });
 
-  it('renders breadcrumb linking back to the list', () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', () => {
     render(NewEventSubscriptionPage());
 
-    const link = screen.getByRole('link', { name: 'Event Subscriptions' });
-    expect(link).toHaveAttribute('href', '/admin/orchestration/event-subscriptions');
+    expect(screen.queryByRole('link', { name: 'Event Subscriptions' })).not.toBeInTheDocument();
   });
 });
