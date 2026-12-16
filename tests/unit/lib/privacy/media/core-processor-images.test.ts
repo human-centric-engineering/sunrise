@@ -89,7 +89,7 @@ describe('core.media: images', () => {
   );
 
   it(
-    'reads in stored pixels, before EXIF rotation: the boxes of a sideways photo are on its side',
+    'reads a sideways photo upright, as its EXIF orientation says, and gives boxes in stored pixels',
     async () => {
       // Stored turned a quarter anticlockwise, with orientation 6 saying to turn it back.
       const stored = await sharp(makePayslipPng()).rotate(-90).toBuffer();
@@ -97,8 +97,15 @@ describe('core.media: images', () => {
       const result = asImage(await read('image/png', tagged));
 
       expect([result.width, result.height]).toEqual([800, 1200]);
-      // Sideways text does not read: the reader does not turn it.
-      expect(result.words.map((w) => w.text).join(' ')).not.toContain(PAYSLIP_SEEDED.email);
+      const email = result.words.find((w) => w.text === PAYSLIP_SEEDED.email);
+      expect(email).toBeDefined();
+      // Upright the email sits at y ≈ 195–230 from the top, x from 60; stored
+      // turned anticlockwise, that is x ≈ 195–230 and y from 1200 − 60 upward.
+      expect(email?.box.width).toBeLessThan(60);
+      expect(email?.box.height).toBeGreaterThan(300);
+      expect(email?.box.x).toBeGreaterThan(180);
+      expect((email?.box.x ?? 0) + (email?.box.width ?? 0)).toBeLessThan(245);
+      expect((email?.box.y ?? 0) + (email?.box.height ?? 0)).toBeLessThanOrEqual(1145);
     },
     SLOW
   );

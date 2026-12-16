@@ -108,16 +108,36 @@ const waiting: (() => void)[] = [];
  */
 let stuckStarts = 0;
 
+/**
+ * What the worker thread requires as it starts, from its own script's place.
+ * The library listens for a crash only once the worker has started, so a
+ * thread that throws while starting (a file a build left out) would throw in
+ * this one; every file it needs is found here first, and a missing one fails
+ * the read before a thread starts.
+ */
+const WORKER_REQUIRES = ['regenerator-runtime/runtime', 'is-url', 'bmp-js', 'wasm-feature-detect'];
+
+/** The engine builds the worker may pick by CPU, each a loader and its WebAssembly. */
+const ENGINE_BUILDS = ['tesseract-core', 'tesseract-core-simd', 'tesseract-core-relaxedsimd'];
+
+async function preflight(paths: OcrPaths): Promise<void> {
+  const fromWorker = createRequire(paths.workerPath);
+  for (const id of WORKER_REQUIRES) fromWorker.resolve(id);
+  await Promise.all([
+    access(path.join(paths.langPath, 'eng.traineddata.gz')),
+    access(paths.workerPath),
+    ...ENGINE_BUILDS.flatMap((build) => [
+      access(path.join(paths.corePath, `${build}.js`)),
+      access(path.join(paths.corePath, `${build}.wasm`)),
+    ]),
+  ]);
+}
+
 async function startWorker(onDeath: () => void): Promise<EngineWorker> {
   const tesseract = await import('tesseract.js');
   const { createWorker, OEM } = tesseract.default ?? tesseract;
   const paths = ocrPaths();
-  // A missing file fails here, before a thread is started that could never
-  // load it.
-  await Promise.all([
-    access(path.join(paths.langPath, 'eng.traineddata.gz')),
-    access(paths.workerPath),
-  ]);
+  await preflight(paths);
   const worker = await createWorker('eng', OEM.LSTM_ONLY, {
     ...paths,
     cacheMethod: 'none',

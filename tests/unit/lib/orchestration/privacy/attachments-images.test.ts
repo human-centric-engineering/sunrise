@@ -50,7 +50,7 @@ import {
   unreadableMessage,
   type PreparationPolicy,
 } from '@/lib/orchestration/privacy/attachments';
-import { preparationOf } from '@/lib/orchestration/privacy/media-mark';
+import { preparationOf, readTextOf } from '@/lib/orchestration/privacy/media-mark';
 import {
   createPrivacyScope,
   privacySummary,
@@ -412,6 +412,97 @@ describe('images that cannot be read reliably', () => {
     expect(prepared.parts).toEqual([]);
     expect(prepared.unreadable.map((u) => u.reason)).toEqual(['failed']);
   });
+});
+
+describe('round 1 review fixes', () => {
+  it(
+    'notes the read text on a painted image for the stage to classify, and on a detect image too',
+    async () => {
+      const painted = await prepareAttachments([payslip], { policy: policyFor('pseudonymise') });
+      expect(readTextOf(painted.parts[0])).toContain(PAYSLIP_SEEDED.email);
+      const counted = await prepareAttachments([payslip], {
+        policy: { ...policyFor('detect'), forwardedUntouched: false },
+      });
+      expect(readTextOf(counted.parts[0])).toContain('Payslip');
+    },
+    SLOW
+  );
+
+  it('refuses, whatever the switch says, an image shown to hold personal details whose finding cannot be placed', async () => {
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () => wordsResult([{ text: 'Gross' }, { text: 'pay' }]))
+      )
+    );
+    detection.override = () => ({
+      spans: [{ start: 5, end: 6, type: 'PERSON', confidence: 1 }],
+      failedAdapters: [],
+      incomplete: false,
+    });
+    const prepared = await prepareAttachments([payslip], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(prepared.parts).toEqual([]);
+    expect(prepared.unreadable.map((u) => u.reason)).toEqual(['other']);
+  });
+
+  it('refuses, whatever the switch says, an image holding personal details that could not be painted', async () => {
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () =>
+          wordsResult([{ text: 'Email' }, { text: PAYSLIP_SEEDED.email }])
+        )
+      )
+    );
+    const notAnImage = attachment('broken.png', 'image/png', Buffer.from('not an image at all'));
+    const prepared = await prepareAttachments([notAnImage], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(prepared.parts).toEqual([]);
+    expect(prepared.unreadable.map((u) => u.reason)).toEqual(['failed']);
+  });
+
+  it('with nothing found, an image that could not be re-encoded is a file nothing could read: the switch sends it unchecked', async () => {
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () => wordsResult([{ text: 'Gross' }, { text: 'pay' }]))
+      )
+    );
+    const notAnImage = attachment('broken.png', 'image/png', Buffer.from('not an image at all'));
+    const prepared = await prepareAttachments([notAnImage], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(prepared.unreadable).toEqual([]);
+    expect(preparationOf(prepared.parts[0])).toBe('unchecked');
+  });
+});
+
+describe('a sideways phone photo', () => {
+  it(
+    'is read upright, painted where its words are, and sent upright with none of the seeded values',
+    async () => {
+      const stored = await sharp(payslipPng).rotate(-90).jpeg().toBuffer();
+      const tagged = await sharp(stored).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+      const prepared = await prepareAttachments([attachment('slip.jpg', 'image/jpeg', tagged)], {
+        policy: policyFor('pseudonymise'),
+      });
+
+      expect(prepared.unreadable).toEqual([]);
+      const out = imageBytes(prepared.parts[0]);
+      const meta = await sharp(out).metadata();
+      expect([meta.width, meta.height]).toEqual([1200, 800]);
+      const again = await ocrText(await sharp(out).png().toBuffer());
+      for (const value of SEEDED) expect(again).not.toContain(value);
+      expect(again).toContain('Payslip');
+    },
+    SLOW
+  );
 });
 
 describe('metadata', () => {

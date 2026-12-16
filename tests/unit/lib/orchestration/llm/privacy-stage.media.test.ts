@@ -53,7 +53,11 @@ import {
 } from '@/lib/orchestration/llm/privacy-stage';
 import { PRIVACY_REFUSED } from '@/lib/orchestration/llm/provider';
 import type { ContentPart, LlmMessage } from '@/lib/orchestration/llm/types';
-import { markPrepared, noteUncheckedFile } from '@/lib/orchestration/privacy/media-mark';
+import {
+  markPrepared,
+  noteReadText,
+  noteUncheckedFile,
+} from '@/lib/orchestration/privacy/media-mark';
 import {
   createPrivacyScope,
   privacySummary,
@@ -447,5 +451,39 @@ describe('detectInAttachmentText', () => {
     await expect(
       detectInAttachmentText(`Mail ${EMAIL}`, policy, controller.signal)
     ).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('the text an image was read to (t-1258)', () => {
+  const HEALTH = "I've been signed off with depression, how do I tell my manager?";
+
+  it('is classified as typed text is: a confidential image is refused under a block policy', async () => {
+    mode('pseudonymise', { privacyConfidentialPersonal: 'block' });
+    const part = noteReadText(markPrepared(imagePart(), 'checked'), HEALTH);
+    const err = await refusal(
+      runInPrivacyScope(createPrivacyScope({ scopeId: 'img' }), () =>
+        applyPrivacyStage(chatCallWith(part))
+      )
+    );
+    expect(err.reason).toBe('confidential_blocked');
+  });
+
+  it('lets the same checked image through when its read text holds nothing confidential', async () => {
+    mode('pseudonymise', { privacyConfidentialPersonal: 'block' });
+    const part = noteReadText(markPrepared(imagePart(), 'checked'), 'Gross pay 2,450.00');
+    await expect(
+      runInPrivacyScope(createPrivacyScope({ scopeId: 'img' }), () =>
+        applyPrivacyStage(chatCallWith(part))
+      )
+    ).resolves.toBeDefined();
+  });
+
+  it('never sends the read text: it is not in what the provider is given', async () => {
+    mode('pseudonymise');
+    const part = noteReadText(markPrepared(imagePart(), 'checked'), 'Gross pay 2,450.00');
+    const result = await runInPrivacyScope(createPrivacyScope({ scopeId: 'img' }), () =>
+      applyPrivacyStage(chatCallWith(part))
+    );
+    expect(JSON.stringify(result.args)).not.toContain('Gross pay');
   });
 });

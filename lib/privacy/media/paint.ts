@@ -91,6 +91,17 @@ export function orientRect(r: Rect, orientation: number, w: number, h: number): 
 }
 
 /**
+ * The inverse of {@link orientRect}: a rectangle on the image turned upright
+ * for `orientation`, back in stored pixels. `w` and `h` are the stored size.
+ */
+export function unorientRect(r: Rect, orientation: number, w: number, h: number): Rect {
+  // 6 and 8 undo each other; every other orientation undoes itself.
+  const inverse = orientation === 6 ? 8 : orientation === 8 ? 6 : orientation;
+  const turned = orientation >= 5 && orientation <= 8;
+  return orientRect(r, inverse, turned ? h : w, turned ? w : h);
+}
+
+/**
  * The image with `boxes` painted over, in its own format, upright, with no
  * metadata. `readSize` is the size the boxes were measured in (a processor's
  * `width` and `height`); they are scaled to the stored image when it

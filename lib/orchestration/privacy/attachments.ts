@@ -49,7 +49,11 @@ import { logger } from '@/lib/logging';
 import { detectInAttachmentText } from '@/lib/orchestration/llm/privacy-stage';
 import type { ContentPart } from '@/lib/orchestration/llm/types';
 import type { ChatAttachment } from '@/lib/orchestration/chat/types';
-import { markPrepared, noteUncheckedFile } from '@/lib/orchestration/privacy/media-mark';
+import {
+  markPrepared,
+  noteReadText,
+  noteUncheckedFile,
+} from '@/lib/orchestration/privacy/media-mark';
 import { currentPrivacyScope, recordPrivacyAttachments } from '@/lib/orchestration/privacy/scope';
 import { protectsContent } from '@/lib/orchestration/privacy/settings-policy';
 import { DEFAULT_MEDIA_TIMEOUT_MS, MAX_MEDIA_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
@@ -351,7 +355,10 @@ export async function prepareAttachments(
    * touches is painted over; under `block` any finding ends the turn.
    * Anything that stops it being checked whole (detectors that did not
    * finish, a finding that cannot be placed, painting that fails) makes it a
-   * file nothing could read, never one sent as checked.
+   * file nothing could read, never one sent as checked; one shown to hold
+   * personal details that could not be painted is refused even with the
+   * agent's switch on. The read text is noted on the part (`noteReadText`)
+   * for the stage's sensitivity classifiers (§130).
    */
   const prepareImage = async (
     attachment: ChatAttachment,
@@ -361,7 +368,14 @@ export async function prepareAttachments(
     if (!readability.readable) return unread(attachment, readability.reason);
     const words = textWords(result.words);
     const joined = joinWords(words);
-    if (!protects || resolved === null) return counted(attachment, joined.text);
+    if (!protects || resolved === null) {
+      const outcome = await counted(attachment, joined.text);
+      // Classified by the stage as typed text is (§130), under `detect` too.
+      if (outcome.kind === 'part' && outcome.part.type === 'image') {
+        noteReadText(outcome.part, joined.text);
+      }
+      return outcome;
+    }
     // Nothing is cut from an image's text: a value past the cut would be
     // neither detected nor painted.
     if (joined.text.length > MAX_DOCUMENT_TEXT_CHARS) return unread(attachment, 'too_large');
@@ -370,15 +384,23 @@ export async function prepareAttachments(
     if (mode === 'block' && found.spans.length > 0) {
       return { kind: 'unreadable', reason: 'personal_data' };
     }
+    // Shown to hold personal details: if they cannot be painted, the file is
+    // refused whatever the agent's switch says, since it was read and the
+    // switch is for files nothing could read.
+    const holds = found.spans.length > 0;
     const boxes = boxesForSpans(words, joined, found.spans);
-    if (boxes === null) return unread(attachment, 'other');
+    if (boxes === null) return { kind: 'unreadable', reason: 'other' };
     const data = await paint(attachment, result, boxes);
-    if (data === null) return unread(attachment, 'failed');
+    if (data === null)
+      return holds ? { kind: 'unreadable', reason: 'failed' } : unread(attachment, 'failed');
     const counts: Record<EntityType, number> = {};
     addCounts(counts, found.spans);
-    const part = markPrepared(
-      { type: 'image', source: { type: 'base64', mediaType: attachment.mediaType, data } },
-      'checked'
+    const part = noteReadText(
+      markPrepared(
+        { type: 'image', source: { type: 'base64', mediaType: attachment.mediaType, data } },
+        'checked'
+      ),
+      joined.text
     );
     return { kind: 'part', part, counts, failed: [...found.failedAdapters], painted: true };
   };

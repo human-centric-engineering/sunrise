@@ -120,8 +120,9 @@ function unreadable(
 
 /**
  * Read an image's words with OCR (`tesseract.js`, English, in this process:
- * `lib/privacy/media/ocr.ts`). Boxes are in pixels of the image as stored,
- * from its top-left, before any EXIF rotation; confidence 0–1. Whether the
+ * `lib/privacy/media/ocr.ts`). The image is read upright, turned as its EXIF
+ * orientation says, and the boxes are given back in pixels of the image as
+ * stored, from its top-left, before any EXIF rotation; confidence 0–1. Whether the
  * words were read well enough to trust is decided by core, for every
  * processor alike (`assessReadability`), not here.
  *
@@ -134,17 +135,21 @@ export async function readImage(
   input: MediaInput,
   ctx: MediaReadContext
 ): Promise<MediaReadResult> {
-  const [{ default: sharp }, { MAX_IMAGE_PIXELS }, { recognizeWords, OcrFailedError }] =
-    await Promise.all([
-      import('sharp'),
-      import('@/lib/privacy/media/paint'),
-      import('@/lib/privacy/media/ocr'),
-    ]);
+  const [
+    { default: sharp },
+    { MAX_IMAGE_PIXELS, unorientRect },
+    { recognizeWords, OcrFailedError },
+  ] = await Promise.all([
+    import('sharp'),
+    import('@/lib/privacy/media/paint'),
+    import('@/lib/privacy/media/ocr'),
+  ]);
   const options = { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' as const };
   const bytes = asBuffer(input.bytes);
   let png: { data: Buffer; info: { width: number; height: number } };
   let width: number;
   let height: number;
+  let orientation = 1;
   try {
     const meta = await sharp(bytes, options).metadata();
     if (!meta.width || !meta.height) return unreadable('corrupt');
@@ -152,9 +157,12 @@ export async function readImage(
     height = meta.height;
     if (width * height > MAX_IMAGE_PIXELS) return unreadable('too_large');
     if ((meta.pages ?? 1) > 1) return unreadable('unsupported', 'more than one frame');
-    // As stored: no rotation, so the engine's boxes are in stored pixels.
-    // On white, so transparent text is not read as black on black.
-    let pipeline = sharp(bytes, options).flatten({ background: '#ffffff' });
+    // Upright, as a viewer shows it (a phone photo is often stored on its
+    // side with an EXIF orientation), so the engine reads it the right way
+    // up; the boxes are turned back to stored pixels below. On white, so
+    // transparent text is not read as black on black.
+    orientation = meta.orientation ?? 1;
+    let pipeline = sharp(bytes, options).autoOrient().flatten({ background: '#ffffff' });
     if (Math.max(width, height) > MAX_OCR_SIDE) {
       pipeline = pipeline.resize({ width: MAX_OCR_SIDE, height: MAX_OCR_SIDE, fit: 'inside' });
     }
@@ -172,17 +180,28 @@ export async function readImage(
   } catch (err) {
     return unreadable('other', err instanceof OcrFailedError ? `OCR ${err.reason}` : 'OCR failed');
   }
-  const sx = width / png.info.width;
-  const sy = height / png.info.height;
+  // The upright image's size, before any shrinking for the engine.
+  const turned = orientation >= 5 && orientation <= 8;
+  const uprightW = turned ? height : width;
+  const uprightH = turned ? width : height;
+  const sx = uprightW / png.info.width;
+  const sy = uprightH / png.info.height;
   const words = read.map((w) => {
-    // Scaled back to stored pixels, outward, and kept inside the image.
-    const x0 = Math.max(0, Math.min(width, Math.floor(w.x0 * sx)));
-    const y0 = Math.max(0, Math.min(height, Math.floor(w.y0 * sy)));
-    const x1 = Math.max(x0, Math.min(width, Math.ceil(w.x1 * sx)));
-    const y1 = Math.max(y0, Math.min(height, Math.ceil(w.y1 * sy)));
+    // Scaled back to the upright image, outward, and kept inside it; then
+    // turned back to stored pixels.
+    const x0 = Math.max(0, Math.min(uprightW, Math.floor(w.x0 * sx)));
+    const y0 = Math.max(0, Math.min(uprightH, Math.floor(w.y0 * sy)));
+    const x1 = Math.max(x0, Math.min(uprightW, Math.ceil(w.x1 * sx)));
+    const y1 = Math.max(y0, Math.min(uprightH, Math.ceil(w.y1 * sy)));
+    const r = unorientRect(
+      { left: x0, top: y0, width: x1 - x0, height: y1 - y0 },
+      orientation,
+      width,
+      height
+    );
     return {
       text: w.text,
-      box: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+      box: { x: r.left, y: r.top, width: r.width, height: r.height },
       confidence: Math.max(0, Math.min(1, w.confidence / 100)),
     };
   });

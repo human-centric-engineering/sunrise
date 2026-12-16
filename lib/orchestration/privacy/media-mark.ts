@@ -102,3 +102,25 @@ export function mayGoUnderProtection(part: ContentPart, mode: PrivacyMode): bool
   const how = preparationOf(part);
   return how === 'checked' || (how === 'unchecked' && mode !== 'block');
 }
+
+const READ_TEXT = Symbol.for('sunrise.privacy.media-read-text');
+
+/**
+ * Note on an image part the text its words were read to (t-1258), so the
+ * stage's sensitivity classifiers (§130) look at what the image says as they
+ * look at typed text, and a confidential-content policy holds an image to the
+ * same line. Under a symbol, as the mark is: an object spread keeps it, JSON
+ * never carries it, so it reaches no provider and no stored row (nothing read
+ * from a file is stored, owner ruling 3).
+ */
+export function noteReadText<T extends MediaPart>(part: T, text: string): T {
+  Object.defineProperty(part, READ_TEXT, { value: text, enumerable: true });
+  return part;
+}
+
+/** The text noted on an image part by {@link noteReadText}, or `undefined`. */
+export function readTextOf(part: ContentPart): string | undefined {
+  if (part.type !== 'image') return undefined;
+  const value: unknown = Reflect.get(part, READ_TEXT);
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}

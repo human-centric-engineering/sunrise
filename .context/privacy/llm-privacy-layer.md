@@ -2006,9 +2006,11 @@ the model ran it. Remove `langPath` and the test fails on the CDN fetch.
 
 **Reading** (`readImage()`):
 
-- Decoded with `sharp` as stored: **no EXIF rotation**, so boxes are in
-  stored pixels as the slot requires. Flattened on white (transparent text
-  would read as black on black).
+- Decoded with `sharp` and **turned upright as its EXIF orientation says**
+  (a phone photo is often stored on its side), so the engine reads it the
+  right way up; each box is then turned back to **stored pixels**, as the slot
+  requires (`unorientRect()`). Flattened on white (transparent text would
+  read as black on black).
 - **Limits.** Past 40 megapixels (`MAX_IMAGE_PIXELS`) the image is
   `too_large`, checked before decoding it; a 5 MB upload can hold far more of
   a flat colour. An image whose longest side is past 4096 px
@@ -2075,12 +2077,18 @@ reading photos.
   gaps do not show how long each word was (`boxesForSpans()`). **A finding
   that touches no word** cannot be placed and makes the image unreadable
   (`other`): never sent with what could be painted.
+- **Shown to hold personal details but not painted.** A finding that cannot
+  be placed, or painting that fails after something was found, ends the turn
+  **whatever the agent's switch says**: the switch is for files nothing could
+  read, and this one was read.
 - **Painting** (`paintImage()`, `lib/privacy/media/paint.ts`, `sharp`): each
   box is padded by a fifth of its height, at least 3 px (the engine's box is
   tight to the ink it recognised; anti-aliasing and descenders reach past
   it), clamped to the image, and filled with **one flat colour, black**. Blur
   or pixelation can be undone; a flat fill cannot. Painting that fails makes
-  the image unreadable (`failed`).
+  the image unreadable (`failed`). The painted image is **flattened on white**,
+  as it was read, so text drawn only in the transparent part (unseen on white,
+  plain on a dark background) is never sent.
 - **EXIF orientation.** The image is turned upright as its orientation says,
   the stored-pixel boxes turned with it, so it looks right in every viewer;
   proved for all eight orientations.
@@ -2097,6 +2105,14 @@ reading photos.
 - What was painted is **counted on the turn's privacy record** under
   `pseudonymise` and `redact` (`recordPrivacyAttachments()`): no text part
   carries it, so the stage never counts it.
+- **Confidential content (§130).** The text an image was read to is noted on
+  its part under a symbol (`noteReadText()`, `media-mark.ts`; JSON never
+  carries it, so it reaches no provider and no stored row), and the stage's
+  sensitivity classifiers read it with the message's text
+  (`sensitivityParts()`), under `detect` too. A screenshot of a medical letter
+  is held to the Personal group's policy as the same text typed would be.
+  Confidential routing before the turn (`routeConfidentialTurn`) does not
+  read it: the stage's refusal is the line.
 
 **By mode**:
 
@@ -2128,8 +2144,8 @@ switch never applies to it.
 
 **What OCR misses.** It reads printed text; handwriting, text along a curve
 or at an angle, white on a busy picture, very small type and stylised fonts
-read poorly or not at all. A sideways photo with no EXIF orientation is read
-sideways, which reads as nothing. Most of these fall under the bar and are
+read poorly or not at all. A sideways photo with no EXIF orientation to say
+so is read sideways, which reads as nothing. Most of these fall under the bar and are
 refused; the risk that remains is a page that reads well overall with one
 identifier misread (a letter read as a symbol) so the detectors do not match
 it. Faces, signatures, logos, QR codes and anything else that is not text are

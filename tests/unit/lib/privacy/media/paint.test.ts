@@ -11,6 +11,7 @@ import {
   MAX_IMAGE_PIXELS,
   orientRect,
   padding,
+  unorientRect,
   PAINT_COLOUR,
   paintImage,
   UnpaintableImageError,
@@ -272,5 +273,13 @@ describe('orientRect', () => {
     const r = { left: 1, top: 2, width: 3, height: 4 };
     expect(orientRect(r, 1, 10, 10)).toEqual(r);
     expect(orientRect(r, 9, 10, 10)).toEqual(r);
+  });
+});
+
+describe('unorientRect', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('undoes orientRect for orientation %i', (orientation) => {
+    const r = { left: 7, top: 11, width: 23, height: 5 };
+    const upright = orientRect(r, orientation, 100, 50);
+    expect(unorientRect(upright, orientation, 100, 50)).toEqual(r);
   });
 });
