@@ -240,8 +240,21 @@ function lastUserParts(request: LlmMessage[]): ContentPart[] {
   return user.content;
 }
 
-function leaked(requests: unknown): string[] {
-  const text = JSON.stringify(requests);
+/**
+ * The seeded values anywhere in what the provider received: every request,
+ * serialised whole, with the bytes of any file part decoded too, since a
+ * provider adapter decodes a text document's bytes before sending them.
+ */
+function leaked(requests: LlmMessage[][]): string[] {
+  const decoded = requests
+    .flat()
+    .flatMap((m) => (typeof m.content === 'string' ? [] : m.content))
+    .map((p) =>
+      p.type !== 'text' && p.source.type === 'base64'
+        ? Buffer.from(p.source.data, 'base64').toString('latin1')
+        : ''
+    );
+  const text = JSON.stringify(requests) + decoded.join('\n');
   return SEEDED.filter((v) => text.includes(v));
 }
 
