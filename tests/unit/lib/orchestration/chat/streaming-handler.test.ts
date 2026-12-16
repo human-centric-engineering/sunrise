@@ -11879,6 +11879,50 @@ describe('attachment preparation (§129)', () => {
     });
   });
 
+  describe("the agent's sendUncheckedAttachments switch (t-1259)", () => {
+    it('sends a file nothing can read as uploaded under pseudonymise when the agent has it on', async () => {
+      privacyMode('pseudonymise');
+      const provider = arrange();
+      vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+        makeAgent({
+          enableImageInput: true,
+          enableDocumentInput: true,
+          sendUncheckedAttachments: true,
+        }) as never
+      );
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [scan] }));
+
+      expect(errors(events)).toEqual([]);
+      const parts = sentMessages(provider).at(-1)?.content as Array<{ type: string }>;
+      expect(parts.map((p) => p.type)).toEqual(['text', 'document']);
+    });
+
+    it('still ends the turn naming the file when the agent has it off', async () => {
+      privacyMode('pseudonymise');
+      const provider = arrange();
+      vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+        makeAgent({
+          enableImageInput: true,
+          enableDocumentInput: true,
+          sendUncheckedAttachments: false,
+        }) as never
+      );
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [scan] }));
+
+      expect(errors(events)).toEqual([
+        {
+          type: 'error',
+          code: 'ATTACHMENT_UNREADABLE',
+          message:
+            '"scan.pdf" could not be checked for personal details, so your message was not sent.',
+        },
+      ]);
+      expect(provider.chatStream).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a provider the stage skips', () => {
     it('sends an image as uploaded under pseudonymise and asks the model for vision', async () => {
       privacyMode('pseudonymise');

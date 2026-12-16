@@ -26,6 +26,13 @@
  *   6. An app's processor is asked before core's for its media type, and an
  *      `external` one an org has not approved is never called (core reads the
  *      file); once the org approves it, it is called.
+ *   7. The agent's "Send attachments that cannot be checked" switch (t-1259):
+ *      off, a scan sent with a readable document ends the turn naming the
+ *      scan; on, under pseudonymise, the scan reaches the provider as
+ *      uploaded, the turn's privacy summary names it as sent unchecked, and
+ *      the readable document in the same message is still masked (no seeded
+ *      value anywhere in the whole request); on, under block, the scan is
+ *      still refused.
  *
  * Adding a case: write an `async function` that sets the mode with
  * `setMode()`, makes its files with the helpers, runs `turn()` on the
@@ -510,6 +517,99 @@ async function externalProcessor() {
   );
 }
 
+/** An agent from {@link makeAgent} with its "Send attachments that cannot be checked" switch set. */
+async function makeSwitchAgent(userId: string, suffix: string, on: boolean) {
+  const agent = await makeAgent(userId, suffix);
+  return prisma.aiAgent.update({
+    where: { id: agent.id },
+    data: { sendUncheckedAttachments: on },
+  });
+}
+
+async function switchOffRefuses(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 7a. switch off, pseudonymise: a scan with a readable document ════');
+  await setMode('pseudonymise');
+  const agent = await makeSwitchAgent(userId, 'switch-off', false);
+  received.length = 0;
+  const f = files();
+  const result = await turn(agent.slug, userId, 'Here are two files.', [f.docx, f.scan]);
+  const messages = await prisma.aiMessage.count({
+    where: { conversation: { agentId: agent.id } },
+  });
+  console.log(`    error: ${JSON.stringify(result.error ?? null)}`);
+  check(
+    result.error?.type === 'error' &&
+      result.error.code === 'ATTACHMENT_UNREADABLE' &&
+      result.error.message.includes(`"${f.scan.name}"`) &&
+      !result.error.message.includes(f.docx.name),
+    'the turn ends with an error naming the scan, and only the scan'
+  );
+  check(received.length === 0, 'the provider received nothing');
+  check(messages === 0, 'nothing was saved');
+}
+
+async function switchOnSendsUnchecked(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 7b. switch on, pseudonymise: a scan with two readable documents ════');
+  await setMode('pseudonymise');
+  const agent = await makeSwitchAgent(userId, 'switch-on', true);
+  received.length = 0;
+  const f = files();
+  // The text file's bytes hold seeded values as they are, so it would show
+  // in the whole-request check below if it went as uploaded.
+  const result = await turn(agent.slug, userId, 'Here are three files.', [f.docx, f.txt, f.scan]);
+  console.log(`    requests: ${received.length}; error: ${JSON.stringify(result.error ?? null)}`);
+  check(!result.error, 'the turn was answered');
+  const parts = received.length > 0 ? lastUserParts(received[0]) : [];
+  console.log(`    parts: ${JSON.stringify(parts.map((p) => p.type))}`);
+  const scan = parts.find((p) => p.type === 'document');
+  check(
+    scan?.type === 'document' &&
+      scan.source.type === 'base64' &&
+      scan.source.mediaType === 'application/pdf' &&
+      scan.source.data === f.scan.data,
+    'the scan reached the provider as uploaded, byte for byte'
+  );
+  const docx = parts.find(
+    (p) => p.type === 'text' && p.text.includes('[Document: staff record.docx]')
+  );
+  check(
+    docx?.type === 'text' && /\[UK_NINO_\d+\]/.test(docx.text),
+    'the DOCX went as text, masked'
+  );
+  check(parts.filter((p) => p.type === 'document').length === 1, 'only the scan went as a file');
+  // The whole of every request, serialised, with every file's bytes decoded.
+  const leaks = leaked(received);
+  check(
+    leaks.length === 0,
+    `no seeded value is anywhere in the whole request (${leaks.join(', ') || 'none'})`
+  );
+  const summary = await turnSummary(result.conversationId);
+  console.log(`    privacy: ${JSON.stringify(summary)}`);
+  check(
+    JSON.stringify(summary?.uncheckedAttachments) ===
+      JSON.stringify([{ name: f.scan.name, mediaType: 'application/pdf' }]),
+    "the turn's privacy summary names the scan as sent unchecked, and nothing else"
+  );
+  check(summary?.mode === 'pseudonymise', 'the summary is under pseudonymise');
+}
+
+async function switchOnUnderBlock(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 7c. switch on, block: a scan is still refused ════');
+  await setMode('block');
+  const agent = await makeSwitchAgent(userId, 'switch-block', true);
+  received.length = 0;
+  const f = files();
+  const result = await turn(agent.slug, userId, 'Can you read this?', [f.scan]);
+  console.log(`    error: ${JSON.stringify(result.error ?? null)}`);
+  check(
+    result.error?.type === 'error' &&
+      result.error.code === 'ATTACHMENT_UNREADABLE' &&
+      result.error.message.includes(`"${f.scan.name}"`),
+    'the turn ends with an error naming the scan'
+  );
+  check(received.length === 0, 'the provider received nothing');
+}
+
 async function cleanUp(): Promise<void> {
   const agents = await prisma.aiAgent.findMany({
     where: { slug: { startsWith: AGENT_SLUG } },
@@ -572,6 +672,9 @@ async function main(): Promise<void> {
     await detectTurn(user.id, received, offRequest);
     await unreadableTurns(user.id, received);
     await externalProcessor();
+    await switchOffRefuses(user.id, received);
+    await switchOnSendsUnchecked(user.id, received);
+    await switchOnUnderBlock(user.id, received);
   } finally {
     await setMode(before.privacyMode);
     // A turn's reply embedding is fire-and-forget: let it settle first.

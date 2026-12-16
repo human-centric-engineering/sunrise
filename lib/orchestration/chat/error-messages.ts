@@ -250,8 +250,9 @@ const ERROR_MAP: Record<string, UserFacingError> = {
   // details were (t-1017), so an administrator is still named as the other
   // way out.
   // §129: a file nothing could read, under a mode that changes what is sent.
-  // The SSE message names the file; task 3 shows that sentence in place of
-  // this generic one.
+  // The SSE message names the file, and a caller that passes it gets that
+  // sentence in place of this one (READER_WORDED below, t-1259); this is for
+  // a caller that has none.
   ATTACHMENT_UNREADABLE: {
     title: 'File Not Sent',
     message:
@@ -364,20 +365,43 @@ const ERROR_MAP: Record<string, UserFacingError> = {
 };
 
 /**
+ * Codes whose SSE `message` is written for the reader and says more than the
+ * registry can: `ATTACHMENT_UNREADABLE` names the files that could not be
+ * checked (§129 t-1259), which are the reader's own uploads, shown back to
+ * them. For these the stream's sentence is the message shown; every other
+ * code's stream message is for operators and is never shown.
+ */
+const READER_WORDED: ReadonlySet<string> = new Set(['ATTACHMENT_UNREADABLE']);
+
+/**
  * Look up a user-facing error by code.
  *
  * Resolution order: exact match → bucket-by-family (any unrecognised
  * `http_*` code falls back to the generic `provider_error` copy so the
  * user gets a "the provider is having trouble" message instead of the
  * scary "Something Went Wrong" default) → `internal_error`. With `words`,
- * a message that names the tenant is the catalogue's (#1450).
+ * a message that names the tenant is the catalogue's (#1450). With
+ * `streamMessage`, the SSE event's own `message`, a code written for the
+ * reader ({@link READER_WORDED}) shows that sentence instead.
  */
-export function getUserFacingError(code: string, words?: ChatErrorWords): UserFacingError {
+export function getUserFacingError(
+  code: string,
+  words?: ChatErrorWords,
+  streamMessage?: unknown
+): UserFacingError {
   const entry = ERROR_MAP[code]
     ? ERROR_MAP[code]
     : code.startsWith('http_')
       ? ERROR_MAP.provider_error
       : ERROR_MAP.internal_error;
+  if (READER_WORDED.has(code) && typeof streamMessage === 'string' && streamMessage.trim() !== '') {
+    return { ...entry, message: streamMessage };
+  }
   const key = Object.hasOwn(CATALOGUED_MESSAGES, code) ? CATALOGUED_MESSAGES[code] : undefined;
   return words && key ? { ...entry, message: words(key) } : entry;
+}
+
+/** Whether a refusal with `code` leaves the reader's typed message unsent, so a surface puts it back. */
+export function keepsTypedMessage(code: string): boolean {
+  return READER_WORDED.has(code);
 }

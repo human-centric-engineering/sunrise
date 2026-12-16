@@ -17,6 +17,7 @@
  * @see .context/privacy/llm-privacy-layer.md — *Images and documents*
  */
 import type { ContentPart } from '@/lib/orchestration/llm/types';
+import type { PrivacyMode } from '@/lib/privacy/adapters/types';
 
 const MARK = Symbol.for('sunrise.privacy.media-prepared');
 
@@ -26,8 +27,9 @@ const MARK = Symbol.for('sunrise.privacy.media-prepared');
  * - `checked` — read, and what was read was checked and dealt with (an image
  *   painted over, task 2). The stage lets it through.
  * - `unchecked` — could not be read, and the agent is set to send such files
- *   as they are (task 3). The stage lets it through; the turn's privacy record
- *   names it.
+ *   as they are (`sendUncheckedAttachments`, t-1259). The stage lets it
+ *   through under `pseudonymise` and `redact`, never under `block`; the
+ *   turn's privacy record names it.
  * - `as_uploaded` — sent as uploaded because the mode does not change what
  *   is sent (`off`, `detect`, or a local provider the layer skips). The stage
  *   refuses it under a mode that does: a failover to a provider whose policy
@@ -51,13 +53,52 @@ export function preparationOf(part: ContentPart): MediaPreparation | undefined {
   return MEDIA_PREPARATIONS.find((p) => p === value);
 }
 
+const FILE = Symbol.for('sunrise.privacy.media-unchecked-file');
+
 /**
- * Whether the stage may send `part` under a mode that changes what is sent:
- * any `text` part, and an `image` or `document` part marked `checked` or
- * `unchecked`.
+ * The file behind a part sent unchecked (t-1259): an id for this turn's copy
+ * of it, so a call resent by the tool loop or a failover is named once, and
+ * the reader's own file name and media type, for the turn's privacy record.
  */
-export function mayGoUnderProtection(part: ContentPart): boolean {
+export interface UncheckedFile {
+  id: string;
+  name: string;
+  mediaType: string;
+}
+
+/**
+ * Note which file a part marked `unchecked` is, and return it. Under a symbol,
+ * as the mark is: an object spread keeps it, JSON never carries it, so it
+ * reaches no provider and no stored row. The stage records it, by name, only
+ * on a call it lets through, so a turn refused or failed before sending does
+ * not say the file went.
+ */
+export function noteUncheckedFile<T extends MediaPart>(part: T, file: UncheckedFile): T {
+  Object.defineProperty(part, FILE, { value: { ...file }, enumerable: true });
+  return part;
+}
+
+/** The file noted on a part marked `unchecked`, or `undefined`. */
+export function uncheckedFileOf(part: ContentPart): UncheckedFile | undefined {
+  if (part.type === 'text' || preparationOf(part) !== 'unchecked') return undefined;
+  const value: unknown = Reflect.get(part, FILE);
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { id, name, mediaType } = value as Record<string, unknown>;
+  return typeof id === 'string' && typeof name === 'string' && typeof mediaType === 'string'
+    ? { id, name, mediaType }
+    : undefined;
+}
+
+/**
+ * Whether the stage may send `part` under `mode`, a mode that changes what is
+ * sent: any `text` part, and an `image` or `document` part marked `checked`,
+ * or `unchecked` unless the mode is `block`. `block` promises nothing holding
+ * personal data is sent, and a file nobody could read cannot be shown to hold
+ * none (t-1259; `decideUnreadable` holds the same line), so a failover to a
+ * provider whose policy is `block` cannot carry one either.
+ */
+export function mayGoUnderProtection(part: ContentPart, mode: PrivacyMode): boolean {
   if (part.type === 'text') return true;
   const how = preparationOf(part);
-  return how === 'checked' || how === 'unchecked';
+  return how === 'checked' || (how === 'unchecked' && mode !== 'block');
 }

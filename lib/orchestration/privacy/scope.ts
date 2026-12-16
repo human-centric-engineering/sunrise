@@ -83,6 +83,15 @@ export interface PrivacyTally {
    */
   unreadableAttachments: number;
   /**
+   * Attachments the agent's switch sent as uploaded under a mode that
+   * protects, although nothing could read them (§129 t-1259), in upload
+   * order. Their names are the reader's own uploads: kept only in the turn's
+   * summary on its message, never logged.
+   */
+  uncheckedAttachments: UncheckedAttachment[];
+  /** The ids of the files in {@link uncheckedAttachments}, so a resent call names each once. */
+  uncheckedIds: Set<string>;
+  /**
    * Confidential content the classifiers found in any call here, by category,
    * with the group of each (§130). Categories only: never text, never where.
    */
@@ -177,6 +186,8 @@ function emptyTally(): PrivacyTally {
     refusals: new Set(),
     unresolved: 0,
     unreadableAttachments: 0,
+    uncheckedAttachments: [],
+    uncheckedIds: new Set(),
     sensitivity: new Map(),
     confidential: new Map(),
   };
@@ -352,9 +363,21 @@ export interface PrivacyCallRecord {
   counts: Readonly<Record<EntityType, number>>;
   degraded: boolean;
   failedAdapters: readonly string[];
+  /**
+   * Files this call carried unchecked, by the agent's switch (§129 t-1259).
+   * Recorded here, as the call is let through, not when the turn prepared
+   * them, so a turn that never sent one does not name it. Each file once,
+   * however many calls carried it.
+   */
+  unchecked?: readonly { id: string; name: string; mediaType: string }[];
 }
 
 function addTo(tally: PrivacyTally, record: PrivacyCallRecord): void {
+  for (const { id, name, mediaType } of record.unchecked ?? []) {
+    if (tally.uncheckedIds.has(id)) continue;
+    tally.uncheckedIds.add(id);
+    tally.uncheckedAttachments.push({ name, mediaType });
+  }
   const target = record.kind === 'chat' ? tally.counts : tally.embeddingCounts;
   if (record.kind === 'chat') tally.calls++;
   else tally.embeddingCalls++;
@@ -449,8 +472,9 @@ export function recordConfidentialDecision(
  * carries it, as any text.
  *
  * Records the mode, so a turn whose only finding was in an attachment still
- * has a privacy record. Task 3 of §129 adds the attachments an agent sent
- * unchecked here.
+ * has a privacy record. The files the agent's switch sends unchecked
+ * (t-1259) are not recorded here but by the stage, on a call it lets through
+ * ({@link PrivacyCallRecord.unchecked}).
  */
 export interface PrivacyAttachmentRecord {
   mode: PrivacyMode;
@@ -458,6 +482,12 @@ export interface PrivacyAttachmentRecord {
   unreadable: number;
   /** Detectors that failed on an attachment's text. */
   failedAdapters: readonly string[];
+}
+
+/** A file sent unchecked (§129 t-1259): the reader's own file name, and its media type. */
+export interface UncheckedAttachment {
+  name: string;
+  mediaType: string;
 }
 
 export function recordPrivacyAttachments(
@@ -514,6 +544,9 @@ export function privacySummary(scope: PrivacyScope): PrivacySummary | undefined 
     ...(t.refusals.size > 0 ? { refused: [...t.refusals].sort() } : {}),
     ...(t.unresolved > 0 ? { unresolved: t.unresolved } : {}),
     ...(t.unreadableAttachments > 0 ? { unreadableAttachments: t.unreadableAttachments } : {}),
+    ...(t.uncheckedAttachments.length > 0
+      ? { uncheckedAttachments: t.uncheckedAttachments.map((f) => ({ ...f })) }
+      : {}),
     ...(sensitivity ? { sensitivity } : {}),
     ...(t.confidential.size > 0
       ? {

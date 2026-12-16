@@ -2417,6 +2417,12 @@
         "workflowsElsewhere": "{workflows} in other organisations{byIdOnly, plural, =0 {} other { ({byIdOnly} by model id alone)}}. They are counted, not named."
       },
       "agentForm": {
+        "sendUncheckedLabel": "Send attachments that cannot be checked",
+        "sendUncheckedHelpTitle": "Attachments that cannot be checked",
+        "sendUncheckedHelpOff": "Off (the default): when a turn's privacy mode masks personal details (pseudonymise or redact) and an attached file cannot be read, such as a scanned PDF with no text in it or an image whose text cannot be read reliably, the message is not sent and the user is told which file stopped it.",
+        "sendUncheckedHelpOn": "On: such an image or PDF is sent to the AI provider exactly as it was uploaded. Nothing in it is masked or checked, so any names, contact details or other personal details it shows go to the provider unprotected. Each file sent this way is named in the turn's privacy line on the conversation trace. Files that can be read are still masked as before. A Word document that cannot be read is still refused, because a provider would receive its raw bytes rather than the file.",
+        "sendUncheckedHelpModes": "Which images can be read depends on the readers this installation has: with none, every image counts as one that cannot be checked, so with this on every image goes unprotected. Under block a file that cannot be checked is always refused, whatever this says. Under off and detect files are sent as uploaded anyway. Turn it on only for an agent whose job is reading such files, such as photos.",
+        "sendUncheckedDescription": "Lets files the privacy layer cannot read go to the provider unprotected instead of stopping the message.",
         "platformAgent": "This is a platform agent. The platform sets what it is — its instructions, settings, knowledge{capabilities, select, yes { and capabilities} other {}} — and updates it with each release, so those are read-only here and it cannot be deleted. Here, this org sets its {fields}.",
         "notApprovedTitle": "Providers not approved for this organisation",
         "notApprovedHelp": "An organisation may use only the providers a platform admin has approved it for. A provider it is not approved for is shown greyed out and cannot be chosen, here or as a fallback — every call to it would be refused. A platform admin grants providers on the organisation's page under Management → Organisations. A provider this agent already uses stays selectable, so it can be kept or removed.",
@@ -2567,7 +2573,9 @@
       },
       "privacyCounts": {
         "notApproved": "{ids} not approved for this organisation",
-        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that alone is not a fault, since the other classifiers were still asked."
+        "notApprovedHelp": "It is also degraded when an outside classifier this app added was skipped because this organisation has not approved it: that alone is not a fault, since the other classifiers were still asked.",
+        "unchecked": "{count, plural, one {# attachment} other {# attachments}} sent unchecked: {files}",
+        "uncheckedHelp": "An attachment sent unchecked is a file nothing could read (a scan, a photo, a file of a kind the privacy layer cannot open), sent as it was uploaded because this agent's \"Send attachments that cannot be checked\" switch is on: nothing in it was masked or counted, so whatever personal details it held went to the provider. Each is named, with its type, so you can see what went out unprotected."
       },
       "privacyAdapters": {
         "title": "Privacy adapters",

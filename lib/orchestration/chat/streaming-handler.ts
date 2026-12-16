@@ -1022,7 +1022,10 @@ export class StreamingChatHandler {
       // saved or sent. Held for this turn only, reused by every request of
       // its tool loop, and never stored (owner ruling 3). After the switches
       // above, which refuse a kind of file outright, and before routing, so
-      // routing classifies what a document says.
+      // routing classifies what a document says. With the agent's
+      // `sendUncheckedAttachments` switch on (t-1259), a file nothing can read
+      // goes as uploaded under `pseudonymise` and `redact` instead, and the
+      // turn's privacy record names it; never under `block`.
       let attachmentParts: ContentPart[] | undefined;
       let sendsImage = false;
       let sendsDocumentFile = false;
@@ -1035,6 +1038,7 @@ export class StreamingChatHandler {
             },
             request.signal
           ),
+          sendUnchecked: agent.sendUncheckedAttachments,
           ...(request.signal ? { signal: request.signal } : {}),
         });
         if (prepared.unreadable.length > 0) {

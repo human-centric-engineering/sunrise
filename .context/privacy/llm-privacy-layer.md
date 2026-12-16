@@ -1980,33 +1980,96 @@ hold it, paints them over, and sends the painted image marked `checked`.
 ### What cannot be read
 
 A file nothing could read is decided in one place, `decideUnreadable({ mode,
-forwardedUntouched, sendUnchecked? })` (`attachments.ts`): under
-`pseudonymise`, `redact` and `block` on a call the stage acts on, the turn
-ends (owner ruling 1); under `off` and `detect` it goes as uploaded.
+forwardedUntouched, sendUnchecked? })` (`attachments.ts`). What makes a file
+unreadable is whatever no processor could read: a PDF with no text layer
+(owner ruling 2), a DOCX past the inflation limit or broken, a media type no
+processor declares, a processor that failed or ran out of time, and, under
+`pseudonymise`, `redact` and `block`, an image no processor reads reliably
+(until task 2 fills `readImage()`, every image; after it, one whose words
+cannot be read). The rule does not change with what reads a file; only how
+many files reach it does.
 
-- **The turn ends before anything is saved or sent**: no conversation is
-  created, no message saved, no provider called, and no error marker written,
-  since nothing was saved for it to answer. The reader gets an SSE `error`
-  with code `ATTACHMENT_UNREADABLE` and one sentence naming the files: `"scanned
-form.pdf" could not be checked for personal details, so your message was not
-sent.` (`unreadableMessage()`). The names are the reader's own uploads,
-  shown back to them only.
+| Mode                     | Agent's switch off (the default) | Agent's switch on                                                                                         |
+| ------------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `off`, `detect`          | Sent as uploaded (`as_uploaded`) | The same: the switch changes nothing                                                                      |
+| `pseudonymise`, `redact` | The turn ends, naming the file   | An image or PDF: sent as uploaded, marked `unchecked`; the record names it. Any other file: the turn ends |
+| `block`                  | The turn ends, naming the file   | The turn ends, naming the file: the switch does not apply                                                 |
 
-_Task 3_ adds the agent's switch, "Send attachments that cannot be checked",
-passed as `sendUnchecked`: such a file then goes as uploaded, marked
-`unchecked`, and the turn's privacy record names it. It also shows the
-sentence naming the file where chat shows other attachment errors: until
-then admin chat shows its own generic words for the code ("An attached file
-could not be checked for personal details, so your message was not sent.",
-`chat/error-messages.ts`), and the embed widget its fixed words for every
-error.
+A local provider the stage skips counts as `off`.
+
+**Only an image or a PDF can go unchecked** (`decideUnreadable`'s `mediaType`). A provider takes those as files; any other document a provider adapter turns into text by decoding its bytes, so a DOCX nothing could read (too large inflated, broken, or its read timed out) would reach the model as its zip bytes, not as uploaded. It ends the turn whatever the switch says, and with it the files beside it, which are then not recorded either.
+
+- **The turn ends before anything is saved or sent** (owner ruling 1): no
+  conversation is created, no message saved, no provider called, and no
+  error marker written, since nothing was saved for it to answer. The reader
+  gets an SSE `error` with code `ATTACHMENT_UNREADABLE` and one sentence
+  naming the files: `"scanned form.pdf" could not be checked for personal
+details, so your message was not sent.` (`unreadableMessage()`). The names
+  are the reader's own uploads, shown back to them only.
+- **The agent's switch** is `AiAgent.sendUncheckedAttachments`, "Send
+  attachments that cannot be checked" on the agent form, off by default
+  (owner ruling 1). With it on, under `pseudonymise` and `redact`, such a
+  file goes to the provider exactly as uploaded, marked `unchecked`, and the
+  stage's guard lets it through: nothing in it is masked, painted or
+  counted. It is the agent's choice for an agent whose job is reading such
+  files (photos, scans), accepting that they go out unprotected. Nothing is
+  routed to a local model instead (not built).
+- **It changes nothing for a file that was read.** A document read to text
+  still goes as a `text` part the stage masks, and a read image is still
+  painted (task 2); only the files nothing could read are sent as they are.
+  In one message a scan can go unchecked while the letter beside it is
+  masked.
+- **Never under `block`.** `block` promises that nothing holding personal
+  data is sent, and a file nobody could read cannot be shown to hold none.
+  The mode is the strictest of the install's, the agent's and the org's
+  floor, so an org that set `block` keeps that promise whatever an agent's
+  switch says. The stage's guard holds the same line: under `block` it
+  refuses a part marked `unchecked` (`mayGoUnderProtection(part, mode)`), so
+  a failover to a provider whose policy is `block` cannot carry one either.
+- **The record.** The turn's privacy summary names each file sent this way,
+  in upload order, as `uncheckedAttachments: [{ name, mediaType }]`, on the
+  assistant message that ends the turn. Preparation notes the file on its
+  part (`noteUncheckedFile()`, under a symbol like the mark), and the stage
+  names it when it lets a call carrying it through (`uncheckedFileOf()`,
+  `PrivacyCallRecord.unchecked`), once however many calls of the tool loop or
+  a failover resend it; a turn refused or failed before any call went names
+  nothing, and the conversation trace says "N attachments sent unchecked:
+  "scan.pdf" (application/pdf)". Like a classifier skipped as not approved
+  (`notApprovedAdapters`, see [Egress](#egress)), it is said in plain words
+  and is not `degraded`: nothing failed, the agent chose it. The name is
+  personal data (people name files after themselves and others); it is kept
+  only in that summary, on the same `AiMessage` row family as the message it
+  came with, so the conversation's erasure deletes it and its export carries
+  it. It is never logged: the log line counts files sent unchecked.
+- **Who sets it.** On a platform agent the switch is the org's
+  (`platformAgent: 'org'`, like `privacyMode`): set when the org's instance
+  is created, from the definition's `defaults` if it gives one, and never
+  touched by a reconcile. Core's platform agents take no attachments, so for
+  them it changes nothing.
+- **Where the reader sees a refusal.** The admin chat shows the sentence
+  (`getUserFacingError(code, words, streamMessage)`: for this code the
+  stream's message is the reader's), takes the unsent turn off the
+  transcript and puts the typed text back in the input; the files are not
+  put back. The embed widget shows the sentence in the reply and hands back
+  the text and the files, so the visitor removes the named one and sends the
+  rest. Sunrise has no consumer chat screen: the consumer stream's `error`
+  carries the sentence in `message`, which is what an app's screen shows.
+
+**What an app can change, and what it cannot.** An app makes more files
+readable by registering its own processor (`registerMediaProcessor()` in
+`lib/app/privacy-adapters.ts`): one that reads scanned PDFs, or images in
+another language, means fewer files reach this rule at all, and those it
+reads are masked or painted as any read file. It cannot change the rule: the
+refusal by default, the agent's switch, that the switch never applies under
+`block`, the mark the stage checks and what the record keeps are core, and
+no seam loosens them.
 
 ### The stage's guard
 
 Under a mode that changes what is sent (`pseudonymise`, `redact`, `block`),
 on a chat call the stage acts on, an `image` or `document` part is refused
 (`media_unprepared`) unless preparation marked it `checked` (task 2's painted
-image) or `unchecked` (task 3's switch). It runs right after the policy is
+image) or `unchecked` (the agent's switch, t-1259; never under `block`). It runs right after the policy is
 resolved, before anything is classified or scanned. It is the guard for any
 path that builds such a part without preparation, and for a failover: a file
 sent under `off` or `detect` is marked `as_uploaded`, which a protecting
@@ -2076,8 +2139,13 @@ policy at another provider refuses.
   reply is restored; `off` sends a DOCX as text and a PDF as the file;
   `block` refuses a document holding personal data; `detect` sends what `off`
   sends and counts the documents; a scan and an image end the turn naming
-  the file with nothing saved; an app's processor is asked first; and an
-  `external` one an org has not approved is not called. It runs at
+  the file with nothing saved; an app's processor is asked first; an
+  `external` one an org has not approved is not called; and the agent's
+  switch (t-1259): off, a scan beside a readable document ends the turn
+  naming the scan; on, under `pseudonymise`, the scan reaches the provider
+  byte for byte, the summary names it as sent unchecked, and no seeded value
+  from the documents beside it is anywhere in the whole request; on, under
+  `block`, the scan is still refused. It runs at
   `TENANCY_MODE=multi` for that last case.
 - The registry and runner tests (`tests/unit/lib/privacy/adapters/`) mock both
   the app seam and core's defaults: their subject is the registry and the
