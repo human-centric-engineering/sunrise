@@ -24,6 +24,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { pgIndexesWith } from '@/tests/helpers/embedding-index-catalog';
 import { mockAdminUser } from '@/tests/helpers/auth';
 
 // ─── Mocks (must precede any import that loads the mocked modules) ────────────
@@ -42,6 +43,8 @@ vi.mock('@/lib/db/client', () => ({
       deleteMany: vi.fn(),
     },
     $queryRawUnsafe: vi.fn(),
+    // The search guard's pg_indexes read (§132 t-1251).
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -54,7 +57,17 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 }));
 
 vi.mock('@/lib/orchestration/knowledge/embedder', () => ({
-  embedText: vi.fn(() => Promise.resolve({ embedding: [0.1, 0.2, 0.3] })),
+  // No pinned model: the search route admits the model embedText reports.
+  getActiveEmbeddingModelSummary: vi.fn(() => Promise.resolve(null)),
+  // What embedText reports: the search is admitted for this model and width.
+  embedText: vi.fn(() =>
+    Promise.resolve({
+      embedding: new Array<number>(1536).fill(0.1),
+      model: 'text-embedding-3-small',
+      provider: 'openai-compatible',
+      dimensions: 1536,
+    })
+  ),
 }));
 
 vi.mock('@/lib/logging', () => ({
@@ -143,6 +156,7 @@ function armsOf(where: unknown): Record<string, unknown>[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(prisma.$queryRaw).mockImplementation(pgIndexesWith() as never);
   vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
   vi.mocked(prisma.aiConversation.findMany).mockResolvedValue([] as never);
   vi.mocked(prisma.aiConversation.count).mockResolvedValue(0);

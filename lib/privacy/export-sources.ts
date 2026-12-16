@@ -835,6 +835,27 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
       ),
   },
   {
+    // The install's change of embedding model (§132 t-1252), shared by every
+    // org; the subject started it as platform staff.
+    model: 'AiEmbeddingSwitch',
+    section: 'embeddingSwitchesStarted',
+    disposition: 'attribution',
+    description:
+      'Changes of embedding model the subject started, as platform staff: from which model to which, and when.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.aiEmbeddingSwitch.findMany({
+        where: { startedById: userId },
+        select: { id: true, fromModelId: true, toModelId: true, startedAt: true },
+        orderBy: { startedAt: 'asc' },
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `${row.fromModelId} → ${row.toModelId}`,
+        createdAt: row.startedAt,
+      }));
+    },
+  },
+  {
     model: 'AiKnowledgeDocumentRevision',
     section: 'knowledgeDocumentRevisions',
     disposition: 'attribution',

@@ -210,29 +210,25 @@ model AiMessage {
 
 // Embedding vector for semantic search over conversation messages.
 //
-// The `embedding` column dimension is rebuilt by `npm run embeddings:reset`
-// whenever the active embedding model in `AiOrchestrationSettings` changes,
-// since pgvector locks dimension at the column level. Today's active model
-// is `text-embedding-3-small` (1536-dim).
+// `embedding` is a plain `vector` of any width (§132 t-1251): each row records
+// the model, provider and width that made it, and search names the model and
+// the width. `npm run embeddings:reset` no longer resizes it.
 // ⚠️ PRISMA-SCHEMA DRIFT WARNING ⚠️
-// The Postgres HNSW index `idx_message_embedding` on the `embedding`
-// column is managed via raw SQL — Prisma cannot model HNSW indexes on
-// `Unsupported("vector(N)")` columns natively, so it doesn't appear here.
+// The HNSW indexes `idx_message_embedding_768`, `_1024` and `_1536` (one
+// partial expression index per width core supports, on
+// `embedding::vector(N)` WHERE `"embeddingDimension" = N`) and the CHECK
+// `ai_message_embedding_dimension_matches` are managed via raw SQL — Prisma
+// models neither expression indexes nor CHECK constraints, so they do not
+// appear here. Always inspect generated migration SQL and remove any line
+// touching them before applying — a drop would silently send similarity
+// search to a sequential scan, which search then refuses.
 //
-// `npx prisma migrate dev` WILL try to add a `DROP INDEX
-// "idx_message_embedding"` line on every schema-diff run. Always inspect
-// generated migration SQL and remove that line before applying — the
-// drop would silently break similarity search.
-//
-// Source of truth: prisma/migrations/00000000000000_baseline/migration.sql
-// (originally added by 20260420063847_add_message_embedding_hnsw_index;
-// dropped+recreated by 20260514151915_flexible_embedding_models_and_kb_grouping
-// after the embedding column was resized; absorbed into the baseline by the
-// 2026-05-29 squash.)
+// Source of truth: prisma/migrations/20261216100000_embedding_width_free_columns
+// (replaced the baseline's single `idx_message_embedding`).
 model AiMessageEmbedding {
-  id                 String                      @id @default(cuid())
-  messageId          String                      @unique
-  embedding          Unsupported("vector(1536)")
+  id                 String                @id @default(cuid())
+  messageId          String                @unique
+  embedding          Unsupported("vector")
   embeddingModel     String?
   embeddingProvider  String?
   embeddingDimension Int?

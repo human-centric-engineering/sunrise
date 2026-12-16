@@ -57,6 +57,7 @@ import {
   noteSpend,
   orgCapStateOrSkip,
   spendCapRefusal,
+  runAsOperatorPaidCall,
   orgBudgetWindow,
   utcMonthStart,
   utcMonthWindow,
@@ -612,6 +613,58 @@ describe('spendCapRefusal', () => {
 
     expect(asked).toMatchObject({ cap: 'agent' });
     expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a call the operator pays for (§132 t-1252)', () => {
+  it("is not held to the org's cap", async () => {
+    mockMode.value = 'multi';
+    capOrg(ORG_A, 10);
+    spendByOrg[ORG_A] = 15;
+    // As the real gate answers: no org, no balance to fall short of.
+    balance.shortfall.mockImplementation(async (orgId: string | null) =>
+      orgId === null ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+    );
+
+    expect(await refusal(() => runAsOrg(ORG_A, () => assertWithinSpendCaps('openai', false)))).toBe(
+      'org'
+    );
+
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_A, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBeNull();
+    expect(balance.shortfall).toHaveBeenLastCalledWith(null);
+  });
+
+  it('is still held to the global cap: the spend is the operator’s', async () => {
+    mockMode.value = 'multi';
+    globalCap = 10;
+    spendByOrg[ORG_A] = 15;
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_A, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBe('global');
+  });
+});
+
+describe('a call the operator pays for, and the balance (§132 t-1252)', () => {
+  it("is not held to the org's prepaid balance", async () => {
+    mockMode.value = 'multi';
+    balance.shortfall.mockImplementation(async (orgId: string | null) =>
+      orgId === null ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+    );
+
+    expect(await refusal(() => runAsOrg(ORG_B, () => assertWithinSpendCaps('openai', false)))).toBe(
+      'balance'
+    );
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_B, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBeNull();
   });
 });
 

@@ -660,6 +660,11 @@ jobs:
       # of one: the unique index and the SERIALIZABLE count decide, which the
       # unit suite's in-memory store only imitates (§140 t-1136).
       - run: npx tsx scripts/smoke/subdomain-claims.ts
+      # Vectors of four models and three widths side by side: each search
+      # returns only the model in use, a width with no index is refused, and
+      # each width's partial HNSW index serves its statement (§132 t-1251) —
+      # vector SQL and planner choices the mocked unit suite never runs.
+      - run: npx tsx scripts/smoke/embedding-widths.ts
       # A prepaid credit balance on real Postgres: charging, the sweep, the
       # settle job for not-known rows, failed charges, the ledger's triggers
       # and the prune (§144). Last, as it leaves its published price list
@@ -768,6 +773,22 @@ jobs:
           BILLING_PROVIDER: smoke
           STRIPE_MOCK_URL: 'http://localhost:12111'
         run: npx tsx scripts/smoke/billing-webhook.ts
+      # The embedding switch (§132 t-1252): start, re-embedding beside the old
+      # vectors, a resumed run, who pays, cancel, and that org A reads none of
+      # org B's side vectors with the policies forced.
+      - name: Embedding switch smoke, as the app role
+        env:
+          DATABASE_URL: ${{ env.APP_URL }}
+          TENANCY_MODE: multi
+        run: npx tsx scripts/smoke/embedding-switch.ts
+      # The cut-over (§132 t-1253): org by org with a search between two orgs'
+      # moves, a stopped cut-over resumed, unfinished documents re-embedded
+      # after it, old message vectors removed, all as the app role.
+      - name: Embedding switch cut-over smoke, as the app role
+        env:
+          DATABASE_URL: ${{ env.APP_URL }}
+          TENANCY_MODE: multi
+        run: npx tsx scripts/smoke/embedding-switch-cutover.ts
       # Idempotence: the switch reports "no change" and exits 0 either way.
       - name: Enable is idempotent; disable and re-enable round-trip
         env:

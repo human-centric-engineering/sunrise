@@ -81,6 +81,8 @@ type ProjectionResponse = {
       projectable: boolean;
       maxChunks: number;
       minUsefulPoints: number;
+      dimension: number | null;
+      otherWidthsOmitted: number;
     };
   };
 };
@@ -119,17 +121,63 @@ function makeRow(overrides: Record<string, unknown> = {}, vectorSeed = 1): Recor
   };
 }
 
-// First $queryRaw call: count total embedded. Returns [{ count: bigint }].
-// Second call: fetch the rows. Returns array of RawChunkRow.
-function setupQueryRawMocks(totalEmbedded: number, rows: Array<Record<string, unknown>>): void {
+// First $queryRaw call: embedded chunks per width, most common first.
+// Returns [{ dimension, count: bigint }]. Second call: fetch the rows of the
+// first width. Returns array of RawChunkRow.
+function setupQueryRawMocks(
+  totalEmbedded: number,
+  rows: Array<Record<string, unknown>>,
+  otherWidths: Array<{ dimension: number; count: number }> = []
+): void {
   vi.mocked(prisma.$queryRaw)
-    .mockResolvedValueOnce([{ count: BigInt(totalEmbedded) }] as never)
+    .mockResolvedValueOnce([
+      { dimension: 16, count: BigInt(totalEmbedded) },
+      ...otherWidths.map((w) => ({ dimension: w.dimension, count: BigInt(w.count) })),
+    ] as never)
     .mockResolvedValueOnce(rows);
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe('GET /api/v1/admin/orchestration/knowledge/embeddings', () => {
+  describe('vectors of more than one width (§132 t-1251)', () => {
+    it('projects only the most common width, and counts what it left out', async () => {
+      const rows = Array.from({ length: 12 }, (_, i) => makeRow({ id: `c-${i}` }, i + 1));
+      setupQueryRawMocks(12, rows, [
+        { dimension: 768, count: 5 },
+        { dimension: 1024, count: 2 },
+      ]);
+
+      const response = await GET(makeGetRequest());
+      const body = await parseJSON<ProjectionResponse>(response);
+
+      expect(response.status).toBe(200);
+      expect(body.data!.stats.dimension).toBe(16);
+      expect(body.data!.stats.otherWidthsOmitted).toBe(7);
+      expect(body.data!.stats.totalEmbedded).toBe(12);
+      // The row query is narrowed to that width, bound, not interpolated.
+      const [strings, ...values] = vi.mocked(prisma.$queryRaw).mock.calls[1] as [
+        TemplateStringsArray,
+        ...unknown[],
+      ];
+      expect(strings.join('?')).toContain('"embeddingDimension" IS NOT DISTINCT FROM ?::int');
+      expect(values).toContain(16);
+    });
+
+    it('projects nothing, and omits nothing, on an empty store', async () => {
+      vi.mocked(prisma.$queryRaw)
+        .mockResolvedValueOnce([] as never)
+        .mockResolvedValueOnce([]);
+
+      const response = await GET(makeGetRequest());
+      const body = await parseJSON<ProjectionResponse>(response);
+
+      expect(body.data!.stats.dimension).toBeNull();
+      expect(body.data!.stats.otherWidthsOmitted).toBe(0);
+      expect(body.data!.stats.totalEmbedded).toBe(0);
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());

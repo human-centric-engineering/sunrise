@@ -81,6 +81,8 @@ vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({
 
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  // After a switch's cut-over, a batch of the old model's vectors goes first (§132 t-1253).
+  removeSwitchedOutMessageEmbeddings: vi.fn(async () => 0),
 }));
 
 // §108: every platform job now runs inside a tenant scope; the per-org runner
@@ -104,6 +106,17 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 
 // The pending-erasure retrier (t-842): its own module, mocked idle by default.
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
+// The embedding switch job (§132 t-1252): one read at rest, mocked idle.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: vi.fn(async () => ({
+    switchId: null,
+    embedded: 0,
+    failed: 0,
+    groupErrors: 0,
+    becameReady: false,
+    skipped: 'no_switch',
+  })),
+}));
 vi.mock('@/lib/waitlist/retention', () => ({
   runWaitlistRetention: vi.fn(async () => ({
     unconfirmedDeleted: 0,
@@ -579,6 +592,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'financialRecordRetention',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
     expect(typeof body.data.durationMs).toBe('number');
     expect(body.data.durationMs).toBeGreaterThanOrEqual(0);
@@ -636,7 +650,8 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
         hookRetries: DEFAULT_HOOK_RETRY_RESULT,
         orphanSweep: DEFAULT_ORPHAN_RESULT,
         zombieReaper: DEFAULT_REAPER_RESULT,
-        embeddingBackfill: DEFAULT_EMBEDDER_RESULT,
+        // The backfill's result plus what the cut-over's removal took (§132 t-1253).
+        embeddingBackfill: { ...DEFAULT_EMBEDDER_RESULT, removedOld: 0 },
         retention: DEFAULT_RETENTION_RESULT,
         pendingExecutionRecovery: DEFAULT_PENDING_RECOVERY_RESULT,
         evaluationRuns: DEFAULT_EVAL_RUN_RESULT,
@@ -704,14 +719,15 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
     expect(response.status).toBe(202);
     expect(body.data.schedules).toEqual({ error: 'schedules DB down' });
     // Background tasks still kick off even when schedules fail
-    // (22 tasks: evaluationRuns added in Phase 1, auditLogRetention split out in
+    // (23 tasks: evaluationRuns added in Phase 1, auditLogRetention split out in
     // §108, platformAgents added in §116, pendingErasures in t-842,
     // waitlistRetention in §125 t-976/t-977, orgCreatedHooks in §134 t-1061,
     // abandonedSignupOrgs in §134 t-1062, signupPlans in §139 t-1096,
     // usageReports and usageNotices in §139 t-1097, aiChargeSweep,
     // balanceExpiry and financialRecordRetention in §144 t-1216,
-    // balanceTopUps in §144 t-1218, aiChargeSettle in §144 t-1240).
-    expect(body.data.backgroundTasks).toHaveLength(22);
+    // balanceTopUps in §144 t-1218, aiChargeSettle in §144 t-1240,
+    // embeddingSwitch in §132 t-1252).
+    expect(body.data.backgroundTasks).toHaveLength(23);
   });
 
   it('returns a readable schedules.error when processDueSchedules rejects a non-Error', async () => {

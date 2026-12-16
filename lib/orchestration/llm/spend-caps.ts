@@ -518,6 +518,25 @@ const paidCallHold = (globalForPaidCallHold.sunrisePaidCallHold ??=
   new AsyncLocalStorage<PaidCallHold>());
 
 /**
+ * Calls the operator pays for on an org's behalf (§132 t-1252): the embedding
+ * switch re-embeds an org's chunks as the org, so the org's approved providers
+ * apply, but the spend is the operator's. Inside {@link runAsOperatorPaidCall}
+ * the gate holds the call to the global cap only: not to the org's cap, its
+ * prepaid balance or its price list, none of which the call is charged to.
+ * On `globalThis` for the reason the paid-call hold is.
+ */
+const globalForOperatorPaid = globalThis as unknown as {
+  sunriseOperatorPaidCall?: AsyncLocalStorage<true>;
+};
+const operatorPaidCall = (globalForOperatorPaid.sunriseOperatorPaidCall ??=
+  new AsyncLocalStorage<true>());
+
+/** Run `fn`'s provider calls as the operator's spend: see {@link operatorPaidCall}. */
+export function runAsOperatorPaidCall<T>(fn: () => Promise<T>): Promise<T> {
+  return operatorPaidCall.run(true, fn);
+}
+
+/**
  * Drive `inner` with `hold` as the paid-call hold for everything it does: each
  * `next()` runs inside the store, and the awaits it makes carry the store
  * with them, so a capability, a summarizer call or a fire-and-forget
@@ -609,7 +628,8 @@ export async function spendCapRefusal(
   options: { ownKey?: boolean; quiet?: boolean; model?: string } = {}
 ): Promise<SpendCapExceededError | null> {
   if (isLocal) return null;
-  const orgId = orgIdForCall();
+  // The operator's spend is no org's: only the global cap holds it.
+  const orgId = operatorPaidCall.getStore() ? null : orgIdForCall();
   if (options.ownKey) {
     const ownKeyShort = await balanceShortfall(orgId, { ownKey: true });
     if (ownKeyShort) return refuseForBalance(providerSlug, orgId, ownKeyShort, options.quiet);

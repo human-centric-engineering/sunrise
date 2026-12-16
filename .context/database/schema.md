@@ -445,7 +445,7 @@ The Agent Orchestration Layer adds 13 models under the `ai_*` table prefix. Thes
 `AiKnowledgeChunk.embedding` uses Prisma's `Unsupported` type to store pgvector data:
 
 ```prisma
-embedding Unsupported("vector(1536)")?
+embedding Unsupported("vector")?  // any width since §132 t-1251; each row records embeddingDimension
 ```
 
 **Implications:**

@@ -559,6 +559,30 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       }),
   },
   {
+    model: 'AiEmbeddingSwitchOrg',
+    section: 'embeddingSwitchProgress',
+    disposition: 'export',
+    description:
+      'The progress of each change of embedding model through the organisation’s documents: how many documents and chunks were re-embedded, and what it cost (§132).',
+    fetch: ({ orgId }) =>
+      prisma.aiEmbeddingSwitchOrg.findMany({
+        where: ownedBy(orgId),
+        orderBy: byCreatedAt,
+      }),
+  },
+  {
+    model: 'AiEmbeddingSwitchFailure',
+    section: 'embeddingSwitchFailures',
+    disposition: 'export',
+    description:
+      'Documents a change of embedding model could not re-embed, with the reason and how often it was tried (§132).',
+    fetch: ({ orgId }) =>
+      prisma.aiEmbeddingSwitchFailure.findMany({
+        where: ownedBy(orgId),
+        orderBy: { firstFailedAt: 'asc' },
+      }),
+  },
+  {
     model: 'AiKnowledgeDocumentTag',
     section: 'knowledgeDocumentTags',
     disposition: 'export',
@@ -939,6 +963,11 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
  * happens to record the org, say), rather than forcing a fetch nobody wants.
  */
 export const ORG_EXCLUDED_SOURCES: OrgExcludedSource[] = [
+  {
+    model: 'AiKnowledgeChunkSwitchVector',
+    reason:
+      'Vector embeddings of the knowledge chunks under a new embedding model, made while the model is changed (§132): derived from chunks the export already carries in full, and the vector column is Unsupported in Prisma and holds nothing readable.',
+  },
   {
     model: 'AiMessageEmbedding',
     reason:

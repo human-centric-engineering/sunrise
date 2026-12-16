@@ -97,6 +97,7 @@ model AiKnowledgeDocument {
   agentGrants    AiAgentKnowledgeDocument[]
   revisions      AiKnowledgeDocumentRevision[]
   pendingChanges AiKnowledgeDocumentPendingChange[]
+  switchFailures AiEmbeddingSwitchFailure[]
 
   orgId String? // org this row belongs to (§107); backfilled to the install org, NOT NULL is a later stage
   org   Org?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -189,16 +190,20 @@ model AiKnowledgeDocumentPendingChange {
 // THREE Postgres objects on this model are managed via raw SQL in
 // migrations because Prisma cannot model them natively:
 //
-//   1. HNSW index `idx_knowledge_embedding` on `embedding`
-//      (vector_cosine_ops, m=16, ef_construction=64) — Prisma cannot
-//      model pgvector HNSW indexes.
-//      Source of truth: prisma/migrations/00000000000000_baseline/migration.sql
-//      (originally added by 20260409214649_add_hnsw_vector_index,
-//      accidentally dropped by 20260411133126_add_orchestration_settings,
-//      restored by 20260529120000_restore_knowledge_embedding_hnsw_index,
-//      then absorbed into the baseline by the 2026-05-29 squash. The
-//      restore migration's SQL file no longer exists on disk — its
-//      incident write-up was lifted into the squash baseline header.)
+//   1. HNSW indexes `idx_knowledge_embedding_768`, `_1024` and `_1536`:
+//      one partial expression index per width core supports, on
+//      `embedding::vector(N)` WHERE `"embeddingDimension" = N`
+//      (vector_cosine_ops, m=16, ef_construction=64). `embedding` is a plain
+//      `vector` of any width (§132 t-1251); the list of widths is
+//      CORE_EMBEDDING_INDEX_WIDTHS in
+//      lib/orchestration/knowledge/embedding-dimensions.ts. With them, the
+//      CHECK `ai_knowledge_chunk_embedding_dimension_matches` keeps
+//      `embeddingDimension` equal to the vector's own width.
+//      Source of truth: prisma/migrations/20261216100000_embedding_width_free_columns
+//      (replaced the baseline's single `idx_knowledge_embedding`, whose
+//      history — dropped by accident and silently absent for 7 weeks — is
+//      in the baseline header). Prisma ignores expression indexes, so
+//      `migrate diff` does not list them today; inspect anyway.
 //
 //   2. GIN index `idx_ai_knowledge_chunk_search_vector` on
 //      `searchVector`.
@@ -211,28 +216,27 @@ model AiKnowledgeDocumentPendingChange {
 //
 // `npx prisma migrate dev` WILL try to add DROP statements for ALL THREE
 // on every schema-diff run. Always inspect generated migration SQL and
-// remove any lines touching `idx_knowledge_embedding`,
+// remove any lines touching `idx_knowledge_embedding_*`, the CHECK above,
 // `idx_ai_knowledge_chunk_search_vector`, or the `searchVector` DEFAULT
 // before applying. The drops would silently degrade vector/hybrid search
-// to seq-scan with no error — exactly the incident that motivated entry
-// #1 above.
+// to seq-scan with no error — exactly the incident behind entry #1.
 model AiKnowledgeChunk {
-  id                 String                       @id @default(cuid())
+  id                 String                   @id @default(cuid())
   chunkKey           String // unique per org (§116 t-726) — @@unique([orgId, chunkKey]) below; the seeded patterns keys are fixed, and any org that loads a copy holds them
   documentId         String
   // 0-based place in the document's chunk list, i.e. document order (t-1106). The chunkKey's
   // `-N` suffix restarts in each section, so it cannot order a whole document. Null on rows
   // written before the column; `rebuildTextFromChunks` then falls back to that suffix.
   position           Int?
-  content            String                       @db.Text
-  embedding          Unsupported("vector(1536)")?
+  content            String                   @db.Text
+  embedding          Unsupported("vector")?
   // GENERATED ALWAYS AS (to_tsvector('english', content || keywords)) STORED — managed by migration, populated by Postgres.
   searchVector       Unsupported("tsvector")?
   chunkType          String // "pattern_section", "pattern_overview", "glossary", etc.
   patternNumber      Int?
   patternName        String?
   section            String?
-  keywords           String?                      @db.Text
+  keywords           String?                  @db.Text
   estimatedTokens    Int?
   embeddingModel     String? // e.g. "voyage-3", "text-embedding-3-small"
   embeddingProvider  String? // e.g. "voyage", "openai-compatible", "ollama"
@@ -241,7 +245,8 @@ model AiKnowledgeChunk {
   metadata           Json?
 
   // Relations
-  document AiKnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document      AiKnowledgeDocument            @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  switchVectors AiKnowledgeChunkSwitchVector[]
 
   orgId String? // org this row belongs to (§107); backfilled to the install org, NOT NULL is a later stage
   org   Org?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -322,4 +327,145 @@ model AiAgentKnowledgeTag {
   @@index([orgId])
   @@index([tagId])
   @@map("ai_agent_knowledge_tag")
+}
+
+// ─── The embedding model switch (§132 t-1252) ───────────────────────────────
+//
+// A change of embedding model re-embeds every chunk BESIDE the old vectors,
+// org by org, and search never notices until the cut-over (t-1253).
+// `.context/orchestration/embedding-switch.md` is the guide.
+
+// One switch of the install's embedding model, from start to its end. One at a
+// time: a start takes a transaction-scoped advisory lock and refuses while a
+// row is `embedding`, `ready` or `switching`
+// (lib/orchestration/knowledge/embedding-switch/start.ts). Shared settings,
+// like the settings singleton whose active model it changes: no `orgId`, and
+// written from the install org only. Its per-org rows carry the orgs' data.
+//
+// state: embedding → ready → switching → done, or embedding|ready → cancelled.
+// The model strings are what rows record in `embeddingModel`; the provider is
+// the `AiProviderConfig.slug` the model is called through.
+// `toProviderModelId` is the `AiProviderModel.id` the cut-over makes the
+// active model: a plain id, no FK, so a deleted row is refused there rather
+// than nulled here. `leaseUntil` holds the re-embedding job to one runner.
+model AiEmbeddingSwitch {
+  id                String    @id @default(cuid())
+  state             String    @default("embedding")
+  fromModelId       String
+  fromProvider      String
+  fromDimensions    Int
+  toModelId         String
+  toProvider        String
+  toDimensions      Int
+  toProviderModelId String
+  // The estimate made at start: chunks, orgs, and the list-price cost (null
+  // when the model has no list price), and whether the model is local (free).
+  estimatedChunks   Int
+  estimatedOrgs     Int
+  estimatedCostUsd  Float?
+  local             Boolean   @default(false)
+  startedById       String?
+  startedAt         DateTime  @default(now())
+  readyAt           DateTime?
+  switchedAt        DateTime?
+  cancelledAt       DateTime?
+  leaseUntil        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // SetNull: the switch is the install's record; who started it is
+  // attribution, nulled by their own erasure.
+  startedBy User?                          @relation("AiEmbeddingSwitchStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  orgs      AiEmbeddingSwitchOrg[]
+  failures  AiEmbeddingSwitchFailure[]
+  vectors   AiKnowledgeChunkSwitchVector[]
+
+  @@index([state])
+  @@index([startedById])
+  @@map("ai_embedding_switch")
+}
+
+// One org's progress in a switch. `orgId` null is the group of documents that
+// belong to no org. Counts are refreshed at the end of each job run for the
+// org; `costUsd` adds up what re-embedding its chunks cost, whoever paid.
+// state: `embedding`, or `ready` once every chunk has a new vector or belongs
+// to a failed document.
+model AiEmbeddingSwitchOrg {
+  id             String   @id @default(cuid())
+  switchId       String
+  state          String   @default("embedding")
+  documentsTotal Int      @default(0)
+  documentsDone  Int      @default(0)
+  chunksTotal    Int      @default(0)
+  chunksDone     Int      @default(0)
+  inputTokens    Int      @default(0)
+  costUsd        Float    @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  switch AiEmbeddingSwitch @relation(fields: [switchId], references: [id], onDelete: Cascade)
+
+  orgId String? // the org whose chunks these are; null = documents of no org
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([switchId, orgId])
+  @@map("ai_embedding_switch_org")
+}
+
+// A document whose re-embedding threw, with the reason. Tried again on the
+// next job run (a few per org per run); removed once every chunk of it has a
+// new vector. Removed with the document.
+model AiEmbeddingSwitchFailure {
+  id            String   @id @default(cuid())
+  switchId      String
+  documentId    String
+  reason        String   @db.Text
+  tries         Int      @default(1)
+  firstFailedAt DateTime @default(now())
+  lastFailedAt  DateTime @default(now())
+
+  switch   AiEmbeddingSwitch   @relation(fields: [switchId], references: [id], onDelete: Cascade)
+  document AiKnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  orgId String? // the document's org; null = a document of no org
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([switchId, documentId])
+  @@index([orgId])
+  @@index([documentId])
+  @@map("ai_embedding_switch_failure")
+}
+
+// The side table: a chunk's vector from the switch's new model, beside the
+// chunk's own, which search keeps reading until the cut-over. One per chunk
+// per switch; written by raw SQL only (the vector is Unsupported). It records
+// the model, provider and width with the vector because the cut-over sets the
+// chunk's `embedding`, `embeddingModel`, `embeddingProvider` and
+// `embeddingDimension` together from it.
+//
+// ⚠️ PRISMA-SCHEMA DRIFT WARNING ⚠️
+// CHECK `ai_knowledge_chunk_switch_vector_dimension_matches` keeps
+// `embeddingDimension` equal to `vector_dims(embedding)`, as the chunk table's
+// does (probe A3d). Source of truth:
+// prisma/migrations/20261216110000_embedding_switch. Never strip it.
+model AiKnowledgeChunkSwitchVector {
+  switchId           String
+  chunkId            String
+  embedding          Unsupported("vector")
+  embeddingModel     String
+  embeddingProvider  String
+  embeddingDimension Int
+  embeddedAt         DateTime              @default(now())
+
+  switch AiEmbeddingSwitch @relation(fields: [switchId], references: [id], onDelete: Cascade)
+  chunk  AiKnowledgeChunk  @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  orgId String? // the chunk's org, read off the chunk by the insert; null = a chunk of no org
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([switchId, chunkId])
+  @@index([orgId])
+  @@index([chunkId])
+  @@map("ai_knowledge_chunk_switch_vector")
 }

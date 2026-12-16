@@ -80,6 +80,8 @@ vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({
 
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  // §132 t-1253: the embeddingBackfill job removes old-model message vectors first.
+  removeSwitchedOutMessageEmbeddings: vi.fn(async () => 0),
 }));
 
 // §108: every platform job now runs inside a tenant scope; the per-org runner
@@ -103,6 +105,17 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 
 // The pending-erasure retrier (t-842): its own module, mocked idle.
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
+// The embedding switch job (§132 t-1252): one read at rest, mocked idle.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: vi.fn(async () => ({
+    switchId: null,
+    embedded: 0,
+    failed: 0,
+    groupErrors: 0,
+    becameReady: false,
+    skipped: 'no_switch',
+  })),
+}));
 
 // ─── Imports ─────────────────────────────────────────────────────────────────
 
@@ -261,6 +274,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'financialRecordRetention',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
     expect(body.data.durationMs).toEqual(expect.any(Number));
   });
@@ -293,7 +307,13 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
         hookRetries: 2,
         orphanSweep: { recovered: 0, exhausted: 0, errors: [] },
         zombieReaper: { reaped: 1, stalePending: 0, abandonedApprovals: 0 },
-        embeddingBackfill: { processed: 5, failed: 0, skipped: 0, filledBatch: false },
+        embeddingBackfill: {
+          processed: 5,
+          failed: 0,
+          skipped: 0,
+          filledBatch: false,
+          removedOld: 0,
+        },
         retention: RETENTION_RESULT,
         totalDurationMs: expect.any(Number),
       })

@@ -38,6 +38,7 @@ import { env } from '@/lib/env';
 import { prisma } from '@/lib/db/client';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { classifyProvidersByCredential } from '@/lib/orchestration/llm/provider-credentials';
+import { vectorsOfAnotherModelWithNoSwitch } from '@/lib/orchestration/knowledge/embedding-switch/mixed-store';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
 import {
   retiringModelsInUse,
@@ -218,6 +219,22 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'what uses it and its replacement. Move those before the day.',
     docsPath: '.context/orchestration/llm-providers.md',
     detect: async (): Promise<boolean> => inUseIn('retiring', await retiringModelsInUse()),
+  },
+  {
+    key: 'embedding_vectors_of_another_model',
+    label: 'Search vectors of another embedding model',
+    severity: 'warning',
+    description:
+      'Some documents or messages hold vectors made by an embedding model other than the one in ' +
+      'use, and no switch of the model is running. Search reads only the model in use, so those ' +
+      'documents and messages are left out of search.',
+    remediation:
+      'Switch the embedding model under Admin → Orchestration → Settings: a switch re-embeds every ' +
+      'document with the model it goes to, then moves search across. Or upload the documents ' +
+      'left out again, so they are embedded with the model in use.',
+    docsPath: '.context/orchestration/embedding-switch.md',
+    // §132 t-1253. Every org's vectors: the model in use is the install's.
+    detect: async (): Promise<boolean> => !(await vectorsOfAnotherModelWithNoSwitch()),
   },
   {
     key: 'email',

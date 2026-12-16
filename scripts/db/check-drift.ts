@@ -58,6 +58,13 @@ import {
   type Probe,
 } from '@/lib/db/drift-probes';
 import { logger } from '@/lib/logging';
+import {
+  CORE_EMBEDDING_INDEX_WIDTHS,
+  embeddingIndexDefinitionParts,
+  embeddingIndexName,
+  embeddingStoreTable,
+  type EmbeddingVectorStore,
+} from '@/lib/orchestration/knowledge/embedding-dimensions';
 import { tenantOwnedModels } from '@/lib/tenancy/classification';
 import { isMultiTenant, runAsSystem } from '@/lib/tenancy/context';
 
@@ -75,6 +82,30 @@ const englishTsConfigExists: Probe = async () => {
   `;
   return { ok: Number(rows[0]?.count ?? 0n) === 1 };
 };
+
+/**
+ * One probe per core width for a vector table's partial HNSW index: present,
+ * and defined as search needs it — HNSW, cosine, the cast to the width and the
+ * predicate on the recorded width (`embeddingIndexDefinitionParts`). An index
+ * of the right name that lost its predicate would serve no search.
+ */
+function embeddingIndexProbes(store: EmbeddingVectorStore, series: 'A3' | 'A4'): DriftObject[] {
+  return CORE_EMBEDDING_INDEX_WIDTHS.map((width) => {
+    const indexName = embeddingIndexName(store, width);
+    return {
+      name: `${series} ${indexName}`,
+      kind: 'partial HNSW index',
+      table: embeddingStoreTable(store),
+      probe: async () => {
+        for (const part of embeddingIndexDefinitionParts(width)) {
+          const result = await indexExists(indexName, part)();
+          if (!result.ok) return result;
+        }
+        return { ok: true };
+      },
+    };
+  });
+}
 
 /**
  * Sunrise's own (platform-owned) unmodelled objects — the A-series. Forks add
@@ -97,17 +128,42 @@ const DRIFT_OBJECTS: DriftObject[] = [
     table: 'ai_knowledge_chunk',
     probe: indexExists('idx_ai_knowledge_chunk_search_vector'),
   },
+  // A3 / A4: one partial HNSW index per core width on each vector table, and
+  // the CHECK that keeps each row's recorded width its vector's (§132
+  // t-1251). Derived from CORE_EMBEDDING_INDEX_WIDTHS, never listed by hand.
+  ...embeddingIndexProbes('knowledge', 'A3'),
+  ...embeddingIndexProbes('message', 'A4'),
   {
-    name: 'A3 idx_knowledge_embedding',
-    kind: 'HNSW index',
+    name: 'A3c ai_knowledge_chunk_embedding_dimension_matches',
+    kind: 'CHECK constraint',
     table: 'ai_knowledge_chunk',
-    probe: indexExists('idx_knowledge_embedding'),
+    probe: tableConstraintExists(
+      'ai_knowledge_chunk',
+      'ai_knowledge_chunk_embedding_dimension_matches',
+      'CHECK (((embedding IS NULL) OR (NOT ("embeddingDimension" IS DISTINCT FROM vector_dims(embedding)))))'
+    ),
   },
   {
-    name: 'A4 idx_message_embedding',
-    kind: 'HNSW index',
+    // The embedding switch's side table (§132 t-1252): the cut-over copies a
+    // side vector and its width onto the chunk together, so they must agree.
+    name: 'A3d ai_knowledge_chunk_switch_vector_dimension_matches',
+    kind: 'CHECK constraint',
+    table: 'ai_knowledge_chunk_switch_vector',
+    probe: tableConstraintExists(
+      'ai_knowledge_chunk_switch_vector',
+      'ai_knowledge_chunk_switch_vector_dimension_matches',
+      'CHECK (("embeddingDimension" = vector_dims(embedding)))'
+    ),
+  },
+  {
+    name: 'A4c ai_message_embedding_dimension_matches',
+    kind: 'CHECK constraint',
     table: 'ai_message_embedding',
-    probe: indexExists('idx_message_embedding'),
+    probe: tableConstraintExists(
+      'ai_message_embedding',
+      'ai_message_embedding_dimension_matches',
+      'CHECK ((NOT ("embeddingDimension" IS DISTINCT FROM vector_dims(embedding))))'
+    ),
   },
   {
     name: 'A5 idx_knowledge_doc_file_hash_ready (per org)',

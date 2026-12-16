@@ -37,6 +37,7 @@ vi.mock('@/lib/orchestration/hooks/registry', () => ({ processPendingHookRetries
 vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({ reapZombieExecutions: vi.fn() }));
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  removeSwitchedOutMessageEmbeddings: vi.fn(),
 }));
 vi.mock('@/lib/orchestration/retention', () => ({
   enforceRetentionPolicies: vi.fn(),
@@ -62,6 +63,19 @@ vi.mock('@/lib/billing/balance/top-up-job', () => ({ balanceTopUps: mockTopUps }
 const SETTLE_IDLE = { exempt: 0, charged: 0, settled: 0, failed: 0, waiting: false };
 const mockSettle = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/billing/balance/settle-unknown', () => ({ settleUnknownCharges: mockSettle }));
+// The embedding switch job's result is what its foundWork reads (§132 t-1252).
+const SWITCH_IDLE = {
+  switchId: null,
+  embedded: 0,
+  failed: 0,
+  groupErrors: 0,
+  becameReady: false,
+  skipped: 'no_switch',
+};
+const mockSwitchJob = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: mockSwitchJob,
+}));
 vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
   pruneDetachedFinancialRecords: mockPruneFinancial,
@@ -76,7 +90,10 @@ import {
 import { processPendingRetries } from '@/lib/orchestration/webhooks/dispatcher';
 import { processPendingHookRetries } from '@/lib/orchestration/hooks/registry';
 import { reapZombieExecutions } from '@/lib/orchestration/engine/execution-reaper';
-import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
+import {
+  backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+} from '@/lib/orchestration/chat/message-embedder';
 import {
   enforceRetentionPolicies,
   enforceSystemRetentionPolicies,
@@ -155,6 +172,7 @@ function mockIdleTasks(): void {
   });
   mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
   mockSettle.mockResolvedValue(SETTLE_IDLE);
+  mockSwitchJob.mockResolvedValue(SWITCH_IDLE);
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -173,6 +191,7 @@ function mockIdleTasks(): void {
     skipped: 0,
     filledBatch: false,
   });
+  vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(0);
   vi.mocked(enforceRetentionPolicies).mockResolvedValue(RETENTION_IDLE);
   vi.mocked(runWaitlistRetention).mockResolvedValue({
     unconfirmedDeleted: 0,
@@ -227,6 +246,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'financialRecordRetention',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 
@@ -268,6 +288,9 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
       ['balanceTopUps', 'per-org'],
       ['aiChargeSettle', { system: expect.stringContaining('aiChargeSettle') }],
+      // It enters each org's scope itself, through forEachOrg, after taking
+      // the one switch's lease (§132 t-1252).
+      ['embeddingSwitch', { system: expect.stringContaining('embeddingSwitch') }],
     ]);
   });
 
@@ -286,6 +309,7 @@ describe('PLATFORM_JOB_NAMES', () => {
       'aiChargeSweep',
       'balanceTopUps',
       'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 });
@@ -416,12 +440,71 @@ describe('runDuePlatformJobs', () => {
   });
 });
 
+describe('embeddingBackfill — the cut-over’s removal (§132 t-1253)', () => {
+  it('reports how many old vectors it removed beside the backfill result', async () => {
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(7);
+    vi.mocked(backfillMissingEmbeddings).mockResolvedValue({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+    });
+
+    const { summary } = await runDuePlatformJobs(T0);
+
+    expect(summary.embeddingBackfill).toEqual({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+      removedOld: 7,
+    });
+  });
+
+  it('removes the old vectors before it backfills, so the re-embed reads the cleared rows', async () => {
+    const order: string[] = [];
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockImplementation(async () => {
+      order.push('remove');
+      return 0;
+    });
+    vi.mocked(backfillMissingEmbeddings).mockImplementation(async () => {
+      order.push('backfill');
+      return { processed: 0, failed: 0, skipped: 0, filledBatch: false };
+    });
+
+    await runDuePlatformJobs(T0);
+
+    expect(order).toEqual(['remove', 'backfill']);
+  });
+});
+
 describe('runDuePlatformJobs — foundWork', () => {
   // This flag is the idle gate's licence to skip ticks entirely. A false
   // negative here is the one failure that loses work rather than costing
   // queries, so each predicate is pinned individually.
 
   it('is false when every task reports nothing', async () => {
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for an embedding switch run whose only documents keep failing (§132 t-1252)', async () => {
+    mockSwitchJob.mockResolvedValue({
+      ...SWITCH_IDLE,
+      switchId: 's',
+      failed: 3,
+      skipped: undefined,
+    });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for an embedding switch run that did not cut over (§132 t-1253)', async () => {
+    mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: false });
+
     const { foundWork } = await runDuePlatformJobs(T0);
 
     expect(foundWork).toBe(false);
@@ -563,6 +646,25 @@ describe('runDuePlatformJobs — foundWork', () => {
       // Failed charges were decided too, and a batch may have more behind it (review round 3).
       'aiChargeSettle — failed',
       () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3 }),
+    ],
+    [
+      // A chunk embedded may mean more behind the batch (§132 t-1252).
+      'embeddingSwitch — chunks embedded',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', embedded: 4 }),
+    ],
+    [
+      // The cut-over itself is work even when no chunk was embedded (§132 t-1253).
+      'embeddingSwitch — cut over',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: true }),
+    ],
+    [
+      // Old vectors removed may mean more behind the batch (§132 t-1253).
+      'embeddingBackfill — removed old message vectors',
+      () => vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(3),
+    ],
+    [
+      'embeddingSwitch — became ready',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', becameReady: true }),
     ],
     [
       'waitlistRetention',
