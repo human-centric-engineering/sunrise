@@ -121,6 +121,7 @@ async function readConfig(includeShared: boolean, orgId: string): Promise<Backup
         enableVoiceInput: true,
         enableImageInput: true,
         enableDocumentInput: true,
+        sendUncheckedAttachments: true,
         runtimePromptManaged: true,
         runtimePromptNote: true,
         grantedTags: { select: { tag: { select: { slug: true } } } },

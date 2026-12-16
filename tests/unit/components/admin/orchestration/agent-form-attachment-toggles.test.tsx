@@ -184,6 +184,7 @@ function makeAgent(model: string, provider: string = 'openai') {
     enableVoiceInput: false,
     enableImageInput: false,
     enableDocumentInput: false,
+    sendUncheckedAttachments: false,
     runtimePromptManaged: false,
     runtimePromptNote: null,
     deletedAt: null,
