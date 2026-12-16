@@ -1962,7 +1962,10 @@ reading a file takes seconds and the stage's pass deadline is five.
 ### Images
 
 _Task 2._ Every image is unreadable until then: under `pseudonymise`, `redact`
-and `block` a turn carrying one ends as below. Task 2 fills `readImage()` in
+and `block` a turn carrying one ends as below, and the image is not read at
+all, so no processor, an outside one included, is sent it for nothing (task 2
+removes that early return in `prepareOne()`). Under `detect` an image an app's
+processor can read is read, and what its words hold is counted. Task 2 fills `readImage()` in
 `core-processor.ts` with OCR (words, boxes, confidence), maps each span the
 detectors find in the words (`detectInAttachmentText()`) to the boxes that
 hold it, paints them over, and sends the painted image marked `checked`.

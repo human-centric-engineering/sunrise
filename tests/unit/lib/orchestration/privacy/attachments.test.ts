@@ -415,16 +415,17 @@ describe('processors', () => {
   it("keeps a processor's own reason when it answered, such as an app processor that says too_large", async () => {
     seam.init.mockImplementation(() =>
       registerMediaProcessor(
-        appProcessor('acme.big', ['image/png'], async () => ({
+        appProcessor('acme.big', [PDF], async () => ({
           kind: 'unreadable',
           reason: 'too_large',
         }))
       )
     );
-    const prepared = await prepareAttachments([image], { policy: policyFor('redact') });
-    // The app said it could not; core then said the same: the first answer wins.
+    const prepared = await prepareAttachments([scanPdf], { policy: policyFor('redact') });
+    // The app said it could not; core then could not either (no text layer):
+    // the first answer wins.
     expect(prepared.unreadable).toEqual([
-      { name: 'photo.png', mediaType: 'image/png', reason: 'too_large' },
+      { name: 'scan.pdf', mediaType: PDF, reason: 'too_large' },
     ]);
   });
 
@@ -639,5 +640,58 @@ describe('review fixes (round 1)', () => {
 
   it("gives the turn time for an app processor's longest timeout and core's after it", () => {
     expect(PREPARATION_DEADLINE_MS).toBe(MAX_MEDIA_TIMEOUT_MS + DEFAULT_MEDIA_TIMEOUT_MS);
+  });
+});
+
+describe('review fixes (round 2)', () => {
+  it('reads no image under a mode that protects, since nothing would use what was read', async () => {
+    const read = vi.fn<MediaProcessor['read']>(async () => ({
+      kind: 'image',
+      width: 1,
+      height: 1,
+      words: [],
+    }));
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(appProcessor('acme.ocr', ['image/png'], read))
+    );
+
+    const prepared = await prepareAttachments([image], { policy: policyFor('pseudonymise') });
+
+    expect(read).not.toHaveBeenCalled();
+    expect(prepared.unreadable).toEqual([
+      { name: 'photo.png', mediaType: 'image/png', reason: 'unsupported' },
+    ]);
+  });
+
+  it('still reads an image under detect, to count what its words hold', async () => {
+    const read = vi.fn<MediaProcessor['read']>(async () => ({
+      kind: 'image',
+      width: 10,
+      height: 10,
+      words: [{ text: EMAIL, box: { x: 0, y: 0, width: 5, height: 5 }, confidence: 0.9 }],
+    }));
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(appProcessor('acme.ocr', ['image/png'], read))
+    );
+    const scope = createPrivacyScope({ scopeId: 'img' });
+
+    const prepared = await runInPrivacyScope(scope, () =>
+      prepareAttachments([image], { policy: policyFor('detect', false) })
+    );
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(prepared.parts[0]?.type).toBe('image');
+    expect(privacySummary(scope)?.counts.EMAIL).toBe(1);
+  });
+
+  it('asks for the documents capability only for a PDF sent as the file, not another document', async () => {
+    const brokenDocx = attachment('broken.docx', DOCX_MEDIA_TYPE, Buffer.from('not a zip'));
+
+    const docxOnly = await prepareAttachments([brokenDocx], { policy: policyFor('off') });
+    expect(docxOnly.parts[0]?.type).toBe('document');
+    expect(docxOnly.sendsDocumentFile).toBe(false);
+
+    const withPdf = await prepareAttachments([brokenDocx, textPdf], { policy: policyFor('off') });
+    expect(withPdf.sendsDocumentFile).toBe(true);
   });
 });

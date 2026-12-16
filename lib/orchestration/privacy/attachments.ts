@@ -266,13 +266,15 @@ export async function prepareAttachments(
     if ((isImage || isPdf) && !protects && !counting) {
       return { kind: 'part', part: markPrepared(asUploaded(attachment), 'as_uploaded') };
     }
+    // Under a mode that protects, nothing yet uses what an image is read to
+    // (painting is task 2), so it is not read: sending it to a processor,
+    // perhaps another company's, would be for nothing.
+    if (isImage && protects) return unread(attachment, 'unsupported');
     const result = await read(attachment);
     if (result.kind === 'unreadable') return unread(attachment, result.reason);
     if (result.kind === 'image') {
-      // Painting over what an image shows is task 2. Until then an image is
-      // sent only where the mode changes nothing sent, and what its words
-      // hold is counted under `detect`.
-      if (protects) return unread(attachment, 'unsupported');
+      // Reached only under `detect` until task 2 paints images (above): the
+      // image is sent as uploaded and what its words hold is counted.
       return counted(attachment, result.words.map((w) => w.text).join(' '));
     }
     // A PDF still goes as the file under `off` and `detect`: its text is read
@@ -335,7 +337,10 @@ export async function prepareAttachments(
     parts,
     unreadable,
     sendsImage: parts.some((p) => p.type === 'image'),
-    sendsDocumentFile: parts.some((p) => p.type === 'document'),
+    // Only a PDF needs the model's `documents` capability; any other document
+    // sent as the file (one nothing could read, under `off`) is decoded to
+    // text by the provider adapter, as before.
+    sendsDocumentFile: parts.some((p) => p.type === 'document' && p.source.mediaType === PDF),
   };
 }
 
