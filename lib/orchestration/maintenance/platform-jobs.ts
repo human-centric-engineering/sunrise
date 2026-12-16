@@ -45,7 +45,10 @@ import {
 import { processPendingRetries } from '@/lib/orchestration/webhooks/dispatcher';
 import { processPendingHookRetries } from '@/lib/orchestration/hooks/registry';
 import { reapZombieExecutions } from '@/lib/orchestration/engine/execution-reaper';
-import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
+import {
+  backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+} from '@/lib/orchestration/chat/message-embedder';
 import {
   enforceRetentionPolicies,
   enforceSystemRetentionPolicies,
@@ -61,6 +64,11 @@ import { sweepAbandonedSignupOrgs } from '@/lib/tenancy/signup-org';
 import { applyWaitingFreeSignupPlans } from '@/lib/billing/signup-plan';
 import { runUsageReports } from '@/lib/billing/usage-report';
 import { runUsageNotices } from '@/lib/billing/usage-notices';
+import { aiChargeSweep } from '@/lib/billing/balance/charge';
+import { settleUnknownCharges } from '@/lib/billing/balance/settle-unknown';
+import { balanceExpiry, pruneDetachedFinancialRecords } from '@/lib/billing/balance/expiry';
+import { balanceTopUps } from '@/lib/billing/balance/top-up-job';
+import { runEmbeddingSwitchJob } from '@/lib/orchestration/knowledge/embedding-switch/reembed';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -154,6 +162,12 @@ function job<T, R = undefined>(spec: {
  * | `signupPlans`             | 15 min   | system  | applies a free signup plan once its org's setup hooks are done      |
  * | `usageReports`            | 5 min    | system  | a closed period settles for 5 min; running totals in a last period  |
  * | `usageNotices`            | 15 min   | system  | tells an org near or at a warn item's allowance, once per window    |
+ * | `aiChargeSweep`           | every    | per-org | charges a cost row the inline charge missed within a tick or two   |
+ * | `balanceExpiry`           | 1 hour   | per-org | lapses lots past their date; makes a period's plan allowance once  |
+ * | `financialRecordRetention`| 1 day    | system  | deletes an erased org's financial records after the app's period   |
+ * | `balanceTopUps`           | every    | per-org | charges a marked account's top-up; follows one in flight to its end |
+ * | `aiChargeSettle`          | every    | system  | decides and charges AI use made while billing setup was broken      |
+ * | `embeddingSwitch`         | every    | system  | a running switch's re-embedding; then what its cut-over left   |
  *
  * `platformAgents` does real work only after a deploy changes the platform
  * agents' definitions, when an org's creation-time reconcile failed, or when
@@ -198,13 +212,19 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     name: 'embeddingBackfill',
     scope: 'per-org',
     intervalMs: 15 * MINUTE,
-    run: () => backfillMissingEmbeddings(),
-    // Something embedded, or a full batch, which may mean more behind it. A
-    // failed or refused reply waits for its retry time (t-1016), so a run of
-    // only those that did not fill the batch left nothing behind: counting it
-    // would keep the idle gate open on an install where nothing can ever be
-    // embedded, and a scale-to-zero database awake.
-    foundWork: (r) => r.processed > 0 || r.filledBatch,
+    // First, after an embedding switch's cut-over, a batch of the old model's
+    // message vectors goes (§132 t-1253); the backfill then re-embeds those
+    // messages with the model in use.
+    run: async () => {
+      const removedOld = await removeSwitchedOutMessageEmbeddings();
+      return { ...(await backfillMissingEmbeddings()), removedOld };
+    },
+    // Something embedded or removed, or a full batch, which may mean more
+    // behind it. A failed or refused reply waits for its retry time (t-1016),
+    // so a run of only those that did not fill the batch left nothing behind:
+    // counting it would keep the idle gate open on an install where nothing
+    // can ever be embedded, and a scale-to-zero database awake.
+    foundWork: (r) => r.processed > 0 || r.filledBatch || r.removedOld > 0,
   }),
   job({
     name: 'retention',
@@ -359,6 +379,101 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // Counting is not work, or the gate could never arm while any org is on
     // such a plan; a notice sent is.
     foundWork: (r) => r.notified > 0,
+  }),
+  job({
+    name: 'aiChargeSweep',
+    // §144 t-1216: per org, as the org, so it reads the org's cost rows and
+    // ledger through the row policy. At rest (no AI charging) and
+    // for an exempt org it makes no query.
+    scope: 'per-org',
+    intervalMs: 0,
+    run: () => aiChargeSweep(),
+    // A row that keeps failing is not work, as for orgCreatedHooks; a row
+    // charged may mean more behind a batch.
+    foundWork: (r) => r.charged > 0,
+  }),
+  job({
+    name: 'balanceExpiry',
+    // §144 t-1216: the backstop for an org with no activity (every writer
+    // lapses what is due before it draws), and a period's plan allowance.
+    scope: 'per-org',
+    intervalMs: HOUR,
+    run: () => balanceExpiry(),
+    foundWork: (r) => r.lapsed + r.allowances > 0,
+  }),
+  job({
+    name: 'financialRecordRetention',
+    // Once, not once per org: a detached record (an erased org's) has no
+    // org, so no org's scope can see it (§144 t-1216). The period is the
+    // app's (`setFinancialRecordRetention()`, seven years by default, t-1230);
+    // a run after a failed billing init deletes nothing.
+    scope: {
+      system:
+        'financialRecordRetention: delete erased orgs’ billing lots, ledger entries, payments and top-up consents past retention (t-1216, t-1217, t-1236)',
+    },
+    intervalMs: 24 * HOUR,
+    run: () => pruneDetachedFinancialRecords(),
+    foundWork: (r) =>
+      r.entriesDeleted +
+        r.lotsDeleted +
+        r.paymentsDeleted +
+        r.reversalsDeleted +
+        r.consentsDeleted >
+      0,
+  }),
+  job({
+    name: 'balanceTopUps',
+    // §144 t-1218: per org, as the org, so it reads the org's account and
+    // payments through the row policy. Every tick: a balance below its
+    // threshold may refuse new work until it is topped up. At rest (no AI
+    // charging) it makes no query; an org with no account, one read; any
+    // other with top-up on, four (its account, any top-up in flight, and its
+    // spendable balance's two).
+    scope: 'per-org',
+    intervalMs: 0,
+    run: () => balanceTopUps(),
+    // A top-up waiting on its provider is not work; one charged, asked
+    // again, fetched or failed is.
+    foundWork: (r) => r.charged + r.askedAgain + r.fetched + r.failed > 0,
+  }),
+  job({
+    name: 'aiChargeSettle',
+    // §144 t-1240: once, not once per org. It reads the cost rows written
+    // while a process's billing init had failed (chargeability not known)
+    // through their partial index, and acts as each org it decides for. At
+    // rest (no AI charging) it makes no query; with none, one read of an
+    // empty index for the whole install. Every tick, so a long fault's rows
+    // drain at its batch a tick.
+    scope: {
+      system:
+        'aiChargeSettle: decide and charge AI use made while billing setup was broken (t-1240)',
+    },
+    intervalMs: 0,
+    run: () => settleUnknownCharges(),
+    // A failed charge is decided too (recorded and marked), and a batch of
+    // them may have more behind it (review round 3).
+    foundWork: (r) => r.exempt + r.charged + r.settled + r.failed > 0,
+  }),
+  job({
+    name: 'embeddingSwitch',
+    // §132 t-1252: once, not once per org. It reads the one switch that is
+    // re-embedding, holds its lease, and then runs each active org in its own
+    // scope through `forEachOrg` itself, and the documents of no org under
+    // this scope; per org, every org would race for the one lease. At rest
+    // (no switch re-embedding) it makes one indexed read.
+    scope: {
+      system:
+        'embeddingSwitch: re-embed every org’s chunks beside the old vectors for a running embedding switch (t-1252)',
+    },
+    // Every tick: a switch is an admin waiting on a progress bar, and each
+    // run embeds a bounded batch per org.
+    intervalMs: 0,
+    // And after the switch (t-1253): resumes a cut-over that stopped, and
+    // embeds the documents it left without a vector.
+    run: () => runEmbeddingSwitchJob(),
+    // A chunk embedded may mean more behind the batch; a document that keeps
+    // failing is not work, or the idle gate could never arm while it fails.
+    foundWork: (r) => r.embedded > 0 || r.becameReady || r.cutOver === true,
   }),
 ];
 

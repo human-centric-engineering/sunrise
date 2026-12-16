@@ -32,6 +32,8 @@ export interface SectionCardProps {
    * named by its title whether or not this is given; without it the id is generated.
    */
   titleId?: string;
+  /** The card's own id, for a link to it (`#ai-balance`). */
+  id?: string;
   /**
    * The id of a heading inside the card that names the region, for a card
    * whose body draws its own heading row (a heading beside a filter or an ⓘ).
@@ -49,6 +51,7 @@ export function SectionCard({
   flush = false,
   as: Tag = 'section',
   titleId,
+  id,
   labelledBy,
   className,
   children,
@@ -58,6 +61,7 @@ export function SectionCard({
   const hasHead = title !== undefined || description !== undefined || action !== undefined;
   return (
     <Tag
+      id={id}
       className={cn('bg-card text-card-foreground rounded-xl border', className)}
       data-page-part="section-card"
       aria-labelledby={

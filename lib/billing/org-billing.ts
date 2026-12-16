@@ -16,6 +16,7 @@ import type { BillingSubscriptionStatus } from '@prisma/client';
 import { ConflictError, ForbiddenError } from '@/lib/api/errors';
 import type { AuthenticatedSession } from '@/lib/auth/guards';
 import { billingProviderState } from '@/lib/billing/config';
+import { whoMayBuyRule, type WhoMayBuyRule } from '@/lib/billing/buyers';
 import { assertMayChangeBilling } from '@/lib/billing/org-access';
 import { planOf, registeredPlans } from '@/lib/billing/plans';
 import { pendingSignupPlan, type PendingSignupPlan } from '@/lib/billing/signup-plan';
@@ -82,7 +83,7 @@ export interface OrgBilling {
    * plan has none; `null` when they could not be read.
    */
   allowances: PlanAllowance[] | null;
-  /** The plans with a price, which an owner can buy. */
+  /** The plans with a price, which whoever may buy can buy. */
   plans: OrgBillingPlan[];
   /**
    * The paid plan the org's signup chose, still waiting for its checkout
@@ -90,8 +91,18 @@ export interface OrgBilling {
    * subscription: a subscription settles the choice.
    */
   signupPlan: PendingSignupPlan | null;
-  /** This viewer may start a checkout and open the portal: the org's OWNER, acting in it. */
+  /**
+   * This viewer may start a checkout and open the portal:
+   * `assertMayChangeBilling()`'s answer (whoever may buy, acting in the org).
+   */
   mayChange: boolean;
+  /**
+   * Whose rule says who may buy (t-1228): `'owner'`, Sunrise's, when the app
+   * set none, or `'app'` when it set its own with `setWhoMayBuy()`. The page
+   * names the owner to a viewer who may not buy only under `'owner'`, as the
+   * routes' refusal does.
+   */
+  whoMayBuy: WhoMayBuyRule;
   /**
    * The org has a customer at this install's provider and a subscription to
    * show, so the portal has something to open.
@@ -246,6 +257,7 @@ export async function loadOrgBilling(
       })),
     signupPlan: record?.providerManaged ? null : pendingSignupPlan(org.settings),
     mayChange: mayChangeBilling(session, orgId),
+    whoMayBuy: whoMayBuyRule(),
     // A customer alone is not enough: a first checkout links one before any
     // payment, and its portal would hold nothing.
     portalAvailable:

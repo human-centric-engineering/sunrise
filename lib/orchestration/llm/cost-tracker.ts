@@ -22,6 +22,9 @@ import type { AiCostLog, Prisma } from '@/types/prisma';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
+import { chargeCostRowQuietly, chargeableAtCall } from '@/lib/billing/balance/charge';
+import { orgIdForCall } from '@/lib/tenancy/context';
+import { ENTITLEMENT_KEY_PATTERN } from '@/lib/validations/tenancy';
 import { getAvailableModels, getModel } from '@/lib/orchestration/llm/model-registry';
 import { codeExecutionCostUsd as codeExecutionCostUsdOf } from '@/lib/orchestration/llm/code-execution';
 import { touchAgentLastActive } from '@/lib/orchestration/agents/touch-last-active';
@@ -248,6 +251,15 @@ export interface LogCostParams {
    * user-less.
    */
   userId?: string | null;
+  /**
+   * What the app is charging this call as (§144 t-1216): a short key of its
+   * own, such as `report_draft`, made of lower-case letters, digits and
+   * underscores. Stored in the row's metadata (`activity`) and copied to the
+   * ledger entry that charges it, which is what the org's billing groups by.
+   * Left out, the entry shows the row's `operation`. A key that is not one
+   * is dropped, logged.
+   */
+  activity?: string;
 }
 
 /**
@@ -525,6 +537,16 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
       pdfCount: params.pdfCount ?? 0,
     };
   }
+  if (params.activity !== undefined) {
+    if (ENTITLEMENT_KEY_PATTERN.test(params.activity)) {
+      metadata = { ...(metadata ?? {}), activity: params.activity };
+    } else {
+      logger.warn('Cost log: activity is not a key, so it is left out', {
+        activity: params.activity,
+        operation: params.operation,
+      });
+    }
+  }
   // A turn nobody could price is stored at $0 like a free one; this is what
   // tells them apart on the row (#813). A local turn is free, not unpriced.
   if (cost.unpriced && !isLocal) {
@@ -567,6 +589,11 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
     totalCostUsd: cost.totalCostUsd,
     isLocal,
     ownKey,
+    // §144 t-1235: whether this call can be charged, decided now and stored in
+    // the same insert, so an exemption that ends (or charging turned on) later
+    // never charges it, and a crash before the inline charge does not change
+    // the answer (the sweep charges it within its day, as before).
+    chargeable: chargeableAtCall(orgIdForCall()),
     operation: params.operation,
   };
   if (params.agentId !== undefined) data.agentId = params.agentId;
@@ -600,6 +627,11 @@ async function writeCostLog(params: LogCostParams): Promise<AiCostLog | null> {
       totalCostUsd: cost.totalCostUsd,
       operation: params.operation,
     });
+    // §144 t-1216: charge the row to the org's balance, as a second
+    // transaction after the row is committed. Never throws, and does nothing
+    // until the app charges for AI use: a failed charge is logged and
+    // left to the sweep (`aiChargeSweep`), and never loses the cost row.
+    await chargeCostRowQuietly(row);
     return row;
   } catch (err) {
     logger.error('Failed to persist AiCostLog row', {

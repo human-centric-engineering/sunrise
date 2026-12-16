@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 // Only the network is faked: the real parseApiResponse and server-load run.
 vi.mock('@/lib/api/server-fetch', async (importOriginal) => ({
@@ -47,6 +47,14 @@ vi.mock('@/lib/tenancy/context', async (importOriginal) => ({
   isMultiTenant: () => multi.on,
 }));
 
+// No way of charging for AI unless a test chooses one (§144 t-1219): the page
+// as it was before the AI sections.
+const charging = vi.hoisted(() => ({ way: null as 'prepaid_unit' | null }));
+vi.mock('@/lib/billing/plans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/plans')>()),
+  aiCharging: () => (charging.way ? { way: charging.way } : null),
+}));
+
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
     <a href={href}>{children}</a>
@@ -72,6 +80,7 @@ const POLICY_PATH = `/api/v1/admin/orgs/${ID}/providers`;
 const PROVIDERS_PATH = '/api/v1/admin/orchestration/providers?page=1&limit=100';
 const USAGE_PATH = `/api/v1/admin/orchestration/costs/orgs?orgId=${ID}`;
 const PRIVACY_PATH = `/api/v1/admin/orgs/${ID}/privacy`;
+const PRIVACY_SERVICES_PATH = `/api/v1/admin/orgs/${ID}/privacy-services`;
 const ENTITLEMENTS_PATH = `/api/v1/admin/orgs/${ID}/entitlements`;
 const METERS_PATH = `/api/v1/admin/orgs/${ID}/meters`;
 const PLAN_PATH = `/api/v1/admin/orgs/${ID}/plan`;
@@ -83,6 +92,18 @@ const PRIVACY = {
   unreadable: false,
   minimumMode: null,
   protectedTerms: [],
+};
+
+/** An app with no outside privacy service, as vanilla Sunrise (§128 t-1248). */
+const NO_PRIVACY_SERVICES = {
+  orgId: ID,
+  unrestricted: false,
+  enforced: true,
+  unreadable: false,
+  approved: [],
+  jurisdictions: null,
+  appInitFailed: false,
+  services: [],
 };
 
 /** An install whose app registers no entitlement switch, as vanilla Sunrise (§135 t-1033). */
@@ -133,6 +154,7 @@ const NO_PLANS = {
 /** What each path answers when a test does not name it. */
 const DEFAULTS: Record<string, unknown> = {
   [PRIVACY_PATH]: PRIVACY,
+  [PRIVACY_SERVICES_PATH]: NO_PRIVACY_SERVICES,
   [ENTITLEMENTS_PATH]: NO_SWITCHES,
   [METERS_PATH]: SEATS_ONLY,
   [PLAN_PATH]: NO_PLANS,
@@ -180,6 +202,7 @@ describe('OrgPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     multi.on = false;
+    charging.way = null;
   });
 
   it('renders the org and its approved providers for editing', async () => {
@@ -467,6 +490,63 @@ describe('OrgPage', () => {
       expect(screen.queryByTestId('org-privacy-terms')).not.toBeInTheDocument();
       // The rest of the page still renders.
       expect(screen.getByRole('checkbox', { name: /Anthropic/ })).toBeChecked();
+    });
+  });
+
+  describe('Privacy services (§128 t-1248)', () => {
+    it('reads the org’s outside services and shows the card beside the providers', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PRIVACY_SERVICES_PATH]: {
+          ...NO_PRIVACY_SERVICES,
+          approved: ['acme.comprehend'],
+          services: [
+            {
+              id: 'acme.comprehend',
+              kind: 'detector',
+              jurisdiction: 'US',
+              approved: true,
+              permitted: true,
+            },
+          ],
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      const heading = screen.getByRole('heading', { name: 'Privacy services' });
+      // Between the approved providers and the LLM privacy settings.
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+      const at = headings.indexOf('Privacy services');
+      expect(headings[at - 1]).toBe('Approved providers');
+      expect(headings[at + 1]).toBe('LLM privacy');
+      expect(heading).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /acme\.comprehend/ })).toBeChecked();
+    });
+
+    it('says the app has nothing to approve on vanilla Sunrise', async () => {
+      serve({ [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS });
+      render(await OrgPage({ params }));
+      expect(
+        screen.getByText(
+          'This app sends text to no outside privacy service, so there is nothing to approve.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('says the services could not be loaded rather than offer an empty list', async () => {
+      serve({
+        [ORG_PATH]: ORG,
+        [POLICY_PATH]: POLICY,
+        [PROVIDERS_PATH]: PROVIDERS,
+        [PRIVACY_SERVICES_PATH]: 500,
+      });
+      render(await OrgPage({ params }));
+      expect(
+        screen.getByText('The privacy services could not be loaded. Reload the page to try again.')
+      ).toBeInTheDocument();
     });
   });
 
@@ -795,6 +875,417 @@ describe('OrgPage', () => {
       expect(vi.mocked(serverFetch).mock.calls.map(([path]) => path)).not.toContainEqual(
         expect.stringContaining('/api/v1/admin/subdomains')
       );
+    });
+  });
+
+  describe('AI pricing and balance (§144 t-1219)', () => {
+    const PRICING_PATH = `/api/v1/admin/orgs/${ID}/pricing-terms`;
+    const PRICE_BOOK_PATH = '/api/v1/admin/billing/price-book';
+    const VERSION_PATH = '/api/v1/admin/billing/price-book/ver-3';
+    const BALANCE_PATH = `/api/v1/admin/orgs/${ID}/balance`;
+    const TOP_UP_PATH = `/api/v1/orgs/${ID}/billing/top-up`;
+
+    const PRICING = {
+      orgId: ID,
+      terms: [],
+      current: {
+        versionId: 'ver-3',
+        versionNumber: 3,
+        pinned: false,
+        lateVersion: false,
+        tierKey: 'standard',
+        missingTierKey: null,
+        markupBps: 2000,
+        markupOverridden: false,
+        ownKeyFeeBps: null,
+      },
+      mayChange: true,
+    };
+    const PRICE_BOOK = {
+      versions: [
+        { id: 'ver-3', number: 3, status: 'PUBLISHED' },
+        { id: 'ver-4', number: 4, status: 'DRAFT' },
+      ],
+    };
+    const VERSION = {
+      content: { tiers: [{ key: 'standard', label: 'Standard house tier', markupBps: 2000 }] },
+    };
+    const BALANCE = {
+      orgId: ID,
+      mayChange: true,
+      unit: { key: 'credit', singular: 'credit', plural: 'credits' },
+      account: {
+        currency: 'gbp',
+        balanceMicros: '1240500000',
+        chargedThrough: '2026-12-01T00:00:00.000Z',
+        createdAt: '2026-06-01T10:00:00.000Z',
+      },
+      spendableMicros: '1240500000',
+      currency: 'gbp',
+      reserveMicros: '5000000',
+      orgSeesGrantReason: true,
+      worth: null,
+      lots: [],
+      waitingCharges: [],
+      waitingChargesTotal: 0,
+      refundRecords: [],
+      entries: [],
+      nextCursor: null,
+    };
+    const TOP_UP = {
+      available: true,
+      unavailable: null,
+      state: 'off',
+      settings: {
+        enabled: false,
+        thresholdMicros: null,
+        packKey: null,
+        monthlyMaximumMinor: null,
+        maximumIncludesTax: false,
+        pausedAt: null,
+        dueAt: null,
+      },
+      inFlight: null,
+      month: { from: '2026-12-01', to: '2027-01-01', chargedMinor: '0', maximumMinor: null },
+      consent: null,
+      packs: [],
+      currency: 'gbp',
+      terms: null,
+      termsUnavailable: null,
+      agreedBy: null,
+      mayChange: true,
+    };
+    const PLAN_ON = {
+      ...NO_PLANS,
+      enabled: true,
+      multiTenant: true,
+      plans: [
+        {
+          key: 'pro',
+          label: 'Pro',
+          description: '',
+          priced: false,
+          switches: { reports: true },
+          meterLimits: { seats: 25 },
+          aiBudgetUsd: 100,
+          decidesAiBudget: true,
+        },
+      ],
+    };
+    const SWITCHES_ON = {
+      ...NO_SWITCHES,
+      nothingSet: false,
+      switches: [
+        {
+          key: 'reports',
+          label: 'Reports',
+          description: '',
+          whenNothingSet: false,
+          on: true,
+          atDefault: false,
+        },
+      ],
+    };
+
+    const BASE = { [ORG_PATH]: ORG, [POLICY_PATH]: POLICY, [PROVIDERS_PATH]: PROVIDERS };
+    const prepaidBodies = {
+      ...BASE,
+      [PRICING_PATH]: PRICING,
+      [PRICE_BOOK_PATH]: PRICE_BOOK,
+      [VERSION_PATH]: VERSION,
+      [BALANCE_PATH]: BALANCE,
+      [TOP_UP_PATH]: TOP_UP,
+    };
+
+    const fetched = () => vi.mocked(serverFetch).mock.calls.map((call) => call[0]);
+    const headings = () =>
+      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+
+    it('fetches nothing new and shows no AI section when the app chose no way to charge', async () => {
+      serve(BASE);
+
+      render(await OrgPage({ params }));
+
+      // The same requests as before this feature, and no others.
+      expect([...fetched()].sort()).toEqual(
+        [
+          ORG_PATH,
+          POLICY_PATH,
+          PROVIDERS_PATH,
+          USAGE_PATH,
+          PRIVACY_PATH,
+          PRIVACY_SERVICES_PATH,
+          ENTITLEMENTS_PATH,
+          METERS_PATH,
+          PLAN_PATH,
+        ].sort()
+      );
+      expect(screen.queryByRole('heading', { name: 'AI pricing' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'AI balance' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-pricing')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-balance')).not.toBeInTheDocument();
+    });
+
+    it('ignores the ledger query when the app chose no way to charge', async () => {
+      serve(BASE);
+
+      render(await OrgPage({ params, searchParams: Promise.resolve({ ledger: 'ai_use' }) }));
+
+      expect(fetched().some((path) => path.includes('balance'))).toBe(false);
+    });
+
+    it('shows both sections between Plan and Entitlements, and asks for the balance and top-up', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PLAN_PATH]: PLAN_ON, [ENTITLEMENTS_PATH]: SWITCHES_ON });
+
+      render(await OrgPage({ params }));
+
+      const shown = headings();
+      expect(shown.indexOf('Plan')).toBeGreaterThan(-1);
+      expect(shown.indexOf('AI pricing')).toBe(shown.indexOf('Plan') + 1);
+      expect(shown.indexOf('AI balance')).toBe(shown.indexOf('AI pricing') + 1);
+      expect(shown.indexOf('Entitlements')).toBe(shown.indexOf('AI balance') + 1);
+
+      expect(fetched()).toEqual(
+        expect.arrayContaining([
+          PRICING_PATH,
+          PRICE_BOOK_PATH,
+          VERSION_PATH,
+          BALANCE_PATH,
+          TOP_UP_PATH,
+        ])
+      );
+      // One request each, not one per row.
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
+
+      expect(screen.getByTestId('staff-balance-amount')).toHaveTextContent('1,240.5 credits');
+      expect(screen.getByTestId('staff-top-up-line')).toHaveTextContent('Automatic top-up is off.');
+      // The tier's label comes from the version the org is on.
+      expect(screen.getByText('Standard house tier, 20% markup')).toBeInTheDocument();
+    });
+
+    it('lists the org’s waiting AI charges from the balance read, asking for nothing more (t-1233)', async () => {
+      charging.way = 'prepaid_unit';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: {
+          ...BALANCE,
+          waitingCharges: [
+            {
+              costLogId: 'cost-1',
+              operation: 'chat',
+              activityKey: null,
+              occurredAt: '2026-12-09T09:30:00.000Z',
+              firstFailedAt: '2026-12-09T09:31:00.000Z',
+              lastFailedAt: '2026-12-10T09:31:00.000Z',
+              lastError: 'P2034',
+            },
+          ],
+          waitingChargesTotal: 1,
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('org-waiting-charges')).toHaveTextContent('1 AI charge waiting');
+      expect(fetched().filter((path) => path.includes('waiting'))).toEqual([]);
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
+    });
+
+    it('lists the refunds waiting for a decision from the balance read, asking for nothing more (t-1239)', async () => {
+      charging.way = 'prepaid_unit';
+      serve({
+        ...prepaidBodies,
+        [BALANCE_PATH]: {
+          ...BALANCE,
+          refundRecords: [
+            {
+              id: 'rev-1',
+              kind: 'REFUND',
+              amountMinor: '2000',
+              currency: 'gbp',
+              reason: null,
+              note: null,
+              learnedAt: '2026-12-12T09:30:00.000Z',
+              failedAt: null,
+              removedMicros: null,
+              payment: {
+                id: 'pay-1',
+                packKey: 'starter',
+                topUp: false,
+                currency: 'gbp',
+                amountMinor: '4000',
+              },
+              credits: null,
+            },
+          ],
+        },
+      });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('org-refund-decisions')).toHaveTextContent(
+        '1 refund waiting for a decision'
+      );
+      expect(fetched().filter((path) => path.includes('refund'))).toEqual([]);
+      expect(fetched().filter((path) => path === BALANCE_PATH)).toHaveLength(1);
+    });
+
+    it('filters and pages the movements from ?ledger= and ?ledgerBefore=', async () => {
+      charging.way = 'prepaid_unit';
+      const filtered = `${BALANCE_PATH}?group=ai_use&cursor=abc`;
+      serve({ ...prepaidBodies, [filtered]: { ...BALANCE, nextCursor: 'next1' } });
+
+      render(
+        await OrgPage({
+          params,
+          searchParams: Promise.resolve({ ledger: 'ai_use', ledgerBefore: 'abc' }),
+        })
+      );
+
+      expect(fetched()).toContain(filtered);
+      expect(fetched()).not.toContain(BALANCE_PATH);
+      const here = `/admin/orgs/${ID}`;
+      expect(screen.getByRole('link', { name: 'Older' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=ai_use&ledgerBefore=next1#ai-balance`
+      );
+      // Back to the first page keeps the filter.
+      expect(screen.getByRole('link', { name: 'Newest' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=ai_use#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute(
+        'href',
+        `${here}#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'Refunds and disputes' })).toHaveAttribute(
+        'href',
+        `${here}?ledger=refunds_disputes#ai-balance`
+      );
+      expect(screen.getByRole('link', { name: 'AI use' })).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('offers no Newest link on the first page, and no Older when there are no more', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      expect(screen.queryByRole('link', { name: 'Newest' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Older' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute('aria-current', 'true');
+    });
+
+    it.each([
+      ['an unknown ledger kind', { ledger: 'bogus' }],
+      ['a repeated ledger kind', { ledger: ['ai_use', 'expiry'] }],
+      ['a cursor that is not an entry id', { ledgerBefore: 'Bad Cursor!' }],
+      ['a repeated cursor', { ledgerBefore: ['abc', 'def'] }],
+      ['an over-long cursor', { ledgerBefore: 'a'.repeat(65) }],
+    ])('ignores %s', async (_name, searchParams) => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params, searchParams: Promise.resolve(searchParams) }));
+
+      expect(fetched().filter((path) => path.includes('/balance'))).toEqual([BALANCE_PATH]);
+    });
+
+    it('links the CSV export for this org, from the start, not its account’s creation which an earlier entry can precede, to tomorrow', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      const href = screen.getByRole('link', { name: 'Download as CSV' }).getAttribute('href');
+      expect(href).toMatch(
+        new RegExp(
+          `^/api/v1/admin/billing/ledger/export\\?orgId=${ID}&from=2000-01-01&to=\\d{4}-\\d{2}-\\d{2}$`
+        )
+      );
+      const to = new Date(`${href?.split('to=')[1]}T00:00:00.000Z`).getTime();
+      expect(to).toBeGreaterThan(Date.now());
+      expect(to - Date.now()).toBeLessThanOrEqual(48 * 60 * 60 * 1000);
+    });
+
+    it('says the pricing could not be loaded, and still shows the balance', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PRICING_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(
+        screen.getByText("The org's AI pricing could not be loaded. Reload the page to try again.")
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-pricing')).not.toBeInTheDocument();
+      expect(screen.getByTestId('staff-balance-amount')).toBeInTheDocument();
+      expect(logger.error).toHaveBeenCalledWith(expect.any(String), undefined, {
+        path: PRICING_PATH,
+        status: 500,
+        code: 'INTERNAL_ERROR',
+      });
+    });
+
+    it('says the balance could not be loaded, and still shows the pricing', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [BALANCE_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(
+        screen.getByText("The org's AI balance could not be loaded. Reload the page to try again.")
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('org-ai-balance')).not.toBeInTheDocument();
+      expect(screen.getByTestId('org-ai-pricing')).toBeInTheDocument();
+    });
+
+    it('shows the balance with a "could not be loaded" top-up line when only the top-up fails', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [TOP_UP_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByTestId('staff-top-up-line')).toHaveTextContent(
+        'Automatic top-up could not be loaded.'
+      );
+      expect(screen.getByTestId('staff-balance-amount')).toBeInTheDocument();
+    });
+
+    it('names the tier by its key when the version’s tiers could not be loaded', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [VERSION_PATH]: 500 });
+
+      render(await OrgPage({ params }));
+
+      expect(screen.getByText('standard, 20% markup')).toBeInTheDocument();
+    });
+
+    it('does not ask for the version’s tiers when the org has no current version', async () => {
+      charging.way = 'prepaid_unit';
+      serve({ ...prepaidBodies, [PRICING_PATH]: { ...PRICING, current: null } });
+
+      render(await OrgPage({ params }));
+
+      expect(fetched()).not.toContain(VERSION_PATH);
+      expect(screen.getAllByText('No price list is published yet')).toHaveLength(4);
+    });
+
+    it('offers only published versions to pin to', async () => {
+      charging.way = 'prepaid_unit';
+      serve(prepaidBodies);
+
+      render(await OrgPage({ params }));
+
+      const pin = within(screen.getByTestId('pricing-row-version_pin')).getByRole('button', {
+        name: 'Pin to a version',
+      });
+      fireEvent.click(pin);
+      const options = within(screen.getByRole('dialog'))
+        .getAllByRole('option')
+        .map((option) => option.textContent);
+      // Version 4 is a draft.
+      expect(options).toEqual(['Follow the current version', 'Version 3']);
     });
   });
 });

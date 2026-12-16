@@ -4,6 +4,11 @@ import { notFound, redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 
 import { BillingSummary, type OrgBillingView } from '@/components/admin/billing/billing-summary';
+import {
+  OrgAiBilling,
+  type OrgAiBillingData,
+} from '@/components/admin/billing/prepaid/org-ai-billing';
+import type { OrgBalanceJson, TopUpJson } from '@/components/admin/billing/prepaid/types';
 import { SignupPlanNotice } from '@/components/admin/billing/signup-plan-notice';
 import { SignupPlanTakeUp } from '@/components/admin/billing/signup-plan-take-up';
 import { API } from '@/lib/api/endpoints';
@@ -11,12 +16,41 @@ import { AUTH_LANDING_ROUTE } from '@/lib/auth-landing/route';
 import { loadServerData } from '@/lib/api/server-load';
 import { requestActingOrg } from '@/lib/auth/admin-page-viewer';
 import { billingEnabled } from '@/lib/billing/config';
+import { aiCharging } from '@/lib/billing/plans';
 import { ORG_BILLING_PAGE_PATH, SIGNUP_PLAN_QUERY } from '@/lib/billing/routes';
 import { logger } from '@/lib/logging';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { Note } from '@/components/admin/page-parts/note';
 import { PageHeader } from '@/components/admin/page-parts/page-header';
 import { SectionCard } from '@/components/admin/page-parts/section-card';
+
+/** The activity's paging cursor in the URL: an entry id. */
+const ACTIVITY_QUERY = 'activity';
+const CURSOR_PATTERN = /^[a-z0-9]{1,64}$/;
+
+/**
+ * The AI part of the page (§144 t-1219), loaded from its routes: the org's
+ * balance with automatic top-up. `null` when the app does not charge for AI
+ * use, so the page is as it was.
+ */
+async function loadAiBilling(
+  orgId: string,
+  cursor: string | null
+): Promise<{ data: OrgAiBillingData; nextCursor: string | null } | null> {
+  if (!aiCharging()) return null;
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  const [balance, topUp] = await Promise.all([
+    loadServerData<OrgBalanceJson>(`${API.ORGS.billingBalance(orgId)}${query}`),
+    loadServerData<TopUpJson>(API.ORGS.billingTopUp(orgId)),
+  ]);
+  return {
+    data: {
+      balance: balance.ok ? balance.data : null,
+      topUp: topUp.ok ? topUp.data : null,
+    },
+    nextCursor: balance.ok ? balance.data.nextCursor : null,
+  };
+}
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.billing');
@@ -29,11 +63,12 @@ export async function generateMetadata(): Promise<Metadata> {
  * Org-tier: the org's OWNER and ADMIN open it for the org they act in, and a
  * platform admin for the org they are in. A thin shell over
  * `GET /api/v1/orgs/[id]/billing`, which says what the viewer may do: the
- * OWNER gets the checkout and portal buttons, everyone else the same page
- * read-only. It is where the provider sends the owner back to after a
+ * viewer who may buy (`mayChange`: the OWNER, unless the app says otherwise)
+ * gets the checkout and portal buttons, everyone else the same page
+ * read-only. It is where the provider sends the buyer back to after a
  * checkout (`?checkout=success|cancelled`) or the portal, and where a signup
  * that chose a paid plan goes on to (`?signup=plan`, §139 t-1096), which
- * starts its checkout. While that plan waits, the page offers it to the owner
+ * starts its checkout. While that plan waits, the page offers it to the buyer
  * (`signupPlan` in the read), until a subscription starts or they choose
  * another.
  *
@@ -41,6 +76,14 @@ export async function generateMetadata(): Promise<Metadata> {
  * `billing_off`, and its sidebar item is hidden. Billing that cannot be
  * loaded says so in its place, never as "no plan"; `loadServerData` logs the
  * failure (#518).
+ *
+ * Below the plan, the org's AI billing (§144 t-1219): its balance, packs,
+ * automatic top-up and activity (`GET …/billing/balance` and
+ * `…/billing/top-up`), each section shown unless the app's display settings
+ * turn it off. The buy and top-up controls follow the server's `mayChange`,
+ * never a role. While the app does not charge for AI use, nothing is
+ * loaded and the page is as it was. A pack bought comes back here with
+ * `?pack=success|cancelled`; `?activity=` pages the activity.
  */
 export default async function BillingPage({
   searchParams,
@@ -60,11 +103,23 @@ export default async function BillingPage({
   const orgReadFailed = acting === 'failed';
   const org = orgReadFailed ? null : acting;
   const t = await getTranslations('admin.billing');
+  const tAi = await getTranslations('admin.billing.prepaid.balance');
   const result =
     org && org.id !== INSTALL_ORG_ID
       ? await loadServerData<OrgBillingView>(API.ORGS.billing(org.id))
       : null;
   const returned = query.checkout;
+  const pack = query.pack;
+  const rawCursor = query[ACTIVITY_QUERY];
+  const cursor = typeof rawCursor === 'string' && CURSOR_PATTERN.test(rawCursor) ? rawCursor : null;
+  const ai =
+    org && org.id !== INSTALL_ORG_ID && result?.ok ? await loadAiBilling(org.id, cursor) : null;
+  // Only read once the AI part is shown: with AI charging off nothing changes.
+  const planLabels: Record<string, string> = {};
+  if (ai && result?.ok) {
+    for (const plan of result.data.plans) planLabels[plan.key] = plan.label;
+    if (result.data.plan?.label) planLabels[result.data.plan.key] = result.data.plan.label;
+  }
   // Sent here to take up the plan the signup chose (§139 t-1096), or back
   // from doing so with what happened.
   const signup = query[SIGNUP_PLAN_QUERY.key];
@@ -93,6 +148,15 @@ export default async function BillingPage({
           </Link>
         </Note>
       )}
+      {ai && pack === 'success' && (
+        <Note role="status">
+          {tAi('returned')}{' '}
+          <Link href={ORG_BILLING_PAGE_PATH} className="underline">
+            {tAi('refresh')}
+          </Link>
+        </Note>
+      )}
+      {ai && pack === 'cancelled' && <Note role="status">{tAi('cancelled')}</Note>}
       {returned === 'cancelled' && <Note role="status">{t('checkoutCancelled')}</Note>}
 
       {/* The signup's continuation: start the paid plan's checkout at once. */}
@@ -137,7 +201,23 @@ export default async function BillingPage({
           <p className="text-muted-foreground text-sm">{t('installOrg')}</p>
         </SectionCard>
       ) : result?.ok ? (
-        <BillingSummary billing={result.data} />
+        <>
+          <BillingSummary billing={result.data} />
+          {ai && org && (
+            <OrgAiBilling
+              orgId={org.id}
+              orgName={org.name}
+              data={ai.data}
+              planLabels={planLabels}
+              olderHref={
+                ai.nextCursor
+                  ? `${ORG_BILLING_PAGE_PATH}?${ACTIVITY_QUERY}=${encodeURIComponent(ai.nextCursor)}#activity`
+                  : null
+              }
+              newestHref={cursor ? `${ORG_BILLING_PAGE_PATH}#activity` : null}
+            />
+          )}
+        </>
       ) : result && result.failure.kind === 'failed' && result.failure.status === 403 ? (
         // Refused, not failed: reloading would not help.
         <SectionCard as="div">

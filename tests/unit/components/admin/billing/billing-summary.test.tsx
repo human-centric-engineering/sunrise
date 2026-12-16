@@ -63,6 +63,7 @@ function billing(overrides: Partial<OrgBillingView> = {}): OrgBillingView {
       { key: 'team', label: 'Team', description: 'For bigger teams', current: false },
     ],
     mayChange: true,
+    whoMayBuy: 'owner',
     portalAvailable: true,
     customerElsewhere: false,
     installOrg: false,
@@ -211,6 +212,127 @@ describe('BillingSummary', () => {
         screen.getByText(/An owner of this organisation can change the card/)
       ).toBeInTheDocument();
       expect(screen.queryByText(/open Manage billing/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('for a viewer who may not buy, under an app’s own answer (t-1228)', () => {
+    /** Every sentence on the page, for what it must not say. */
+    const pageText = () => document.body.textContent ?? '';
+
+    it('names no owner, and tells them they cannot buy rather than who can', () => {
+      render(
+        <BillingSummary
+          billing={billing({
+            mayChange: false,
+            whoMayBuy: 'app',
+            subscription: { ...billing().subscription!, providerManaged: false },
+          })}
+        />
+      );
+
+      expect(
+        screen.getByText('You cannot buy a plan or change how this organisation pays.')
+      ).toBeInTheDocument();
+      expect(pageText()).not.toMatch(/owner/i);
+      expect(screen.queryAllByRole('button')).toEqual([]);
+    });
+
+    it('says a payment failed without naming the owner or sending them to Manage billing', () => {
+      render(
+        <BillingSummary
+          billing={billing({
+            mayChange: false,
+            whoMayBuy: 'app',
+            subscription: { ...billing().subscription!, status: 'PAST_DUE' },
+          })}
+        />
+      );
+
+      expect(screen.getByText(/The last payment failed/)).toHaveTextContent(
+        'The last payment failed. The payment provider is trying again, and you keep your plan in the meantime.'
+      );
+      expect(pageText()).not.toMatch(/owner|open Manage billing|change the card/i);
+    });
+
+    it('says a first payment is awaited without telling them to choose the plan again', () => {
+      render(
+        <BillingSummary
+          billing={billing({
+            mayChange: false,
+            whoMayBuy: 'app',
+            subscription: { ...billing().subscription!, status: 'INCOMPLETE' },
+          })}
+        />
+      );
+
+      expect(
+        screen.getByText('Nothing changes until the first payment goes through.')
+      ).toBeInTheDocument();
+      expect(pageText()).not.toMatch(/owner|choose the plan again/i);
+    });
+
+    it('tells a viewer who may buy under the app’s answer to retry, without naming the owner', () => {
+      render(
+        <BillingSummary
+          billing={billing({
+            whoMayBuy: 'app',
+            subscription: { ...billing().subscription!, status: 'INCOMPLETE' },
+          })}
+        />
+      );
+
+      expect(screen.getByText(/choose the plan again to retry/)).toBeInTheDocument();
+      expect(pageText()).not.toMatch(/owner/i);
+    });
+  });
+
+  it('tells a buyer under Sunrise’s rule to retry, not that an owner can (t-1228 review)', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          whoMayBuy: 'owner',
+          subscription: { ...billing().subscription!, status: 'INCOMPLETE' },
+        })}
+      />
+    );
+
+    expect(
+      screen.getByText(/If it did not go through, choose the plan again to retry/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/an owner can choose/)).not.toBeInTheDocument();
+  });
+
+  it('does not tell a buyer to choose the plan again while the subscription is at another provider', () => {
+    render(
+      <BillingSummary
+        billing={billing({
+          subscription: { ...billing().subscription!, status: 'INCOMPLETE', elsewhere: true },
+        })}
+      />
+    );
+
+    expect(
+      screen.getByText('Nothing changes until the first payment goes through.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/choose the plan again/)).not.toBeInTheDocument();
+  });
+
+  describe('for a viewer who may not buy, under Sunrise’s rule (t-1228)', () => {
+    it('still says only an owner can, which is the rule', () => {
+      render(
+        <BillingSummary
+          billing={billing({
+            mayChange: false,
+            whoMayBuy: 'owner',
+            subscription: { ...billing().subscription!, status: 'INCOMPLETE' },
+          })}
+        />
+      );
+
+      expect(screen.getByText(/Only an owner of this organisation/)).toBeInTheDocument();
+      expect(screen.getByText(/an owner can choose the plan again/)).toBeInTheDocument();
+      expect(screen.queryByText(/You cannot buy a plan/)).not.toBeInTheDocument();
+      expect(screen.queryAllByRole('button')).toEqual([]);
     });
   });
 

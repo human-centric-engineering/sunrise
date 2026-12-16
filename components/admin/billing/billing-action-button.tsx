@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * A button on the billing page that sends the owner to the payment
+ * A button on the billing page that sends the buyer to the payment
  * provider's own pages (§139 t-1095): a checkout for one plan, or the
  * customer portal. It asks the route for the URL, then the browser goes
  * there. A refusal shows beside the button (`<SaveError>`), in the route's
  * words: "already subscribed", "price not set up", and so on.
  *
- * Shown to the org's OWNER only, by the page; the routes refuse anyone else
+ * Shown only to a viewer who may buy (`mayChange`), by the page; the routes refuse anyone else
  * whatever this renders.
  */
 

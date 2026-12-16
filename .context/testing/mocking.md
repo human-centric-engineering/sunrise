@@ -87,6 +87,8 @@ tests in the same file.
 
 **When to use**: Unit tests requiring database operations WITHOUT real database.
 
+**The database is closed too (#924).** `tests/setup.ts` replaces `@/lib/db/client` with a guard (`tests/helpers/db-guard.ts`). Importing it is fine — many modules import the client and never call it. Touching a model delegate (`prisma.user`) or a `$` method throws, and the setup's `afterEach` then fails the test, even if a helper's `catch` swallowed the throw. A per-file `vi.mock('@/lib/db/client', …)` replaces the guard; a test of the client module itself reads past it with `vi.doUnmock('@/lib/db/client')` (see `tests/unit/lib/db/client.test.ts`).
+
 **For integration tests**: Same pattern — mock Prisma. There is no testcontainer setup in this repo today. Integration tests under `tests/integration/` invoke the route handler directly with a `NextRequest` and mock Prisma, auth, rate limit, IP, and logger — they exercise the full request → validation → auth wrapper → handler → response chain without going over HTTP or hitting a real database. Canonical example: `tests/integration/api/v1/admin/orchestration/executions.list.test.ts`. See `.context/testing/overview.md` § Integration Tests for the standard mock set, and § Testcontainers (Future) for the intended-but-not-yet-built real-DB path.
 
 ### Basic Setup

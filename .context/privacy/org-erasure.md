@@ -78,6 +78,21 @@ Then one transaction, in this order, and then a storage sweep:
    model whose `Org` relation is missing or declares neither `Cascade` nor
    `SetNull` (§109 t-737).
 
+   **Financial records are detached, kept, then deleted** (§144). An erased
+   org's ledger entries, lots, payments, refund records (t-1239) and top-up
+   consents are `SetNull`, as its cost rows are. The daily
+   `financialRecordRetention` job deletes the detached entries, lots,
+   payments, refund records and top-up consents once they are older than the
+   app's period (a consent by when it ended, t-1236; a refund record by when
+   it was learned of, and a payment only once no record names it, t-1239): `setFinancialRecordRetention({ years })` in `initAppBilling()`,
+   seven years when it declares none (t-1230). Seven years is a starting
+   point, not advice: each operator confirms the period its own country and
+   business ask for. A shorter period deletes, for good, every detached
+   record older than it at the job's next run, and each run logs how many of
+   each it deleted and the cutoff. A run after the app's billing init failed
+   deletes nothing. See
+   [Prepaid balances: Privacy](../billing/prepaid-balances.md#privacy-export-and-erasure).
+
    Two things about the cascade were measured, not assumed (§106 t-730),
    against Postgres as the restricted role with the policies on. First, an
    org holding knowledge documents erases cleanly, though

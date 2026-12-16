@@ -37,6 +37,7 @@ vi.mock('@/lib/orchestration/hooks/registry', () => ({ processPendingHookRetries
 vi.mock('@/lib/orchestration/engine/execution-reaper', () => ({ reapZombieExecutions: vi.fn() }));
 vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   backfillMissingEmbeddings: vi.fn(),
+  removeSwitchedOutMessageEmbeddings: vi.fn(),
 }));
 vi.mock('@/lib/orchestration/retention', () => ({
   enforceRetentionPolicies: vi.fn(),
@@ -50,6 +51,35 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 }));
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
 vi.mock('@/lib/waitlist/retention', () => ({ runWaitlistRetention: vi.fn() }));
+// The financial-record prune's result is what its foundWork reads (t-1217);
+// balanceExpiry stays real.
+const mockPruneFinancial = vi.hoisted(() => vi.fn());
+// The top-up job's result is what its foundWork reads (t-1218).
+const mockTopUps = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 })
+);
+vi.mock('@/lib/billing/balance/top-up-job', () => ({ balanceTopUps: mockTopUps }));
+// The not-known settle job's result is what its foundWork reads (t-1240).
+const SETTLE_IDLE = { exempt: 0, charged: 0, settled: 0, failed: 0, waiting: false };
+const mockSettle = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/billing/balance/settle-unknown', () => ({ settleUnknownCharges: mockSettle }));
+// The embedding switch job's result is what its foundWork reads (§132 t-1252).
+const SWITCH_IDLE = {
+  switchId: null,
+  embedded: 0,
+  failed: 0,
+  groupErrors: 0,
+  becameReady: false,
+  skipped: 'no_switch',
+};
+const mockSwitchJob = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
+  runEmbeddingSwitchJob: mockSwitchJob,
+}));
+vi.mock('@/lib/billing/balance/expiry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/balance/expiry')>()),
+  pruneDetachedFinancialRecords: mockPruneFinancial,
+}));
 
 import { logger } from '@/lib/logging';
 import { runWaitlistRetention } from '@/lib/waitlist/retention';
@@ -60,7 +90,10 @@ import {
 import { processPendingRetries } from '@/lib/orchestration/webhooks/dispatcher';
 import { processPendingHookRetries } from '@/lib/orchestration/hooks/registry';
 import { reapZombieExecutions } from '@/lib/orchestration/engine/execution-reaper';
-import { backfillMissingEmbeddings } from '@/lib/orchestration/chat/message-embedder';
+import {
+  backfillMissingEmbeddings,
+  removeSwitchedOutMessageEmbeddings,
+} from '@/lib/orchestration/chat/message-embedder';
 import {
   enforceRetentionPolicies,
   enforceSystemRetentionPolicies,
@@ -130,6 +163,16 @@ function contextsSeenBy(task: (typeof ALL_TASKS)[number]): Array<string | null |
 
 /** Every task reporting "nothing found" — the idle deployment this feature targets. */
 function mockIdleTasks(): void {
+  mockPruneFinancial.mockResolvedValue({
+    entriesDeleted: 0,
+    lotsDeleted: 0,
+    paymentsDeleted: 0,
+    reversalsDeleted: 0,
+    consentsDeleted: 0,
+  });
+  mockTopUps.mockResolvedValue({ charged: 0, askedAgain: 0, fetched: 0, failed: 0, atMaximum: 0 });
+  mockSettle.mockResolvedValue(SETTLE_IDLE);
+  mockSwitchJob.mockResolvedValue(SWITCH_IDLE);
   vi.mocked(processPendingRetries).mockResolvedValue(0);
   vi.mocked(processPendingHookRetries).mockResolvedValue(0);
   vi.mocked(processOrphanedExecutions).mockResolvedValue({
@@ -148,6 +191,7 @@ function mockIdleTasks(): void {
     skipped: 0,
     filledBatch: false,
   });
+  vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(0);
   vi.mocked(enforceRetentionPolicies).mockResolvedValue(RETENTION_IDLE);
   vi.mocked(runWaitlistRetention).mockResolvedValue({
     unconfirmedDeleted: 0,
@@ -197,10 +241,16 @@ describe('PLATFORM_JOB_NAMES', () => {
       'signupPlans',
       'usageReports',
       'usageNotices',
+      'aiChargeSweep',
+      'balanceExpiry',
+      'financialRecordRetention',
+      'balanceTopUps',
+      'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 
-  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep and the usage-report and usage-notice jobs run as system (§108)', () => {
+  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep, the usage-report and usage-notice jobs, the financial-record prune and the not-known settle run as system (§108)', () => {
     // Every task that touches a tenant-owned table is per-org: under the
     // system scope nothing is stamped, and the reaper, recovery, the scheduler
     // and the evaluation worker all CREATE rows. The system tasks are the
@@ -211,7 +261,8 @@ describe('PLATFORM_JOB_NAMES', () => {
     // orgs a failed signup left, one DELETE over the org table (t-1062); and
     // the signup-plan sweep, one select of the few orgs waiting on one (t-1096);
     // and the usage-report and usage-notice jobs, which select the few
-    // records with something to do and act as each org (t-1097).
+    // records with something to do and act as each org (t-1097); and the
+    // prune of an erased org's financial records, which have no org (t-1216).
     const scopes = PLATFORM_JOBS.map((job) => [job.name, job.scope] as const);
 
     expect(scopes).toEqual([
@@ -232,6 +283,14 @@ describe('PLATFORM_JOB_NAMES', () => {
       ['signupPlans', { system: expect.stringContaining('signupPlans') }],
       ['usageReports', { system: expect.stringContaining('usageReports') }],
       ['usageNotices', { system: expect.stringContaining('usageNotices') }],
+      ['aiChargeSweep', 'per-org'],
+      ['balanceExpiry', 'per-org'],
+      ['financialRecordRetention', { system: expect.stringContaining('financialRecordRetention') }],
+      ['balanceTopUps', 'per-org'],
+      ['aiChargeSettle', { system: expect.stringContaining('aiChargeSettle') }],
+      // It enters each org's scope itself, through forEachOrg, after taking
+      // the one switch's lease (§132 t-1252).
+      ['embeddingSwitch', { system: expect.stringContaining('embeddingSwitch') }],
     ]);
   });
 
@@ -247,6 +306,10 @@ describe('PLATFORM_JOB_NAMES', () => {
       'hookRetries',
       'evaluationRuns',
       'pendingErasures',
+      'aiChargeSweep',
+      'balanceTopUps',
+      'aiChargeSettle',
+      'embeddingSwitch',
     ]);
   });
 });
@@ -377,12 +440,79 @@ describe('runDuePlatformJobs', () => {
   });
 });
 
+describe('embeddingBackfill — the cut-over’s removal (§132 t-1253)', () => {
+  it('reports how many old vectors it removed beside the backfill result', async () => {
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(7);
+    vi.mocked(backfillMissingEmbeddings).mockResolvedValue({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+    });
+
+    const { summary } = await runDuePlatformJobs(T0);
+
+    expect(summary.embeddingBackfill).toEqual({
+      processed: 2,
+      failed: 1,
+      skipped: 0,
+      filledBatch: false,
+      removedOld: 7,
+    });
+  });
+
+  it('removes the old vectors before it backfills, so the re-embed reads the cleared rows', async () => {
+    const order: string[] = [];
+    vi.mocked(removeSwitchedOutMessageEmbeddings).mockImplementation(async () => {
+      order.push('remove');
+      return 0;
+    });
+    vi.mocked(backfillMissingEmbeddings).mockImplementation(async () => {
+      order.push('backfill');
+      return { processed: 0, failed: 0, skipped: 0, filledBatch: false };
+    });
+
+    await runDuePlatformJobs(T0);
+
+    expect(order).toEqual(['remove', 'backfill']);
+  });
+});
+
 describe('runDuePlatformJobs — foundWork', () => {
   // This flag is the idle gate's licence to skip ticks entirely. A false
   // negative here is the one failure that loses work rather than costing
   // queries, so each predicate is pinned individually.
 
   it('is false when every task reports nothing', async () => {
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for an embedding switch run whose only documents keep failing (§132 t-1252)', async () => {
+    mockSwitchJob.mockResolvedValue({
+      ...SWITCH_IDLE,
+      switchId: 's',
+      failed: 3,
+      skipped: undefined,
+    });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for an embedding switch run that did not cut over (§132 t-1253)', async () => {
+    mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: false });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
+  });
+
+  it('is false for a not-known settle run that waits on a price book (t-1240)', async () => {
+    mockSettle.mockResolvedValue({ ...SETTLE_IDLE, waiting: true });
+
     const { foundWork } = await runDuePlatformJobs(T0);
 
     expect(foundWork).toBe(false);
@@ -450,6 +580,91 @@ describe('runDuePlatformJobs — foundWork', () => {
         vi
           .mocked(enforceRetentionPolicies)
           .mockResolvedValue({ ...RETENTION_IDLE, executionsDeleted: 3 }),
+    ],
+    [
+      // A run that deletes only detached payments still found work (t-1217).
+      'financialRecordRetention — payments only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 2,
+          reversalsDeleted: 0,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached refund records still found work (t-1239).
+      'financialRecordRetention — refund records only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          reversalsDeleted: 1,
+          consentsDeleted: 0,
+        }),
+    ],
+    [
+      // A run that deletes only detached top-up consents still found work (t-1236).
+      'financialRecordRetention — consents only',
+      () =>
+        mockPruneFinancial.mockResolvedValue({
+          entriesDeleted: 0,
+          lotsDeleted: 0,
+          paymentsDeleted: 0,
+          reversalsDeleted: 0,
+          consentsDeleted: 3,
+        }),
+    ],
+    [
+      // A top-up charged, asked again, fetched or failed is work (t-1218).
+      'balanceTopUps',
+      () =>
+        mockTopUps.mockResolvedValue({
+          charged: 1,
+          askedAgain: 0,
+          fetched: 0,
+          failed: 0,
+          atMaximum: 0,
+        }),
+    ],
+    [
+      // A row decided, exempt or charged, is work (t-1240).
+      'aiChargeSettle — exempt rows',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, exempt: 2 }),
+    ],
+    [
+      'aiChargeSettle — charged',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, charged: 1 }),
+    ],
+    [
+      'aiChargeSettle — settled with no entry',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, settled: 1 }),
+    ],
+    [
+      // Failed charges were decided too, and a batch may have more behind it (review round 3).
+      'aiChargeSettle — failed',
+      () => mockSettle.mockResolvedValue({ ...SETTLE_IDLE, failed: 3 }),
+    ],
+    [
+      // A chunk embedded may mean more behind the batch (§132 t-1252).
+      'embeddingSwitch — chunks embedded',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', embedded: 4 }),
+    ],
+    [
+      // The cut-over itself is work even when no chunk was embedded (§132 t-1253).
+      'embeddingSwitch — cut over',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: true }),
+    ],
+    [
+      // Old vectors removed may mean more behind the batch (§132 t-1253).
+      'embeddingBackfill — removed old message vectors',
+      () => vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(3),
+    ],
+    [
+      'embeddingSwitch — became ready',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', becameReady: true }),
     ],
     [
       'waitlistRetention',

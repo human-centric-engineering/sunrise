@@ -334,10 +334,25 @@ export const OWNER_CLASSIFICATION = {
     kind: 'not-personal',
     because: 'Global config shared by every org; createdBy is authorship.',
   },
+  PriceBookVersion: {
+    kind: 'not-personal',
+    because:
+      "The operator's price list, shared by every org (§144 t-1215); publishedBy records which platform admin published it.",
+  },
+  AiEmbeddingSwitch: {
+    kind: 'not-personal',
+    because:
+      "The install's switch of embedding model (§132 t-1252), shared by every org; startedBy records which platform admin started it.",
+  },
   AiOrgProviderKey: {
     kind: 'not-personal',
     because:
       "An org's own vendor key for a provider row; savedBy records which of its admins last saved it. Read by the org's admins and on the call path, not owner-scoped.",
+  },
+  TopUpConsent: {
+    kind: 'not-personal',
+    because:
+      "An org's record of what its owner agreed to for automatic top-up (§144 t-1218); userId records which owner agreed. Read by the org's owners and the top-up job, not owner-scoped.",
   },
 
   // ── workflows ─────────────────────────────────────────────────────────────

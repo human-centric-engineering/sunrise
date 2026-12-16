@@ -226,6 +226,19 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: "Each org's spend in its budget window, its cap (§110 t-788) and the window itself (t-1150), filled by an `aggregate` filtered on `orgId`, a `findUnique` on the org id, and the app's window function called with that org id, so an entry is that org's whatever scope filled it. A caps write through the orgs API clears that org's cap; `logCost` adds this process's rows to its total. The 10-second (spend) and 30-second (cap, window) TTLs are how long another process's spend or write, or a changed window, can go unseen; a cached window is read again once now passes its end.",
   },
   {
+    file: 'lib/billing/balance/ledger.ts',
+    holders: ['movedListeners'],
+    posture: 'no-tenant-data',
+    why: 'Code registrations: the functions told of each committed balance change (the reserve check’s cache). It holds functions, never a row or an amount.',
+  },
+  {
+    file: 'lib/billing/balance/gate.ts',
+    holders: ['balanceEntries', 'ratedEntries'],
+    posture: 'row-keyed',
+    keyedBy: 'org id',
+    why: "Each org's spendable prepaid balance as the reserve check reads it (§144 t-1216), filled by a `findUnique` and an `aggregate` on that org id run as that org, so an entry is that org's whatever scope filled it. Each balance change this process commits moves it; the 10-second TTL is how long another process's debit or grant can go unseen, the trade the spend caps make. `ratedEntries` holds, per org, which models the org's price list version rates in its balance key (§144 t-1224), filled from that org's pricing terms and account read as that org and the install-wide published version; its 10-second TTL is how long a new version or term can go unseen by the unrated-model check.",
+  },
+  {
     file: 'lib/security/org-request-cap.ts',
     holders: ['globalForOrgCaps', 'capEntries', 'memberships', 'windows'],
     posture: 'row-keyed',
@@ -338,6 +351,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'waitlistInviteWaveLimiter',
       'verificationEmailLimiter',
       'adminLimiter',
+      'adminOrgReadLimiter',
       'orchestrationAdminLimiter',
       'mcpLimiter',
       'acceptInviteLimiter',
@@ -459,9 +473,15 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/llm/spend-caps.ts',
-    holders: ['globalForPaidCallHold', 'paidCallHold'],
+    holders: ['globalForPaidCallHold', 'paidCallHold', 'globalForOperatorPaid', 'operatorPaidCall'],
     posture: 'async-local',
-    why: "One chat turn's hold on paid calls, set when the turn goes on, on a local model, past a reached budget (§110 t-788), and whether its agent's own budget is among them, which is all that holds a call on the org's own key (§137); the gate reads it for every paid call that turn makes. The handle is on globalThis (#1138) so a capability running in another module graph meets the same hold; the hold is per turn, and a nested turn runs under its own.",
+    why: "One chat turn's hold on paid calls, set when the turn goes on, on a local model, past a reached budget (§110 t-788), and whether its agent's own budget is among them, which is all that holds a call on the org's own key (§137); the gate reads it for every paid call that turn makes. The handle is on globalThis (#1138) so a capability running in another module graph meets the same hold; the hold is per turn, and a nested turn runs under its own. And whether a call is the operator's spend on an org's behalf (§132 t-1252, the embedding switch), which the gate holds to the global cap only; per call, set around it and nowhere else.",
+  },
+  {
+    file: 'lib/billing/balance/gate.ts',
+    holders: ['globalForAdmission'],
+    posture: 'async-local',
+    why: 'Whether the work a call runs in was admitted when it started (§144 t-1216): a chat turn once its check passed, a workflow execution as it started or resumed. The spend gate reads it to leave admitted work alone, since work already running is never stopped by the balance. The handle is on globalThis (#1138) so a capability running in another module graph sees the same admission; the marker is per unit of work.',
   },
   {
     file: 'lib/orchestration/privacy/scope.ts',
@@ -937,6 +957,24 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['plans', 'fallbackKey', 'appInit'],
     posture: 'no-tenant-data',
     why: 'The billing plans and fallback plan an app registers from code (§139 t-1093), the same for every org. Which plan an org is on is its subscription row, read on every call and never held here.',
+  },
+  {
+    file: 'lib/billing/ai-charging.ts',
+    holders: ['state'],
+    posture: 'no-tenant-data',
+    why: 'How the app charges for AI use and the pricing rules it registers from code (§144 t-1215), the same for every org. Which org a call is priced for is passed on each call, never held here.',
+  },
+  {
+    file: 'lib/billing/currency.ts',
+    holders: ['known'],
+    posture: 'no-tenant-data',
+    why: "The runtime's list of ISO 4217 currency codes (§144 t-1215), built once from Intl; the same for every org.",
+  },
+  {
+    file: 'lib/billing/price-book.ts',
+    holders: ['parsedVersions'],
+    posture: 'global-config',
+    why: 'Parsed published price book versions by id (§144 t-1215). PriceBookVersion is global config with no orgId, and a published version never changes (a database trigger refuses it), so one process-wide copy is the whole truth. An org’s terms are read on every call and never held here.',
   },
   {
     file: 'lib/billing/provider.ts',

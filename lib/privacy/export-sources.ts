@@ -39,6 +39,7 @@
  * @see .context/privacy/data-export.md — the guide
  */
 
+import { toWire } from '@/lib/billing/balance/wire';
 import { prisma } from '@/lib/db/client';
 import { contactSubmissionsOf } from '@/lib/privacy/contact-submissions';
 import { waitlistEntriesOf } from '@/lib/waitlist/subject';
@@ -496,6 +497,49 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     },
   },
   {
+    // `SetNull`: a price book version is the operator's price list, and the
+    // database refuses any other change to a published one (§144 t-1215).
+    // What the subject receives is that they published it, not its prices.
+    model: 'PriceBookVersion',
+    section: 'priceBookVersionsPublished',
+    disposition: 'attribution',
+    description:
+      'Price list versions the subject published, as platform staff. The prices are not included.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.priceBookVersion.findMany({
+        where: { publishedById: userId },
+        select: { id: true, number: true, publishedAt: true, createdAt: true },
+        orderBy: { publishedAt: 'asc' },
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `Published price list version ${row.number ?? '?'}`,
+        createdAt: row.publishedAt ?? row.createdAt,
+      }));
+    },
+  },
+  {
+    // `SetNull`: a consent is the org's record of what was agreed to, kept
+    // when the person is erased (§144 t-1218). It is also the subject's own
+    // act, so they receive it whole: the text they agreed to, in the locale
+    // shown, and the settings.
+    model: 'TopUpConsent',
+    section: 'topUpConsents',
+    disposition: 'export',
+    description:
+      "Agreements the subject gave, as an organisation's owner, to automatic top-up of its prepaid balance: the exact terms shown, the settings agreed to, and when each ended.",
+    // Amounts are `bigint`: as decimal strings, so the bundle serialises
+    // (review round 1).
+    fetch: async ({ userId }) =>
+      toWire(
+        await prisma.topUpConsent.findMany({
+          where: { userId },
+          include: { org: { select: { id: true, slug: true, name: true } } },
+          orderBy: { agreedAt: 'asc' },
+        })
+      ),
+  },
+  {
     // `SetNull`: the key is the org's, not the person's (§137 t-1044). What
     // the subject receives is that they last saved it, never the key or its hint.
     model: 'AiOrgProviderKey',
@@ -789,6 +833,27 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
           orderBy: byCreatedAt,
         })
       ),
+  },
+  {
+    // The install's change of embedding model (§132 t-1252), shared by every
+    // org; the subject started it as platform staff.
+    model: 'AiEmbeddingSwitch',
+    section: 'embeddingSwitchesStarted',
+    disposition: 'attribution',
+    description:
+      'Changes of embedding model the subject started, as platform staff: from which model to which, and when.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.aiEmbeddingSwitch.findMany({
+        where: { startedById: userId },
+        select: { id: true, fromModelId: true, toModelId: true, startedAt: true },
+        orderBy: { startedAt: 'asc' },
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `${row.fromModelId} → ${row.toModelId}`,
+        createdAt: row.startedAt,
+      }));
+    },
   },
   {
     model: 'AiKnowledgeDocumentRevision',

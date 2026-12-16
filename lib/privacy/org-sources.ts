@@ -40,6 +40,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
+import { toWire } from '@/lib/billing/balance/wire';
 import type { SourceDisposition, AttributionRow } from '@/lib/privacy/export-sources';
 import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { toSafeHook, type SafeHook } from '@/lib/orchestration/hooks/serialize';
@@ -558,6 +559,30 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       }),
   },
   {
+    model: 'AiEmbeddingSwitchOrg',
+    section: 'embeddingSwitchProgress',
+    disposition: 'export',
+    description:
+      'The progress of each change of embedding model through the organisation’s documents: how many documents and chunks were re-embedded, and what it cost (§132).',
+    fetch: ({ orgId }) =>
+      prisma.aiEmbeddingSwitchOrg.findMany({
+        where: ownedBy(orgId),
+        orderBy: byCreatedAt,
+      }),
+  },
+  {
+    model: 'AiEmbeddingSwitchFailure',
+    section: 'embeddingSwitchFailures',
+    disposition: 'export',
+    description:
+      'Documents a change of embedding model could not re-embed, with the reason and how often it was tried (§132).',
+    fetch: ({ orgId }) =>
+      prisma.aiEmbeddingSwitchFailure.findMany({
+        where: ownedBy(orgId),
+        orderBy: { firstFailedAt: 'asc' },
+      }),
+  },
+  {
     model: 'AiKnowledgeDocumentTag',
     section: 'knowledgeDocumentTags',
     disposition: 'export',
@@ -806,6 +831,128 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
     fetch: ({ orgId }) =>
       prisma.billingUsageNotice.findMany({ where: { orgId }, orderBy: { notifiedAt: 'asc' } }),
   },
+  {
+    model: 'OrgPricingTerm',
+    section: 'pricingTerms',
+    disposition: 'export',
+    description:
+      'Each change platform staff made to the organisation’s pricing terms for AI use: the price list version it is held on, its tier, a markup or own-key fee of its own, when each took effect, and why.',
+    // §144 t-1215. `orgId` is required, so there is no NULL-org row; it names
+    // no person (the admin audit log says who wrote it). Erased with the org
+    // by the cascade. `bps` is left out: it is a markup or a fee rate, and the
+    // org never sees vendor cost or markup (owner ruling, 2026-12-06); that a
+    // term of that kind was set, when and why, is still the org's to see.
+    fetch: ({ orgId }) =>
+      prisma.orgPricingTerm.findMany({
+        where: { orgId },
+        omit: { bps: true },
+        orderBy: [{ effectiveFrom: 'asc' }, { createdAt: 'asc' }],
+      }),
+  },
+  {
+    model: 'OrgBillingAccount',
+    section: 'billingAccount',
+    disposition: 'export',
+    description:
+      'The organisation’s prepaid account: its billing currency, its balance, and its automatic top-up settings.',
+    // §144 t-1216. `orgId` is required, so there is no NULL-org row; it names
+    // no person. Erased with the org by the cascade: the counter is live
+    // state, and the lots and ledger it sums are kept (below).
+    // Amounts are `bigint`, which JSON cannot carry: decimal strings, as the
+    // balance routes send them.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.orgBillingAccount.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
+  {
+    model: 'FailedAiCharge',
+    section: 'billingWaitingCharges',
+    disposition: 'export',
+    description:
+      'AI use whose charge failed and is waiting to be charged or written off: when the call was made, what it was, and when charging it first and last failed.',
+    // §144 t-1233. `orgId` is required and Cascade: live state, ended with
+    // the org by its erasure. Names no person; `lastError` is an error's
+    // class or code, never its message.
+    fetch: async ({ orgId }) =>
+      prisma.failedAiCharge.findMany({ where: { orgId }, orderBy: byCreatedAt }),
+  },
+  {
+    model: 'BillingLot',
+    section: 'billingLots',
+    disposition: 'export',
+    description:
+      'Each amount that came into the organisation’s balance (a purchase, a plan’s allowance, a grant), what was paid for it, what is left of it, and when it lapses. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1216. SetNull on the org, as `AiCostLog` is: erasing the org
+    // detaches its lots rather than deleting them, and the retention job
+    // deletes them after the app's period (`setFinancialRecordRetention()`,
+    // seven years unless it declares another, t-1230). So the read is
+    // strict (`where: { orgId }`, never `ownedBy`): a NULL-org lot is an
+    // erased org's, and must never land in the install org's export. Names
+    // no person; the admin audit log says who granted it.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.billingLot.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
+  {
+    model: 'BillingLedgerEntry',
+    section: 'billingLedger',
+    disposition: 'export',
+    description:
+      'Every movement of the organisation’s balance: each charge for AI use and anything else sold from it, each purchase, grant, adjustment and lapse, with the balance after it. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1216. Retained and read as `BillingLot` above. `markupBps` is
+    // left out: the org never sees a markup (owner ruling, 2026-12-06); the
+    // version, rule and tier that priced each charge are still the org's to
+    // see. Names no person.
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.billingLedgerEntry.findMany({
+          where: { orgId },
+          omit: { markupBps: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      ),
+  },
+  {
+    model: 'BillingPayment',
+    section: 'billingPayments',
+    disposition: 'export',
+    description:
+      'Each pack the organisation bought at the payment provider: the pack, its price, what was paid and the tax on it, what was refunded, any dispute, and the provider’s payment and invoice references, so the organisation can ask the provider for them. Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1217. Retained and read as `BillingLot` above: SetNull on the
+    // org, strict `where: { orgId }`. Names no person; the admin audit log
+    // says who started the checkout.
+    fetch: async ({ orgId }) =>
+      toWire(await prisma.billingPayment.findMany({ where: { orgId }, orderBy: byCreatedAt })),
+  },
+  {
+    model: 'BillingPaymentReversal',
+    section: 'billingPaymentReversals',
+    disposition: 'export',
+    description:
+      'Each refund of a pack the organisation bought, and each dispute it lost: the amount, when it was learned of, the payment provider’s reason and note, and what was decided for the organisation’s credits, when and by whom (staff, the app, or its rule). Kept, detached from the organisation, when the organisation is erased: it is a financial record.',
+    // §144 t-1239. Retained and read as `BillingLot` above: SetNull on the
+    // org, strict `where: { orgId }`. Names no person: the admin audit log,
+    // written in the decision's own transaction, says who decided.
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.billingPaymentReversal.findMany({
+          where: { orgId },
+          orderBy: [{ learnedAt: 'asc' }, { id: 'asc' }],
+        })
+      ),
+  },
+  {
+    model: 'TopUpConsent',
+    section: 'topUpConsents',
+    disposition: 'export',
+    description:
+      'Each agreement an owner gave to automatic top-up of the organisation’s balance: the exact terms shown, the settings agreed to, who agreed and when, and when it ended. Kept, detached from the organisation, when the organisation is erased, as the record of what was agreed, until the retention period after it ended has passed; then deleted with the other financial records.',
+    // §144 t-1218. Retained and read as `BillingLot` above: SetNull on the
+    // org, strict `where: { orgId }`. Names the owner who agreed by id
+    // (SetNull when they are erased).
+    fetch: async ({ orgId }) =>
+      toWire(
+        await prisma.topUpConsent.findMany({ where: { orgId }, orderBy: { agreedAt: 'asc' } })
+      ),
+  },
 ];
 
 /**
@@ -816,6 +963,11 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
  * happens to record the org, say), rather than forcing a fetch nobody wants.
  */
 export const ORG_EXCLUDED_SOURCES: OrgExcludedSource[] = [
+  {
+    model: 'AiKnowledgeChunkSwitchVector',
+    reason:
+      'Vector embeddings of the knowledge chunks under a new embedding model, made while the model is changed (§132): derived from chunks the export already carries in full, and the vector column is Unsupported in Prisma and holds nothing readable.',
+  },
   {
     model: 'AiMessageEmbedding',
     reason:

@@ -25,6 +25,7 @@ import { AppAdminBanners } from '@/components/admin/app-admin-banners';
 import { loadAdminBanners } from '@/lib/admin-banners/load';
 import { isWaitlistEnabled } from '@/lib/waitlist/config';
 import { billingEnabled } from '@/lib/billing/config';
+import { aiCharging } from '@/lib/billing/plans';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { logger } from '@/lib/logging';
 import {
@@ -202,6 +203,7 @@ export default async function AdminLayout({
               everyViewerPages={everyViewerPages}
               waitlistEnabled={isWaitlistEnabled()}
               billingEnabled={billingEnabled()}
+              aiChargingEnabled={aiCharging() !== null}
             />
             <div className="flex flex-1 flex-col overflow-hidden">
               {supportSession && <SupportBanner view={supportSession} />}

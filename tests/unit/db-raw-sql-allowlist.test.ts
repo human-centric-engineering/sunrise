@@ -96,6 +96,16 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     why: 'knowledge-graph adjacency aggregation',
   },
   {
+    file: 'lib/billing/balance/charge.ts',
+    calls: 1,
+    why: "the aiChargeSweep job (§144 t-1216): the org's cost rows after its watermark with no part-0 ledger entry (`NOT EXISTS` on `billing_ledger_entry` by `costLogId`, which is a plain column, not a relation Prisma can filter on). Runs as the org the job visits, filters on that `orgId` explicitly, and both tables carry org_isolation; every value is a bound parameter",
+  },
+  {
+    file: 'lib/billing/balance/ledger.ts',
+    calls: 2,
+    why: 'the balance\'s lock (§144 t-1216): `INSERT … ON CONFLICT ("orgId") DO NOTHING` so an org\'s first write has an account row to lock, and `SELECT … FROM org_billing_account WHERE "orgId" = $1 FOR UPDATE`. Prisma has no call for either. Run as the org, inside its transaction, by the one org id; the table carries org_isolation',
+  },
+  {
     file: 'lib/billing/signup-plan.ts',
     calls: 1,
     why: "the signupPlans job (§139 t-1096): the select of the ACTIVE orgs with a registered free plan waiting from their signup (`settings->>'signupPlan' = ANY(…)`), not awaiting their founder (`settings ? …`) and owing no org-created hook this process runs (`settings->'orgCreated'->'owed' ?| …`): JSON key and array tests Prisma cannot express. Touches only `org`, a system table with no row policy; every value is a bound parameter, and the job runs once, not per org",
@@ -107,8 +117,8 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
   },
   {
     file: 'lib/db/drift-probes.ts',
-    calls: 7,
-    why: 'catalog queries (pg_indexes/pg_constraint/pg_class/pg_policies/information_schema) — reads system catalogs, never tenant rows',
+    calls: 8,
+    why: 'catalog queries (pg_indexes/pg_constraint/pg_class/pg_policies/pg_trigger/information_schema) — reads system catalogs, never tenant rows',
   },
   {
     file: 'lib/db/tenancy-extension.ts',
@@ -149,6 +159,31 @@ const ALLOWLIST: ReadonlyArray<{ file: string; calls: number; why: string }> = [
     file: 'lib/orchestration/knowledge/document-manager.ts',
     calls: 1,
     why: 'chunk-management vector write',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-dimensions.ts',
+    calls: 1,
+    why: 'pg_indexes catalog read: whether a width has its search index on both vector tables (§132 t-1251). Reads no table row; pg_indexes is not under RLS',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/cutover.ts',
+    calls: 7,
+    why: 'embedding switch cut-over (§132 t-1253): the lease check on the switch row (FOR SHARE per group, FOR UPDATE at the finish), the one-statement copy of side vectors onto the chunk (the CHECK needs model, width and vector together), clearing the vectors left, recording unfinished documents, deleting the side rows, and clearing stray old-model vectors at the finish. Each group move carries an explicit orgId filter and runs under runAsOrg; the install group (with the documents of no org) and the finish under runAsSystem',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/estimate.ts',
+    calls: 1,
+    why: 'embedding switch estimate (§132 t-1252): count every org’s chunks and their text length, under runAsSystem on purpose — the estimate is for the whole install',
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/reembed.ts',
+    calls: 7,
+    why: "embedding switch job (§132 t-1252): pending chunks, the share lock on the switch row, the side-vector INSERT (orgId read off the chunk in the same statement), and the per-document progress count; after the cut-over (t-1253), the chunks of a document with no vector of the new model, the UPDATE that gives them one, and, for an hour after the switch under the job's system scope, recording documents an upload in flight wrote with the old model. Every chunk query keeps an explicit orgId filter; per org under runAsOrg, the no-org group under runAsSystem",
+  },
+  {
+    file: 'lib/orchestration/knowledge/embedding-switch/start.ts',
+    calls: 2,
+    why: 'embedding switch start (§132 t-1252): the transaction-scoped advisory lock that holds the install to one switch, and the per-org chunk counts, under runAsSystem on purpose — the switch seeds every org’s progress row',
   },
   {
     file: 'lib/orchestration/knowledge/revisions.ts',

@@ -62,6 +62,14 @@ import {
 import { fallbackCallContext } from '@/lib/orchestration/llm/provider-eligibility';
 import { resolveAgentProviderAndModel } from '@/lib/orchestration/llm/agent-resolver';
 import {
+  admitCurrentWork,
+  balanceShortfall,
+  newWorkAdmission,
+  prepaidCharging,
+  withWorkAdmission,
+} from '@/lib/billing/balance/gate';
+import { orgIdForCall } from '@/lib/tenancy/context';
+import {
   keepFlaggedGroups,
   readFlaggedGroups,
   routeConfidentialTurn,
@@ -582,26 +590,31 @@ export class StreamingChatHandler {
     // loaded it, as its owner's.
     const noted: NoteTarget = { conversationId: null, movedTo: null };
     const log = turnLogger(request);
-    yield* withPaidCallHold(
-      hold,
-      withPrivacyScope(
-        privacyScope,
-        withSpanGenerator(
-          SPAN_CHAT_TURN,
-          {
-            [GEN_AI_OPERATION_NAME]: 'chat',
-            [SUNRISE_USER_ID]: request.userId,
-            [SUNRISE_AGENT_SLUG]: request.agentSlug,
-          },
-          (chatSpan) =>
-            this.withConfidentialNotes(
-              this.runInner(chatSpan, request, hold, privacyScope, noted, log),
-              privacyScope,
-              request.userId,
-              noted,
-              log
-            ),
-          { manualStatus: true }
+    // §144 t-1216: the turn's admission, set once its own check passes
+    // (`capsEndTurn`), or the work it already runs in (a workflow step).
+    yield* withWorkAdmission(
+      newWorkAdmission(),
+      withPaidCallHold(
+        hold,
+        withPrivacyScope(
+          privacyScope,
+          withSpanGenerator(
+            SPAN_CHAT_TURN,
+            {
+              [GEN_AI_OPERATION_NAME]: 'chat',
+              [SUNRISE_USER_ID]: request.userId,
+              [SUNRISE_AGENT_SLUG]: request.agentSlug,
+            },
+            (chatSpan) =>
+              this.withConfidentialNotes(
+                this.runInner(chatSpan, request, hold, privacyScope, noted, log),
+                privacyScope,
+                request.userId,
+                noted,
+                log
+              ),
+            { manualStatus: true }
+          )
         )
       )
     );
@@ -739,19 +752,33 @@ export class StreamingChatHandler {
       // provider is never refused, and one on the org's own key only by the
       // agent's cap, since the vendor bills the org (§137). Asked ahead of any
       // call, so quietly, and once per provider for the turn.
+      // With the turn's model once it is routed, so a model the org's price
+      // list cannot price is refused before anything is saved (§144 t-1224).
       const capAnswers = new Map<string, Promise<BudgetRefusalReason | null>>();
-      const capRefusalFor = (slug: string): Promise<BudgetRefusalReason | null> => {
-        const known = capAnswers.get(slug);
+      const keyFacts = new Map<string, Promise<{ isLocal: boolean; ownKey: boolean }>>();
+      const keyFactsFor = (slug: string): Promise<{ isLocal: boolean; ownKey: boolean }> => {
+        let facts = keyFacts.get(slug);
+        if (!facts) {
+          facts = (async () => {
+            const isLocal = await isLocalProvider(slug);
+            return { isLocal, ownKey: !isLocal && (await providerUsesOrgOwnKey(slug)) };
+          })();
+          keyFacts.set(slug, facts);
+        }
+        return facts;
+      };
+      const capRefusalFor = (slug: string, model?: string): Promise<BudgetRefusalReason | null> => {
+        const cacheKey = model === undefined ? slug : `${slug}\u0000${model}`;
+        const known = capAnswers.get(cacheKey);
         if (known) return known;
         const answer = (async () => {
-          const isLocal = await isLocalProvider(slug);
-          const ownKey = !isLocal && (await providerUsesOrgOwnKey(slug));
-          const refused = await spendCapRefusal(slug, isLocal, { ownKey, quiet: true });
+          const { isLocal, ownKey } = await keyFactsFor(slug);
+          const refused = await spendCapRefusal(slug, isLocal, { ownKey, quiet: true, model });
           if (!refused) return null;
           const code = SPEND_CAP_CODES[refused.cap];
           return { code, cap: refused.cap, message: refusalText(code) };
         })();
-        capAnswers.set(slug, answer);
+        capAnswers.set(cacheKey, answer);
         return answer;
       };
 
@@ -765,7 +792,10 @@ export class StreamingChatHandler {
           const target = (await getOrchestrationSettings()).confidentialModel ?? null;
           if (target === null || (await capRefusalFor(target.providerSlug))) {
             yield errorEvent(refusal.code, refusal.message);
-            notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            // The balance is not a budget: no budget_exceeded webhook names it (§144 t-1216).
+            if (refusal.cap !== 'balance') {
+              notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            }
             return;
           }
         }
@@ -785,15 +815,40 @@ export class StreamingChatHandler {
       // turn has ended.
       const capsEndTurn = async function* (binding: {
         providerSlug: string;
+        model: string;
       }): AsyncGenerator<ChatEvent, boolean> {
         const agentCapReached = budget.agentCapExceeded === true;
         if (!budget.withinBudget) {
-          const refusal = await capRefusalFor(binding.providerSlug);
+          const refusal = await capRefusalFor(binding.providerSlug, binding.model);
           if (refusal) {
             yield errorEvent(refusal.code, refusal.message);
-            notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            if (refusal.cap !== 'balance' && refusal.cap !== 'unrated') {
+              notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            }
             return true;
           }
+        } else if (prepaidCharging() !== null) {
+          // §144 t-1216: the org's prepaid balance is a limit of its own, new
+          // work only, asked of the provider the turn is bound for (a local
+          // one, or one on the org's own key with no own-key fee, is never
+          // held to it). The gate names the first limit reached, and refuses
+          // a model the price list cannot price (t-1224).
+          const refusal = await capRefusalFor(binding.providerSlug, binding.model);
+          if (refusal) {
+            yield errorEvent(refusal.code, refusal.message);
+            if (refusal.cap !== 'balance' && refusal.cap !== 'unrated') {
+              notifyBudgetExceeded({ agent, budget, cap: refusal.cap, request, conversationId });
+            }
+            return true;
+          }
+        }
+        // The turn passed its check: everything it does from here is admitted
+        // work, which the balance never stops part way (§144 t-1216). Only when
+        // the balance itself passed: a turn let in because its provider is
+        // local, or on the org's own key, is not admitted, so a paid fallback,
+        // tool or workflow it starts is still held to the balance call by call.
+        if (prepaidCharging() === null || (await balanceShortfall(orgIdForCall())) === null) {
+          admitCurrentWork();
         }
 
         // Budget warning at 80%, for a turn that goes on with its agent's cap
@@ -2160,11 +2215,13 @@ export class StreamingChatHandler {
                       const refusal = acquired
                         ? await spendCapRefusal(candidate, acquired.provider.isLocal === true, {
                             ownKey: usesOrgOwnKey(acquired.provider),
+                            // The fallback is sent the bound model (t-1224).
+                            model: resolvedModel,
                           })
                         : null;
                       if (refusal) {
                         capRefusal = refusal;
-                        log.warn('Skipping fallback provider — a monthly spend cap refuses it', {
+                        log.warn('Skipping fallback provider — the spend gate refuses it', {
                           agentSlug: request.agentSlug,
                           provider: candidate,
                           cap: refusal.cap,
@@ -3435,7 +3492,14 @@ export class StreamingChatHandler {
         // contain internal details (env var names, provider slugs, base URLs)
         // that must not reach the browser.
         const safe = getUserFacingError(err.code, chatErrorWords);
-        if (err instanceof SpendCapExceededError && budgetNotice) {
+        // The balance is not a budget, nor is a model with no price: no
+        // budget_exceeded webhook names either (§144 t-1216, t-1224).
+        if (
+          err instanceof SpendCapExceededError &&
+          budgetNotice &&
+          err.cap !== 'balance' &&
+          err.cap !== 'unrated'
+        ) {
           notifyBudgetExceeded({ ...budgetNotice, cap: err.cap, request, conversationId });
         }
         // Same reason the generic path below does it. This branch returns

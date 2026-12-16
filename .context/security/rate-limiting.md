@@ -57,36 +57,40 @@ A request to `/api/v1/admin/orchestration/chat/stream` gets BOTH: the orchestrat
 
 Single source of truth. First match wins; rules are evaluated top to bottom.
 
-| #   | Path matcher                   | Tier            | Key strategy   | Notes                                                 |
-| --- | ------------------------------ | --------------- | -------------- | ----------------------------------------------------- |
-| 1   | `/api/v1/admin/orchestration/` | `orchestration` | `session-user` | 120/min — chatty editor UI                            |
-| 2   | `/api/v1/admin/`               | `admin`         | `session-user` | 30/min — core admin (users, logs, invitations, flags) |
-| 3   | `/api/v1/auth/`                | `auth`          | `ip`           | 5/min — app-layer auth endpoints                      |
-| 4   | `/api/auth/`                   | `auth`          | `ip`           | 5/min — better-auth's own routes                      |
-| 5   | `/api/v1/mcp/`                 | `mcp`           | `api-key`      | 300/min — LLM-agent transport keyed per api-key       |
-| 6   | `/api/v1/webhooks/`            | `api`           | `api-key`      | 100/min keyed on the verified API key                 |
-| 7   | `/api/v1/embed/`               | `api`           | `embed-token`  | 100/min keyed on the verified embed token + IP        |
-| 8   | `/api/v1/inbound/`             | `api`           | `ip`           | 100/min — server-to-server (Slack, Postmark, etc.)    |
-| 9   | `/api/v1/billing/webhook/`     | `api`           | `ip`           | 100/min — the payment provider's webhook (§139)       |
-| 10  | `/api/v1/contact`              | `api`           | `ip`           | 100/min — unauthenticated public submission           |
-| 11  | `/api/v1/waitlist`             | `api`           | `ip`           | 100/min — the public waitlist routes (§125)           |
-| 12  | `/api/v1/` (catch-all)         | `api`           | `session-user` | 100/min — everything else                             |
+| #   | Path matcher                                                         | Tier             | Key strategy   | Notes                                                         |
+| --- | -------------------------------------------------------------------- | ---------------- | -------------- | ------------------------------------------------------------- |
+| 1   | `/api/v1/admin/orchestration/`                                       | `orchestration`  | `session-user` | 120/min — chatty editor UI                                    |
+| 2   | `/api/v1/admin/orgs/[id]` and its page's sections, `GET`/`HEAD` only | `admin-org-read` | `session-user` | 120/min — the staff org page's reads (t-1227); writes skip it |
+| 3   | `/api/v1/admin/`                                                     | `admin`          | `session-user` | 30/min — core admin (users, logs, invitations, flags)         |
+| 4   | `/api/v1/auth/`                                                      | `auth`           | `ip`           | 5/min — app-layer auth endpoints                              |
+| 5   | `/api/auth/`                                                         | `auth`           | `ip`           | 5/min — better-auth's own routes                              |
+| 6   | `/api/v1/mcp/`                                                       | `mcp`            | `api-key`      | 300/min — LLM-agent transport keyed per api-key               |
+| 7   | `/api/v1/webhooks/`                                                  | `api`            | `api-key`      | 100/min keyed on the verified API key                         |
+| 8   | `/api/v1/embed/`                                                     | `api`            | `embed-token`  | 100/min keyed on the verified embed token + IP                |
+| 9   | `/api/v1/inbound/`                                                   | `api`            | `ip`           | 100/min — server-to-server (Slack, Postmark, etc.)            |
+| 10  | `/api/v1/billing/webhook/`                                           | `api`            | `ip`           | 100/min — the payment provider's webhook (§139)               |
+| 11  | `/api/v1/contact`                                                    | `api`            | `ip`           | 100/min — unauthenticated public submission                   |
+| 12  | `/api/v1/waitlist`                                                   | `api`            | `ip`           | 100/min — the public waitlist routes (§125)                   |
+| 13  | `/api/v1/` (catch-all)                                               | `api`            | `session-user` | 100/min — everything else                                     |
 
-**Order matters.** The orchestration rule (1) must come before the broader admin rule (2) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (5) and the consumer-specific rules (6–11) must come before the catch-all (12) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
+**Order matters.** The orchestration rule (1) and the org-page rule (2) must come before the broader admin rule (3) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (6) and the consumer-specific rules (7–12) must come before the catch-all (13) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
 
 Tests in `tests/unit/lib/security/rate-limit-policy.test.ts` lock the order in place.
 
+**The staff org page's reads (rule 2, t-1227).** `/admin/orgs/[id]` reads the org and seven of its sections (providers, privacy, entitlements, meters, plan, pricing terms, balance) from `/api/v1/admin/orgs/[id]/**`, and every form on the page reloads it after a save. Under the admin tier's 30/min, two loads and a save spent the cap and the third load replaced the page with a 429. Rule 2 counts only `GET` and `HEAD` of exactly those paths against a 120/min tier of their own; its `skip` sends every write to them on to the admin rule, so no write's cap moved. The page's two reads of the org's own subdomains (`/api/v1/admin/subdomains?orgId=…`) count there too: the rule's path matches the staff subdomain list and its `skip` admits it only with an `orgId`, so the whole list and the sidebar's held-for-review count keep the admin tier. The org export, the balance's write routes, the orgs list and every other admin route keep the admin tier, and a section added under an org later keeps it until it is listed in `ADMIN_ORG_READ_PATTERN`. The page's other admin reads (the price list and the version's tiers) are routes other pages read too, so they stay on the admin tier, as do the two requests the admin layout makes from the browser on every admin page (the config health banner and the sidebar's held-for-review count): four a load at `multi` under a prepaid way. A load, three saves and a reload spend 23 of the 30; a staff member who reloads the page more than about seven times in a minute can still lose the pricing sections (each says it could not be loaded; the rest of the page stays). `tests/unit/app/admin/orgs/[id]/page-request-cap.test.tsx` counts one load's requests through the real limiter and walks a load, three saves and a reload inside one minute.
+
 ## Section Tiers
 
-Five section tiers, each backed by a single limiter instance in [`RATE_LIMIT_TIERS`](../../lib/security/rate-limit.ts):
+Six section tiers, each backed by a single limiter instance in [`RATE_LIMIT_TIERS`](../../lib/security/rate-limit.ts):
 
-| Tier            | Cap     | Env override            | Limiter                     |
-| --------------- | ------- | ----------------------- | --------------------------- |
-| `admin`         | 30/min  | `RATE_LIMIT_ADMIN`      | `adminLimiter`              |
-| `orchestration` | 120/min | `RATE_LIMIT_ORCH_ADMIN` | `orchestrationAdminLimiter` |
-| `api`           | 100/min | `RATE_LIMIT_API`        | `apiLimiter`                |
-| `mcp`           | 300/min | `RATE_LIMIT_MCP`        | `mcpLimiter`                |
-| `auth`          | 5/min   | `RATE_LIMIT_AUTH`       | `authLimiter`               |
+| Tier             | Cap     | Env override                | Limiter                     |
+| ---------------- | ------- | --------------------------- | --------------------------- |
+| `admin`          | 30/min  | `RATE_LIMIT_ADMIN`          | `adminLimiter`              |
+| `admin-org-read` | 120/min | `RATE_LIMIT_ADMIN_ORG_READ` | `adminOrgReadLimiter`       |
+| `orchestration`  | 120/min | `RATE_LIMIT_ORCH_ADMIN`     | `orchestrationAdminLimiter` |
+| `api`            | 100/min | `RATE_LIMIT_API`            | `apiLimiter`                |
+| `mcp`            | 300/min | `RATE_LIMIT_MCP`            | `mcpLimiter`                |
+| `auth`           | 5/min   | `RATE_LIMIT_AUTH`           | `authLimiter`               |
 
 Caps are per-window (1 minute) using the sliding-window algorithm from `lib/security/rate-limit.ts`. Bumps via env vars are intended for development; production should run on the defaults. The `auth` cap is the OWASP brute-force floor — `RATE_LIMIT_AUTH` exists for parity (and the occasional shared-NAT dev loosen), but raise it in production only with a clear reason.
 
@@ -271,6 +275,7 @@ See [`tests/unit/lib/security/rate-limit-middleware.test.ts`](../../tests/unit/l
 | Variable                                                                                                                                                                                                                                                                                                                                                                                          | Purpose                                                                             | Default                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `RATE_LIMIT_ADMIN`                                                                                                                                                                                                                                                                                                                                                                                | Override the `admin` tier cap (per-minute)                                          | `30`                                                        |
+| `RATE_LIMIT_ADMIN_ORG_READ`                                                                                                                                                                                                                                                                                                                                                                       | Override the `admin-org-read` tier cap (per-minute): the staff org page's reads     | `120`                                                       |
 | `RATE_LIMIT_ORCH_ADMIN`                                                                                                                                                                                                                                                                                                                                                                           | Override the `orchestration` tier cap (per-minute)                                  | `120`                                                       |
 | `RATE_LIMIT_API`                                                                                                                                                                                                                                                                                                                                                                                  | Override the `api` tier cap (per-minute)                                            | `100`                                                       |
 | `RATE_LIMIT_MCP`                                                                                                                                                                                                                                                                                                                                                                                  | Override the `mcp` tier cap (per-minute)                                            | `300`                                                       |

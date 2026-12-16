@@ -56,10 +56,20 @@ export interface PrivacyTally {
   embeddingCounts: Record<EntityType, number>;
   /** The strictest mode any scanned call ran under. */
   mode: PrivacyMode | null;
-  /** A detector failed on at least one call and the call went ahead without it. */
+  /**
+   * A detector or classifier failed on at least one call and the call went
+   * ahead without it, or an outside classifier was skipped because the org
+   * has not approved it.
+   */
   degraded: boolean;
   /** Ids of the adapters that failed, across the calls. */
   failedAdapters: Set<string>;
+  /**
+   * Ids of outside classifiers skipped because the call's org has not
+   * approved them, across the calls (§128 t-1255). Not failures: the call
+   * was still looked at by another classifier.
+   */
+  notApprovedAdapters: Set<string>;
   /** Why the stage refused calls here, if it did: `PrivacyRefusalReason` values. */
   refusals: Set<string>;
   /**
@@ -158,6 +168,7 @@ function emptyTally(): PrivacyTally {
     mode: null,
     degraded: false,
     failedAdapters: new Set(),
+    notApprovedAdapters: new Set(),
     refusals: new Set(),
     unresolved: 0,
     sensitivity: new Map(),
@@ -377,6 +388,11 @@ export interface PrivacySensitivityRecord {
   categories: readonly { category: SensitivityCategory; group: SensitivityGroup }[];
   /** Classifiers that failed. The call is marked degraded, as for a detector. */
   failedAdapters: readonly string[];
+  /**
+   * Outside classifiers skipped because the call's org has not approved them
+   * (§128 t-1255). The call is marked degraded; they are not failures.
+   */
+  notApprovedAdapters?: readonly string[];
 }
 
 /** Add what a call's classification found to `scope` and every scope it sits inside. */
@@ -389,6 +405,9 @@ export function recordPrivacySensitivity(
     for (const { category, group } of record.categories) s.tally.sensitivity.set(category, group);
     if (record.failedAdapters.length > 0) s.tally.degraded = true;
     for (const id of record.failedAdapters) s.tally.failedAdapters.add(id);
+    const skipped = record.notApprovedAdapters ?? [];
+    if (skipped.length > 0) s.tally.degraded = true;
+    for (const id of skipped) s.tally.notApprovedAdapters.add(id);
   }
 }
 
@@ -447,6 +466,9 @@ export function privacySummary(scope: PrivacyScope): PrivacySummary | undefined 
     embeddingCounts: { ...t.embeddingCounts },
     ...(t.degraded ? { degraded: true } : {}),
     ...(t.failedAdapters.size > 0 ? { failedAdapters: [...t.failedAdapters].sort() } : {}),
+    ...(t.notApprovedAdapters.size > 0
+      ? { notApprovedAdapters: [...t.notApprovedAdapters].sort() }
+      : {}),
     ...(t.refusals.size > 0 ? { refused: [...t.refusals].sort() } : {}),
     ...(t.unresolved > 0 ? { unresolved: t.unresolved } : {}),
     ...(sensitivity ? { sensitivity } : {}),

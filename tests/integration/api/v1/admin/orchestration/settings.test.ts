@@ -23,6 +23,7 @@ import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
+import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -93,6 +94,13 @@ vi.mock('@/lib/security/sealed-secrets', async (importOriginal) => ({
 vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/orchestration/llm/org-provider-keys')>()),
   countOrgsWithProviderKeys: vi.fn(async () => 0),
+}));
+
+// Whether a save may change the embedding model here or only through the
+// switch (§132 t-1252). Its rules are the module's own test; here only what the
+// route does with the answer. Allowed unless a test says otherwise.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
+  refusedEmbeddingModelChange: vi.fn(async () => null),
 }));
 
 // Whether a model can be the model for confidential messages (§130 t-1038)
@@ -892,6 +900,46 @@ describe('Admin Orchestration — /settings', () => {
       expect(res.status).toBe(200);
       // Null bypasses the matrix lookup — explicit clear, no validation hop.
       expect(vi.mocked(prisma.aiProviderModel.findUnique)).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PATCH — the embedding model while vectors are stored (§132 t-1252)', () => {
+    beforeEach(() => {
+      vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+      vi.mocked(prisma.aiOrchestrationSettings.upsert).mockResolvedValue(
+        makeSettingsRow({ activeEmbeddingModelId: 'cm_embed_new' }) as never
+      );
+    });
+
+    it.each(['activeEmbeddingModelId', 'defaultModels.embeddings'] as const)(
+      'refuses a change of %s with 409, pointing at the switch, and saves nothing',
+      async (field) => {
+        vi.mocked(refusedEmbeddingModelChange).mockResolvedValueOnce(field);
+
+        const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+        const body = await parseJson<{
+          error: { code: string; message: string; details: Record<string, unknown> };
+        }>(res);
+
+        expect(res.status).toBe(409);
+        expect(body.error.code).toBe('EMBEDDING_SWITCH_REQUIRED');
+        expect(body.error.message).toContain('Start a switch instead');
+        expect(body.error.details).toEqual({
+          field,
+          switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
+        });
+        expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+      }
+    );
+
+    it('asks the guard with the pick and the embeddings slot the save carries', async () => {
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(refusedEmbeddingModelChange)).toHaveBeenCalledWith({
+        activeEmbeddingModelId: 'cm_embed_new',
+        defaultEmbeddingsModel: undefined,
+      });
     });
   });
 

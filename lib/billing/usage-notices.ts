@@ -163,7 +163,7 @@ export interface PlanAllowance {
   label: string;
   overage: OverageRule;
   allowance: number;
-  /** AI spend, counted in cents. */
+  /** AI spend, counted in US cents. */
   money: boolean;
   /** Within the window; `null` when it could not be counted. */
   used: number | null;

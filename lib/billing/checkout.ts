@@ -31,8 +31,14 @@ import { Prisma } from '@prisma/client';
 
 import { getPublicUrl } from '@/lib/api/server-fetch';
 import { billingProvider } from '@/lib/billing/config';
-import { planOf } from '@/lib/billing/plans';
+import { billingTaxMode, planOf } from '@/lib/billing/plans';
 import { BillingCustomerMissingError, BillingPriceMissingError } from '@/lib/billing/provider';
+import {
+  BillingTaxUnsupportedError,
+  checkoutTaxInstruction,
+  SUBSCRIPTION_TAX_INSTRUCTION,
+  type TaxInstruction,
+} from '@/lib/billing/tax';
 import { lockOrgBilling } from '@/lib/billing/subscriptions';
 import { ORG_BILLING_PAGE_PATH } from '@/lib/billing/upgrade-url';
 import { prisma } from '@/lib/db/client';
@@ -47,7 +53,9 @@ export type BillingCheckoutErrorCode =
   | 'PRICE_MISSING'
   | 'ALREADY_SUBSCRIBED'
   | 'NO_CUSTOMER'
-  | 'ORG_NOT_FOUND';
+  | 'ORG_NOT_FOUND'
+  /** The app chose provider-calculated tax and the provider cannot do it (t-1210). */
+  | 'TAX_UNSUPPORTED';
 
 export class BillingCheckoutError extends Error {
   constructor(
@@ -87,6 +95,25 @@ export async function startCheckout(orgId: string, planKey: string): Promise<{ u
       'NOT_PURCHASABLE',
       `The ${plan.label} plan has no price, so it cannot be bought. Platform staff assign it.`
     );
+  }
+  // Asked before anything is created at the provider: under `provider`, an
+  // adapter that cannot calculate tax starts no checkout (t-1210).
+  let tax: TaxInstruction | undefined;
+  try {
+    tax = checkoutTaxInstruction({
+      mode: billingTaxMode(),
+      providerKey: provider.key,
+      capability: provider.capabilities?.tax,
+      instruction: SUBSCRIPTION_TAX_INSTRUCTION,
+    });
+  } catch (error) {
+    if (!(error instanceof BillingTaxUnsupportedError)) throw error;
+    logger.error('billing: the app chose provider-calculated tax and the provider cannot', {
+      provider: provider.key,
+      orgId,
+      planKey,
+    });
+    throw new BillingCheckoutError('TAX_UNSUPPORTED', error.message);
   }
   // `Org` is a system model, so this read needs no tenant scope.
   const org = await prisma.org.findUnique({ where: { id: orgId }, select: { name: true } });
@@ -129,7 +156,10 @@ export async function startCheckout(orgId: string, planKey: string): Promise<{ u
       // Other open checkout pages are closed first, then the list is read, so
       // a page paid in another tab is either closed or already listed (review
       // round 3). The adapter closes them again when it creates this one.
-      if (customerRef !== null) await provider.expireOpenCheckouts(customerRef);
+      // Subscription pages only: a pack checkout open in another tab stays (t-1217).
+      if (customerRef !== null) {
+        await provider.expireOpenCheckouts(customerRef, { only: 'subscription' });
+      }
       const live = customerRef === null ? [] : await provider.listLiveSubscriptions(customerRef);
       if (live.some((s) => s.status === 'active' || s.status === 'past_due')) {
         throw new BillingCheckoutError(
@@ -147,6 +177,8 @@ export async function startCheckout(orgId: string, planKey: string): Promise<{ u
           priceLookupKey,
           successUrl: billingPage('?checkout=success'),
           cancelUrl: billingPage('?checkout=cancelled'),
+          // Left out under `none`, so the adapter makes today's call.
+          ...(tax ? { tax } : {}),
         });
       } catch (error) {
         if (error instanceof BillingPriceMissingError) {

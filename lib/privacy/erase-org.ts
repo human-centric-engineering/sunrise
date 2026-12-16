@@ -80,6 +80,7 @@ import { INVITATION_IDENTIFIER_PREFIX } from '@/lib/utils/invitation-token';
 import { OrgLifecycleError } from '@/lib/tenancy/lifecycle';
 import { orgKeyPrefix } from '@/lib/storage/org-keys';
 import { cancelOrgSubscriptionsAtProvider } from '@/lib/billing/erase';
+import { balanceAtErasure } from '@/lib/billing/balance/erasure';
 import { forgetSubdomainHost } from '@/lib/tenancy/host-routing';
 import { holdNamesOfErasedOrg, liveSubdomainNamesOf } from '@/lib/tenancy/subdomains';
 import { adminAuditLogData } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -185,6 +186,12 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
   // point at.
   const liveSubdomains = await liveSubdomainNamesOf(orgId);
 
+  // §144 t-1216: the balance is not refunded by an erasure (a commercial act
+  // for the operator, at the provider), so the audit row records what it
+  // held. Read before the transaction, as the org, for the reason the names
+  // above are. The lots and the ledger are kept, detached (SetNull).
+  const balance = await balanceAtErasure(orgId);
+
   const erase = prisma.$transaction(async (tx) => {
     const org = await tx.org.findUnique({
       where: { id: orgId },
@@ -234,6 +241,7 @@ export async function eraseOrg(params: EraseOrgParams): Promise<EraseOrgResult> 
         metadata: {
           ...counts,
           subscriptionsCancelled: billing?.cancelled.length ?? 0,
+          ...(balance ? { balance } : {}),
           ...(actor.kind === 'system' ? { systemActor: actor.name } : {}),
         },
         clientIp: actor.kind === 'user' ? (actor.clientIp ?? null) : null,

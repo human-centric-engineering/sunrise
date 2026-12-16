@@ -42,6 +42,7 @@ import {
   type SensitivityClassifier,
   type SensitivityGroup,
 } from '@/lib/privacy/adapters/types';
+import { jurisdictionSchema } from '@/lib/validations/tenancy';
 
 /** The id prefix reserved for Sunrise's own adapters. */
 export const CORE_ADAPTER_PREFIX = 'core.';
@@ -66,8 +67,9 @@ export interface DetectorRegistrationOptions {
   timeoutMs?: number;
   /**
    * The id of a core detector this one replaces. The core detector stops
-   * running and the admin page shows it as replaced. The only way to turn a
-   * core detector off, so it cannot happen by accident.
+   * running, and the settings page's Privacy adapters card shows it as
+   * replaced. The only way to turn a core detector off, so it cannot happen
+   * by accident.
    */
   replace?: string;
 }
@@ -83,6 +85,7 @@ export interface DetectorRegistration {
    */
   readonly id: string;
   readonly egress: AdapterEgress;
+  /** Normalised: trimmed and upper-cased (§128 t-1247). */
   readonly jurisdiction: string | undefined;
   readonly entityTypes: readonly EntityType[];
   readonly required: boolean;
@@ -128,6 +131,7 @@ export interface ClassifierRegistration {
    */
   readonly id: string;
   readonly egress: AdapterEgress;
+  /** Normalised: trimmed and upper-cased (§128 t-1247). */
   readonly jurisdiction: string | undefined;
   readonly categories: Readonly<Record<SensitivityCategory, SensitivityGroup>>;
   readonly timeoutMs: number;
@@ -317,6 +321,43 @@ function checkFunction(kind: string, id: string, name: string, isFunction: boole
   if (!isFunction) throw new Error(`${kind} ${id}: ${name} is not a function`);
 }
 
+/**
+ * A jurisdiction normalised by the rule a provider's is (§128 t-1247):
+ * trimmed, upper-cased, a short code. The approval check compares it with an
+ * org's allowed countries, which the same schema stores, so `eu` and `EU`
+ * match. Optional: an adapter with none matches no country restriction.
+ */
+function checkJurisdiction(kind: string, id: string, value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const parsed = jurisdictionSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new Error(
+      `${kind} ${id}: jurisdiction must be a short code of letters, digits and hyphens, such as UK, EU or US`
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * An org's approval names an outside service by id alone (§128 t-1247), so an
+ * `external` adapter's id must name nothing else: a detector and a classifier
+ * sharing it would both be approved by one tick. Ids of in-house adapters
+ * stay free to repeat across the two kinds, as before.
+ */
+function checkExternalIdUnique(
+  kind: string,
+  id: string,
+  egress: AdapterEgress,
+  other: ReadonlyMap<string, { egress: AdapterEgress }>
+): void {
+  const clash = other.get(id);
+  if (clash && (egress === 'external' || clash.egress === 'external')) {
+    throw new Error(
+      `${kind} ${id}: an outside service's id must be unique across detectors and classifiers, since an org's approval names it`
+    );
+  }
+}
+
 function isEgress(value: unknown): value is AdapterEgress {
   return ADAPTER_EGRESS_VALUES.some((egress) => egress === value);
 }
@@ -338,10 +379,8 @@ function addDetector(
   if (!isEgress(egress)) {
     throw new Error(`${kind} ${id}: egress must be one of ${ADAPTER_EGRESS_VALUES.join(', ')}`);
   }
-  const jurisdiction: unknown = detector.jurisdiction;
-  if (jurisdiction !== undefined && typeof jurisdiction !== 'string') {
-    throw new Error(`${kind} ${id}: jurisdiction must be a string`);
-  }
+  const jurisdiction = checkJurisdiction(kind, id, detector.jurisdiction);
+  checkExternalIdUnique(kind, id, egress, classifiers);
   const declared: unknown = detector.entityTypes;
   if (!Array.isArray(declared) || declared.length === 0) {
     throw new Error(`${kind} ${id}: entityTypes must list at least one type`);
@@ -512,10 +551,8 @@ function addClassifier(
   if (!isEgress(egress)) {
     throw new Error(`${kind} ${id}: egress must be one of ${ADAPTER_EGRESS_VALUES.join(', ')}`);
   }
-  const jurisdiction: unknown = classifier.jurisdiction;
-  if (jurisdiction !== undefined && typeof jurisdiction !== 'string') {
-    throw new Error(`${kind} ${id}: jurisdiction must be a string`);
-  }
+  const jurisdiction = checkJurisdiction(kind, id, classifier.jurisdiction);
+  checkExternalIdUnique(kind, id, egress, detectors);
   const declared: unknown = classifier.categories;
   if (declared === null || typeof declared !== 'object' || Array.isArray(declared)) {
     throw new Error(`${kind} ${id}: categories must map each category to its group`);

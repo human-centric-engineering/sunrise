@@ -13,7 +13,14 @@ import {
 import { OrgMetersForm, type OrgMetersView } from '@/components/admin/orgs/org-meters-form';
 import { OrgPlanForm, type OrgPlanView } from '@/components/admin/orgs/org-plan-form';
 import { OrgPrivacyForm, type OrgPrivacyView } from '@/components/admin/orgs/org-privacy-form';
+import {
+  OrgPrivacyServicesForm,
+  type OrgPrivacyServicesView,
+} from '@/components/admin/orgs/org-privacy-services-form';
 import { OrgUsageSummary } from '@/components/admin/orgs/org-usage-summary';
+import { OrgAiBalance } from '@/components/admin/orgs/org-ai-balance';
+import { OrgAiPricing, type OrgPricingTermsView } from '@/components/admin/orgs/org-ai-pricing';
+import type { StaffBalanceJson, TopUpJson } from '@/components/admin/billing/prepaid/types';
 import {
   StaffSubdomainsTable,
   type StaffSubdomainRow,
@@ -21,10 +28,13 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
+import { isEntryGroup, type EntryGroup } from '@/lib/billing/balance/entry-groups';
+import { aiCharging } from '@/lib/billing/plans';
 import { logger } from '@/lib/logging';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import type { OrgUsageReport } from '@/lib/orchestration/llm/cost-reports';
 import { parsePaginationMeta } from '@/lib/validations/common';
+import { z } from 'zod';
 import { PageHeader } from '@/components/admin/page-parts/page-header';
 import { SectionCard } from '@/components/admin/page-parts/section-card';
 import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
@@ -140,12 +150,86 @@ async function getOrgSubdomains(id: string): Promise<StaffSubdomainRow[] | null>
   return [...live.sort((a, b) => Number(b.primary) - Number(a.primary)), ...held];
 }
 
+/** A published version, as the price list's list route answers it. */
+const versionListSchema = z.object({
+  versions: z.array(
+    z.object({ id: z.string(), number: z.number().int(), status: z.string() }).passthrough()
+  ),
+});
+
+/** A version's tiers, read from its content: nothing else of it is used here. */
+const versionTiersSchema = z.object({
+  content: z.object({
+    tiers: z.array(z.object({ key: z.string(), label: z.string(), markupBps: z.number() })),
+  }),
+});
+
+/** Where the staff CSV link's range starts: before any ledger entry can be dated. */
+const LEDGER_EXPORT_FROM = '2000-01-01';
+
+/** The ledger's paging cursor in the URL: an entry id. */
+const CURSOR_PATTERN = /^[a-z0-9]{1,64}$/;
+
+interface OrgAiData {
+  pricing: OrgPricingTermsView | null;
+  versions: { id: string; number: number }[] | null;
+  tiers: { key: string; label: string; markupBps: number }[] | null;
+  balance: StaffBalanceJson | null;
+  topUp: TopUpJson | null;
+}
+
+/**
+ * The org's AI pricing and balance (§144 t-1219), from their routes. `null`
+ * when the app does not charge for AI use: the page is as it was.
+ */
+async function getOrgAi(
+  id: string,
+  group: EntryGroup | null,
+  cursor: string | null
+): Promise<OrgAiData | null> {
+  if (!aiCharging()) return null;
+  const query = new URLSearchParams();
+  if (group) query.set('group', group);
+  if (cursor) query.set('cursor', cursor);
+  const balanceQuery = query.size > 0 ? `?${query.toString()}` : '';
+  const [pricing, versionList, balance, topUp] = await Promise.all([
+    loadOrNull<OrgPricingTermsView>(API.ADMIN.orgPricingTerms(id)),
+    loadOrNull<unknown>(API.ADMIN.PRICE_BOOK),
+    loadOrNull<StaffBalanceJson>(`${API.ADMIN.orgBalance(id)}${balanceQuery}`),
+    loadOrNull<TopUpJson>(API.ORGS.billingTopUp(id)),
+  ]);
+  const listed = versionListSchema.safeParse(versionList);
+  const versions = listed.success
+    ? listed.data.versions
+        .filter((v) => v.status === 'PUBLISHED')
+        .map((v) => ({ id: v.id, number: v.number }))
+    : null;
+  let tiers: OrgAiData['tiers'] = null;
+  if (pricing?.current) {
+    const detail = versionTiersSchema.safeParse(
+      await loadOrNull<unknown>(API.ADMIN.priceBookVersion(pricing.current.versionId))
+    );
+    tiers = detail.success ? detail.data.content.tiers : null;
+  }
+  return { pricing, versions, tiers, balance, topUp };
+}
+
+/** The page's own URL with the ledger's filter and cursor. */
+function ledgerHref(id: string, group: EntryGroup | null, cursor: string | null): string {
+  const query = new URLSearchParams();
+  if (group) query.set('ledger', group);
+  if (cursor) query.set('ledgerBefore', cursor);
+  const text = query.toString();
+  return `/admin/orgs/${encodeURIComponent(id)}${text ? `?${text}` : ''}#ai-balance`;
+}
+
 /**
  * Admin — one organisation (§120 t-745).
  *
  * Server shell: the org (`GET /api/v1/admin/orgs/[id]`), its provider policy
- * (`GET …/providers`), its LLM privacy settings (`GET …/privacy`, §127
- * t-1010), the provider list and its usage this month against its cap
+ * (`GET …/providers`), the outside privacy services it allows
+ * (`GET …/privacy-services`, §128 t-1248), its LLM privacy settings
+ * (`GET …/privacy`, §127 t-1010), the provider list and its usage this month against its cap
  * (`GET /api/v1/admin/orchestration/costs/orgs?orgId=`) and its entitlement
  * switches (`GET …/entitlements`, §135 t-1033) and its meters against their
  * limits (`GET …/meters`, §135 t-1035) and its billing plan (`GET …/plan`,
@@ -159,28 +243,63 @@ async function getOrgSubdomains(id: string): Promise<StaffSubdomainRow[] | null>
  * to register, or when the load failed, so vanilla Sunrise shows nothing new.
  * At `multi`, its subdomains (§140 t-1137), from the staff list narrowed to
  * it, with approve and refuse on a name awaiting review and revoke on a live
- * one. The approved providers, the privacy
+ * one. The approved providers, the privacy services, the privacy
  * settings, the switches and the limits are editable here; rename, suspend and members
  * stay API-only. A
  * missing org is a 404, and any other failure to load it goes to the error
  * boundary. A policy or provider fetch that fails says so in place of the
  * form, rather than offering a partial set to save over the real one.
+ *
+ * Once the app charges for AI (§144 t-1219), two more sections below Plan:
+ * **AI pricing** (`GET …/pricing-terms`, the price list's versions and the
+ * tiers of the version the org is on) and **AI balance** (`GET …/balance`,
+ * with the org's automatic top-up). `?ledger=` filters the movements by kind
+ * and `?ledgerBefore=` pages them. While the app does not charge, nothing is
+ * loaded and the page is as it was.
  */
-export default async function OrgPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function OrgPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
+  const query = (await searchParams) ?? {};
+  const rawGroup = query.ledger;
+  const group = isEntryGroup(rawGroup) ? rawGroup : null;
+  const rawCursor = query.ledgerBefore;
+  const cursor = typeof rawCursor === 'string' && CURSOR_PATTERN.test(rawCursor) ? rawCursor : null;
   const multiTenant = isMultiTenant();
-  const [org, policy, privacy, providers, usage, entitlements, meters, plan, subdomains] =
-    await Promise.all([
-      getOrg(id),
-      loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
-      loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
-      getAllProviders(),
-      getOrgUsage(id),
-      loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
-      loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
-      loadOrNull<OrgPlanView>(API.ADMIN.orgPlan(id)),
-      multiTenant ? getOrgSubdomains(id) : Promise.resolve(null),
-    ]);
+  const [
+    org,
+    policy,
+    privacy,
+    privacyServices,
+    providers,
+    usage,
+    entitlements,
+    meters,
+    plan,
+    subdomains,
+    ai,
+  ] = await Promise.all([
+    getOrg(id),
+    loadOrNull<OrgProviderPolicyView>(API.ADMIN.orgProviders(id)),
+    loadOrNull<OrgPrivacyView>(API.ADMIN.orgPrivacy(id)),
+    loadOrNull<OrgPrivacyServicesView>(API.ADMIN.orgPrivacyServices(id)),
+    getAllProviders(),
+    getOrgUsage(id),
+    loadOrNull<OrgEntitlementsView>(API.ADMIN.orgEntitlements(id)),
+    loadOrNull<OrgMetersView>(API.ADMIN.orgMeters(id)),
+    loadOrNull<OrgPlanView>(API.ADMIN.orgPlan(id)),
+    multiTenant ? getOrgSubdomains(id) : Promise.resolve(null),
+    getOrgAi(id, group, cursor),
+  ]);
+  const rendered = new Date();
+  const renderedAt = rendered.toISOString();
+  // The export's range ends exclusive: tomorrow takes in everything to now.
+  const tomorrow = new Date(rendered.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   // No app switch registered: nothing to show, as on vanilla Sunrise. A
   // registration that failed is shown, since every org has lost its switches.
   const showSwitches =
@@ -196,6 +315,8 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
   // The record's `updatedAt` moves on every assignment that changed anything.
   const planVersion = plan?.subscription?.updatedAt ?? 'no-plan';
   const t = await getTranslations('englishOnly.staff.org');
+  const tAi = await getTranslations('englishOnly.staff.orgAi');
+  const tServices = await getTranslations('englishOnly.staff.privacyServices');
 
   return (
     <div className="space-y-6">
@@ -242,6 +363,59 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
         </SectionCard>
       )}
 
+      {ai && (
+        <SectionCard title={tAi('pricingHeading')} id="ai-pricing">
+          {ai.pricing ? (
+            <OrgAiPricing
+              orgId={org.id}
+              pricing={ai.pricing}
+              versions={ai.versions}
+              tiers={ai.tiers}
+              now={renderedAt}
+            />
+          ) : (
+            <p className="text-destructive text-sm">{tAi('pricingLoadFailed')}</p>
+          )}
+        </SectionCard>
+      )}
+
+      {ai && (
+        <SectionCard title={tAi('balanceHeading')} id="ai-balance">
+          {ai.balance ? (
+            <OrgAiBalance
+              orgId={org.id}
+              balance={ai.balance}
+              topUp={ai.topUp}
+              group={group}
+              links={{
+                groups: {
+                  all: ledgerHref(org.id, null, null),
+                  ai_use: ledgerHref(org.id, 'ai_use', null),
+                  purchases: ledgerHref(org.id, 'purchases', null),
+                  grants_adjustments: ledgerHref(org.id, 'grants_adjustments', null),
+                  expiry: ledgerHref(org.id, 'expiry', null),
+                  refunds_disputes: ledgerHref(org.id, 'refunds_disputes', null),
+                },
+                older: ai.balance.nextCursor
+                  ? ledgerHref(org.id, group, ai.balance.nextCursor)
+                  : null,
+                newest: cursor ? ledgerHref(org.id, group, null) : null,
+                csv: `${API.ADMIN.BILLING_LEDGER_EXPORT}?${new URLSearchParams({
+                  orgId: org.id,
+                  // From the start: an entry's date can precede its account's
+                  // (the sweep opens it after the call), so the account's
+                  // creation would cut the first charges off (review round 1).
+                  from: LEDGER_EXPORT_FROM,
+                  to: tomorrow,
+                }).toString()}`,
+              }}
+            />
+          ) : (
+            <p className="text-destructive text-sm">{tAi('balanceLoadFailed')}</p>
+          )}
+        </SectionCard>
+      )}
+
       {showSwitches && (
         <SectionCard title="Entitlements">
           {entitlements ? (
@@ -283,6 +457,20 @@ export default async function OrgPage({ params }: { params: Promise<{ id: string
           <p className="text-destructive text-sm">
             The approved providers could not be loaded. Reload the page to try again.
           </p>
+        )}
+      </SectionCard>
+
+      <SectionCard title={tServices('heading')} className="min-w-0">
+        {privacyServices ? (
+          // Remounted on a changed answer: a providers save refreshes the page,
+          // and the countries and readability it shows come from that policy.
+          <OrgPrivacyServicesForm
+            key={JSON.stringify(privacyServices)}
+            orgId={org.id}
+            view={privacyServices}
+          />
+        ) : (
+          <p className="text-destructive text-sm">{tServices('loadFailed')}</p>
         )}
       </SectionCard>
 

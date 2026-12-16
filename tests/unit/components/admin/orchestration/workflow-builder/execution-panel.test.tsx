@@ -172,6 +172,23 @@ describe('ExecutionPanel', () => {
     expect(screen.getByText(/failed/i)).toBeInTheDocument();
   });
 
+  it('keeps a workflow_failed reason when the bridge’s terminal error frame follows it (t-1243)', async () => {
+    // A run refused before it started: the engine tells the refusal, then
+    // throws, and the SSE bridge adds its generic frame.
+    const stream = makeSseStream([
+      frame('workflow_failed', { error: 'Prepaid balance is below the reserve' }),
+      frame('error', { code: 'stream_error', message: 'Stream terminated unexpectedly' }),
+    ]);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }));
+
+    renderPanel();
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/prepaid balance is below the reserve/i);
+    });
+    expect(screen.queryByText(/stream terminated unexpectedly/i)).not.toBeInTheDocument();
+  });
+
   // ─── Abort on unmount ─────────────────────────────────────────────────────
   // Fix for mock-proving: we track abort call count BEFORE unmount to verify
   // that abort fires specifically as part of cleanup, not earlier.

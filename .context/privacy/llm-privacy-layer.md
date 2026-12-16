@@ -615,7 +615,10 @@ than degrade".
   replacement is required unless it says `required: false`, because the core
   detector it stands in for was, and it runs and wins tie-breaks in that
   detector's place. A `replace` naming no registered core detector throws. The
-  admin page shows replaced core detectors (`replacedCoreDetectors`).
+  **Privacy adapters** card on the orchestration settings page names each
+  replaced core detector or classifier (`replacedCoreDetectors`,
+  `replacedCoreClassifiers`) and what runs in its place, in an amber notice,
+  and keeps its row, greyed, as "Not running" (see [Settings](#settings)).
 - **Token strategy**: registering one displaces core's. A second app strategy
   throws.
 - **Order**: `in_process`, then `self_hosted`, then `external`; registration
@@ -670,9 +673,142 @@ line of your own is outside that.
 ### Egress
 
 `external` is the case the layer exists to govern: it sends text to another
-processor. In this feature the declaration is recorded and shown. The
-service-adapters feature checks it against the org provider policy, so an org
-that has not approved a service never has text sent to it.
+processor. **It is enforced (§128 t-1247).** Before every call to an
+`external` detector or sensitivity classifier, the runner asks
+`isPrivacyServiceApproved()` (`lib/orchestration/llm/org-provider-policy.ts`)
+whether the call's org may use it:
+
+- `TENANCY_MODE=single`, and the install org: yes. Registering the service in
+  the app's code is the approval, as it is for providers.
+- `multi` with no org in the call: no.
+- Any other org: only when the adapter's id is in the org's approved list
+  (`Org.settings.providers.privacyServices`) **and**, if the org is held to
+  some countries (`providers.jurisdictions`), the adapter's `jurisdiction` is
+  one of them. An adapter with no jurisdiction matches no restriction.
+
+A refused adapter is never called. A detector is reported as a failure with
+reason `not_approved` and its registration's `required` flag, so the stage's
+rules below decide what the call does — the same as for a detector that failed.
+A classifier is, for that org, not registered: it is listed in
+`notApproved`, not in `failures`, unless no other classifier looked at the
+call, when it is a `not_approved` failure and a strict confidential policy
+fails closed. A classifier skipped this way is still recorded (t-1255): the
+call's privacy summary reads `degraded` and names it in
+`notApprovedAdapters`, apart from `failedAdapters`, so an admin can see the
+org got less checking than one that approved the service, and the trace says
+"not approved for this organisation" rather than calling it a fault. A stored policy that cannot be parsed approves nothing; one that
+cannot be loaded within the adapter's timeout refuses it with the read's own
+reason (`timeout`, `threw`).
+
+`in_process` and `self_hosted` adapters need no approval. `jurisdiction` is
+normalised at registration by the rule a provider's is (trimmed, upper-cased,
+a short code); one that is not a code throws. The policy read is the provider
+grants' 60-second cache, cleared at once by a write through the admin API.
+
+Staff approve services per org with `GET`/`PUT
+/api/v1/admin/orgs/[id]/privacy-services` (`{ approved: string[] }`, adapter
+ids; platform staff only; audited as `org.privacy_services.replace`). Only ids
+of registered `external` adapters are accepted; a write leaves the org's
+provider grants and countries as they were, and the providers route leaves
+the list as it was. The install org has no list (`INSTALL_ORG_IMMUTABLE`).
+An `external` adapter's id must not also be another kind's id (registration
+throws), because an approval names a service by id alone. While the app's init
+has failed, the GET says so (`appInitFailed`) and a PUT that approves anything
+is refused (`PRIVACY_INIT_FAILED`); `{ approved: [] }` still revokes.
+
+On the staff org page (`/admin/orgs/[id]`, §128 t-1248) the **Privacy
+services** card is that endpoint's screen: a tick list of the `external`
+adapters only (id, "another company", country), saved whole. A ticked service
+the route reports as not `permitted` reads "Outside the countries this
+organisation allows (…), so still refused", from the route's answer, not
+worked out in the page. On the install org, and at `single`, the card is one
+sentence and no list: every service the app added is allowed there. With no
+outside service registered it says there is nothing to approve. The
+**Privacy adapters** card on the settings page shows, under each outside
+service at `multi`, "Approved for N of M organisations": of the orgs other
+than the install org (suspended ones included), those whose approval the
+runner would honour (approved and inside the org's countries), counted from
+one read of every org's settings.
+
+### The HTTP detector
+
+An app that sends text to a detection service writes a config, not an
+adapter: `createHttpPrivacyDetector(config)` in
+`lib/privacy/adapters/http-detector.ts`, called inside
+`initAppPrivacyAdapters()` and passed to `registerPrivacyDetector()`.
+
+```typescript
+registerPrivacyDetector(
+  createHttpPrivacyDetector({
+    id: 'app.presidio',
+    url: 'http://presidio:3000/detect',
+    egress: 'self_hosted',
+    entityTypes: ['PERSON', 'EMAIL'],
+    offsets: 'code_points',
+    typeMap: { EMAIL_ADDRESS: 'EMAIL' },
+  }),
+  { required: true, timeoutMs: 800 }
+);
+```
+
+| Field          | Meaning                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------- |
+| `id`           | The detector's id (not `core.`)                                                                          |
+| `url`          | Where the text is POSTed                                                                                 |
+| `egress`       | `self_hosted` or `external`; never `in_process`                                                          |
+| `jurisdiction` | Required for `external`                                                                                  |
+| `entityTypes`  | Every type it may report, after `typeMap`                                                                |
+| `offsets`      | `utf16` or `code_points`: what the service's offsets count. No default                                   |
+| `key`          | Optional `{ env, header, prefix? }`: the NAME of the environment variable holding the key, never the key |
+| `typeMap`      | Optional: the service's type names to Sunrise's; each target must be in `entityTypes`                    |
+| `language`     | Optional: sent as `language` with every request                                                          |
+| `healthUrl`    | Optional: `health()` GETs it and reports ok on a 2xx; its detail never holds request text                |
+
+**The JSON contract.** Request: `POST` with `{ "text": "…" }`, plus
+`"language"` when configured. An `external` service is sent that and nothing
+else. Response: `{ "spans": [{ "type", "start", "end", "confidence" }] }`;
+anything else, an answer over `HTTP_DETECTOR_MAX_RESPONSE_BYTES` (1 MiB), or a
+code-point span past the text is a malformed result. A span whose type (after
+`typeMap`) is not in `entityTypes` is dropped, not an error: a service usually
+finds more kinds than an app asks for. Code-point offsets are
+converted to UTF-16 before validation, so the offset mistake above cannot be
+made through it. A non-2xx answer, an unreachable service, or a key variable
+that is not set fails the call (`threw`).
+
+**Where it may send.** Checked when the factory is called and again at every
+call: `external` must be a public `https:` address; `self_hosted` may be on
+loopback or the private network as well as anywhere public (`egress` is the
+app's declaration, and a public service is `external`); link-local and
+cloud-metadata addresses never.
+Every connection goes through the safe dispatcher, so a hostname is held to the
+same rule by what it resolves to. Redirects are refused, not followed. An
+address carrying credentials is refused. This is the sixth outbound plane in
+`lib/orchestration/http/allowlist.ts`; the `ORCHESTRATION_ALLOWED_HOSTS`
+allowlist does not apply.
+
+**What it never reveals.** The key and the request text appear in no log line
+and no error message; an error names the detector and what went wrong.
+
+The bad config throws at the factory, which inside the init refuses every call
+until it is fixed, as any bad registration does.
+
+### Conformance kit and recipes
+
+Before real text goes through an app's detector, the app runs it through the
+conformance kit from its own vitest file (§128 t-1249):
+`checkPrivacyDetector(detector, options?)` and
+`assertPrivacyDetectorConforms(report)` in
+`lib/privacy/adapters/conformance.ts`. It checks `offsets` (a probe value is
+found at the same place with emoji before it), `timeout` and `abort` (the
+signal is honoured; `not_shown` when the detector finished first, unless a
+`stalled` copy against a service that never answers is passed),
+`well_formed` and `declared_types` (every answer is one the runner would
+use), and scores the detector on the PII corpus (`scorePrivacyDetectorOnCorpus`)
+beside core's `baseline.json`, per type: a report, not a bar. It is test code:
+it imports the corpus fixtures, and `conformance-imports.test.ts` fails if any
+production file imports it. Copy-in adapters for Presidio, AWS Comprehend and
+Azure PII, each with its kit test, are in [`recipes/`](./recipes/README.md);
+none has been run against the live service.
 
 ## Spans
 
@@ -731,24 +867,26 @@ timeout bounds one detector, not the pass: the stage bounds the pass by passing
 a deadline as the call's signal (`AbortSignal.timeout()`), and detectors left
 when it fires are reported `aborted`.
 
-| Failure                                                                   | Reported as                            | What the stage does                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An optional detector fails or times out                                   | `failures`, `required: false`          | Carries on; the call is marked degraded                                                                                                                                                                                                                                                                           |
-| A required detector fails (every core detector is required)               | `failures`, `required: true`           | `onDetectorFailure: 'block'` refuses; `'fallback'` carries on, degraded                                                                                                                                                                                                                                           |
-| A policy resolver fails or returns a non-policy                           | `failures` from `resolvePrivacyPolicy` | Refuses: the resolver may have tightened the policy                                                                                                                                                                                                                                                               |
-| An observer fails                                                         | logged                                 | Nothing; observers are fire-and-forget                                                                                                                                                                                                                                                                            |
-| The app's init threw                                                      | `appInitFailure`                       | Refuses every call, mode `off` included                                                                                                                                                                                                                                                                           |
-| A core adapter failed to install                                          | `coreFailure`                          | Refuses every call, mode `off` included                                                                                                                                                                                                                                                                           |
-| The stored mode is not a mode                                             | `settings_unreadable`                  | Refuses every call until a mode is chosen                                                                                                                                                                                                                                                                         |
-| A required detector fails under `pseudonymise` or stricter                | `detector_failed`                      | Refuses a chat call: sent, it would carry what was missed (owner ruling)                                                                                                                                                                                                                                          |
-| `block`, and something was found                                          | `content_blocked`                      | Refuses with code `privacy_blocked`; the turn is left out of later history, and so is what earlier held it (t-1017) or a memory that held it is deleted (t-1018)                                                                                                                                                  |
-| An external embedding call under `local_only`                             | `embeddings_local_only`                | Refuses; each caller gives its own remedy (see Embeddings)                                                                                                                                                                                                                                                        |
-| Confidential content under a group's `block` policy                       | `confidential_blocked`                 | Refuses with code `privacy_confidential`, any provider; placed and left out of later history like `content_blocked` (see [Confidential content](#confidential-content))                                                                                                                                           |
-| Confidential content, and the group's policy does not permit the provider | `confidential_not_permitted`           | Refuses with code `privacy_confidential`; placed as above                                                                                                                                                                                                                                                         |
-| A sensitivity classifier fails under a strict group policy                | `confidential_unchecked`               | Counts as flagged in every group whose policy is `approved_only`, `local_only` or `block` and refuses where that policy would; nothing was found, so it carries `privacy_refused`, the reader is not told their message held anything, and nothing is placed or left out. Under `allow` and `warn`, degraded only |
-| An agent's mode or an org's privacy settings cannot be read               | `policy_resolver_failed`               | Refuses every call for it; the log names the agent or org, not the value                                                                                                                                                                                                                                          |
-| A bug throws inside the stage, or settings cannot be read                 | `stage_error`                          | Refuses. Never sends unmasked. The opposite of guard-floor, on purpose                                                                                                                                                                                                                                            |
-| The model mangles a placeholder                                           | —                                      | Lenient restore; anything unresolved is left visible and counted                                                                                                                                                                                                                                                  |
+| Failure                                                                                                      | Reported as                            | What the stage does                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An optional detector fails or times out                                                                      | `failures`, `required: false`          | Carries on; the call is marked degraded                                                                                                                                                                                                                                                                           |
+| An `external` adapter the call's org has not approved (§128)                                                 | `failures`, reason `not_approved`      | Never called. Treated as that adapter failing: a required detector refuses or falls back as above, an optional one is skipped and the call degraded; a classifier as a failed classifier only when no other classifier looked at the call (next row). Logged at debug when optional, warn when required           |
+| An `external` sensitivity classifier the org has not approved, while another classifier looked (§128 t-1255) | `notApproved`, not `failures`          | Never called, and not a failure: no strict confidential policy refuses the call for it, and the other classifiers' verdict stands. The call's privacy summary reads `degraded` and names it in `notApprovedAdapters`; the trace says "not approved for this organisation"                                         |
+| A required detector fails (every core detector is required)                                                  | `failures`, `required: true`           | `onDetectorFailure: 'block'` refuses; `'fallback'` carries on, degraded                                                                                                                                                                                                                                           |
+| A policy resolver fails or returns a non-policy                                                              | `failures` from `resolvePrivacyPolicy` | Refuses: the resolver may have tightened the policy                                                                                                                                                                                                                                                               |
+| An observer fails                                                                                            | logged                                 | Nothing; observers are fire-and-forget                                                                                                                                                                                                                                                                            |
+| The app's init threw                                                                                         | `appInitFailure`                       | Refuses every call, mode `off` included                                                                                                                                                                                                                                                                           |
+| A core adapter failed to install                                                                             | `coreFailure`                          | Refuses every call, mode `off` included                                                                                                                                                                                                                                                                           |
+| The stored mode is not a mode                                                                                | `settings_unreadable`                  | Refuses every call until a mode is chosen                                                                                                                                                                                                                                                                         |
+| A required detector fails under `pseudonymise` or stricter                                                   | `detector_failed`                      | Refuses a chat call: sent, it would carry what was missed (owner ruling)                                                                                                                                                                                                                                          |
+| `block`, and something was found                                                                             | `content_blocked`                      | Refuses with code `privacy_blocked`; the turn is left out of later history, and so is what earlier held it (t-1017) or a memory that held it is deleted (t-1018)                                                                                                                                                  |
+| An external embedding call under `local_only`                                                                | `embeddings_local_only`                | Refuses; each caller gives its own remedy (see Embeddings)                                                                                                                                                                                                                                                        |
+| Confidential content under a group's `block` policy                                                          | `confidential_blocked`                 | Refuses with code `privacy_confidential`, any provider; placed and left out of later history like `content_blocked` (see [Confidential content](#confidential-content))                                                                                                                                           |
+| Confidential content, and the group's policy does not permit the provider                                    | `confidential_not_permitted`           | Refuses with code `privacy_confidential`; placed as above                                                                                                                                                                                                                                                         |
+| A sensitivity classifier fails under a strict group policy                                                   | `confidential_unchecked`               | Counts as flagged in every group whose policy is `approved_only`, `local_only` or `block` and refuses where that policy would; nothing was found, so it carries `privacy_refused`, the reader is not told their message held anything, and nothing is placed or left out. Under `allow` and `warn`, degraded only |
+| An agent's mode or an org's privacy settings cannot be read                                                  | `policy_resolver_failed`               | Refuses every call for it; the log names the agent or org, not the value                                                                                                                                                                                                                                          |
+| A bug throws inside the stage, or settings cannot be read                                                    | `stage_error`                          | Refuses. Never sends unmasked. The opposite of guard-floor, on purpose                                                                                                                                                                                                                                            |
+| The model mangles a placeholder                                                                              | —                                      | Lenient restore; anything unresolved is left visible and counted                                                                                                                                                                                                                                                  |
 
 Every refusal ships its remedy: the user sees a plain message
 (`privacy_refused` in `chat/error-messages.ts`), and the operator finds the
@@ -798,6 +936,7 @@ tightening that did nothing) and combined, never trusted to tighten by itself.
 | Embeddings policy                  | global                                               | `allow` \| `local_only`                                         | `allow`                                                                                  | t-992         |
 | Confidential: personal, commercial | global, agent override                               | the five policies globally; the four but `allow` for an agent   | `allow` on upgrade; on a new install `warn` personal, `allow` commercial; agent inherits | t-1037        |
 | Trusted with confidential content  | provider (`AiProviderConfig.trustedForConfidential`) | ticked or not; hidden for a local provider, which always counts | unticked                                                                                 | t-1037        |
+| Approved privacy services          | org (`Org.settings.providers.privacyServices`)       | ids of the app's `external` adapters, ticked on the org page    | none; open at `single` and for the install org                                           | t-1248        |
 
 The global values are columns on `AiOrchestrationSettings` (one row per
 install): `privacyMode`, `privacyIgnoredEntityTypes`,
@@ -817,6 +956,26 @@ provider policy. The agent's mode is the `privacyMode` column on `AiAgent`,
 declared in the core field registry
 (`lib/orchestration/agents/agent-field-registry.ts`). Every field gets a
 `<FieldHelp>`. See _What is built (t-1010)_.
+
+**What the install runs is shown, not set** (§128 t-1248). The settings page's
+LLM privacy area holds a read-only **Privacy adapters** card over
+`GET /api/v1/admin/orchestration/privacy/adapters` (platform staff): one row
+per registered detector and classifier, with where it sends text (Stays in
+this app, A service you run, Another company), its country, what its failure
+does (Required or Optional, with the timeout for an app's adapter; a
+classifier's is the confidential policy's), and its health. Health is asked
+when the card loads and by "Check again", never on a timer: every `health()`
+side by side, each cut off at 6 seconds (a second after the HTTP
+detector's own check gives up, so its own reason shows). An adapter with none reads "No
+check"; one that answers not ok, throws, hangs or answers something that is
+not `{ ok: boolean }` reads "Not responding", with its detail shown as plain
+text (one line, at most 300 characters; a thrown error's message is logged,
+not shown). With no app adapters the card says nothing leaves the app. If the
+app's init failed, or a core adapter's install, the card says so in place of
+the table, each with the registry's message (which registration threw) and the
+remedy the stage logs. Adapters are added in the app's
+code (`lib/app/privacy-adapters.ts`); nothing on the page adds or configures
+one.
 
 ## Detection
 
@@ -1280,9 +1439,14 @@ on every later turn that resent it. A call the layer forwards untouched (mode
 `off`, or a local provider it skips) records under mode `off`, so the
 summary's mode stays the strictest any scanned call ran under. A classifier that fails is
 listed in `failedAdapters` and marks the summary `degraded`, as a detector
-does. Classification adds to a scope's summary only when it found something or a
-classifier failed, so an install in mode `off` gains a privacy line on a turn
-only when that turn held something confidential. The trace shows the categories
+does. An outside classifier skipped because the org has not approved it, while
+another looked, is listed in `notApprovedAdapters` instead and also marks the
+summary `degraded` (§128 t-1255; see [Egress](#egress)). Classification adds to a scope's summary only when it found something, a
+classifier failed or one was skipped, so an install in mode `off` gains a privacy line on a turn
+only when that turn held something confidential or its checking was degraded: a
+turn whose calls an org's unapproved outside classifier would have read, under a
+strict policy, reads `Privacy (off) · degraded (… not approved for this
+organisation)` on every turn. The trace shows the categories
 beside the counts (`components/admin/orchestration/privacy-counts.tsx`).
 
 What the policy did with them is recorded too (t-1037),
@@ -1630,9 +1794,7 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 
 ## Not in this feature
 
-Each is its own feature, depending on this one: service adapters (a generic HTTP
-detector, egress enforcement, the conformance kit, Presidio/Comprehend/Azure
-recipes); attachments; the optional local NER model;
+Each is its own feature, depending on this one: attachments; the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
 

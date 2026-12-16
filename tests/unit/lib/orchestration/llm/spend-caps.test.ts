@@ -35,6 +35,13 @@ const mockLogger = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 vi.mock('@/lib/logging', () => ({ logger: mockLogger }));
+// The prepaid balance (§144 t-1216) is the gate's own tests; here it is asked, and answers.
+// The unrated-model check (§144 t-1224) likewise: `unrated-model.test.ts` runs it for real.
+const balance = vi.hoisted(() => ({ shortfall: vi.fn(), unrated: vi.fn() }));
+vi.mock('@/lib/billing/balance/gate', () => ({
+  balanceShortfall: balance.shortfall,
+  unratedModel: balance.unrated,
+}));
 
 import {
   SPEND_TOTAL_TTL_MS,
@@ -50,6 +57,7 @@ import {
   noteSpend,
   orgCapStateOrSkip,
   spendCapRefusal,
+  runAsOperatorPaidCall,
   orgBudgetWindow,
   utcMonthStart,
   utcMonthWindow,
@@ -78,6 +86,8 @@ let globalCap: number | null;
 beforeEach(() => {
   forgetSpendCaps();
   vi.clearAllMocks();
+  balance.shortfall.mockResolvedValue(null);
+  balance.unrated.mockResolvedValue(null);
   mockMode.value = 'single';
   spendByOrg = {};
   settingsByOrg = {};
@@ -603,6 +613,273 @@ describe('spendCapRefusal', () => {
 
     expect(asked).toMatchObject({ cap: 'agent' });
     expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a call the operator pays for (§132 t-1252)', () => {
+  it("is not held to the org's cap", async () => {
+    mockMode.value = 'multi';
+    capOrg(ORG_A, 10);
+    spendByOrg[ORG_A] = 15;
+    // As the real gate answers: no org, no balance to fall short of.
+    balance.shortfall.mockImplementation(async (orgId: string | null) =>
+      orgId === null ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+    );
+
+    expect(await refusal(() => runAsOrg(ORG_A, () => assertWithinSpendCaps('openai', false)))).toBe(
+      'org'
+    );
+
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_A, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBeNull();
+    expect(balance.shortfall).toHaveBeenLastCalledWith(null);
+  });
+
+  it('is still held to the global cap: the spend is the operator’s', async () => {
+    mockMode.value = 'multi';
+    globalCap = 10;
+    spendByOrg[ORG_A] = 15;
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_A, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBe('global');
+  });
+});
+
+describe('a call the operator pays for, and the balance (§132 t-1252)', () => {
+  it("is not held to the org's prepaid balance", async () => {
+    mockMode.value = 'multi';
+    balance.shortfall.mockImplementation(async (orgId: string | null) =>
+      orgId === null ? null : { balanceMicros: 0n, reserveMicros: 5_000_000n }
+    );
+
+    expect(await refusal(() => runAsOrg(ORG_B, () => assertWithinSpendCaps('openai', false)))).toBe(
+      'balance'
+    );
+    expect(
+      await refusal(() =>
+        runAsOrg(ORG_B, () => runAsOperatorPaidCall(() => assertWithinSpendCaps('openai', false)))
+      )
+    ).toBeNull();
+  });
+});
+
+describe('the balance cap (§144 t-1216)', () => {
+  const SHORT = { balanceMicros: 1_000_000n, reserveMicros: 5_000_000n };
+  const balanceRefusals = () =>
+    mockLogger.warn.mock.calls.filter(([m]) => typeof m === 'string' && m.includes('prepaid'));
+
+  it('refuses a paid call with the balance cap and code when the balance is short', async () => {
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    const err = await assertWithinSpendCaps('openai', false).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(SpendCapExceededError);
+    expect(err).toMatchObject({
+      cap: 'balance',
+      code: 'balance_too_low',
+      providerSlug: 'openai',
+      retriable: false,
+    });
+    expect(isRequestFault(err)).toBe(true);
+    expect(balance.shortfall).toHaveBeenCalledWith(INSTALL_ORG_ID);
+  });
+
+  it('asks the balance about the org the call runs as', async () => {
+    balance.shortfall.mockResolvedValue(null);
+
+    await runAsOrg(ORG_A, () => spendCapRefusal('openai', false));
+
+    expect(balance.shortfall).toHaveBeenCalledWith(ORG_A);
+  });
+
+  it('logs the refused call with the figures as decimal strings, unless quiet', async () => {
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    await spendCapRefusal('openai', false);
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'Refusing a paid provider call: the prepaid balance is below the reserve',
+      {
+        providerSlug: 'openai',
+        cap: 'balance',
+        orgId: INSTALL_ORG_ID,
+        balanceMicros: '1000000',
+        reserveMicros: '5000000',
+      }
+    );
+  });
+
+  it('with `quiet`, refuses the same and logs nothing', async () => {
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    await expect(spendCapRefusal('openai', false, { quiet: true })).resolves.toMatchObject({
+      cap: 'balance',
+    });
+    expect(balanceRefusals()).toHaveLength(0);
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it('never asks about a local call', async () => {
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    await expect(spendCapRefusal('ollama', true)).resolves.toBeNull();
+    expect(balance.shortfall).not.toHaveBeenCalled();
+  });
+
+  it('is named after the global cap, and the balance is not asked', async () => {
+    globalCap = 10;
+    spendByOrg[ORG_B] = 10;
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    const refused = await spendCapRefusal('openai', false);
+
+    expect(refused).toMatchObject({ cap: 'global', code: 'global_budget_exceeded' });
+    expect(balance.shortfall).not.toHaveBeenCalled();
+    expect(balanceRefusals()).toHaveLength(0);
+  });
+
+  it('is named after the org’s cap, and the balance is not asked', async () => {
+    capOrg(INSTALL_ORG_ID, 5);
+    spendByOrg[INSTALL_ORG_ID] = 5;
+    balance.shortfall.mockResolvedValue(SHORT);
+
+    const refused = await spendCapRefusal('openai', false);
+
+    expect(refused).toMatchObject({ cap: 'org', code: 'org_budget_exceeded' });
+    expect(balance.shortfall).not.toHaveBeenCalled();
+    expect(balanceRefusals()).toHaveLength(0);
+  });
+
+  it('is named before the chat turn’s hold for its agent’s cap', async () => {
+    balance.shortfall.mockResolvedValue(SHORT);
+    const hold: PaidCallHold = { cap: 'agent' };
+    async function* turn(): AsyncGenerator<SpendCap | null, void, unknown> {
+      const refused = await spendCapRefusal('openai', false);
+      yield refused?.cap ?? null;
+    }
+
+    expect(await drainOne(withPaidCallHold(hold, turn()))).toBe('balance');
+  });
+
+  it('leaves the turn’s hold to name the agent’s cap when the balance has no objection', async () => {
+    balance.shortfall.mockResolvedValue(null);
+    const hold: PaidCallHold = { cap: 'agent' };
+    async function* turn(): AsyncGenerator<SpendCap | null, void, unknown> {
+      const refused = await spendCapRefusal('openai', false);
+      yield refused?.cap ?? null;
+    }
+
+    expect(await drainOne(withPaidCallHold(hold, turn()))).toBe('agent');
+  });
+
+  describe('on the org’s own key', () => {
+    it('refuses a short balance when the app charges an own-key fee, asking as an own-key call', async () => {
+      balance.shortfall.mockResolvedValue(SHORT);
+
+      const refused = await spendCapRefusal('anthropic', false, { ownKey: true });
+
+      expect(refused).toMatchObject({ cap: 'balance', code: 'balance_too_low' });
+      expect(balance.shortfall).toHaveBeenCalledWith(INSTALL_ORG_ID, { ownKey: true });
+      // No monthly cap is read for an own-key call.
+      expect(db.aiCostLog.aggregate).not.toHaveBeenCalled();
+    });
+
+    it('with `quiet`, refuses a short balance without logging', async () => {
+      balance.shortfall.mockResolvedValue(SHORT);
+
+      await expect(
+        spendCapRefusal('anthropic', false, { ownKey: true, quiet: true })
+      ).resolves.toMatchObject({ cap: 'balance' });
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('names the balance before the agent’s cap', async () => {
+      balance.shortfall.mockResolvedValue(SHORT);
+      const hold: PaidCallHold = { cap: 'agent', agentCapReached: true };
+      async function* turn(): AsyncGenerator<SpendCap | null, void, unknown> {
+        const refused = await spendCapRefusal('anthropic', false, { ownKey: true });
+        yield refused?.cap ?? null;
+      }
+
+      expect(await drainOne(withPaidCallHold(hold, turn()))).toBe('balance');
+    });
+
+    it('passes when the balance has no objection (no fee charged), whatever the monthly caps say', async () => {
+      capOrg(INSTALL_ORG_ID, 5);
+      spendByOrg[INSTALL_ORG_ID] = 5;
+      balance.shortfall.mockResolvedValue(null);
+
+      await expect(spendCapRefusal('anthropic', false, { ownKey: true })).resolves.toBeNull();
+    });
+  });
+
+  describe('with the balance answering null (at rest, admitted work)', () => {
+    it('passes a call nothing else holds', async () => {
+      await expect(spendCapRefusal('openai', false)).resolves.toBeNull();
+      await expect(assertWithinSpendCaps('openai', false)).resolves.toBeUndefined();
+    });
+
+    it('still refuses on the org’s cap exactly as before', async () => {
+      capOrg(INSTALL_ORG_ID, 5);
+      spendByOrg[INSTALL_ORG_ID] = 5;
+
+      await expect(spendCapRefusal('openai', false)).resolves.toMatchObject({ cap: 'org' });
+    });
+
+    it('still refuses on the global cap exactly as before', async () => {
+      globalCap = 10;
+      spendByOrg[ORG_A] = 10;
+
+      await expect(spendCapRefusal('openai', false)).resolves.toMatchObject({ cap: 'global' });
+    });
+
+    it('still refuses an own-key call on the agent’s cap exactly as before', async () => {
+      const hold: PaidCallHold = { cap: null, agentCapReached: true };
+      async function* turn(): AsyncGenerator<SpendCap | null, void, unknown> {
+        const refused = await spendCapRefusal('anthropic', false, { ownKey: true });
+        yield refused?.cap ?? null;
+      }
+
+      expect(await drainOne(withPaidCallHold(hold, turn()))).toBe('agent');
+    });
+  });
+});
+
+describe('the unrated-model cap (§144 t-1224)', () => {
+  const UNRATED = { model: 'some-new-model', priceBookVersionId: 'cmversion0000000000000001' };
+
+  it('asks about the call’s model, as the org the call runs as, and refuses with its code', async () => {
+    balance.unrated.mockResolvedValue(UNRATED);
+
+    const refused = await runAsOrg(ORG_A, () =>
+      spendCapRefusal('openai', false, { model: 'some-new-model' })
+    );
+
+    expect(balance.unrated).toHaveBeenCalledWith(ORG_A, 'some-new-model');
+    expect(refused).toMatchObject({ cap: 'unrated', code: 'model_unrated' });
+    // Named before the balance, which is then not asked.
+    expect(balance.shortfall).not.toHaveBeenCalled();
+  });
+
+  it('is not asked for an own-key call, whose model is never priced by a token rate', async () => {
+    balance.unrated.mockResolvedValue(UNRATED);
+
+    await expect(
+      spendCapRefusal('anthropic', false, { ownKey: true, model: 'some-new-model' })
+    ).resolves.toBeNull();
+    expect(balance.unrated).not.toHaveBeenCalled();
+  });
+
+  it('passes the call to the balance when the model has a rate', async () => {
+    await expect(spendCapRefusal('openai', false, { model: 'rated' })).resolves.toBeNull();
+
+    expect(balance.unrated).toHaveBeenCalledWith(INSTALL_ORG_ID, 'rated');
+    expect(balance.shortfall).toHaveBeenCalledWith(INSTALL_ORG_ID);
   });
 });
 

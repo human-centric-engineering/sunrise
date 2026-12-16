@@ -12,7 +12,7 @@
  * the page says; nothing to do reloads it with no query. While the plan still
  * waits, the reloaded page offers it again (`<SignupPlanNotice>`).
  *
- * Rendered by the page only for the org's OWNER; the route refuses anyone
+ * Rendered by the page only for a viewer who may buy (`mayChange`); the route refuses anyone
  * else whatever this renders.
  */
 

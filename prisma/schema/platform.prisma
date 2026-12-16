@@ -251,6 +251,11 @@ model OrgBillingSubscription {
   /// When `planKey`'s entitlements were last written to the org. null while
   /// a write has not finished, which re-assigning the plan heals.
   planAppliedAt     DateTime?
+  /// The subscription's currency, lower-case ISO 4217, as the provider last
+  /// reported it (§144); null when the adapter reports none. An org whose
+  /// billing account has no currency yet buys packs in it, when the app
+  /// sells in it (`orgCurrency()`, lib/billing/balance/packs.ts).
+  currency          String?
 
   orgId String @unique
   org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -390,4 +395,550 @@ enum BillingSubscriptionStatus {
   ACTIVE
   PAST_DUE
   ENDED
+}
+
+/// One version of the price list AI use is charged by (§144 t-1215,
+/// `.context/billing/prepaid-balances.md#the-price-book`). Platform staff
+/// draft it, date it and publish it; once published it never changes, which
+/// a trigger in the database enforces (`price_book_version_immutable`), and a
+/// partial unique index allows one draft at a time.
+///
+/// Install-wide, not org-owned: one price list for the operator, so no
+/// `orgId` (`GLOBAL_CONFIG_MODELS`). Nothing reads it until an app chooses a
+/// way to charge with `setAiCharging()`.
+model PriceBookVersion {
+  id            String                 @id @default(cuid())
+  /// The next whole number when published, so versions read in order; null
+  /// on the draft.
+  number        Int?                   @unique
+  status        PriceBookVersionStatus @default(DRAFT)
+  /// When it applies: at or after its publish time, and after every earlier
+  /// version's. Null on the draft.
+  effectiveFrom DateTime?
+  /// The price list: one JSON document validated by
+  /// `lib/validations/price-book.ts`, every amount a decimal string.
+  content       Json
+  /// What changed, as staff wrote it when publishing.
+  note          String?
+  publishedAt   DateTime?
+  /// Who published it. Retained (SetNull) when they are erased: the one
+  /// change the trigger lets through on a published row.
+  publishedById String?
+  publishedBy   User?                  @relation("PriceBookVersionPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  /// Orgs pinned to this version (`OrgPricingTerm` of kind VERSION_PIN).
+  pins           OrgPricingTerm[]
+  /// Lots whose amount this version set (an allowance, a pack).
+  billingLots    BillingLot[]
+  /// Charges this version priced.
+  billingEntries BillingLedgerEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, effectiveFrom])
+  @@index([publishedById])
+  @@map("price_book_version")
+}
+
+/// Whether a price book version can still be edited.
+enum PriceBookVersionStatus {
+  /// Being edited; nothing reads it. One at a time.
+  DRAFT
+  /// Published: read by pricing from its `effectiveFrom`, and never changed.
+  PUBLISHED
+}
+
+/// One change to an org's pricing terms (§144 t-1215,
+/// `.context/billing/prepaid-balances.md#an-orgs-terms`). Never edited: a
+/// change is a new row, and the term in force at a date is the latest row of
+/// its kind at or before it. Org-owned, cascades with the org, and holds no
+/// `userId`: the admin audit log says who wrote it.
+model OrgPricingTerm {
+  id            String            @id @default(cuid())
+  kind          PricingTermKind
+  /// VERSION_PIN: the version the org is held on; null to follow the current one.
+  versionId     String?
+  version       PriceBookVersion? @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  /// TIER: a tier key of the version the org is on; null for its default tier.
+  tierKey       String?
+  /// MARKUP_OVERRIDE and OWN_KEY_FEE: basis points; null to use the tier's or
+  /// the version's.
+  bps           Int?
+  /// When it takes effect: not before it was written.
+  effectiveFrom DateTime
+  /// Why, as staff wrote it.
+  reason        String
+
+  orgId String
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([orgId, kind, effectiveFrom])
+  @@index([versionId])
+  @@map("org_pricing_term")
+}
+
+/// What an `OrgPricingTerm` sets.
+enum PricingTermKind {
+  VERSION_PIN
+  TIER
+  MARKUP_OVERRIDE
+  OWN_KEY_FEE
+}
+
+/// An org's prepaid account for AI use and anything else the app sells from
+/// it (§144 t-1216, `.context/billing/prepaid-balances.md#the-models`).
+///
+/// Made on first need, never by hand: every writer of a balance and the
+/// gate's read first insert it with `ON CONFLICT ("orgId") DO NOTHING`. The
+/// row is the lock: a writer takes it `FOR UPDATE` before it reads a lot.
+/// Cascades with its org: the counter and the top-up settings are live state,
+/// while the lots and the ledger it summarises are kept (SetNull).
+model OrgBillingAccount {
+  id                       String    @id @default(cuid())
+  /// The org's billing currency, lower-case ISO 4217; null until something
+  /// fixes it (an offline purchase or a pack today).
+  currency                 String?
+  /// The live balance in micros of the balance's unit, changed in the same
+  /// transaction as each entry. May be negative: the shortfall.
+  balanceMicros            BigInt    @default(0)
+  /// The sweep's watermark: every cost row created at or before it is settled.
+  chargedThrough           DateTime
+  /// When the AI charge sweep's runs began failing as a whole for this org
+  /// (t-1224, narrowed by t-1233): set by a run that throws before it could
+  /// try its rows, kept while runs keep throwing, cleared by a run that
+  /// completes. A row whose own charge fails is a `FailedAiCharge` instead.
+  /// Config health lists the org once it is as old as the app's warning level.
+  chargeSweepFailingSince  DateTime?
+  /// Automatic top-up (t-1218): whether it is on, the balance that triggers a
+  /// charge (micros), the pack, and the most charged in a UTC month (minor units).
+  topUpEnabled             Boolean   @default(false)
+  topUpThresholdMicros     BigInt?
+  topUpPackKey             String?
+  topUpMonthlyMaximumMinor BigInt?
+  topUpDueAt               DateTime?
+  topUpPausedAt            DateTime?
+  /// When top-up paused because the pack's price rose above the price the
+  /// open consent agreed (t-1229). Its own column, not `topUpPausedAt`: only
+  /// agreeing to the terms again lifts it, and a pack bought never does.
+  topUpPriceRoseAt         DateTime?
+  /// The UTC month (its first instant) whose top-ups last reached the monthly
+  /// maximum and told the OWNERs, so they are told once a month (t-1218).
+  topUpMaximumNotifiedAt   DateTime?
+
+  orgId String @unique
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("org_billing_account")
+}
+
+/// One amount that came into an org's balance: a pack, an offline purchase,
+/// a plan's allowance for a period, a grant or an adjustment up (§144 t-1216,
+/// `.context/billing/prepaid-balances.md#lots`). A debit draws from lots
+/// allowance first, then soonest to expire, never-expiring last, older first.
+///
+/// A financial record: SetNull on the org, so erasing the org detaches it
+/// rather than deleting it, and the retention job deletes it once it is older
+/// than the app's period (`setFinancialRecordRetention()`, seven years by
+/// default). Holds no `userId`: the admin audit
+/// log says who granted it.
+model BillingLot {
+  id                 String            @id @default(cuid())
+  kind               BillingLotKind
+  /// What it added, in micros of the balance's unit.
+  amountMicros       BigInt
+  /// What is left of it. Starts at its amount less any shortfall it settled.
+  remainingMicros    BigInt
+  /// What was paid for it before tax, in minor units of `currency`; 0 for an
+  /// allowance, a grant or an adjustment.
+  moneyValueMinor    BigInt            @default(0)
+  /// The currency of the money value, lower-case ISO 4217; null when it has none.
+  currency           String?
+  /// When what is left of it lapses; null for never.
+  expiresAt          DateTime?
+  /// The version its amount was read from (an allowance, a pack).
+  priceBookVersionId String?
+  priceBookVersion   PriceBookVersion? @relation(fields: [priceBookVersionId], references: [id], onDelete: Restrict)
+  /// ALLOWANCE: the plan and the period it is for. One per org and period start, whatever the plan (checked under the account row; the unique key below holds per plan).
+  planKey            String?
+  periodStart        DateTime?
+  /// OFFLINE_PURCHASE: the operator's own reference (an invoice number).
+  reference          String?
+  /// Why, as staff wrote it (a grant, an adjustment, an offline purchase).
+  reason             String?
+  /// PURCHASE: the payment it came from (t-1217). Unique: one lot per payment.
+  paymentId          String?           @unique
+  payment            BillingPayment?   @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  entries BillingLedgerEntry[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([orgId, planKey, periodStart])
+  @@index([orgId, remainingMicros])
+  @@index([priceBookVersionId])
+  @@index([createdAt])
+  @@map("billing_lot")
+}
+
+/// Where a lot came from.
+enum BillingLotKind {
+  PURCHASE
+  OFFLINE_PURCHASE
+  ALLOWANCE
+  GRANT
+  ADJUSTMENT
+}
+
+/// One movement of an org's balance (§144 t-1216,
+/// `.context/billing/prepaid-balances.md#the-models`). Append-only: a trigger
+/// (`billing_ledger_entry_append_only`) refuses any UPDATE but the org's
+/// erasure setting `orgId` to null, and any DELETE of a row that still has an
+/// org. A correction is a new ADJUSTMENT entry.
+///
+/// One entry draws from at most one lot: a movement spanning lots is one
+/// entry per lot, numbered by `part` and sharing `movementId`. A USAGE
+/// entry's `(costLogId, part)` is unique, and part 0 always exists, which is
+/// what charges a cost row exactly once. `costLogId` is a plain column, not a
+/// foreign key: cost rows are pruned far sooner than a financial record may go.
+///
+/// SetNull on the org, like `BillingLot`. Holds no `userId`.
+model BillingLedgerEntry {
+  id                 String              @id @default(cuid())
+  kind               BillingEntryKind
+  /// Signed, in micros of the balance's unit. 0 for SHORTFALL_SETTLED.
+  amountMicros       BigInt
+  /// The balance after this entry.
+  balanceAfterMicros BigInt
+  /// The entries one movement wrote (a debit spanning lots) share this.
+  movementId         String
+  /// The entry's place in its movement, from 0.
+  part               Int                 @default(0)
+  /// The lot it drew from or added; null for a shortfall.
+  lotId              String?
+  lot                BillingLot?         @relation(fields: [lotId], references: [id], onDelete: NoAction)
+  /// SHORTFALL_SETTLED: how much of the lot went to the earlier shortfall.
+  settledMicros      BigInt?
+  /// USAGE: the cost row it charges. Not a foreign key (see above).
+  costLogId          String?
+  /// What the org is shown it was for: the app's activity key, else the cost
+  /// row's operation.
+  activityKey        String?
+  operation          String?
+  /// ACTIVITY: the app's key for this debit, unique per org and activity.
+  idempotencyKey     String?
+  /// Why, as the app or staff wrote it; shown to the org for ACTIVITY.
+  reason             String?
+  /// ACTIVITY_REVERSED: the entry it gives back. Unique, so twice does nothing.
+  reversesEntryId    String?             @unique
+  reverses           BillingLedgerEntry? @relation("BillingEntryReversal", fields: [reversesEntryId], references: [id], onDelete: NoAction)
+  reversedBy         BillingLedgerEntry? @relation("BillingEntryReversal")
+  /// USAGE: how it was priced. The rates are in the version, which never changes.
+  priceBookVersionId String?
+  priceBookVersion   PriceBookVersion?   @relation(fields: [priceBookVersionId], references: [id], onDelete: Restrict)
+  ruleKey            String?
+  tierKey            String?
+  markupBps          Int?
+  usedFallback       Boolean             @default(false)
+  lateVersion        Boolean             @default(false)
+  /// The call went out on the org's own key: an own-key fee, not resold AI.
+  ownKey             Boolean             @default(false)
+  /// Why a call that should be charged was charged nothing.
+  notCharged         String?
+  /// When the thing charged for happened: the cost row's `createdAt` for
+  /// USAGE, the moment of the write otherwise.
+  occurredAt         DateTime
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([costLogId, part])
+  @@unique([orgId, activityKey, idempotencyKey])
+  @@index([orgId, occurredAt])
+  /// The ledger export's keyset across every org (t-1222): `occurredAt`, then `id`.
+  @@index([occurredAt, id])
+  @@index([lotId])
+  @@index([movementId])
+  @@index([priceBookVersionId])
+  @@index([createdAt])
+  @@map("billing_ledger_entry")
+}
+
+/// A cost row whose AI charge was tried and failed, kept until it is charged
+/// or staff write it off (§144 t-1233,
+/// `.context/billing/prepaid-balances.md#where-a-debit-happens`). The sweep
+/// retries it whatever its age, a batch a run, and deletes it when the charge
+/// goes through; a write-off records a zero USAGE entry (`notCharged`
+/// `written_off`) and deletes it. Config health warns once one has waited the
+/// app's level (an hour by default).
+///
+/// Live state, not a financial record: Cascade on the org, so erasing the org
+/// ends it. Its own table rather than a mark on `AiCostLog`, which is pruned
+/// on its own schedule and is not billing's: what it needs to be written off
+/// after its cost row is gone is copied here. `costLogId` is a plain column,
+/// as the ledger's is. Holds no error message, only its class or code.
+model FailedAiCharge {
+  id            String   @id @default(cuid())
+  /// The cost row whose charge failed. One record per row.
+  costLogId     String   @unique
+  /// The cost row's operation and the app's activity key, for the staff list
+  /// and for a write-off's entry.
+  operation     String
+  activityKey   String?
+  /// The call went out on the org's own key (an own-key fee).
+  ownKey        Boolean  @default(false)
+  /// When the call was made: the cost row's `createdAt`.
+  occurredAt    DateTime
+  firstFailedAt DateTime
+  lastFailedAt  DateTime
+  /// The last failure's class or code (a Prisma code, an error's name); never its message.
+  lastError     String
+
+  orgId String
+  org   Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// The sweep's retry batch: the org's records, longest since tried first.
+  @@index([orgId, lastFailedAt])
+  /// Config health: records waiting since before the level, across orgs.
+  @@index([firstFailedAt])
+  @@map("failed_ai_charge")
+}
+
+/// What moved an org's balance, and which way.
+enum BillingEntryKind {
+  PURCHASE
+  OFFLINE_PURCHASE
+  ALLOWANCE
+  GRANT
+  USAGE
+  ACTIVITY
+  ADJUSTMENT
+  ACTIVITY_REVERSED
+  EXPIRY
+  REFUND
+  DISPUTE
+  SHORTFALL_SETTLED
+}
+
+/// One one-off payment at the payment provider: a pack bought through checkout
+/// (§144 t-1217, `.context/billing/prepaid-balances.md#buying-a-pack`), and a
+/// top-up once t-1218 charges them. Made `PENDING` before the provider is
+/// called; the webhook brings it up to the provider's state
+/// (`reconcilePayment`), makes its one lot (`BillingLot.paymentId`, unique)
+/// and keeps a record of each refund and a lost dispute (t-1239).
+///
+/// A financial record: SetNull on the org, as `BillingLot` is. Holds no
+/// `userId`: the admin audit log says who started the checkout.
+model BillingPayment {
+  id                 String                @id @default(cuid())
+  /// The provider's key (`stripe`).
+  provider           String
+  /// The provider's payment reference, once it has named one.
+  paymentRef         String?
+  /// The provider's invoice for it, when it made one.
+  invoiceRef         String?
+  /// The pack, and the published price list version it was read from. A plain
+  /// column: a published version is never deleted.
+  packKey            String
+  priceBookVersionId String
+  status             BillingPaymentStatus  @default(PENDING)
+  /// Lower-case ISO 4217: the currency the pack was sold in.
+  currency           String
+  /// The price expected, in minor units, and whether it includes tax.
+  expectedMinor      BigInt
+  taxInclusive       Boolean
+  /// What the provider says was paid before tax, and the tax on it; null until paid.
+  amountMinor        BigInt?
+  taxMinor           BigInt?
+  /// Of `amountMinor`: refunded so far, before tax, as the provider last
+  /// reported it. What each refund did to credits is on its record
+  /// (`BillingPaymentReversal`, t-1239), not here.
+  refundedMinor      BigInt                @default(0)
+  dispute            BillingPaymentDispute @default(NONE)
+  /// When Sunrise first recorded the dispute as lost (its record, t-1239).
+  disputeAppliedAt   DateTime?
+  /// A top-up charged without the customer (t-1218), not a pack checkout.
+  topUp              Boolean               @default(false)
+  /// Whether the checkout asked the provider to save the card for top-ups
+  /// (t-1218): paid, it is what lets top-up charge without the customer.
+  savesPaymentMethod Boolean               @default(false)
+  /// When the webhook first saw it paid.
+  paidAt             DateTime?
+
+  lot       BillingLot?
+  reversals BillingPaymentReversal[]
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, paymentRef])
+  @@index([orgId, status, createdAt])
+  @@index([createdAt])
+  @@map("billing_payment")
+}
+
+/// One refund of a pack's payment, or its lost dispute, as Sunrise learned of
+/// it (§144 t-1239, `.context/billing/prepaid-balances.md#refunds-and-disputes`),
+/// and what was decided for the org's credits. Sunrise hears a refund's
+/// amount and never why, so a refund has no fixed effect on credits: the
+/// app's rule (`refundDecision` on `setAiCharging()`) decides, or leaves it
+/// for a person, and `decideRefund()` applies a decision once.
+///
+/// A financial record: SetNull on the org, as `BillingPayment` is, so an
+/// erased org's records stay, detached, until the retention job deletes them
+/// (t-1230). Cascade on the payment, which that job deletes only once no
+/// record names it. Holds no `userId`: the admin audit log, written in the
+/// decision's own transaction, says who decided.
+model BillingPaymentReversal {
+  id               String                  @id @default(cuid())
+  kind             BillingReversalKind
+  /// What tells it from the payment's other records: `refund:<provider ref>`
+  /// for a refund the provider listed, `total:<n>` for the nth rise in a
+  /// running total, `dispute` for the lost dispute. Unique per payment, so a
+  /// replayed or reordered event makes no second record.
+  key              String
+  /// The provider's own reference for the refund, when it gave one.
+  providerRef      String?
+  /// The money, before tax, in minor units of `currency`.
+  amountMinor      BigInt
+  currency         String
+  /// The provider's reason code, and any free-text note it carried (a fork's
+  /// refund button can put its reason there); null when it gave none.
+  reason           String?
+  note             String?
+  /// When Sunrise learned of it.
+  learnedAt        DateTime                @default(now())
+  /// The decision: null until decided. `removedMicros` is what the ledger
+  /// took (zero for "remove nothing"); `requestedMicros` what was asked;
+  /// `reach` how far a removal could go; `movementId` the ledger movement
+  /// of its entries.
+  decidedAt        DateTime?
+  decidedBy        BillingReversalDecider?
+  decisionReason   String?
+  requestedMicros  BigInt?
+  removedMicros    BigInt?
+  reach            BillingRemovalReach?
+  movementId       String?
+  /// A refund the provider later reports failed or cancelled. When credits
+  /// were removed for it, staff give them back or leave the balance alone:
+  /// when, and what was given back.
+  failedAt         DateTime?
+  failureSettledAt DateTime?
+  givenBackMicros  BigInt?
+
+  paymentId String
+  payment   BillingPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([paymentId, key])
+  /// The staff org page: an org's undecided records.
+  @@index([orgId, decidedAt])
+  /// Config health: undecided records older than a day, across orgs.
+  @@index([decidedAt, learnedAt])
+  @@index([createdAt])
+  @@map("billing_payment_reversal")
+}
+
+/// A refund or a lost dispute (t-1239).
+enum BillingReversalKind {
+  REFUND
+  DISPUTE
+}
+
+/// Who decided what a refund or lost dispute did to credits (t-1239): the
+/// app's rule, staff on the org page, or the app's own code.
+enum BillingReversalDecider {
+  RULE
+  STAFF
+  APP
+}
+
+/// How far a removal may reach (t-1239): the pack's own unused credits; then
+/// the org's other credits, never below zero; or below zero.
+enum BillingRemovalReach {
+  PACK
+  BALANCE
+  BELOW_ZERO
+}
+
+/// An org OWNER's agreement to automatic top-up (§144 t-1218,
+/// `.context/billing/prepaid-balances.md#consent`): who agreed, when, the
+/// exact text shown in its locale, the settings agreed to and the price list
+/// version the price was read from. Turning top-up on, or changing its
+/// settings, ends the open one and writes a new one; turning it off ends it.
+/// At most one open per org (a partial unique index, A20).
+///
+/// A record of what was agreed, kept as a financial record is: SetNull on the
+/// org and on the user, so erasing either detaches it and the text stays,
+/// until the retention job deletes a detached one whose end is older than the
+/// app's period (t-1236).
+model TopUpConsent {
+  id                  String    @id @default(cuid())
+  /// The terms exactly as shown, and the locale they were shown in.
+  text                String
+  locale              String
+  /// The settings agreed to: the balance below which a charge is made
+  /// (micros), the pack and its price as shown, and the most charged in a
+  /// UTC month (minor units) and whether that counts tax.
+  thresholdMicros     BigInt
+  packKey             String
+  currency            String
+  priceMinor          BigInt
+  monthlyMaximumMinor BigInt
+  maximumIncludesTax  Boolean
+  /// The published price list version the pack's price was read from. A
+  /// plain column: a published version is never deleted.
+  priceBookVersionId  String
+  agreedAt            DateTime  @default(now())
+  /// When it stopped applying: replaced by a newer one, turned off, or the
+  /// org erased. Null while it is the org's consent.
+  endedAt             DateTime?
+
+  userId String?
+  user   User?   @relation("TopUpConsentAgreedBy", fields: [userId], references: [id], onDelete: SetNull)
+
+  orgId String?
+  org   Org?    @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, agreedAt])
+  @@index([userId])
+  @@map("top_up_consent")
+}
+
+/// Where a one-off payment stands.
+enum BillingPaymentStatus {
+  PENDING
+  NEEDS_CUSTOMER
+  PAID
+  FAILED
+  REFUNDED
+}
+
+/// A payment's dispute, as the provider last said.
+enum BillingPaymentDispute {
+  NONE
+  OPEN
+  WON
+  LOST
 }

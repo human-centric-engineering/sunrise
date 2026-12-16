@@ -107,6 +107,22 @@ describe('toProviderSubscription', () => {
     });
   });
 
+  it.each([
+    ['gbp', 'gbp'],
+    ['USD', 'usd'],
+    ['', null],
+  ])(
+    'reports the subscription currency %j as %j, lower-cased, null when empty',
+    (raw, expected) => {
+      const mapped = toProviderSubscription(subscription({ currency: raw }));
+      expect(mapped.currency).toBe(expected);
+    }
+  );
+
+  it('reports no currency when the subscription carries none', () => {
+    expect(toProviderSubscription(subscription()).currency).toBeNull();
+  });
+
   it('has no org id when the metadata carries none, and skips a price with no lookup key', () => {
     const mapped = toProviderSubscription(
       subscription({

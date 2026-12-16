@@ -14,13 +14,31 @@
  * `lib/app/config-health.ts`.
  */
 
-import { billingEnabled, billingProviderState } from '@/lib/billing/config';
-import { fallbackPlan } from '@/lib/billing/plans';
+import { failingChargeSweeps } from '@/lib/billing/balance/charge';
+import {
+  orgsWithFailedRefunds,
+  orgsWithUndecidedRefunds,
+} from '@/lib/billing/balance/refund-decisions';
+import { packsSellable, spendTaxedPackThroughOwnTax } from '@/lib/billing/balance/packs';
+import { topUpChargeable } from '@/lib/billing/balance/top-up';
+import {
+  billingEnabled,
+  billingProviderState,
+  billingProviderTaxCapability,
+} from '@/lib/billing/config';
+import { aiCharging, billingPlansFailed, billingTaxMode, fallbackPlan } from '@/lib/billing/plans';
+import {
+  hasPublishedPriceBook,
+  modelsWithoutTokenRate,
+  orgsMissingTier,
+} from '@/lib/billing/price-book';
 import { isEmailEnabled } from '@/lib/email/client';
+import { englishOnlyTranslator } from '@/lib/i18n/english-only';
 import { env } from '@/lib/env';
 import { prisma } from '@/lib/db/client';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { classifyProvidersByCredential } from '@/lib/orchestration/llm/provider-credentials';
+import { vectorsOfAnotherModelWithNoSwitch } from '@/lib/orchestration/knowledge/embedding-switch/mixed-store';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
 import {
   retiringModelsInUse,
@@ -44,6 +62,15 @@ function inUseIn(state: 'retiring' | 'retired', uses: RetiringModelsInUse): bool
     );
   }
   return true;
+}
+
+/**
+ * The billing-setup check's words, from the catalogue
+ * (`englishOnly.configHealth.billingSetupFailed`), so an app can reword them
+ * with `overridePlatformMessages('en', …)`. Read when the report is built.
+ */
+function billingSetupWords(key: 'label' | 'description' | 'remediation'): string {
+  return englishOnlyTranslator('englishOnly.configHealth.billingSetupFailed')(key);
 }
 
 /**
@@ -194,6 +221,22 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     detect: async (): Promise<boolean> => inUseIn('retiring', await retiringModelsInUse()),
   },
   {
+    key: 'embedding_vectors_of_another_model',
+    label: 'Search vectors of another embedding model',
+    severity: 'warning',
+    description:
+      'Some documents or messages hold vectors made by an embedding model other than the one in ' +
+      'use, and no switch of the model is running. Search reads only the model in use, so those ' +
+      'documents and messages are left out of search.',
+    remediation:
+      'Switch the embedding model under Admin → Orchestration → Settings: a switch re-embeds every ' +
+      'document with the model it goes to, then moves search across. Or upload the documents ' +
+      'left out again, so they are embedded with the model in use.',
+    docsPath: '.context/orchestration/embedding-switch.md',
+    // §132 t-1253. Every org's vectors: the model in use is the install's.
+    detect: async (): Promise<boolean> => !(await vectorsOfAnotherModelWithNoSwitch()),
+  },
+  {
     key: 'email',
     label: 'Transactional email',
     severity: 'warning',
@@ -204,13 +247,42 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     docsPath: '.context/email/overview.md',
     detect: isEmailEnabled,
   },
+  // The app's billing setup failed in this process (t-1242): whatever
+  // BILLING_PROVIDER says, so an app that charges for AI with no provider is
+  // told too. Presence only: whether the init gate settled `failed`, never
+  // what it threw. The words are the catalogue's, read when the report is
+  // built. An app that registers nothing never fails, so never sees it.
+  {
+    key: 'billing_setup_failed',
+    get label(): string {
+      return billingSetupWords('label');
+    },
+    severity: 'critical',
+    get description(): string {
+      return billingSetupWords('description');
+    },
+    get remediation(): string {
+      return billingSetupWords('remediation');
+    },
+    docsPath: '.context/admin/config-health.md',
+    detect: (): boolean => !billingPlansFailed(),
+  },
   // Billing (§139 t-1094). Each applies only once BILLING_PROVIDER is set, so
   // an install that does not bill sees none of them.
   {
     key: 'billing_provider',
     label: 'Payment provider',
     severity: 'critical',
-    applicable: () => isMultiTenant() && !!env.BILLING_PROVIDER,
+    // While the app's setup has failed, a provider that is not Stripe and not
+    // registered is billing_setup_failed's to report (t-1242): one fault, one
+    // item. The rolled-back registry cannot say which key the setup would have
+    // registered, so a BILLING_PROVIDER naming a key it never registers is
+    // shown once the setup is fixed.
+    applicable: (): boolean => {
+      if (!isMultiTenant() || !env.BILLING_PROVIDER) return false;
+      const state = billingProviderState();
+      return state.on || state.reason !== 'registration_failed';
+    },
     description:
       'BILLING_PROVIDER is set, but the provider it names is not registered or its keys are ' +
       'not all set, so billing is off: no organisation can start a checkout, and the webhook ' +
@@ -237,7 +309,8 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
     key: 'billing_fallback_plan',
     label: 'Fallback plan for lapsed subscriptions',
     severity: 'warning',
-    applicable: () => billingEnabled(),
+    // A fallback rolled back with a failed setup is billing_setup_failed's (t-1242).
+    applicable: () => billingEnabled() && !billingPlansFailed(),
     description:
       'Billing is on and the app names no fallback plan, so an organisation whose subscription ' +
       'ends has every switch its plan decided turned off, and keeps its limits and AI budget.',
@@ -245,6 +318,165 @@ export const CONFIG_HEALTH_CHECKS: ConfigHealthCheck[] = [
       'Name a plan with no price as the fallback, with setFallbackPlan() in lib/app/billing.ts.',
     docsPath: '.context/billing/billing.md',
     detect: (): boolean => fallbackPlan() !== null,
+  },
+  // Tax at checkout (t-1210). Only once billing is on and the app chose
+  // provider-calculated tax (setBillingTax({ mode: 'provider' })).
+  {
+    key: 'billing_tax_unsupported',
+    label: 'Tax at checkout',
+    severity: 'critical',
+    applicable: () => billingEnabled() && billingTaxMode() === 'provider',
+    description:
+      'The app asks the payment provider to calculate tax at checkout, and the provider named ' +
+      'in BILLING_PROVIDER cannot, so no organisation can start a checkout. The webhook, usage ' +
+      'reports and the portal keep running for organisations that already pay. Or the provider ' +
+      'charges its own tax and the price list sells a pack taxed when spent, which cannot be ' +
+      'bought: tax would be charged twice.',
+    remediation:
+      'Use a provider that calculates tax (Stripe does), or declare tax: "calculates" or "own" ' +
+      'on the provider registered in lib/app/billing.ts and on its capabilities, or choose ' +
+      "setBillingTax({ mode: 'none' }). Under a provider that charges its own tax, sell packs " +
+      "with taxAt: 'purchase'.",
+    docsPath: '.context/billing/billing.md',
+    detect: async (): Promise<boolean> => {
+      const capability = billingProviderTaxCapability();
+      return capability !== undefined && !(await spendTaxedPackThroughOwnTax(capability));
+    },
+  },
+  // Packs (§144 t-1217): the price list sells one and the provider cannot
+  // take a one-off payment, so every pack checkout is refused.
+  {
+    key: 'billing_packs_unsupported',
+    label: 'Packs at checkout',
+    severity: 'warning',
+    applicable: () => billingEnabled() && aiCharging() !== null,
+    description:
+      'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
+      'take a one-off payment, so no organisation can buy one: every pack checkout is refused.',
+    remediation:
+      'Use a provider that sells packs (Stripe does), or declare oneOffCheckout: true on the ' +
+      'provider registered in lib/app/billing.ts and implement createPackCheckout and ' +
+      'fetchPayment on it.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: packsSellable,
+  },
+  // Automatic top-up (§144 t-1218): the price list sells packs and the
+  // provider cannot charge a saved card without the customer, so every
+  // attempt to turn top-up on is refused (`provider_cannot`).
+  {
+    key: 'billing_top_up_unsupported',
+    label: 'Automatic top-up',
+    severity: 'info',
+    applicable: () => billingEnabled() && aiCharging() !== null,
+    description:
+      'The price list sells packs, and the payment provider named in BILLING_PROVIDER cannot ' +
+      'charge a saved card without the customer present, so no organisation can turn on ' +
+      'automatic top-up: each attempt is refused. Packs can still be bought by hand.',
+    remediation:
+      'Use a provider that charges without the customer (Stripe does), or declare ' +
+      'chargeWithoutCustomer: true on the provider registered in lib/app/billing.ts and ' +
+      'implement chargeForPack and fetchPayment on it.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: topUpChargeable,
+  },
+  // AI charging (§144 t-1215). Each applies only once the app turned charging
+  // on (setAiCharging()), so an install that does not charge sees none.
+  {
+    key: 'ai_charging_price_book',
+    label: 'Price list for AI charging',
+    severity: 'critical',
+    applicable: () => aiCharging() !== null,
+    description:
+      'The app charges for AI use and no price list has been published, so nothing can be ' +
+      'priced: organisations are refused paid AI calls, and no charge is made.',
+    remediation:
+      'Draft a price list version, fill in its tiers and rates, and publish it ' +
+      '(POST /api/v1/admin/billing/price-book, then …/[id]/publish).',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: hasPublishedPriceBook,
+  },
+  {
+    key: 'ai_charging_missing_tier',
+    label: 'Organisations on a tier their price list lacks',
+    severity: 'warning',
+    applicable: () => aiCharging() !== null,
+    description:
+      'An organisation holds a tier that the price list version it is on has no tier of (a new ' +
+      'version dropped it, or the organisation is pinned to an older one), so it is charged at ' +
+      "that version's default tier.",
+    remediation:
+      'Under each such organisation, add a tier term naming a tier of its version, or move its ' +
+      'pin (POST /api/v1/admin/orgs/[id]/pricing-terms).',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await orgsMissingTier()).length === 0,
+  },
+  {
+    key: 'ai_charging_unrated_model',
+    label: 'AI models in use with no token rate',
+    severity: 'warning',
+    applicable: () => aiCharging()?.rule === 'per_native_token',
+    description:
+      'An organisation that is charged per token used a model in the last 30 days that the ' +
+      'current price list has no token rate for, so its calls are charged at vendor cost plus ' +
+      'the fallback markup, or refused when the price list sets none.',
+    remediation:
+      'Publish a price list version with token rates for those models ' +
+      '(POST /api/v1/admin/billing/price-book, then …/[id]/publish).',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => {
+      const charging = aiCharging();
+      return charging === null || (await modelsWithoutTokenRate(charging)).length === 0;
+    },
+  },
+  {
+    key: 'ai_charging_sweep_failing',
+    label: 'AI charges waiting',
+    severity: 'critical',
+    applicable: () => aiCharging() !== null,
+    description:
+      "An organisation has an AI charge that failed and has waited the app's warning level (an " +
+      'hour unless the app sets another) to be charged or written off, or its AI charge sweep has ' +
+      'failed as a whole for that long. A waiting charge is retried however old it is; nothing ' +
+      'is dropped unless staff write it off (§144 t-1224, t-1233).',
+    remediation:
+      'Read the log for "a waiting AI charge failed again" or "the sweep could not charge a cost ' +
+      'row" with the organisation\'s id and fix the cause: the next run charges what waits. To ' +
+      "not charge one, write it off with a reason on the organisation's page (/admin/orgs/[id]), " +
+      'in its AI balance. The warning stays until no charge waits and the sweep runs.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await failingChargeSweeps()).length === 0,
+  },
+  {
+    key: 'ai_charging_refund_undecided',
+    label: 'Refunds waiting for a decision on credits',
+    severity: 'warning',
+    applicable: () => aiCharging() !== null,
+    description:
+      "A pack's refund, or a lost dispute, has waited more than a day for someone to decide what it " +
+      "does to the organisation's credits. Sunrise hears a refund's amount but not why, so by " +
+      'default it changes no credits and leaves the choice to staff (§144 t-1239). Until then the ' +
+      'organisation can spend the pack’s credits.',
+    remediation:
+      "On the organisation's page (/admin/orgs/[id]), in its AI balance, decide each refund: remove " +
+      'the unused credits, remove another amount, or leave the balance alone. The app can decide ' +
+      'some or all itself with refundDecision in setAiCharging().',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await orgsWithUndecidedRefunds()).length === 0,
+  },
+  {
+    key: 'ai_charging_refund_failed',
+    label: 'Pack refunds that failed at the payment provider',
+    severity: 'warning',
+    applicable: () => aiCharging() !== null,
+    description:
+      "A pack's refund failed or was cancelled at the payment provider after credits were removed " +
+      'for it, so the organisation has neither the money nor the credits. Nothing is given back by ' +
+      'itself (§144 t-1232, t-1239).',
+    remediation:
+      "On the organisation's page (/admin/orgs/[id]), in its AI balance, give the credits back or " +
+      'leave the balance alone, with a reason. The warning clears once every such refund is settled.',
+    docsPath: '.context/billing/prepaid-balances.md',
+    detect: async (): Promise<boolean> => (await orgsWithFailedRefunds()).length === 0,
   },
   {
     key: 'db_pooler',

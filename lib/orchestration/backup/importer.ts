@@ -52,6 +52,7 @@ import {
   withoutErasedRecipients,
 } from '@/lib/orchestration/workflows/version-service';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
+import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { workflowDefinitionSchema } from '@/lib/validations/orchestration';
 import type { WorkflowDefinition } from '@/types/orchestration';
@@ -224,6 +225,44 @@ export async function importOrchestrationConfig(
   );
 }
 
+/** The import result's warning when the bundle's embedding model was not restored. */
+export const EMBEDDINGS_MODEL_KEPT_WARNING =
+  'Default embedding model not restored: documents or messages hold vectors of the model in use, and changing it would take them out of search. The current model was kept; change it with a switch of the embedding model (Orchestration → Settings).';
+
+/** The bundle's embeddings model, or null when it names none. */
+function embeddingsModelOf(defaultModels: unknown): string | null {
+  return isRecord(defaultModels) && typeof defaultModels.embeddings === 'string'
+    ? defaultModels.embeddings
+    : null;
+}
+
+function namesEmbeddingsModel(defaultModels: unknown): boolean {
+  return embeddingsModelOf(defaultModels) !== null;
+}
+
+/**
+ * Whether restoring the bundle's `defaultModels.embeddings` is the change the
+ * settings endpoint refuses (`refusedEmbeddingModelChange`). A bundle without
+ * one changes nothing.
+ */
+async function importedEmbeddingsModelRefused(defaultModels: unknown): Promise<boolean> {
+  const embeddings = embeddingsModelOf(defaultModels);
+  if (embeddings === null) return false;
+  return (
+    (await refusedEmbeddingModelChange({ defaultEmbeddingsModel: embeddings })) ===
+    'defaultModels.embeddings'
+  );
+}
+
+/** The bundle's default models with the stored embedding model in place of its own. */
+function withStoredEmbeddingsModel(imported: unknown, stored: unknown): unknown {
+  // A bundle with no map of its own leaves the stored one as it is.
+  if (!isRecord(imported)) return isRecord(stored) ? stored : imported;
+  const { embeddings: _dropped, ...rest } = imported;
+  const kept = isRecord(stored) ? stored.embeddings : undefined;
+  return kept === undefined ? rest : { ...rest, embeddings: kept };
+}
+
 async function importParsed(
   parsed: BackupPayload,
   userId: string,
@@ -265,6 +304,15 @@ async function importParsed(
     if (unchecked) result.warnings.push(unchecked);
   }
   const plannedWorkflowSlugs = await planWorkflowSlugs(parsed.data.workflows);
+  // The embedding model the fallback chain embeds with is not restored while
+  // vectors are stored and it would change the model in use: that change goes
+  // through the switch, as the settings endpoint's does (§132 t-1253). Asked
+  // once, before the transaction, by the same rule.
+  const embeddingsKept =
+    includeShared && parsed.data.settings
+      ? await importedEmbeddingsModelRefused(parsed.data.settings.defaultModels)
+      : false;
+  if (embeddingsKept) result.warnings.push(EMBEDDINGS_MODEL_KEPT_WARNING);
 
   await prisma.$transaction(
     async (tx) => {
@@ -922,11 +970,26 @@ async function importParsed(
               }
             : {}),
         };
+        // Kept too when the bundle names no embeddings model: restoring its
+        // map whole would drop the stored one, and the fallback chain would
+        // then embed with the code's default, a change of model as above.
+        const keepStoredEmbeddings = embeddingsKept || !namesEmbeddingsModel(s.defaultModels);
+        const defaultModels = keepStoredEmbeddings
+          ? withStoredEmbeddingsModel(
+              s.defaultModels,
+              (
+                await tx.aiOrchestrationSettings.findUnique({
+                  where: { slug: 'global' },
+                  select: { defaultModels: true },
+                })
+              )?.defaultModels
+            )
+          : s.defaultModels;
         await tx.aiOrchestrationSettings.upsert({
           where: { slug: 'global' },
           create: {
             slug: 'global',
-            defaultModels: s.defaultModels as Prisma.InputJsonValue,
+            defaultModels: defaultModels as Prisma.InputJsonValue,
             globalMonthlyBudgetUsd: s.globalMonthlyBudgetUsd,
             searchConfig: (s.searchConfig as Prisma.InputJsonValue) ?? Prisma.JsonNull,
             defaultApprovalTimeoutMs: s.defaultApprovalTimeoutMs,
@@ -946,7 +1009,7 @@ async function importParsed(
             ...privacySettings,
           },
           update: {
-            defaultModels: s.defaultModels as Prisma.InputJsonValue,
+            defaultModels: defaultModels as Prisma.InputJsonValue,
             globalMonthlyBudgetUsd: s.globalMonthlyBudgetUsd,
             searchConfig: (s.searchConfig as Prisma.InputJsonValue) ?? Prisma.JsonNull,
             defaultApprovalTimeoutMs: s.defaultApprovalTimeoutMs,

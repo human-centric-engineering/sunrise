@@ -39,6 +39,11 @@ vi.mock('@/lib/orchestration/llm/confidential-route', () => ({
 // The retiring-model checks (§136 t-1065): what is in use is faked; the
 // finder has its own tests (tests/unit/lib/orchestration/model-lifecycle/).
 vi.mock('@/lib/orchestration/model-lifecycle/uses', () => ({ retiringModelsInUse: vi.fn() }));
+// The mixed-store check (§132 t-1253): the answer is faked; the question has
+// its own tests (tests/unit/lib/orchestration/knowledge/embedding-switch/mixed-store.test.ts).
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/mixed-store', () => ({
+  vectorsOfAnotherModelWithNoSwitch: vi.fn(),
+}));
 
 /** An active provider row as the check reads it. */
 function providerRow(overrides: { isLocal?: boolean; apiKeyEnvVar?: string | null } = {}) {
@@ -78,6 +83,7 @@ import { classifyProvidersByCredential } from '@/lib/orchestration/llm/provider-
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
 import { retiringModelsInUse } from '@/lib/orchestration/model-lifecycle/uses';
+import { vectorsOfAnotherModelWithNoSwitch } from '@/lib/orchestration/knowledge/embedding-switch/mixed-store';
 import type { EvaluatedConfigCheck } from '@/lib/config-health/types';
 
 type Mock = ReturnType<typeof vi.fn>;
@@ -107,6 +113,7 @@ beforeEach(() => {
     retired: 0,
     unknown: { retiring: 0, retired: 0 },
   });
+  vi.mocked(vectorsOfAnotherModelWithNoSwitch).mockResolvedValue(false);
   vi.stubEnv('TEST_PROVIDER_KEY', 'sk-test-not-a-real-key');
   // Healthy defaults; individual tests unset what they exercise.
   vi.stubEnv('CRON_SECRET', 'x'.repeat(40));
@@ -128,10 +135,21 @@ describe('runConfigHealthChecks', () => {
       'org_provider_keys_master_key',
       'retired_model_in_use',
       'retiring_model_in_use',
+      'embedding_vectors_of_another_model',
       'email',
+      'billing_setup_failed',
       'billing_provider',
       'billing_single_tenant',
       'billing_fallback_plan',
+      'billing_tax_unsupported',
+      'billing_packs_unsupported',
+      'billing_top_up_unsupported',
+      'ai_charging_price_book',
+      'ai_charging_missing_tier',
+      'ai_charging_unrated_model',
+      'ai_charging_sweep_failing',
+      'ai_charging_refund_undecided',
+      'ai_charging_refund_failed',
       'db_pooler',
     ]);
   });
@@ -144,10 +162,21 @@ describe('runConfigHealthChecks', () => {
       'org_provider_keys_master_key',
       'retired_model_in_use',
       'retiring_model_in_use',
+      'embedding_vectors_of_another_model',
       'email',
+      'billing_setup_failed',
       'billing_provider',
       'billing_single_tenant',
       'billing_fallback_plan',
+      'billing_tax_unsupported',
+      'billing_packs_unsupported',
+      'billing_top_up_unsupported',
+      'ai_charging_price_book',
+      'ai_charging_missing_tier',
+      'ai_charging_unrated_model',
+      'ai_charging_sweep_failing',
+      'ai_charging_refund_undecided',
+      'ai_charging_refund_failed',
       'db_pooler',
       'CRON_SECRET',
     ]);
@@ -505,5 +534,38 @@ describe('retiring and retired models still in use (§136 t-1065)', () => {
 
     expect(check(report.checks, 'retired_model_in_use').failed).toBe(true);
     expect(report.summary.critical).toBe(0);
+  });
+});
+
+describe('runConfigHealthChecks — vectors of another embedding model (§132 t-1253)', () => {
+  it('is registered as a warning, and healthy when no vectors of another model are stored', async () => {
+    const report = await runConfigHealthChecks();
+
+    expect(check(report.checks, 'embedding_vectors_of_another_model')).toMatchObject({
+      present: true,
+      severity: 'warning',
+    });
+  });
+
+  it('is missing, as a warning and not a critical, when vectors of another model are stored with no switch', async () => {
+    vi.mocked(vectorsOfAnotherModelWithNoSwitch).mockResolvedValue(true);
+
+    const report = await runConfigHealthChecks();
+
+    expect(check(report.checks, 'embedding_vectors_of_another_model')).toMatchObject({
+      present: false,
+      severity: 'warning',
+    });
+    expect(report.summary.warning).toBe(1);
+    expect(report.summary.critical).toBe(0);
+  });
+
+  it('reports the check as failed, not as missing, when the question throws', async () => {
+    vi.mocked(vectorsOfAnotherModelWithNoSwitch).mockRejectedValue(new Error('db down'));
+
+    const report = await runConfigHealthChecks();
+
+    expect(check(report.checks, 'embedding_vectors_of_another_model').failed).toBe(true);
+    expect(report.summary.warning).toBe(0);
   });
 });

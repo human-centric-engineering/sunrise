@@ -657,7 +657,10 @@ function withInFlightTracking(
           const task = taskOfMethod(method);
           return async (...args: unknown[]): Promise<unknown> => {
             await assertProviderCallPermitted(slug, context, task);
-            await assertWithinSpendCaps(slug, target.isLocal === true, { ownKey });
+            await assertWithinSpendCaps(slug, target.isLocal === true, {
+              ownKey,
+              model: modelOfCall(args),
+            });
             // After both gates, so a refused call is never scanned (§127).
             const { sent, restorer } = await privacyStage(
               slug,
@@ -677,7 +680,7 @@ function withInFlightTracking(
           const method = prop as ProviderMethodName;
           const task = taskOfMethod(method);
           return (...args: unknown[]): AsyncIterable<unknown> =>
-            gatedStream(slug, context, task, target.isLocal === true, ownKey, async () => {
+            gatedStream(slug, context, task, target.isLocal === true, ownKey, args, async () => {
               const { sent, restorer } = await privacyStage(
                 slug,
                 target.isLocal === true,
@@ -740,11 +743,26 @@ async function* gatedStream(
   task: TaskType,
   isLocal: boolean,
   ownKey: boolean,
+  args: readonly unknown[],
   open: () => Promise<AsyncIterable<unknown>>
 ): AsyncGenerator<unknown> {
   await assertProviderCallPermitted(slug, context, task);
-  await assertWithinSpendCaps(slug, isLocal, { ownKey });
+  await assertWithinSpendCaps(slug, isLocal, { ownKey, model: modelOfCall(args) });
   yield* await open();
+}
+
+/**
+ * The model a gated call names: its options' `model`, the second argument of
+ * every gated method that takes one (`chat`, `chatStream`, `embedMany`,
+ * `transcribe`, `transcribeStream`). `undefined` for `embed`, whose options
+ * name none, and for anything that is not a non-empty string. Read only by the
+ * spend gate's unrated-model check (§144 t-1224); no other cap sees it.
+ */
+function modelOfCall(args: readonly unknown[]): string | undefined {
+  const options = args[1];
+  if (typeof options !== 'object' || options === null || !('model' in options)) return undefined;
+  const { model } = options;
+  return typeof model === 'string' && model.length > 0 ? model : undefined;
 }
 
 /**

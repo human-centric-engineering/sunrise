@@ -3543,6 +3543,7 @@ export const privacySummarySchema = z.object({
   embeddingCounts: z.record(z.string(), z.number().int().nonnegative()),
   degraded: z.literal(true).optional(),
   failedAdapters: z.array(z.string()).optional(),
+  notApprovedAdapters: z.array(z.string()).optional(),
   refused: z.array(z.string()).optional(),
   unresolved: z.number().int().nonnegative().optional(),
   // Any group name: a summary written with a group this build does not know
@@ -4661,3 +4662,26 @@ export const listAuditLogQuerySchema = paginationQuerySchema.extend({
   support: z.enum(['only', 'none']).optional(),
   supportGrantId: z.cuid().optional(),
 });
+
+/**
+ * `POST /api/v1/admin/orchestration/embeddings/switch` and `.../estimate`
+ * (§132 t-1252): the model to switch to, by the id its rows record, and its
+ * provider's slug when more than one provider offers that id.
+ */
+export const embeddingSwitchModelSchema = z.object({
+  modelId: z.string().trim().min(1).max(200),
+  provider: z.string().trim().min(1).max(100).optional(),
+});
+
+export type EmbeddingSwitchModelInput = z.infer<typeof embeddingSwitchModelSchema>;
+
+/**
+ * `POST .../embeddings/switch/cutover` (§132 t-1253): whether to switch while
+ * documents have not been re-embedded. Absent reads as false: switching
+ * anyway is said, never assumed.
+ */
+export const embeddingSwitchCutoverSchema = z.object({
+  acceptUnfinished: z.boolean().default(false),
+});
+
+export type EmbeddingSwitchCutoverInput = z.infer<typeof embeddingSwitchCutoverSchema>;

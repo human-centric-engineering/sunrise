@@ -86,6 +86,12 @@ export const API = {
     billingSignupPlan: (id: string): string => `/api/v1/orgs/${id}/billing/signup-plan`,
     /** Open the payment provider's billing portal, as the org's owner (§139) */
     billingPortal: (id: string): string => `/api/v1/orgs/${id}/billing/portal`,
+    /** The org's prepaid balance, packs and activity (OWNER/ADMIN acting in the org, §144) */
+    billingBalance: (id: string): string => `/api/v1/orgs/${id}/billing/balance`,
+    /** Automatic top-up: read (GET), set (PUT, as the owner), turn off (DELETE) (§144) */
+    billingTopUp: (id: string): string => `/api/v1/orgs/${id}/billing/top-up`,
+    /** Start a checkout for a prepaid pack, as the org's owner (§144) */
+    billingPackCheckout: (id: string): string => `/api/v1/orgs/${id}/billing/packs/checkout`,
     /** The org's subdomains, its released names and its limit; claim (POST) (§140) */
     subdomains: (id: string): string => `/api/v1/orgs/${id}/subdomains`,
     /** One of the org's subdomains: make it primary (PATCH), release it (DELETE) */
@@ -118,12 +124,38 @@ export const API = {
     orgProviders: (id: string): string => `/api/v1/admin/orgs/${id}/providers`,
     /** An org's LLM privacy minimum and protected terms (§127) */
     orgPrivacy: (id: string): string => `/api/v1/admin/orgs/${id}/privacy`,
+    /** An org's approved outside privacy services (§128 t-1247). */
+    orgPrivacyServices: (id: string): string => `/api/v1/admin/orgs/${id}/privacy-services`,
     /** An org's entitlement switches (§135) */
     orgEntitlements: (id: string): string => `/api/v1/admin/orgs/${id}/entitlements`,
     /** An org's meters and their limits (§135) */
     orgMeters: (id: string): string => `/api/v1/admin/orgs/${id}/meters`,
     /** An org's billing plan, assigned by hand (§139) */
     orgPlan: (id: string): string => `/api/v1/admin/orgs/${id}/plan`,
+    /** An org's pricing terms for AI use (§144) */
+    orgPricingTerms: (id: string): string => `/api/v1/admin/orgs/${id}/pricing-terms`,
+    /** An org's prepaid balance, its lots and every movement, for staff (§144) */
+    orgBalance: (id: string): string => `/api/v1/admin/orgs/${id}/balance`,
+    /** Grant an org balance, adjust it, or record an offline purchase (§144) */
+    orgBalanceGrants: (id: string): string => `/api/v1/admin/orgs/${id}/balance/grants`,
+    orgBalanceAdjustments: (id: string): string => `/api/v1/admin/orgs/${id}/balance/adjustments`,
+    orgBalanceRefundDecisions: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/refund-decisions`,
+    /** Write off an org's AI charges that failed and wait (§144 t-1233) */
+    orgBalanceWaitingCharges: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/waiting-charges`,
+    orgBalanceWaitingChargesRetry: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/waiting-charges/retry`,
+    orgBalanceOfflinePurchases: (id: string): string =>
+      `/api/v1/admin/orgs/${id}/balance/offline-purchases`,
+    /** The prepaid ledger as a CSV, for one org or every org (§144) */
+    BILLING_LEDGER_EXPORT: '/api/v1/admin/billing/ledger/export',
+    /** The price book's versions for AI charging: list, start the draft (POST) (§144) */
+    PRICE_BOOK: '/api/v1/admin/billing/price-book',
+    /** One price book version: read, edit or delete the draft */
+    priceBookVersion: (id: string): string => `/api/v1/admin/billing/price-book/${id}`,
+    /** Publish the price book draft */
+    priceBookPublish: (id: string): string => `/api/v1/admin/billing/price-book/${id}/publish`,
     /** Every org's subdomains in one status; the review queue by default (§140) */
     SUBDOMAINS: '/api/v1/admin/subdomains',
     /** Approve a name awaiting review */
@@ -337,6 +369,11 @@ export const API = {
         `/api/v1/admin/orchestration/knowledge/patterns/${num}`,
       KNOWLEDGE_SEED: '/api/v1/admin/orchestration/knowledge/seed',
       EMBEDDING_MODELS: '/api/v1/admin/orchestration/embedding-models',
+      /** The embedding model switch (§132): `GET` the view, `POST` to start. */
+      EMBEDDING_SWITCH: '/api/v1/admin/orchestration/embeddings/switch',
+      EMBEDDING_SWITCH_ESTIMATE: '/api/v1/admin/orchestration/embeddings/switch/estimate',
+      EMBEDDING_SWITCH_CANCEL: '/api/v1/admin/orchestration/embeddings/switch/cancel',
+      EMBEDDING_SWITCH_CUTOVER: '/api/v1/admin/orchestration/embeddings/switch/cutover',
       KNOWLEDGE_EMBED: '/api/v1/admin/orchestration/knowledge/embed',
       KNOWLEDGE_EMBEDDING_STATUS: '/api/v1/admin/orchestration/knowledge/embedding-status',
       KNOWLEDGE_TAGS: '/api/v1/admin/orchestration/knowledge/tags',
@@ -365,6 +402,8 @@ export const API = {
       ANALYTICS_FEEDBACK: '/api/v1/admin/orchestration/analytics/feedback',
       MAINTENANCE_TICK: '/api/v1/admin/orchestration/maintenance/tick',
       SETTINGS: '/api/v1/admin/orchestration/settings',
+      /** Every registered privacy adapter, with health and approvals (§128 t-1248). */
+      PRIVACY_ADAPTERS: '/api/v1/admin/orchestration/privacy/adapters',
       EVALUATIONS: '/api/v1/admin/orchestration/evaluations',
       evaluationById: (id: string): string => `/api/v1/admin/orchestration/evaluations/${id}`,
       evaluationComplete: (id: string): string =>
