@@ -1873,6 +1873,11 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 | `text/plain`, `text/csv`, `text/markdown` | UTF-8, as uploaded                                      |
 | `image/*`                                 | not yet: `unsupported` until task 2 fills `readImage()` |
 
+- **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
+  before it is parsed by inflating each entry with zlib's `maxOutputLength`
+  (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can
+  lie; one whose ZIP directory cannot be followed is `corrupt`. The parser
+  inflates the whole archive in this process, and a chat file is untrusted.
 - **A PDF with no text layer is unreadable** (`no_text_layer`; owner ruling 2:
   a scanned PDF counts as unreadable, and its pages are not turned into images
   and read). The test is the knowledge parser's own: no page with 50
@@ -1910,7 +1915,7 @@ reading a file takes seconds and the stage's pass deadline is five.
   | Mode                     | Documents                                                                                 | Images                                    |
   | ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------- |
   | `off`                    | Text, CSV, markdown and DOCX as text parts. A PDF as the file, unread.                    | As uploaded, unread                       |
-  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted as sent unread       |
+  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted (below)              |
   | `pseudonymise`, `redact` | As text parts, masked by the stage. A PDF with a text layer goes as text, not the file.   | Unreadable (task 2 reads and paints them) |
   | `block`                  | As text; the stage refuses the call if it holds personal data                             | Unreadable                                |
 
@@ -1949,7 +1954,9 @@ reading a file takes seconds and the stage's pass deadline is five.
   A PDF sent as text needs neither, and the vision cost row counts only files
   sent as files.
 - **Counted under `detect`.** What the detectors find in text read from a
-  file that still goes as the file (a PDF, an image an app's processor read)
+  file that still goes as the file (a PDF, or an image an app's processor
+  read, an approved outside one included, as outside detectors run under
+  `detect`; core reads no image)
   is counted once a turn with what the calls find in text
   (`recordPrivacyAttachments()`), with the detectors the stage runs and its
   inputs (`detectInAttachmentText()`). A file that goes unread is counted in

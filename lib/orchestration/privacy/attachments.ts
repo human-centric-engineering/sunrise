@@ -15,9 +15,13 @@
  * | Mode                       | Documents                                                       | Images                       |
  * | -------------------------- | --------------------------------------------------------------- | ---------------------------- |
  * | `off`                      | Text, CSV, markdown, DOCX as text. A PDF as the file.            | As uploaded                  |
- * | `detect`                   | As `off`; a PDF's text is read and what it holds counted         | As uploaded; unread, counted |
+ * | `detect`                   | As `off`; a PDF's text is read and what it holds counted         | As uploaded; counted (1)     |
  * | `pseudonymise`, `redact`   | As text, masked by the stage. A PDF with a text layer too        | Unreadable (OCR is task 2)   |
  * | `block`                    | As text; the stage refuses the call if it holds personal data    | Unreadable                   |
+ *
+ * (1) Read only to count what it holds, by an app's processor that reads
+ * images (an approved outside one included, as outside detectors run under
+ * `detect`); core reads none, so it is counted as sent unread.
  *
  * A file nothing can read is decided in one place, {@link decideUnreadable}:
  * under `pseudonymise`, `redact` and `block` the turn ends with an error

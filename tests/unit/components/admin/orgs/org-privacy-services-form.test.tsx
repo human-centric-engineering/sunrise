@@ -202,7 +202,7 @@ describe('OrgPrivacyServicesForm', () => {
     renderForm(view({ approved: [], services: [] }));
     expect(
       screen.getByText(
-        'This app sends text to no outside privacy service, so there is nothing to approve.'
+        'This app sends text and files to no outside privacy service, so there is nothing to approve.'
       )
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();

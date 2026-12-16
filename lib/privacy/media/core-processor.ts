@@ -30,6 +30,7 @@ import type {
   MediaReadContext,
   MediaReadResult,
 } from '@/lib/privacy/adapters/types';
+import { measureZip } from '@/lib/privacy/media/zip-limit';
 
 export const CORE_MEDIA_PROCESSOR_ID = 'core.media';
 
@@ -48,6 +49,14 @@ export const CORE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/
  */
 const MIN_PDF_TEXT = 50;
 
+/**
+ * The most a DOCX may inflate to before it is parsed. A chat attachment is
+ * untrusted and the parser inflates the whole archive in this process, so a
+ * small file that inflates past this is `too_large`, not parsed. Real
+ * documents of the 5 MB a chat accepts inflate to a few times that.
+ */
+export const MAX_DOCX_INFLATED_BYTES = 50 * 1024 * 1024;
+
 /** The parser picks its format from the extension, so the name is made from the media type. */
 const PARSER_NAME: Record<string, string> = { [PDF]: 'attachment.pdf', [DOCX]: 'attachment.docx' };
 
@@ -56,6 +65,11 @@ function asBuffer(bytes: Uint8Array): Buffer {
 }
 
 async function readWithParser(input: MediaInput): Promise<MediaReadResult> {
+  if (input.mediaType === DOCX) {
+    const measured = measureZip(asBuffer(input.bytes), MAX_DOCX_INFLATED_BYTES);
+    if (measured.kind === 'too_large') return { kind: 'unreadable', reason: 'too_large' };
+    if (measured.kind === 'unreadable') return { kind: 'unreadable', reason: 'corrupt' };
+  }
   const { parseDocument } = await import('@/lib/orchestration/knowledge/parsers');
   let parsed;
   try {

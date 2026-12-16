@@ -1,0 +1,95 @@
+/**
+ * Tests: measuring what a ZIP inflates to before a DOCX is parsed (§129).
+ */
+import { deflateRawSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+
+import { measureZip } from '@/lib/privacy/media/zip-limit';
+import { coreMediaProcessor } from '@/lib/privacy/media/core-processor';
+import { DOCX_MEDIA_TYPE, makeDocx } from '@/tests/helpers/attachment-files';
+
+/** A one-entry ZIP whose entry is deflated, declaring `declared` as its inflated size. */
+function deflatedZip(content: Buffer, declared = content.length): Buffer {
+  const data = deflateRawSync(content);
+  const name = Buffer.from('word/document.xml');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(declared, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(declared, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt32LE(0, 42);
+  const dir = Buffer.concat([central, name]);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(local.length + name.length + data.length, 16);
+  return Buffer.concat([local, name, data, dir, end]);
+}
+
+describe('measureZip', () => {
+  it('measures a stored archive by what it holds', () => {
+    const docx = makeDocx(['Hello']);
+    const measured = measureZip(docx, 1_000_000);
+    expect(measured.kind).toBe('within');
+    expect(measured.kind === 'within' && measured.bytes).toBeGreaterThan(100);
+  });
+
+  it('inflates a deflated entry to measure it', () => {
+    expect(measureZip(deflatedZip(Buffer.alloc(5_000, 65)), 10_000)).toEqual({
+      kind: 'within',
+      bytes: 5_000,
+    });
+  });
+
+  it('is too large when the entry inflates past the budget, whatever size it declares', () => {
+    // Declares 10 bytes; inflates to 200 KB from a few hundred bytes.
+    const bomb = deflatedZip(Buffer.alloc(200_000), 10);
+    expect(bomb.length).toBeLessThan(1_000);
+    expect(measureZip(bomb, 100_000)).toEqual({ kind: 'too_large' });
+  });
+
+  it('is unreadable when there is no end-of-directory record', () => {
+    expect(measureZip(Buffer.from('not a zip at all'), 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable when the directory points past the file', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    zip.writeUInt32LE(zip.length + 10, zip.length - 22 + 16);
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable for an encrypted entry', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    zip.writeUInt16LE(1, central + 8);
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+});
+
+describe('core.media with a DOCX that inflates too far', () => {
+  it('reads it as too large without parsing it', async () => {
+    const bomb = deflatedZip(Buffer.alloc(60 * 1024 * 1024), 10);
+    const result = await coreMediaProcessor().read(
+      { mediaType: DOCX_MEDIA_TYPE, bytes: new Uint8Array(bomb) },
+      { signal: new AbortController().signal, scopeId: 's' }
+    );
+    expect(result).toEqual({ kind: 'unreadable', reason: 'too_large' });
+  });
+
+  it('reads a DOCX whose directory cannot be followed as corrupt', async () => {
+    const result = await coreMediaProcessor().read(
+      { mediaType: DOCX_MEDIA_TYPE, bytes: new Uint8Array(Buffer.from('PK not really')) },
+      { signal: new AbortController().signal, scopeId: 's' }
+    );
+    expect(result).toEqual({ kind: 'unreadable', reason: 'corrupt' });
+  });
+});
