@@ -79,7 +79,7 @@ export function SectionCard({
               </h2>
             )}
             {description !== undefined && (
-              <p className="text-muted-foreground mt-0.5 text-sm">{description}</p>
+              <div className="text-muted-foreground mt-0.5 text-sm">{description}</div>
             )}
           </div>
           {action !== undefined && <div className="flex-none">{action}</div>}

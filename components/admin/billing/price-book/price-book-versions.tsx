@@ -70,12 +70,9 @@ export function PriceBookVersions({
           <SectionCard
             titleId="pb-draft"
             className="border-primary/60"
-            title={
-              <span className="flex items-center gap-2">
-                {t('versions.draft')}
-                <Badge variant="secondary">{t('status.notPublished')}</Badge>
-              </span>
-            }
+            title={t('versions.draft')}
+            // A badge is a div, so it leads the description rather than sit in the h2.
+            description={<Badge variant="secondary">{t('status.notPublished')}</Badge>}
             action={
               <div className="flex flex-wrap gap-2">
                 <Link
