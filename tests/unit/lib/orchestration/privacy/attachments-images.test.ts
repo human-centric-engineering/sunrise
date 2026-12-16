@@ -110,7 +110,7 @@ async function ocrText(bytes: Buffer): Promise<string> {
     { mediaType: 'image/png', bytes },
     { signal: new AbortController().signal, scopeId: 'second-pass' }
   );
-  if (read.kind !== 'image') throw new Error(`second pass did not read: ${read.reason}`);
+  if (read.kind !== 'image') throw new Error(`second pass did not read: ${JSON.stringify(read)}`);
   return read.words.map((w) => w.text).join(' ');
 }
 
@@ -161,7 +161,9 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact'])('mode %s: a payslip', (mo
       expect(prepared.sendsImage).toBe(true);
       const part = prepared.parts[0];
       expect(preparationOf(part)).toBe('checked');
-      expect(part.type === 'image' && part.source.mediaType).toBe('image/png');
+      expect(part.type === 'image' && part.source.type === 'base64' && part.source.mediaType).toBe(
+        'image/png'
+      );
       const painted = imageBytes(part);
       expect(painted.equals(payslipPng)).toBe(false);
 

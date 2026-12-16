@@ -667,7 +667,12 @@ async function paintedPayslip(userId: string, received: LlmMessage[][], toolLoop
   check(received.length === 2, 'the provider was called twice: the tool loop ran');
   const images = received.map(imageParts);
   check(
-    images.every((list) => list.length === 1 && list[0].source.mediaType === 'image/png'),
+    images.every(
+      (list) =>
+        list.length === 1 &&
+        list[0].source.type === 'base64' &&
+        list[0].source.mediaType === 'image/png'
+    ),
     'every request carried the payslip as one PNG image'
   );
   const [first, second] = images.map((list) => list[0]);
