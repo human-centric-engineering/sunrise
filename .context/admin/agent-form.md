@@ -91,7 +91,7 @@ Sunrise's platform agents (pattern-advisor, quiz-master, mcp-system, the judges 
 
 On a system agent, `GET /agents/:id` returns `platformAgent: { lockedFields, tunableFields, bindingsLocked, picksOwnBinding, bindingFollowsPlatform }`, the split the API enforces (`lib/orchestration/agents/platform-agent-guard.ts`). The form reads it four ways:
 
-- **Locked controls.** Each control whose field is locked gets its own `disabled`: the General tab's name, slug, description, profile, active and visibility; the Model tab's temperature, max tokens, reasoning effort, inputs, history and guard modes; and every Instructions-tab control (`KnowledgeAccessSection` and `ReasoningEffortSelect` take a `disabled` prop for this). Not a disabled `fieldset`: that would also disable the `<FieldHelp>` buttons inside it, and a locked field's help is still worth reading. Retention, provider, model, fallbacks, budget, per-turn cap and rate limit stay editable.
+- **Locked controls.** Each control whose field is locked gets its own `disabled`: the General tab's name, slug, description, profile, active and visibility; the Model tab's temperature, max tokens, reasoning effort, inputs, history and guard modes; and every Instructions-tab control (`KnowledgeAccessSection` and `ReasoningEffortSelect` take a `disabled` prop for this). Not a disabled `fieldset`: that would also disable the `<FieldHelp>` buttons inside it, and a locked field's help is still worth reading. Retention, provider, model, fallbacks, budget, per-turn cap, rate limit and the send-unchecked-attachments switch stay editable.
 - **The payload.** A save drops every locked field, so a field the admin never touched cannot be refused.
 - **The banner.** It says the platform sets what the agent is and updates it with each release, then names, as prose built from `tunableFields`, what this org sets here: "its provider, model, fallback providers, monthly budget, per-turn cost cap, rate limit, service tier and how long its conversations are kept". `providerConfig` has no control on this form, so the banner leaves it out. On `mcp-system` it adds "which capabilities it may use".
 
@@ -208,6 +208,16 @@ Switch toggle (`AiAgent.enableDocumentInput`, default off). Same architecture as
 PDFs share the per-attachment and per-turn caps with images. The picker UI is the same paperclip control — `application/pdf` joins the `accept` list automatically when either toggle is on.
 
 **Form-level constraint.** Same as image input — when the selected model lacks `'documents'`, the toggle is disabled with copy directing the operator to the Model tab. Saved state is preserved across model swaps. The current seed carries `'documents'` on Anthropic Claude 4.x (incl. Bedrock), OpenAI GPT-4o family + GPT-4.1 + GPT-5, Azure GPT-4o, and OpenRouter (best-effort, route-dependent). Gemini, Grok, Mistral, Cohere, and other OpenAI-compatible providers remain off until their adapters accept the relevant PDF wire format.
+
+### Send attachments that cannot be checked
+
+Switch toggle (`AiAgent.sendUncheckedAttachments`, default off; §129 t-1259), directly after **Enable document (PDF) input**. Shown only while image input or document input is on: an agent that takes no attachments sends none unchecked. While hidden its saved value is kept and sent unchanged on save.
+
+Off, a turn whose privacy mode masks (`pseudonymise`, `redact`) and that carries a file the privacy layer cannot read (a PDF with no text layer, an image whose text cannot be read reliably, a file of a kind no reader opens) ends before anything is saved or sent, and the reader is told which file stopped it. On, such a file is sent to the provider exactly as uploaded, nothing in it masked or checked, and the turn's privacy line on the conversation trace names it ("1 attachment sent unchecked: "scan.pdf" (application/pdf)"). Files that can be read are masked as before. Under `block` such a file is refused whatever the switch says; under `off` and `detect` files go as uploaded anyway. It is not hidden by the agent's own privacy mode, because the mode a turn runs under is the strictest of the install's, the agent's and the org's floor. See [`llm-privacy-layer.md` — What cannot be read](../privacy/llm-privacy-layer.md#what-cannot-be-read).
+
+**Help copy** (`<FieldHelp>` "Attachments that cannot be checked"; catalogue keys under `englishOnly.orchestration.agentForm`, `sendUnchecked*`): what happens off, what goes out unprotected on and where it is recorded, and that `block` always refuses and `off` / `detect` send as uploaded anyway.
+
+**On a platform agent** the switch is the org's (`platformAgent: 'org'`), so it stays editable; core's platform agents take no attachments, so it is hidden on them.
 
 ### Connectivity check card
 
