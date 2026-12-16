@@ -962,7 +962,7 @@ export function AgentForm({
               {(isEdit ? agent?.kind === 'judge' : initialKind === 'judge') && (
                 <Badge
                   variant="outline"
-                  className="gap-1 border-amber-300 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:border-amber-700 dark:text-amber-300"
+                  className="border-tone-warning-foreground/30 text-tone-warning-foreground gap-1 px-1.5 py-0 text-[10px] font-medium"
                 >
                   <Scale className="h-3 w-3" />
                   Judge
@@ -1020,7 +1020,7 @@ export function AgentForm({
       {isEdit && agent?.isSystem && (
         <div
           data-testid="platform-agent-banner"
-          className="flex items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+          className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground flex items-center gap-2 rounded-md border p-3 text-sm"
         >
           <Shield className="h-4 w-4 shrink-0" />
           <span>
@@ -1297,7 +1297,7 @@ export function AgentForm({
             />
           )}
           {(providerFallback || modelFallback) && (
-            <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
               We couldn&apos;t load the{' '}
               {providerFallback && modelFallback
                 ? 'provider and model lists'
@@ -1355,9 +1355,9 @@ export function AgentForm({
                       <span className="flex items-center gap-2">
                         {p.name}
                         {p.apiKeyPresent ? (
-                          <span className="text-xs text-green-600">● key set</span>
+                          <span className="text-tone-success-foreground text-xs">● key set</span>
                         ) : (
-                          <span className="text-xs text-red-600">● no key</span>
+                          <span className="text-tone-danger-foreground text-xs">● no key</span>
                         )}
                         {p.approvedForOrg === false && (
                           <span className="text-muted-foreground text-xs">
@@ -1416,7 +1416,7 @@ export function AgentForm({
                       >
                         <input
                           type="checkbox"
-                          className="rounded border-gray-300"
+                          className="border-border rounded"
                           checked={checked}
                           disabled={disabled}
                           onChange={(e) => {
@@ -1523,7 +1523,7 @@ export function AgentForm({
                         <span className="flex items-center gap-2">
                           <span className={isLegacy ? 'italic' : undefined}>{m.id}</span>
                           {isLegacy ? (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-amber-900 uppercase dark:bg-amber-950/40 dark:text-amber-200">
+                            <span className="bg-tone-warning text-tone-warning-foreground rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase">
                               no longer in matrix
                             </span>
                           ) : m.tier ? (
@@ -2067,7 +2067,7 @@ export function AgentForm({
               </Select>
               {storedPrivacyModeUnknown && !privacyModeChosen && (
                 <p
-                  className="text-xs text-amber-700 dark:text-amber-400"
+                  className="text-tone-warning-foreground text-xs"
                   data-testid="privacy-mode-unknown"
                 >
                   The stored mode is not one this version knows, so every call this agent makes is
@@ -2167,7 +2167,7 @@ export function AgentForm({
             </div>
             {currentRuntimePromptManaged && (
               <>
-                <div className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+                <div className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground flex items-start gap-2 rounded-md border p-3 text-sm">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     This agent&apos;s prompt is built in application code. The persona, system
@@ -2750,11 +2750,11 @@ function EffectivePromptPreview({
       case 'profile':
         return { label: `from profile "${profile?.name ?? ''}"`, tone: 'text-muted-foreground' };
       case 'agent':
-        return { label: 'override', tone: 'text-amber-700 dark:text-amber-400' };
+        return { label: 'override', tone: 'text-tone-warning-foreground' };
       case 'profile+agent':
         return {
           label: 'profile + agent additions',
-          tone: 'text-blue-700 dark:text-blue-400',
+          tone: 'text-tone-info-foreground',
         };
       case 'none':
       default:
@@ -2767,7 +2767,7 @@ function EffectivePromptPreview({
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
         Effective prompt preview{' '}
         {runtimePromptManaged ? (
-          <span className="font-normal text-amber-700 dark:text-amber-400">
+          <span className="text-tone-warning-foreground font-normal">
             — NOT what the LLM sees (prompt built at runtime)
           </span>
         ) : (

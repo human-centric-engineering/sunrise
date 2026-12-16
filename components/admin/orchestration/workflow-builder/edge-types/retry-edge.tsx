@@ -104,7 +104,7 @@ export function RetryEdge({
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
-        style={{ strokeDasharray: '6 3', stroke: '#f59e0b' }}
+        style={{ strokeDasharray: '6 3', stroke: 'var(--color-tone-warning-foreground)' }}
       />
       <EdgeLabelRenderer>
         <button
@@ -127,7 +127,7 @@ export function RetryEdge({
             e.preventDefault();
             setDragging(true);
           }}
-          className="flex items-center gap-1.5 rounded-full border-2 border-amber-400 bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 shadow-sm transition-shadow select-none hover:border-amber-500 hover:shadow-md focus:ring-2 focus:ring-amber-500 focus:ring-offset-1 focus:outline-none dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200 dark:hover:border-amber-500"
+          className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground focus:ring-tone-warning-foreground flex items-center gap-1.5 rounded-full border-2 px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-shadow select-none hover:shadow-md focus:ring-2 focus:ring-offset-1 focus:outline-none"
         >
           <Move className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span>{label}</span>

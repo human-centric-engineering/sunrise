@@ -81,14 +81,10 @@ function ComparisonRow({
   return (
     <div className="grid grid-cols-[1fr_1fr_1fr] items-center gap-4 border-b px-4 py-2.5 last:border-b-0">
       <span className="text-muted-foreground text-sm">{label}</span>
-      <span
-        className={cn('text-sm font-medium', highlightA && 'text-green-600 dark:text-green-400')}
-      >
+      <span className={cn('text-sm font-medium', highlightA && 'text-tone-success-foreground')}>
         {fmt(valueA)}
       </span>
-      <span
-        className={cn('text-sm font-medium', highlightB && 'text-green-600 dark:text-green-400')}
-      >
+      <span className={cn('text-sm font-medium', highlightB && 'text-tone-success-foreground')}>
         {fmt(valueB)}
       </span>
     </div>
@@ -129,7 +125,7 @@ export function AgentComparisonView({ agentIdA, agentIdB }: AgentComparisonViewP
   if (error || !data) {
     return (
       <div className="flex items-center justify-center gap-2 py-16">
-        <AlertCircle className="h-4 w-4 text-red-500" />
+        <AlertCircle className="text-tone-danger-foreground h-4 w-4" />
         <span className="text-muted-foreground text-sm">{error ?? 'No data'}</span>
       </div>
     );

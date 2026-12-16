@@ -261,8 +261,8 @@ describe('ProvidersList', () => {
     it('status dot for OpenAI (apiKeyPresent=false) has red class', () => {
       render(<ProvidersList initialProviders={THREE_PROVIDERS} />);
 
-      // The red dot has class 'bg-red-500'
-      const redDots = document.querySelectorAll('.bg-red-500');
+      // The red dot has class 'bg-destructive'
+      const redDots = document.querySelectorAll('.bg-destructive');
       expect(redDots.length).toBeGreaterThanOrEqual(1);
     });
   });
@@ -360,7 +360,7 @@ describe('ProvidersList', () => {
       await user.click(screen.getByRole('button', { name: /test connection/i }));
 
       await waitFor(() => {
-        const greenDots = document.querySelectorAll('.bg-green-500');
+        const greenDots = document.querySelectorAll('.bg-tone-success-foreground');
         expect(greenDots.length).toBeGreaterThanOrEqual(1);
       });
     });
@@ -404,7 +404,9 @@ describe('ProvidersList', () => {
       render(<ProvidersList initialProviders={[THREE_PROVIDERS[0]]} />);
 
       await waitFor(() => {
-        expect(document.querySelectorAll('.bg-green-500').length).toBeGreaterThanOrEqual(1);
+        expect(
+          document.querySelectorAll('.bg-tone-success-foreground').length
+        ).toBeGreaterThanOrEqual(1);
       });
     });
 
@@ -487,7 +489,9 @@ describe('ProvidersList', () => {
       // Cached result hydrates testedOk on first render → green dot
       // appears without firing /test.
       await waitFor(() => {
-        expect(document.querySelectorAll('.bg-green-500').length).toBeGreaterThanOrEqual(1);
+        expect(
+          document.querySelectorAll('.bg-tone-success-foreground').length
+        ).toBeGreaterThanOrEqual(1);
       });
       expect(apiClient.post).not.toHaveBeenCalled();
     });

@@ -112,7 +112,7 @@ export function BlockConfigPanel({
         <Button
           variant="ghost"
           size="sm"
-          className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
+          className="text-tone-danger-foreground hover:bg-tone-danger"
           onClick={() => onDelete(node.id)}
         >
           <Trash2 className="mr-1 h-4 w-4" />

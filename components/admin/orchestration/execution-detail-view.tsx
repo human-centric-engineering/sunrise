@@ -260,15 +260,15 @@ function SupervisorDetailsPanel({
   const r = asSupervisorReport(report);
   if (!r) return null;
   const severityClass = {
-    high: 'text-red-700 dark:text-red-300',
-    medium: 'text-amber-700 dark:text-amber-300',
+    high: 'text-tone-danger-foreground',
+    medium: 'text-tone-warning-foreground',
     low: 'text-muted-foreground',
   };
   const verdictColour = {
-    pass: 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40',
-    concerns: 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40',
-    fail: 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40',
-    inconclusive: 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/40',
+    pass: 'border-tone-success-foreground/30 bg-tone-success',
+    concerns: 'border-tone-warning-foreground/30 bg-tone-warning',
+    fail: 'border-tone-danger-foreground/30 bg-tone-danger',
+    inconclusive: 'border-border bg-muted',
   };
   const bg = verdictColour[verdict as keyof typeof verdictColour] ?? verdictColour.inconclusive;
   return (
@@ -422,14 +422,14 @@ function SupervisorDetailsPanel({
       )}
 
       {r.parseFailure && (
-        <details className="mt-2 rounded-md border border-red-200 bg-red-50/60 px-3 py-2 dark:border-red-900 dark:bg-red-950/30">
-          <summary className="cursor-pointer text-xs font-medium text-red-700 dark:text-red-300">
+        <details className="border-tone-danger-foreground/30 bg-tone-danger/60 mt-2 rounded-md border px-3 py-2">
+          <summary className="text-tone-danger-foreground cursor-pointer text-xs font-medium">
             Supervisor output couldn&apos;t be parsed — show raw response
           </summary>
           {r.parseFailure.reason && (
             <p className="text-muted-foreground mt-2 text-xs">{r.parseFailure.reason}</p>
           )}
-          <pre className="bg-background/60 mt-2 max-h-72 overflow-auto rounded border border-red-200 p-2 font-mono text-[11px] whitespace-pre-wrap dark:border-red-900">
+          <pre className="bg-background/60 border-tone-danger-foreground/30 mt-2 max-h-72 overflow-auto rounded border p-2 font-mono text-[11px] whitespace-pre-wrap">
             {r.parseFailure.rawResponse ?? '(no raw response captured)'}
           </pre>
           <p className="text-muted-foreground mt-2 text-xs">
@@ -1036,8 +1036,8 @@ export function ExecutionDetailView({
           className={cn(
             'flex items-center gap-2 rounded-md border px-4 py-3 text-sm',
             actionResult.type === 'success'
-              ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-200'
-              : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'
+              ? 'border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground'
+              : 'border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground'
           )}
         >
           {actionResult.type === 'success' ? (
@@ -1158,11 +1158,11 @@ export function ExecutionDetailView({
       {/* Approval prompt card — rendered as markdown because workflow
           authors compose these with headings, lists, fenced code etc. */}
       {approvalPrompt && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/40">
-          <p className="text-xs font-medium text-amber-800 dark:text-amber-200">Approval prompt</p>
+        <div className="border-tone-warning-foreground/30 bg-tone-warning rounded-md border p-3">
+          <p className="text-tone-warning-foreground text-xs font-medium">Approval prompt</p>
           <MarkdownContent
             content={approvalPrompt}
-            className="mt-1 text-sm text-amber-900 dark:text-amber-100"
+            className="text-tone-warning-foreground mt-1 text-sm"
           />
         </div>
       )}
@@ -1191,10 +1191,10 @@ export function ExecutionDetailView({
               {live.isPolling && (
                 <span
                   data-testid="execution-live-pill"
-                  className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-medium text-green-800 dark:bg-green-950/60 dark:text-green-300"
+                  className="bg-tone-success text-tone-success-foreground inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                   title="Polling for live updates"
                 >
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-500" />
+                  <span className="bg-tone-success-foreground h-1.5 w-1.5 animate-pulse rounded-full" />
                   Live
                 </span>
               )}
@@ -1250,10 +1250,10 @@ export function ExecutionDetailView({
                         className={cn(
                           'h-1.5 rounded-full',
                           budgetUsed > 90
-                            ? 'bg-red-500'
+                            ? 'bg-destructive'
                             : budgetUsed > 70
-                              ? 'bg-amber-500'
-                              : 'bg-green-500'
+                              ? 'bg-tone-warning-foreground'
+                              : 'bg-tone-success-foreground'
                         )}
                         style={{ width: `${Math.min(budgetUsed, 100)}%` }}
                       />

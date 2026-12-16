@@ -342,7 +342,7 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
   return (
     <div className="space-y-4">
       {successMsg && (
-        <div className="rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-200">
+        <div className="border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground rounded-md border px-4 py-3 text-sm">
           {successMsg}
         </div>
       )}
@@ -450,7 +450,7 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 gap-1 text-green-700 hover:bg-green-50 hover:text-green-800 dark:text-green-400 dark:hover:bg-green-950 dark:hover:text-green-300"
+                          className="text-tone-success-foreground hover:bg-tone-success h-7 gap-1"
                           onClick={() => {
                             setApproveTarget(item.id);
                             setApproveNotes('');
@@ -462,7 +462,7 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 gap-1 text-red-700 hover:bg-red-50 hover:text-red-800 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
+                          className="text-tone-danger-foreground hover:bg-tone-danger h-7 gap-1"
                           onClick={() => {
                             setRejectTarget(item.id);
                             setRejectReason('');
@@ -527,8 +527,8 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
                                     uses the same safe react-markdown config as
                                     the rest of the admin surface. */}
                                 {getApprovalPrompt(detail.trace) && (
-                                  <div className="rounded-md border bg-amber-50 p-3 dark:bg-amber-950">
-                                    <p className="text-xs font-medium text-amber-800 dark:text-amber-200">
+                                  <div className="bg-tone-warning rounded-md border p-3">
+                                    <p className="text-tone-warning-foreground text-xs font-medium">
                                       Approval prompt{' '}
                                       <FieldHelp title="What is this?">
                                         The message configured in the workflow&apos;s human_approval
@@ -538,7 +538,7 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
                                     </p>
                                     <MarkdownContent
                                       content={getApprovalPrompt(detail.trace) as string}
-                                      className="mt-1 text-sm text-amber-900 dark:text-amber-100"
+                                      className="text-tone-warning-foreground mt-1 text-sm"
                                     />
                                   </div>
                                 )}
@@ -705,7 +705,7 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
             <AlertDialogAction
               {...approveDialog.actionProps()}
               onClick={(e) => approveDialog.confirm(e, handleApproveSubmit)}
-              className="bg-green-600 hover:bg-green-700"
+              className="bg-tone-success-foreground"
             >
               {approveLoading ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

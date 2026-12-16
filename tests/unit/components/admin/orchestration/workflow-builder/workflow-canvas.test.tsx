@@ -128,15 +128,16 @@ describe('WorkflowCanvas', () => {
       render(<WorkflowCanvas {...DEFAULT_PROPS} />);
       expect(getLastRFProps().forceColorMode).toBe('light');
       expect(getLastRFProps()).not.toHaveProperty('colorMode');
-      expect(lastBackgroundProps().color).toBeUndefined();
+      // The grid is the theme's border colour in either mode (#1444).
+      expect(lastBackgroundProps().color).toBe('var(--color-border)');
     });
 
-    it('forces the dark colour mode and a dark grid when the app theme is dark', () => {
+    it('forces the dark colour mode when the app theme is dark', () => {
       themeState.theme = 'dark';
       render(<WorkflowCanvas {...DEFAULT_PROPS} />);
       expect(getLastRFProps().forceColorMode).toBe('dark');
       expect(getLastRFProps()).not.toHaveProperty('colorMode');
-      expect(lastBackgroundProps().color).toBe('#3f3f46');
+      expect(lastBackgroundProps().color).toBe('var(--color-border)');
     });
   });
 

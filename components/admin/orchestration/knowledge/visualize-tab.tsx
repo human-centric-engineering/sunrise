@@ -19,18 +19,27 @@ import { Input } from '@/components/ui/input';
 import { z } from 'zod';
 
 import { API } from '@/lib/api/endpoints';
+import { useThemeColours } from '@/lib/hooks/use-theme-colours';
 import { EmbeddingProjectionView } from '@/components/admin/orchestration/knowledge/embedding-projection-view';
 
 const ReactECharts = dynamic(() => import('echarts-for-react'), { ssr: false });
 
-/** Node type colours */
-const CATEGORY_COLOURS = [
-  '#6366f1', // KB — indigo
-  '#22c55e', // Document (Ready) — green
-  '#f59e0b', // Document (Pending) — amber
-  '#ef4444', // Document (Failed) — red
-  '#94a3b8', // Chunk — slate
-];
+/**
+ * The graph's colours, from theme variables (#1444). ECharts draws on a canvas
+ * and takes plain colour strings, so they are read through `useThemeColours`.
+ * The node types, in the API's category order: KB, document ready, pending,
+ * failed, chunk.
+ */
+const THEME_COLOURS = {
+  kb: '--color-category-6',
+  ready: '--color-tone-success-foreground',
+  pending: '--color-tone-warning-foreground',
+  failed: '--color-tone-danger-foreground',
+  chunk: '--color-muted-foreground',
+  card: '--color-card',
+  foreground: '--color-foreground',
+  highlight: '--color-category-9',
+} as const;
 
 const graphNodeSchema = z.object({
   id: z.string(),
@@ -74,6 +83,7 @@ interface VisualizeTabProps {
 
 export function VisualizeTab({ scope }: VisualizeTabProps) {
   const [graphData, setGraphData] = useState<GraphData | null>(null);
+  const colours = useThemeColours(THEME_COLOURS);
   const [loading, setLoading] = useState(true);
   const [filterText, setFilterText] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
@@ -362,7 +372,7 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
         itemStyle: {
           opacity: hasFilter && !matches ? 0.1 : 1,
           borderWidth: hasFilter && matches ? 3 : 1,
-          borderColor: hasFilter && matches ? '#fff' : undefined,
+          borderColor: hasFilter && matches ? colours.card : undefined,
         },
         label: {
           show: node.type !== 'chunk',
@@ -388,10 +398,10 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
           show: false,
           formatter: link.label ?? '',
           fontSize: 10,
-          color: '#94a3b8',
+          color: colours.chunk,
         },
         emphasis: {
-          label: { show: true, fontSize: 11, color: '#e2e8f0' },
+          label: { show: true, fontSize: 11, color: colours.foreground },
           lineStyle: { width: 2, opacity: 0.85 },
         },
         // Stash for the edge tooltip
@@ -407,9 +417,16 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
       };
     });
 
+    const categoryColours = [
+      colours.kb,
+      colours.ready,
+      colours.pending,
+      colours.failed,
+      colours.chunk,
+    ];
     const categories = graphData.categories.map((cat, i) => ({
       name: cat.name,
-      itemStyle: { color: CATEGORY_COLOURS[i] ?? '#94a3b8' },
+      itemStyle: { color: categoryColours[i] ?? colours.chunk },
     }));
 
     return {
@@ -452,7 +469,7 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
               if (type === 'kb') return 'Knowledge Base';
               if (type === 'document') {
                 const detail = `${num('chunkCount')} chunks`;
-                return `${name}<br/><span style="color:#888;font-size:11px">${detail}</span>`;
+                return `${name}<br/><span style="color:var(--color-muted-foreground);font-size:11px">${detail}</span>`;
               }
               const label = str('patternName') || name;
               const tokens = num('estimatedTokens');
@@ -461,12 +478,12 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
                 str('chunkType').replace(/_/g, ' ') +
                 (tokens ? ` · ${tokens} tok` : '') +
                 (provider ? ` · ${provider}` : '');
-              return `${label}<br/><span style="color:#888;font-size:11px">${detail}</span>`;
+              return `${label}<br/><span style="color:var(--color-muted-foreground);font-size:11px">${detail}</span>`;
             };
 
             return `<div style="max-width:260px;font-size:12px">
               <div>${nodeLine(em.sourceName, em.sourceType, em.sourceMeta)}</div>
-              <div style="text-align:center;color:#facc15;font-size:11px;padding:2px 0">↓ ${em.label ?? ''}</div>
+              <div style="text-align:center;color:var(--color-category-9);font-size:11px;padding:2px 0">↓ ${em.label ?? ''}</div>
               <div>${nodeLine(em.targetName, em.targetType, em.targetMeta)}</div>
             </div>`;
           }
@@ -499,7 +516,7 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
               Status: ${str('status', 'unknown')}<br/>
               Chunks: ${num('chunkCount')}<br/>
               Tokens: ${num('totalTokens').toLocaleString()}<br/>
-              ${meta.errorMessage ? `<span style="color:#ef4444">Error: ${str('errorMessage').slice(0, 120)}</span>` : ''}
+              ${meta.errorMessage ? `<span style="color:var(--color-tone-danger-foreground)">Error: ${str('errorMessage').slice(0, 120)}</span>` : ''}
             </div>`;
           }
 
@@ -513,7 +530,7 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
             ${meta.section ? `Section: ${str('section')}<br/>` : ''}
             Tokens: ${num('estimatedTokens')}<br/>
             Embedding: ${embeddingInfo}<br/>
-            <div style="margin-top:4px;font-size:11px;color:#888;max-height:80px;overflow:hidden">
+            <div style="margin-top:4px;font-size:11px;color:var(--color-muted-foreground);max-height:80px;overflow:hidden">
               ${str('contentPreview').slice(0, 150)}...
             </div>
           </div>`;
@@ -546,11 +563,11 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
             focus: 'adjacency' as const,
             itemStyle: {
               borderWidth: 2,
-              borderColor: '#facc15',
+              borderColor: colours.highlight,
               shadowBlur: 6,
-              shadowColor: 'rgba(250, 204, 21, 0.3)',
+              shadowColor: colours.highlight,
             },
-            lineStyle: { width: 2, opacity: 0.8, color: '#facc15' },
+            lineStyle: { width: 2, opacity: 0.8, color: colours.highlight },
             label: { show: true, fontSize: 12 },
           },
           blur: {
@@ -569,7 +586,7 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
         },
       ],
     };
-  }, [graphData, filterText, chartSize]);
+  }, [graphData, filterText, chartSize, colours]);
 
   const handleChartClick = useCallback((params: { data?: { value?: GraphNode } }) => {
     const node = params.data?.value;
@@ -734,8 +751,8 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
         </Card>
         <Card>
           <CardContent className="flex items-center gap-3 pt-4">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-              <span className="text-sm font-bold text-green-700 dark:text-green-400">
+            <div className="bg-tone-success flex h-8 w-8 items-center justify-center rounded-full">
+              <span className="text-tone-success-foreground text-sm font-bold">
                 {stats.completedCount}
               </span>
             </div>

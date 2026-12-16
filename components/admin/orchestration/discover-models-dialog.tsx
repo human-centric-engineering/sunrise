@@ -621,7 +621,7 @@ function ProviderStep({
 }): React.ReactElement {
   if (error) {
     return (
-      <div className="rounded-md border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
+      <div className="border-tone-danger-foreground/50 bg-tone-danger text-tone-danger-foreground rounded-md border p-3 text-sm">
         {error}
       </div>
     );
@@ -710,7 +710,7 @@ function DiscoveryStep({
   if (error) {
     return (
       <div className="space-y-2">
-        <div className="rounded-md border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
+        <div className="border-tone-danger-foreground/50 bg-tone-danger text-tone-danger-foreground rounded-md border p-3 text-sm">
           {error}
         </div>
         <Button variant="outline" size="sm" onClick={onRefresh}>
@@ -836,7 +836,7 @@ function DiscoveryStep({
 function SourceDot({ label, lit }: { label: string; lit: boolean }): React.ReactElement {
   return (
     <span
-      className={`inline-flex h-2 w-2 rounded-full ${lit ? 'bg-emerald-500' : 'bg-muted'}`}
+      className={`inline-flex h-2 w-2 rounded-full ${lit ? 'bg-tone-success-foreground' : 'bg-muted'}`}
       title={`${label}: ${lit ? 'present' : 'absent'}`}
       aria-label={`${label}: ${lit ? 'present' : 'absent'}`}
     />

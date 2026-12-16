@@ -639,11 +639,11 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
             const status = statusFor(p);
             const dotClass =
               status === 'green'
-                ? 'bg-green-500'
+                ? 'bg-tone-success-foreground'
                 : status === 'red'
-                  ? 'bg-red-500'
+                  ? 'bg-destructive'
                   : status === 'testing'
-                    ? 'bg-blue-500 animate-pulse'
+                    ? 'bg-tone-info-foreground animate-pulse'
                     : 'bg-muted-foreground/40';
             const statusLabel =
               status === 'green'
@@ -686,7 +686,7 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
                       {!p.isActive && (
                         <Badge
                           variant="outline"
-                          className="border-amber-300 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                          className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground text-[10px]"
                         >
                           Inactive
                         </Badge>
@@ -760,8 +760,8 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
                   <div
                     className={`mx-4 mb-3 flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
                       breakerState === 'open'
-                        ? 'border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-200'
-                        : 'border-yellow-200 bg-yellow-50 text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-200'
+                        ? 'border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground'
+                        : 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -784,11 +784,11 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
 
                 {/* ── Warning: missing API key ── */}
                 {!p.apiKeyPresent && !p.isLocal && (
-                  <div className="mx-4 mt-auto mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                  <div className="border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground mx-4 mt-auto mb-3 rounded-md border px-3 py-2 text-xs">
                     <p className="font-medium">API key not found</p>
                     <p className="mt-0.5">
                       This provider expects a server environment variable called{' '}
-                      <code className="rounded bg-red-100 px-1 font-mono dark:bg-red-900/40">
+                      <code className="bg-tone-danger rounded px-1 font-mono">
                         {p.apiKeyEnvVar ?? '(not set)'}
                       </code>
                       . Ask your server admin or hosting provider to add it — the app reads it at
@@ -838,7 +838,9 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
                   </div>
                   {(() => {
                     const r = testResults[p.id];
-                    return r && !r.ok ? <p className="text-xs text-red-600">{r.message}</p> : null;
+                    return r && !r.ok ? (
+                      <p className="text-tone-danger-foreground text-xs">{r.message}</p>
+                    ) : null;
                   })()}
                 </div>
               </div>

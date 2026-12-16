@@ -32,8 +32,8 @@ export interface LocalVsCloudPanelProps {
 }
 
 const COLOURS = {
-  local: '#a78bfa', // violet-400
-  cloud: '#60a5fa', // blue-400
+  local: 'var(--color-category-2)',
+  cloud: 'var(--color-category-1)',
 };
 
 function methodologyLabel(method: SavingsMethodology): string {

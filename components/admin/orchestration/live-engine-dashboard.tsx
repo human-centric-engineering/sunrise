@@ -357,7 +357,7 @@ function DrillInCard({
     <Card
       className={
         variant === 'warning'
-          ? 'h-full cursor-pointer border-amber-300 transition-shadow hover:shadow-md dark:border-amber-700'
+          ? 'border-tone-warning-foreground/30 h-full cursor-pointer transition-shadow hover:shadow-md'
           : 'h-full cursor-pointer transition-shadow hover:shadow-md'
       }
     >

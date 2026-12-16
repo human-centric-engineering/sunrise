@@ -203,7 +203,7 @@ export function PatternCoverageDialog({ open, onOpenChange }: PatternCoverageDia
                   {pattern.isGap ? (
                     <Badge
                       variant="outline"
-                      className="border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400"
+                      className="border-tone-warning-foreground/30 text-tone-warning-foreground"
                     >
                       Gap
                     </Badge>
@@ -224,8 +224,8 @@ export function PatternCoverageDialog({ open, onOpenChange }: PatternCoverageDia
             </div>
           ))}
 
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 dark:border-emerald-800 dark:bg-emerald-950/40">
-            <p className="text-xs font-medium text-emerald-900 dark:text-emerald-100">
+          <div className="border-tone-success-foreground/30 bg-tone-success rounded-md border px-3 py-2">
+            <p className="text-tone-success-foreground text-xs font-medium">
               All 21 design patterns are covered by the 12 available step types, either as direct
               matches or through composition. Patterns marked &ldquo;Engine&rdquo; are handled by
               the orchestration runtime rather than individual workflow steps.

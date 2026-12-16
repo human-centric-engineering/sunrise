@@ -78,7 +78,7 @@ describe('ObservabilityStatsCards', () => {
   });
 
   describe('Error rate high (> 5%) styling', () => {
-    it('applies text-red-600 class to error rate value when rate > 5%', () => {
+    it('applies text-tone-danger-foreground class to error rate value when > 5%', () => {
       render(
         <ObservabilityStatsCards
           activeConversations={0}
@@ -88,10 +88,10 @@ describe('ObservabilityStatsCards', () => {
       );
 
       const errorRateValue = screen.getByText('10.0%');
-      expect(errorRateValue.className).toContain('text-red-600');
+      expect(errorRateValue.className).toContain('text-tone-danger-foreground');
     });
 
-    it('does not apply text-red-600 when error rate is at threshold (5%)', () => {
+    it('does not apply text-tone-danger-foreground when error rate is at threshold (5%)', () => {
       render(
         <ObservabilityStatsCards
           activeConversations={0}
@@ -101,10 +101,10 @@ describe('ObservabilityStatsCards', () => {
       );
 
       const errorRateValue = screen.getByText('5.0%');
-      expect(errorRateValue.className).not.toContain('text-red-600');
+      expect(errorRateValue.className).not.toContain('text-tone-danger-foreground');
     });
 
-    it('does not apply text-red-600 when error rate is below threshold', () => {
+    it('does not apply text-tone-danger-foreground when error rate is below threshold', () => {
       render(
         <ObservabilityStatsCards
           activeConversations={0}
@@ -114,7 +114,7 @@ describe('ObservabilityStatsCards', () => {
       );
 
       const errorRateValue = screen.getByText('3.0%');
-      expect(errorRateValue.className).not.toContain('text-red-600');
+      expect(errorRateValue.className).not.toContain('text-tone-danger-foreground');
     });
   });
 });

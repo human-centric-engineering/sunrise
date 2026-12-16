@@ -332,7 +332,7 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
                       )}
                     </TableRow>
                     {expanded ? (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                      <TableRow className="bg-muted/30">
                         <TableCell />
                         <TableCell colSpan={columnCount - 1} className="py-3">
                           <TagUsagePanel
@@ -711,7 +711,7 @@ function DeleteDialog({
         ) : null}
 
         {(isAgentBlocked || isForceConfirm) && otherOrgCount > 0 ? (
-          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <p className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border p-3 text-sm">
             {isAgentBlocked
               ? tEn('otherOrgGrants', { count: otherOrgCount })
               : tEn('otherOrgDocuments', { count: otherOrgCount })}

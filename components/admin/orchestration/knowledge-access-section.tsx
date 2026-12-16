@@ -230,9 +230,9 @@ export function KnowledgeAccessSection({
       </div>
 
       {gated ? (
-        <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <div className="text-amber-900 dark:text-amber-100">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning flex items-start gap-2 rounded-md border p-3 text-sm">
+          <AlertTriangle className="text-tone-warning-foreground mt-0.5 h-4 w-4 shrink-0" />
+          <div className="text-tone-warning-foreground">
             <p className="font-medium">No knowledge-search capability attached</p>
             <p className="mt-0.5 text-xs">
               {searchCapability === 'disabled'
@@ -336,7 +336,7 @@ export function KnowledgeAccessSection({
 
             {showEmptyRestrictedWarning ? (
               <div className="bg-muted/40 flex items-start gap-2 rounded-md border p-3 text-sm">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <AlertTriangle className="text-tone-warning-foreground mt-0.5 h-4 w-4 shrink-0" />
                 <div>
                   <p className="font-medium">No grants selected</p>
                   <p className="text-muted-foreground text-xs">

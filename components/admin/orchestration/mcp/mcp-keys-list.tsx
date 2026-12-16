@@ -223,7 +223,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
             <DialogTitle>Key Rotated</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <p className="text-sm text-amber-600 dark:text-amber-400">
+            <p className="text-tone-warning-foreground text-sm">
               Copy this new key now — it will not be shown again. The previous key is immediately
               invalidated.
             </p>
@@ -253,7 +253,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
 
           {showPlaintext ? (
             <div className="space-y-4">
-              <p className="text-sm text-amber-600 dark:text-amber-400">
+              <p className="text-tone-warning-foreground text-sm">
                 Copy this key now — it will not be shown again.
               </p>
               <div className="bg-muted rounded-md p-3">

@@ -1188,8 +1188,8 @@ export function ManageTab({ documents: initialDocuments, onRefresh, scope }: Man
                                 <span
                                   className={
                                     healthy
-                                      ? 'text-green-700 dark:text-green-400'
-                                      : 'text-amber-700 dark:text-amber-400'
+                                      ? 'text-tone-success-foreground'
+                                      : 'text-tone-warning-foreground'
                                   }
                                 >
                                   {cov.coveragePct}%
@@ -1336,7 +1336,7 @@ export function ManageTab({ documents: initialDocuments, onRefresh, scope }: Man
                                       </DropdownMenuItem>
                                       <DropdownMenuSeparator />
                                       <DropdownMenuItem
-                                        className="text-destructive focus:text-destructive"
+                                        className="text-destructive"
                                         onClick={() => setDeleteConfirmId(doc.id)}
                                       >
                                         <Trash2 className="mr-2 h-4 w-4" />

@@ -269,7 +269,7 @@ export function WorkflowSchedulesTab({ workflowId }: WorkflowSchedulesTabProps) 
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-md bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/20 dark:text-red-400">
+        <div className="bg-tone-danger text-tone-danger-foreground flex items-center gap-2 rounded-md p-3 text-sm">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
@@ -323,7 +323,7 @@ export function WorkflowSchedulesTab({ workflowId }: WorkflowSchedulesTabProps) 
                   onClick={() => setDeleteTarget(s)}
                   title="Delete schedule"
                 >
-                  <Trash2 className="h-4 w-4 text-red-500" />
+                  <Trash2 className="text-tone-danger-foreground h-4 w-4" />
                 </Button>
               </div>
             </div>
@@ -421,7 +421,7 @@ export function WorkflowSchedulesTab({ workflowId }: WorkflowSchedulesTabProps) 
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               Delete
             </AlertDialogAction>

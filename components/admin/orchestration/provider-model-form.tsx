@@ -531,7 +531,7 @@ export function ProviderModelForm({ model, replacementOptions = [] }: ProviderMo
       {/* Sticky action bar, with the save error under it so it stays in view */}
       <div className="bg-background sticky top-0 z-10 space-y-2 border-b pb-4">
         <div className="flex items-center justify-between">
-          <div>{saved && <p className="text-sm text-emerald-600">Saved</p>}</div>
+          <div>{saved && <p className="text-tone-success-foreground text-sm">Saved</p>}</div>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" asChild>
               <Link href="/admin/orchestration/providers?tab=models">Cancel</Link>

@@ -340,7 +340,7 @@ export function WebhooksTable({ initialWebhooks, initialMeta }: WebhooksTablePro
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
-                          className="text-red-600"
+                          className="text-tone-danger-foreground"
                           onClick={() => setDeleteTarget(wh)}
                         >
                           <Trash2 className="mr-2 h-4 w-4" />
@@ -402,7 +402,7 @@ export function WebhooksTable({ initialWebhooks, initialMeta }: WebhooksTablePro
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               Delete
             </AlertDialogAction>

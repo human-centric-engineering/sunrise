@@ -851,7 +851,7 @@ describe('EditableSection', () => {
       render(<EditableSection {...BASE_PROPS} section={section} contextWindow={5500} />);
       const badge = screen.getByText(/~375\s*tok/i);
       expect(badge).toBeInTheDocument();
-      expect(badge.className).toMatch(/amber/);
+      expect(badge.className).toMatch(/tone-warning/);
     });
 
     it('renders a red size badge in view mode and disables the refine button after entering edit mode when over budget', async () => {
@@ -862,7 +862,7 @@ describe('EditableSection', () => {
       render(<EditableSection {...BASE_PROPS} section={section} contextWindow={4000} />);
 
       const badge = screen.getByText(/~100\s*tok/i);
-      expect(badge.className).toMatch(/red/);
+      expect(badge.className).toMatch(/tone-danger/);
 
       // Enter edit mode and confirm the refine button is disabled with a
       // tooltip-style title attribute describing the over-budget state.

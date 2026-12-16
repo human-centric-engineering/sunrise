@@ -53,7 +53,7 @@ function StatCard({ title, value, description, icon, href, alert }: StatCardData
           </div>
         </CardHeader>
         <CardContent>
-          <div className={cn('text-2xl font-bold', alert && 'text-red-600 dark:text-red-400')}>
+          <div className={cn('text-2xl font-bold', alert && 'text-tone-danger-foreground')}>
             {value}
           </div>
           <div className="flex items-center justify-between gap-2">
@@ -122,7 +122,9 @@ export function DashboardStatsCards({
         value={formatPercent(errorRate)}
         description="Failed / total executions"
         icon={
-          <AlertTriangle className={cn('h-4 w-4', errorRateHigh ? 'text-red-500' : undefined)} />
+          <AlertTriangle
+            className={cn('h-4 w-4', errorRateHigh ? 'text-tone-danger-foreground' : undefined)}
+          />
         }
         href="/admin/orchestration/analytics"
         alert={errorRateHigh}

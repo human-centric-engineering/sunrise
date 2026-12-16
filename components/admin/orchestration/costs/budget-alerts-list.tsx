@@ -98,19 +98,16 @@ export function BudgetAlertsList({ alerts, globalCap }: BudgetAlertsListProps) {
     <Card data-testid="budget-alerts-list">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <AlertTriangle
-            className="h-4 w-4 text-amber-600 dark:text-amber-400"
-            aria-hidden="true"
-          />
+          <AlertTriangle className="text-tone-warning-foreground h-4 w-4" aria-hidden="true" />
           Budget alerts ({alertCount})
         </CardTitle>
       </CardHeader>
       <CardContent>
         {hasGlobalCapAlert && globalCap && (
-          <div className="mb-3 flex items-center gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-sm dark:border-red-800 dark:bg-red-950/30">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          <div className="border-tone-danger-foreground/30 bg-tone-danger mb-3 flex items-center gap-2 rounded-md border p-3 text-sm">
+            <AlertCircle className="text-tone-danger-foreground h-4 w-4 shrink-0" />
             <div>
-              <p className="font-medium text-red-700 dark:text-red-300">
+              <p className="text-tone-danger-foreground font-medium">
                 Global monthly budget exceeded
               </p>
               {globalCap.spent !== null ? (
@@ -159,7 +156,7 @@ export function BudgetAlertsList({ alerts, globalCap }: BudgetAlertsListProps) {
                         variant={alert.severity === 'critical' ? 'destructive' : 'secondary'}
                         className={cn(
                           alert.severity === 'warning' &&
-                            'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200'
+                            'bg-tone-warning text-tone-warning-foreground'
                         )}
                       >
                         {Math.round(alert.utilisation * 100)}%

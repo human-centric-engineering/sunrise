@@ -189,7 +189,7 @@ export function WebhookDeliveries({ webhookId }: WebhookDeliveriesProps) {
                   </TableCell>
                   <TableCell className="font-mono text-sm">{d.lastResponseCode ?? '—'}</TableCell>
                   <TableCell className="text-sm">{d.attempts}</TableCell>
-                  <TableCell className="max-w-[200px] truncate text-xs text-red-600 dark:text-red-400">
+                  <TableCell className="text-tone-danger-foreground max-w-[200px] truncate text-xs">
                     {d.lastError ?? '—'}
                   </TableCell>
                   <TableCell>

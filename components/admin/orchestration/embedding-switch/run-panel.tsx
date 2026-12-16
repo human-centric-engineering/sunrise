@@ -113,8 +113,7 @@ export function RunPanel({
   if (run.state === 'switching') {
     notice = t.rich('switching', { strong, to: run.toModelId });
   } else if (run.state === 'ready' && left.count > 0) {
-    noticeClass =
-      'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200';
+    noticeClass = 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground';
     notice = t.rich('readyUnfinished', { strong, count: left.count, where: where(left.orgs) });
   } else if (run.state === 'ready') {
     notice = t.rich('readyAll', { strong, to: run.toModelId });
@@ -173,7 +172,7 @@ export function RunPanel({
             <Button
               type="button"
               variant="outline"
-              className="border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400"
+              className="border-tone-danger-foreground/30 text-tone-danger-foreground hover:bg-tone-danger"
               disabled={!canAct}
               onClick={() => setAsking('cancel')}
             >

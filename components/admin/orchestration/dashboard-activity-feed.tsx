@@ -68,7 +68,7 @@ export function DashboardActivityFeed({ items, limit = 10 }: DashboardActivityFe
               return (
                 <li key={`${item.kind}-${item.id}`} className="flex items-center gap-3 py-2">
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${isError ? 'text-red-500' : 'text-muted-foreground'}`}
+                    className={`h-4 w-4 shrink-0 ${isError ? 'text-tone-danger-foreground' : 'text-muted-foreground'}`}
                     aria-hidden="true"
                   />
                   <div className="min-w-0 flex-1">

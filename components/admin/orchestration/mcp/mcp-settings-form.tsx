@@ -117,7 +117,9 @@ export function McpSettingsForm({ initialSettings }: McpSettingsFormProps) {
               </Label>
               <Input id="serverName" {...register('serverName')} />
               {errors.serverName && (
-                <p className="mt-1 text-xs text-red-600">{errors.serverName.message}</p>
+                <p className="text-tone-danger-foreground mt-1 text-xs">
+                  {errors.serverName.message}
+                </p>
               )}
             </div>
             <div>
@@ -130,7 +132,9 @@ export function McpSettingsForm({ initialSettings }: McpSettingsFormProps) {
               </Label>
               <Input id="serverVersion" {...register('serverVersion')} />
               {errors.serverVersion && (
-                <p className="mt-1 text-xs text-red-600">{errors.serverVersion.message}</p>
+                <p className="text-tone-danger-foreground mt-1 text-xs">
+                  {errors.serverVersion.message}
+                </p>
               )}
             </div>
           </div>
@@ -152,7 +156,9 @@ export function McpSettingsForm({ initialSettings }: McpSettingsFormProps) {
                 {...register('globalRateLimit')}
               />
               {errors.globalRateLimit && (
-                <p className="mt-1 text-xs text-red-600">{errors.globalRateLimit.message}</p>
+                <p className="text-tone-danger-foreground mt-1 text-xs">
+                  {errors.globalRateLimit.message}
+                </p>
               )}
               <p className="text-muted-foreground mt-1 text-xs">requests/min per key</p>
             </div>
@@ -173,7 +179,9 @@ export function McpSettingsForm({ initialSettings }: McpSettingsFormProps) {
                 {...register('auditRetentionDays')}
               />
               {errors.auditRetentionDays && (
-                <p className="mt-1 text-xs text-red-600">{errors.auditRetentionDays.message}</p>
+                <p className="text-tone-danger-foreground mt-1 text-xs">
+                  {errors.auditRetentionDays.message}
+                </p>
               )}
               <p className="text-muted-foreground mt-1 text-xs">0 = keep forever</p>
             </div>
@@ -186,7 +194,7 @@ export function McpSettingsForm({ initialSettings }: McpSettingsFormProps) {
               <Button type="submit" disabled={readOnly || !isDirty || isSubmitting}>
                 {isSubmitting ? 'Saving...' : 'Save Settings'}
               </Button>
-              {saved && <span className="text-sm text-green-600">Saved</span>}
+              {saved && <span className="text-tone-success-foreground text-sm">Saved</span>}
             </div>
           </div>
         </CardContent>

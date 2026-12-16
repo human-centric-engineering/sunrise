@@ -1006,7 +1006,7 @@ function CostEstimateBanner({ estimate }: { estimate: EstimateState }): React.Re
       </div>
       <p className="text-muted-foreground">{data.notes}</p>
       {anyUnknownPricing ? (
-        <p className="text-amber-700 dark:text-amber-500">
+        <p className="text-tone-warning-foreground">
           One or more models in the mix have no pricing data — the total is missing a slice.{' '}
           <FieldHelp title="Pricing unknown">{runHelp.costEstimateUnknownPricing}</FieldHelp>
         </p>

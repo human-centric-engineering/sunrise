@@ -515,7 +515,9 @@ export function DefaultModelsForm({
             );
           }}
         />
-        {errors[task] && <p className="text-xs text-red-600">{errors[task]?.message as string}</p>}
+        {errors[task] && (
+          <p className="text-tone-danger-foreground text-xs">{errors[task]?.message as string}</p>
+        )}
       </div>
     );
   };
@@ -579,7 +581,7 @@ export function DefaultModelsForm({
             <div className="flex items-center gap-2">
               {savedAt && !isDirty && (
                 <span className="text-muted-foreground flex items-center gap-1 text-xs">
-                  <Check className="h-3 w-3 text-emerald-500" />
+                  <Check className="text-tone-success-foreground h-3 w-3" />
                   Saved
                 </span>
               )}
@@ -609,7 +611,7 @@ export function DefaultModelsForm({
 
         <CardContent className="space-y-6">
           {!settings && (
-            <div className="flex items-center gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-700 dark:bg-amber-950/20 dark:text-amber-300">
+            <div className="bg-tone-warning text-tone-warning-foreground flex items-center gap-2 rounded-md p-3 text-sm">
               <AlertCircle className="h-4 w-4 shrink-0" />
               Settings could not be loaded. The values below may not reflect the current
               configuration. Try refreshing the page.
@@ -699,7 +701,7 @@ function WizardFooter({
   return (
     <div className="space-y-3 border-t pt-4">
       {hasAnyProvider && missingMinimums.length > 0 && (
-        <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
+        <div className="text-tone-warning-foreground flex items-start gap-2 text-xs">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
             For full functionality we recommend picking {missingMinimums.join(' and ')}. You can
@@ -789,7 +791,7 @@ function SuggestionFooter({
   if (isStored) {
     return (
       <div className="flex items-center gap-2 text-xs">
-        <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+        <Check className="text-tone-success-foreground h-3 w-3" aria-hidden="true" />
         <span className="text-muted-foreground">Saved override.</span>
         <button
           type="button"
@@ -865,7 +867,7 @@ function NoProvidersCTA(): React.ReactElement {
  */
 function NoEmbeddingProviderHint(): React.ReactElement {
   return (
-    <div className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+    <div className="text-tone-warning-foreground flex items-start gap-1.5 text-xs">
       <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
       <span>
         None of your configured providers offer embeddings. Add Voyage AI, OpenAI, Google, Mistral,
@@ -885,7 +887,7 @@ function NoEmbeddingProviderHint(): React.ReactElement {
  */
 function NoAudioProviderHint(): React.ReactElement {
   return (
-    <div className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+    <div className="text-tone-warning-foreground flex items-start gap-1.5 text-xs">
       <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
       <span>
         No audio model in the matrix for your configured providers. Add a row with{' '}

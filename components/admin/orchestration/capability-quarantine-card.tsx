@@ -222,7 +222,7 @@ function ActiveView({
   });
 
   return (
-    <Card className="border-amber-200 dark:border-amber-900/60">
+    <Card className="border-tone-warning-foreground/30">
       <CardHeader>
         <CardTitle className="text-base">
           {/*
@@ -246,7 +246,7 @@ function ActiveView({
               ) : (
                 <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
               )}
-              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden />
+              <AlertTriangle className="text-tone-warning-foreground h-4 w-4" aria-hidden />
               <span>Emergency disable (quarantine)</span>
             </button>
             <FieldHelp title="What is quarantine?">
@@ -382,13 +382,13 @@ function ActiveView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           {affectedAgents === null && (
-            <p className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
+            <p className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-xs">
               The list of agents using this capability couldn&apos;t be loaded. The quarantine
               applies to every agent that has it attached.
             </p>
           )}
           {affectedAgents !== null && affectedAgents.length + otherOrgAffectedCount > 0 && (
-            <div className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
+            <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-xs">
               <p className="mb-2 font-medium">
                 {agentCount(affectedAgents.length + otherOrgAffectedCount)} affected
                 {affectedAgents.length > 0 ? ':' : '.'}
@@ -475,10 +475,10 @@ function QuarantinedView({
   }
 
   return (
-    <Card className="border-red-300 bg-red-50/30 dark:border-red-900/60 dark:bg-red-950/10">
+    <Card className="border-tone-danger-foreground/30 bg-tone-danger/30">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden />
+          <AlertTriangle className="text-tone-danger-foreground h-4 w-4" aria-hidden />
           Quarantined
           <Badge variant={mode === 'quarantined-hard' ? 'destructive' : 'secondary'}>
             {mode === 'quarantined-hard' ? 'Hard' : 'Soft'}
@@ -504,7 +504,7 @@ function QuarantinedView({
             <p className="text-muted-foreground">Auto-lift {expiryHasPassed ? 'was' : ''}</p>
             <p>{expiry.toLocaleString()}</p>
             {expiryHasPassed && (
-              <p className="text-amber-700 dark:text-amber-300">
+              <p className="text-tone-warning-foreground">
                 Already in the past — dispatcher is treating this as active. Lifting now clears the
                 stored fields too.
               </p>

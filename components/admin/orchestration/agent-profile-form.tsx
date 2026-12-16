@@ -243,7 +243,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
             aria-invalid={!!errors.name}
           />
           {errors.name && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name.message}</p>
+            <p className="text-tone-danger-foreground mt-1 text-xs">{errors.name.message}</p>
           )}
         </div>
 
@@ -268,7 +268,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
             aria-invalid={!!errors.slug}
           />
           {errors.slug && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.slug.message}</p>
+            <p className="text-tone-danger-foreground mt-1 text-xs">{errors.slug.message}</p>
           )}
         </div>
       </div>
@@ -288,9 +288,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
           aria-invalid={!!errors.description}
         />
         {errors.description && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-            {errors.description.message}
-          </p>
+          <p className="text-tone-danger-foreground mt-1 text-xs">{errors.description.message}</p>
         )}
       </div>
 
@@ -312,7 +310,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
           aria-invalid={!!errors.persona}
         />
         {errors.persona && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.persona.message}</p>
+          <p className="text-tone-danger-foreground mt-1 text-xs">{errors.persona.message}</p>
         )}
       </div>
 
@@ -334,7 +332,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
           aria-invalid={!!errors.brandVoiceInstructions}
         />
         {errors.brandVoiceInstructions && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+          <p className="text-tone-danger-foreground mt-1 text-xs">
             {errors.brandVoiceInstructions.message}
           </p>
         )}
@@ -358,7 +356,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
           aria-invalid={!!errors.guardrails}
         />
         {errors.guardrails && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.guardrails.message}</p>
+          <p className="text-tone-danger-foreground mt-1 text-xs">{errors.guardrails.message}</p>
         )}
       </div>
 
@@ -393,7 +391,7 @@ export function AgentProfileForm({ mode, profile }: Props) {
             <h2 className="text-sm font-medium">Agents using this profile</h2>
           )}
           {(profile?.otherOrgAgentCount ?? 0) > 0 && (
-            <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
+            <p className="text-tone-warning-foreground mt-3 text-xs">
               {tEn('otherOrgAgents', {
                 also: (profile?.agents?.length ?? 0) > 0 ? 'yes' : 'no',
                 count: profile?.otherOrgAgentCount ?? 0,

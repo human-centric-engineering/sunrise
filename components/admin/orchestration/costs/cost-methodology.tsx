@@ -23,25 +23,25 @@ export function CostMethodology() {
         {/* What's real vs estimate */}
         <section>
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <AlertCircle className="h-4 w-4 text-blue-500" />
+            <AlertCircle className="text-tone-info-foreground h-4 w-4" />
             What is measured vs estimated
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-md border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950/30">
-              <p className="mb-1 text-xs font-semibold text-green-700 uppercase dark:text-green-400">
+            <div className="border-tone-success-foreground/30 bg-tone-success rounded-md border p-3">
+              <p className="text-tone-success-foreground mb-1 text-xs font-semibold uppercase">
                 Measured (exact)
               </p>
-              <ul className="space-y-1 text-sm text-green-900 dark:text-green-100">
+              <ul className="text-tone-success-foreground space-y-1 text-sm">
                 <li>Token counts (reported by the LLM provider in every API response)</li>
                 <li>Which model handled each request</li>
                 <li>Timestamp and agent attribution</li>
               </ul>
             </div>
-            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
-              <p className="mb-1 text-xs font-semibold text-amber-700 uppercase dark:text-amber-400">
+            <div className="border-tone-warning-foreground/30 bg-tone-warning rounded-md border p-3">
+              <p className="text-tone-warning-foreground mb-1 text-xs font-semibold uppercase">
                 Estimated (close approximation)
               </p>
-              <ul className="space-y-1 text-sm text-amber-900 dark:text-amber-100">
+              <ul className="text-tone-warning-foreground space-y-1 text-sm">
                 <li>Per-token rates (from OpenRouter, refreshed every 24h)</li>
                 <li>Tier breakdown on the trend chart (proportional split, not per-day actual)</li>
                 <li>Projected monthly spend (linear extrapolation from current run rate)</li>
@@ -58,7 +58,7 @@ export function CostMethodology() {
         {/* Tokenomics education */}
         <section>
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <TrendingDown className="h-4 w-4 text-violet-500" />
+            <TrendingDown className="text-category-2 h-4 w-4" />
             Tokenomics: understanding LLM pricing
           </h3>
           <div className="space-y-2 text-sm">
@@ -99,7 +99,7 @@ export function CostMethodology() {
         {/* Quick cost guidance */}
         <section>
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <Zap className="h-4 w-4 text-amber-500" />
+            <Zap className="text-tone-warning-foreground h-4 w-4" />
             Quick cost guide by use case
           </h3>
           <div className="overflow-x-auto">
@@ -151,7 +151,7 @@ export function CostMethodology() {
         {/* Workflow cost hints */}
         <section>
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <Workflow className="h-4 w-4 text-emerald-500" />
+            <Workflow className="text-tone-success-foreground h-4 w-4" />
             Estimating workflow costs
           </h3>
           <div className="space-y-2 text-sm">

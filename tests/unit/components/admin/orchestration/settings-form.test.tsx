@@ -1315,7 +1315,7 @@ describe('SettingsForm', () => {
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('1 field needs fixing.');
       expect(alert.nextElementSibling).toContainElement(save);
-      const message = vectorWeight.parentElement!.querySelector('p.text-red-600');
+      const message = vectorWeight.parentElement!.querySelector('p.text-tone-danger-foreground');
       expect(message?.textContent).toMatch(/2/);
       await waitFor(() => expect(vectorWeight).toHaveFocus());
       expect(apiClient.patch).not.toHaveBeenCalled();

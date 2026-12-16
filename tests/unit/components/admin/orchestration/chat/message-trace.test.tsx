@@ -80,7 +80,7 @@ describe('MessageTrace', () => {
     render(<MessageTrace toolCalls={[failingCall]} defaultOpen />);
     expect(screen.getByText('not_found')).toBeInTheDocument();
     const card = screen.getByTestId('message-trace-call');
-    expect(card.className).toMatch(/amber/);
+    expect(card.className).toMatch(/tone-warning/);
     expect(user).toBeTruthy(); // no-op assertion — keep import used
   });
 

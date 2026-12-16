@@ -98,12 +98,12 @@ export function OrgProgressTable({ run }: { run: EmbeddingSwitchRun }): React.Re
                 </td>
                 <td className="px-3 py-2">
                   {state === 'done' && (
-                    <span className="text-green-700 dark:text-green-400">{t('stateDone')}</span>
+                    <span className="text-tone-success-foreground">{t('stateDone')}</span>
                   )}
                   {state === 'embedding' && t('stateEmbedding')}
                   {state === 'failed' && (
                     <>
-                      <span className="text-red-700 dark:text-red-400">
+                      <span className="text-tone-danger-foreground">
                         {t('stateFailed', { count: org.failed.length })}
                       </span>
                       <div className="text-muted-foreground text-xs">

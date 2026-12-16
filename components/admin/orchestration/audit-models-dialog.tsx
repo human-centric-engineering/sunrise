@@ -577,7 +577,7 @@ export function AuditModelsDialog({
                           {model.capabilities.includes('embedding') && (
                             <Badge
                               variant="outline"
-                              className="shrink-0 bg-amber-100 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                              className="bg-tone-warning text-tone-warning-foreground shrink-0 text-[10px]"
                             >
                               Embedding
                             </Badge>
@@ -688,7 +688,7 @@ export function AuditModelsDialog({
               </div>
 
               {error && (
-                <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+                <p className="text-tone-danger-foreground text-sm" role="alert">
                   {error}
                 </p>
               )}
@@ -723,9 +723,7 @@ export function AuditModelsDialog({
                             {m.pricingKnown ? (
                               formatUsd(m.costUsd)
                             ) : (
-                              <span className="text-amber-700 dark:text-amber-400">
-                                pricing unknown
-                              </span>
+                              <span className="text-tone-warning-foreground">pricing unknown</span>
                             )}
                           </li>
                         ))}
@@ -736,7 +734,7 @@ export function AuditModelsDialog({
                         steps fall back to the chat default (<code>{estimate.modelUsed}</code>).
                       </p>
                       {estimate.modelMix.some((m) => !m.pricingKnown) ? (
-                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                        <p className="text-tone-warning-foreground mt-1 text-[11px]">
                           One or more models referenced by this workflow have no pricing in the
                           registry — likely a matrix row for a custom/local id with no input and
                           output prices. Set them on the row, or use a model that OpenRouter / the

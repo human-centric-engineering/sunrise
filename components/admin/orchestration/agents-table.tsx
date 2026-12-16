@@ -606,7 +606,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
               <Tip label="Judge agent — driven by the evaluation worker (and the manual-session scorer) to score AI responses. Edit the system instructions to change its rubric.">
                 <Badge
                   variant="outline"
-                  className="gap-1 border-amber-300 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:border-amber-700 dark:text-amber-300"
+                  className="border-tone-warning-foreground/30 text-tone-warning-foreground gap-1 px-1.5 py-0 text-[10px] font-medium"
                 >
                   <Scale className="h-3 w-3" />
                   Judge
@@ -689,7 +689,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
             >
               <Badge
                 variant="outline"
-                className="ml-1.5 gap-1 border-amber-500/60 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+                className="border-tone-warning-foreground/60 text-tone-warning-foreground ml-1.5 gap-1 px-1.5 py-0 text-[10px] font-medium"
               >
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                 Not approved
@@ -774,7 +774,10 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
                 Duplicate
               </DropdownMenuItem>
               {!agent.isSystem && (
-                <DropdownMenuItem className="text-red-600" onClick={() => setDeleteTarget(agent)}>
+                <DropdownMenuItem
+                  className="text-tone-danger-foreground"
+                  onClick={() => setDeleteTarget(agent)}
+                >
                   <Trash2 className="mr-2 h-4 w-4" />
                   Delete
                 </DropdownMenuItem>
@@ -1181,7 +1184,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {isDeleting ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>
@@ -1208,7 +1211,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
               // Another bulk action in flight also holds it.
               {...bulkDeleteDialog.actionProps({ disabled: !!bulkAction })}
               onClick={(e) => bulkDeleteDialog.confirm(e, () => handleBulkAction('delete'))}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {bulkAction === 'delete' ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>

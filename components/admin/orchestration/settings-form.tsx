@@ -998,7 +998,7 @@ export function SettingsForm({
               )}
             />
             {!storedPrivacyModeShown && (
-              <p className="text-xs text-amber-700 dark:text-amber-400">
+              <p className="text-tone-warning-foreground text-xs">
                 The stored mode
                 {initialSettings.privacyMode ? ` (${initialSettings.privacyMode})` : ''} is not one
                 this page can show. Choose a mode to replace it, or keep it to leave it as it is.
@@ -1033,7 +1033,7 @@ export function SettingsForm({
                               : field.value.filter((t) => t !== type)
                           )
                         }
-                        className="h-4 w-4 rounded border-gray-300"
+                        className="border-border h-4 w-4 rounded"
                       />
                       {ENTITY_TYPE_LABELS[type]}
                     </label>
@@ -1053,7 +1053,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Apply to local providers too
                   <FieldHelp title="Local providers">
@@ -1104,7 +1104,7 @@ export function SettingsForm({
           </div>
           {embeddingsLeak && (
             <p
-              className="text-xs text-amber-700 dark:text-amber-400"
+              className="text-tone-warning-foreground text-xs"
               data-testid="privacy-embeddings-warning"
             >
               Embeddings still go to a provider that is not local. Uploaded documents, knowledge
@@ -1114,7 +1114,7 @@ export function SettingsForm({
           )}
           {embeddingsRefused && (
             <p
-              className="text-xs text-amber-700 dark:text-amber-400"
+              className="text-tone-warning-foreground text-xs"
               data-testid="privacy-embeddings-refused"
             >
               The active embedding model is not local, so with local providers only every embedding
@@ -1212,7 +1212,7 @@ export function SettingsForm({
             </div>
             {confidentialRefusedForNoModel && (
               <p
-                className="text-xs text-amber-700 dark:text-amber-400"
+                className="text-tone-warning-foreground text-xs"
                 data-testid="privacy-confidential-no-model"
               >
                 With no model for confidential messages, a message that an agent&apos;s provider is
@@ -1248,7 +1248,7 @@ export function SettingsForm({
                       // untick on a page loaded with it on can be undone.
                       disabled={orgKeysMasterKeyMissing && !savedOrgKeysEnabled}
                       onChange={(e) => field.onChange(e.target.checked)}
-                      className="h-4 w-4 rounded border-gray-300"
+                      className="border-border h-4 w-4 rounded"
                     />
                     {tEn('ownKeysToggle')}
                     <FieldHelp title={tEn('ownKeysTitle')}>
@@ -1271,7 +1271,7 @@ export function SettingsForm({
             )}
             {savedOrgKeysEnabled && !watchedOrgKeysEnabled && orgsWithProviderKeys === null && (
               <p
-                className="text-sm text-amber-700 dark:text-amber-400"
+                className="text-tone-warning-foreground text-sm"
                 data-testid="org-provider-keys-turning-off"
               >
                 {tEn('ownKeysCountUnknown')}
@@ -1282,7 +1282,7 @@ export function SettingsForm({
               orgsWithProviderKeys !== null &&
               orgsWithProviderKeys > 0 && (
                 <p
-                  className="text-sm text-amber-700 dark:text-amber-400"
+                  className="text-tone-warning-foreground text-sm"
                   data-testid="org-provider-keys-turning-off"
                 >
                   {tEn('ownKeysTurningOff', { count: orgsWithProviderKeys })}
@@ -1309,7 +1309,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Voice input globally enabled
                   <FieldHelp title={tEn('voiceHelpTitle')}>
@@ -1344,7 +1344,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Image input globally enabled
                   <FieldHelp title={tEn('imageHelpTitle')}>
@@ -1369,7 +1369,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Document (PDF) input globally enabled
                   <FieldHelp title={tEn('pdfHelpTitle')}>{tEn.rich('pdfHelp', { code })}</FieldHelp>
@@ -1407,7 +1407,9 @@ export function SettingsForm({
               {...register('globalMonthlyBudgetUsd')}
             />
             {errors.globalMonthlyBudgetUsd && (
-              <p className="text-xs text-red-600">{errors.globalMonthlyBudgetUsd.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.globalMonthlyBudgetUsd.message}
+              </p>
             )}
           </div>
 
@@ -1432,7 +1434,9 @@ export function SettingsForm({
               {...register('defaultMaxCostPerExecutionUsd')}
             />
             {errors.defaultMaxCostPerExecutionUsd && (
-              <p className="text-xs text-red-600">{errors.defaultMaxCostPerExecutionUsd.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.defaultMaxCostPerExecutionUsd.message}
+              </p>
             )}
           </div>
 
@@ -1451,7 +1455,9 @@ export function SettingsForm({
               {...register('defaultMaxCostPerTurnUsd')}
             />
             {errors.defaultMaxCostPerTurnUsd && (
-              <p className="text-xs text-red-600">{errors.defaultMaxCostPerTurnUsd.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.defaultMaxCostPerTurnUsd.message}
+              </p>
             )}
           </div>
 
@@ -1471,7 +1477,9 @@ export function SettingsForm({
               {...register('maxConversationsPerUser')}
             />
             {errors.maxConversationsPerUser && (
-              <p className="text-xs text-red-600">{errors.maxConversationsPerUser.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.maxConversationsPerUser.message}
+              </p>
             )}
           </div>
 
@@ -1491,7 +1499,9 @@ export function SettingsForm({
               {...register('maxMessagesPerConversation')}
             />
             {errors.maxMessagesPerConversation && (
-              <p className="text-xs text-red-600">{errors.maxMessagesPerConversation.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.maxMessagesPerConversation.message}
+              </p>
             )}
           </div>
 
@@ -1561,7 +1571,9 @@ export function SettingsForm({
               {...register('stuckExecutionThresholdMins')}
             />
             {errors.stuckExecutionThresholdMins && (
-              <p className="text-xs text-red-600">{errors.stuckExecutionThresholdMins.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.stuckExecutionThresholdMins.message}
+              </p>
             )}
           </div>
         </CardContent>
@@ -1593,7 +1605,9 @@ export function SettingsForm({
               {...register('webhookRetentionDays')}
             />
             {errors.webhookRetentionDays && (
-              <p className="text-xs text-red-600">{errors.webhookRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.webhookRetentionDays.message}
+              </p>
             )}
           </div>
 
@@ -1615,7 +1629,9 @@ export function SettingsForm({
               {...register('webhookDlqRetentionDays')}
             />
             {errors.webhookDlqRetentionDays && (
-              <p className="text-xs text-red-600">{errors.webhookDlqRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.webhookDlqRetentionDays.message}
+              </p>
             )}
           </div>
 
@@ -1638,7 +1654,9 @@ export function SettingsForm({
               {...register('costLogRetentionDays')}
             />
             {errors.costLogRetentionDays && (
-              <p className="text-xs text-red-600">{errors.costLogRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.costLogRetentionDays.message}
+              </p>
             )}
           </div>
 
@@ -1660,7 +1678,9 @@ export function SettingsForm({
               {...register('auditLogRetentionDays')}
             />
             {errors.auditLogRetentionDays && (
-              <p className="text-xs text-red-600">{errors.auditLogRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.auditLogRetentionDays.message}
+              </p>
             )}
           </div>
 
@@ -1684,7 +1704,9 @@ export function SettingsForm({
               {...register('executionRetentionDays')}
             />
             {errors.executionRetentionDays && (
-              <p className="text-xs text-red-600">{errors.executionRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.executionRetentionDays.message}
+              </p>
             )}
           </div>
 
@@ -1707,7 +1729,9 @@ export function SettingsForm({
               {...register('evaluationRetentionDays')}
             />
             {errors.evaluationRetentionDays && (
-              <p className="text-xs text-red-600">{errors.evaluationRetentionDays.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.evaluationRetentionDays.message}
+              </p>
             )}
           </div>
         </CardContent>
@@ -1738,7 +1762,9 @@ export function SettingsForm({
               {...register('approvalTimeout')}
             />
             {errors.approvalTimeout && (
-              <p className="text-xs text-red-600">{errors.approvalTimeout.message}</p>
+              <p className="text-tone-danger-foreground text-xs">
+                {errors.approvalTimeout.message}
+              </p>
             )}
           </div>
 
@@ -1792,7 +1818,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Enable escalation notifications
                   <FieldHelp title="Escalation notifications">
@@ -1834,9 +1860,11 @@ export function SettingsForm({
                   Add
                 </Button>
               </div>
-              {emailError && <p className="text-xs text-red-600">{emailError}</p>}
+              {emailError && <p className="text-tone-danger-foreground text-xs">{emailError}</p>}
               {errors.escalationEnabled && (
-                <p className="text-xs text-red-600">{errors.escalationEnabled.message}</p>
+                <p className="text-tone-danger-foreground text-xs">
+                  {errors.escalationEnabled.message}
+                </p>
               )}
               {escalationEmails.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1905,7 +1933,9 @@ export function SettingsForm({
                   {...register('escalationWebhookUrl')}
                 />
                 {errors.escalationWebhookUrl && (
-                  <p className="text-xs text-red-600">{errors.escalationWebhookUrl.message}</p>
+                  <p className="text-tone-danger-foreground text-xs">
+                    {errors.escalationWebhookUrl.message}
+                  </p>
                 )}
               </div>
             </div>
@@ -1938,7 +1968,7 @@ export function SettingsForm({
                     type="checkbox"
                     checked={field.value}
                     onChange={(e) => field.onChange(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
+                    className="border-border h-4 w-4 rounded"
                   />
                   Enable hybrid search (BM25 + vector)
                   <FieldHelp title="Enable hybrid search (BM25 + vector)">
@@ -1983,7 +2013,7 @@ export function SettingsForm({
                 {...register('vectorWeight')}
               />
               {errors.vectorWeight && (
-                <p className="text-xs text-red-600">{errors.vectorWeight.message}</p>
+                <p className="text-tone-danger-foreground text-xs">{errors.vectorWeight.message}</p>
               )}
             </div>
 
@@ -2010,7 +2040,7 @@ export function SettingsForm({
                 {...register('bm25Weight')}
               />
               {errors.bm25Weight && (
-                <p className="text-xs text-red-600">{errors.bm25Weight.message}</p>
+                <p className="text-tone-danger-foreground text-xs">{errors.bm25Weight.message}</p>
               )}
               {!watchedHybrid && (
                 <p className="text-muted-foreground text-xs">Active only when hybrid is enabled.</p>
@@ -2038,7 +2068,9 @@ export function SettingsForm({
                 {...register('keywordBoostWeight')}
               />
               {errors.keywordBoostWeight && (
-                <p className="text-xs text-red-600">{errors.keywordBoostWeight.message}</p>
+                <p className="text-tone-danger-foreground text-xs">
+                  {errors.keywordBoostWeight.message}
+                </p>
               )}
               {watchedHybrid && (
                 <p className="text-muted-foreground text-xs">
@@ -2071,7 +2103,7 @@ export function SettingsForm({
           </Button>
           {savedAt && !hasChanges && (
             <span className="text-muted-foreground flex items-center gap-1 text-sm">
-              <Check className="h-4 w-4 text-emerald-500" />
+              <Check className="text-tone-success-foreground h-4 w-4" />
               Saved
             </span>
           )}

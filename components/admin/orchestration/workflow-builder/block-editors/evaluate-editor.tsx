@@ -81,7 +81,7 @@ export function EvaluateEditor({ config, onChange }: EditorProps<EvaluateConfig>
       </div>
 
       {(config.scaleMin ?? 1) >= (config.scaleMax ?? 5) && (
-        <p className="text-xs text-red-600 dark:text-red-400">
+        <p className="text-tone-danger-foreground text-xs">
           Scale min must be less than scale max.
         </p>
       )}

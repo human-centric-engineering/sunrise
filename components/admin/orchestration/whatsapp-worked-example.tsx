@@ -45,7 +45,7 @@ export function WhatsAppWorkedExample() {
       </div>
 
       {/* Upfront callout — how multi-turn context works */}
-      <div className="mb-4 rounded-md border border-emerald-500/30 bg-emerald-50/50 p-3 text-xs dark:bg-emerald-950/20">
+      <div className="border-tone-success-foreground/30 bg-tone-success/50 mb-4 rounded-md border p-3 text-xs">
         <p className="text-foreground mb-1 font-semibold">Multi-turn context (how it works)</p>
         <p className="text-muted-foreground">
           The platform automatically remembers conversation <em>identity</em> — every future message

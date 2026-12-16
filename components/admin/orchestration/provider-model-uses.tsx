@@ -204,7 +204,7 @@ export function ProviderModelUses({ retiresAt, lifecycle, uses, action }: Provid
         {state === 'retiring' && retiresAt && (
           <Badge
             variant="outline"
-            className="border-amber-500/60 text-amber-700 dark:text-amber-300"
+            className="border-tone-warning-foreground/60 text-tone-warning-foreground"
           >
             Retiring on {formatDay(retiresAt)}
           </Badge>

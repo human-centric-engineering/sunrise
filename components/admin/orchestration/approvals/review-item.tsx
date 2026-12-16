@@ -151,7 +151,7 @@ export function ReviewItem({ section, item, state, onChange }: ReviewItemProps) 
           className={
             isRejected
               ? 'text-muted-foreground h-7 text-xs'
-              : 'h-7 text-xs text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300'
+              : 'text-tone-danger-foreground h-7 text-xs'
           }
           onClick={toggleReject}
         >
@@ -363,7 +363,7 @@ function NestedItemBody({
                       className={
                         rejected
                           ? 'text-muted-foreground h-6 text-[11px]'
-                          : 'h-6 text-[11px] text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300'
+                          : 'text-tone-danger-foreground h-6 text-[11px]'
                       }
                       onClick={() =>
                         onSubItemChange(key, {

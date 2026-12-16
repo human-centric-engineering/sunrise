@@ -574,7 +574,7 @@ export function WebhookForm({ mode, webhook }: WebhookFormProps) {
                 aria-label="Copy secret to clipboard"
               >
                 {secretCopied ? (
-                  <Check className="h-4 w-4 text-green-600 dark:text-green-400" />
+                  <Check className="text-tone-success-foreground h-4 w-4" />
                 ) : (
                   <Copy className="h-4 w-4" />
                 )}
@@ -593,7 +593,7 @@ export function WebhookForm({ mode, webhook }: WebhookFormProps) {
               </Button>
             </div>
             {hasSecretValue && (
-              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
+              <p className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border px-3 py-2 text-xs">
                 Copy this secret now — Sunrise won&apos;t display it again after you save. Paste it
                 into your receiver so it can verify the <code>X-Webhook-Signature</code> header.
               </p>
@@ -688,7 +688,7 @@ export function WebhookForm({ mode, webhook }: WebhookFormProps) {
               >
                 <input
                   type="checkbox"
-                  className="rounded border-gray-300 disabled:cursor-not-allowed"
+                  className="border-border rounded disabled:cursor-not-allowed"
                   checked={checked}
                   disabled={!wired}
                   onChange={() => wired && toggleEvent(event)}

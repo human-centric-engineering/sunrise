@@ -28,22 +28,22 @@ export const CATEGORIES: { value: AnnotationCategory; label: string; color: stri
   {
     value: 'expected',
     label: 'Expected',
-    color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+    color: 'bg-tone-success text-tone-success-foreground',
   },
   {
     value: 'unexpected',
     label: 'Unexpected',
-    color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+    color: 'bg-tone-warning text-tone-warning-foreground',
   },
   {
     value: 'issue',
     label: 'Issue',
-    color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+    color: 'bg-tone-danger text-tone-danger-foreground',
   },
   {
     value: 'observation',
     label: 'Observation',
-    color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+    color: 'bg-tone-info text-tone-info-foreground',
   },
 ];
 

@@ -85,9 +85,7 @@ function highlight(json: string): ReactNode {
       nodes.push(
         <span
           key={`s${key++}`}
-          className={
-            isKey ? 'text-sky-700 dark:text-sky-300' : 'text-emerald-700 dark:text-emerald-300'
-          }
+          className={isKey ? 'text-tone-info-foreground' : 'text-tone-success-foreground'}
         >
           {stringLit}
         </span>
@@ -99,9 +97,7 @@ function highlight(json: string): ReactNode {
       nodes.push(
         <span
           key={`k${key++}`}
-          className={
-            keyword === 'null' ? 'text-muted-foreground' : 'text-purple-700 dark:text-purple-300'
-          }
+          className={keyword === 'null' ? 'text-muted-foreground' : 'text-category-2'}
         >
           {keyword}
         </span>
@@ -109,7 +105,7 @@ function highlight(json: string): ReactNode {
     } else {
       // numeric literal — `whole` is the full match
       nodes.push(
-        <span key={`n${key++}`} className="text-amber-700 dark:text-amber-300">
+        <span key={`n${key++}`} className="text-tone-warning-foreground">
           {whole}
         </span>
       );

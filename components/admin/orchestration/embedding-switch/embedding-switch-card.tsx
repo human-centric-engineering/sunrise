@@ -83,7 +83,7 @@ function AfterNotice({ run }: { run: EmbeddingSwitchRun }): React.ReactElement {
   return (
     <div
       role="status"
-      className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900 dark:border-green-800 dark:bg-green-950 dark:text-green-200"
+      className="border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground rounded-md border px-3 py-2 text-sm"
     >
       {at
         ? t.rich('after', {

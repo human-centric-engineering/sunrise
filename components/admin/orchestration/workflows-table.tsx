@@ -519,7 +519,7 @@ export function WorkflowsTable({
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              className="text-red-600"
+                              className="text-tone-danger-foreground"
                               onClick={() => setDeleteTarget(workflow)}
                             >
                               <Trash2 className="mr-2 h-4 w-4" />
@@ -584,7 +584,7 @@ export function WorkflowsTable({
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {deleting ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>

@@ -45,9 +45,9 @@ export interface EvaluationTrendChartProps {
 }
 
 const COLOURS = {
-  faithfulness: '#10b981', // emerald-500
-  groundedness: '#3b82f6', // blue-500
-  relevance: '#a855f7', // purple-500
+  faithfulness: 'var(--color-category-8)',
+  groundedness: 'var(--color-category-1)',
+  relevance: 'var(--color-category-2)',
 };
 
 function formatDateShort(iso: string): string {

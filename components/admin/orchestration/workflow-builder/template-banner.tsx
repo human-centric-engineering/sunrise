@@ -85,17 +85,17 @@ export function TemplateBanner({
   return (
     <div
       data-testid="template-banner"
-      className="border-b border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-900 dark:bg-blue-950/40"
+      className="border-tone-info-foreground/30 bg-tone-info border-b px-4 py-3"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <BookOpen className="text-tone-info-foreground mt-0.5 h-4 w-4 shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-medium text-blue-900 dark:text-blue-100">{name}</span>
+              <span className="text-tone-info-foreground font-medium">{name}</span>
               <Badge
                 variant="secondary"
-                className="bg-blue-100 px-1.5 py-0 text-[11px] leading-5 text-blue-600 dark:bg-blue-900/60 dark:text-blue-300"
+                className="bg-tone-info text-tone-info-foreground px-1.5 py-0 text-[11px] leading-5"
               >
                 Template
               </Badge>
@@ -103,7 +103,7 @@ export function TemplateBanner({
                 <Tip label="Estimated cost per run based on LLM step count. Range shows budget-tier to frontier-tier pricing. Actual cost depends on context length and model selection.">
                   <Badge
                     variant="outline"
-                    className="gap-1 px-1.5 py-0 text-[11px] leading-5 text-emerald-700 dark:text-emerald-300"
+                    className="text-tone-success-foreground gap-1 px-1.5 py-0 text-[11px] leading-5"
                   >
                     <DollarSign className="h-3 w-3" />
                     {costEstimate}/run
@@ -111,14 +111,14 @@ export function TemplateBanner({
                 </Tip>
               )}
             </div>
-            <p className="mt-0.5 text-sm text-blue-600/80 dark:text-blue-300/70">{description}</p>
+            <p className="text-tone-info-foreground/80 mt-0.5 text-sm">{description}</p>
           </div>
         </div>
         <Button
           variant="ghost"
           size="sm"
           onClick={() => setExpanded((prev) => !prev)}
-          className="mt-0.5 h-7 shrink-0 text-blue-700 hover:bg-blue-100 hover:text-blue-900 dark:text-blue-300 dark:hover:bg-blue-900/50 dark:hover:text-blue-100"
+          className="text-tone-info-foreground hover:bg-tone-info mt-0.5 h-7 shrink-0"
         >
           {expanded ? (
             <>
@@ -133,13 +133,13 @@ export function TemplateBanner({
       </div>
 
       {expanded && (
-        <div className="mt-2.5 space-y-3 text-sm text-blue-900 dark:text-blue-100">
+        <div className="text-tone-info-foreground mt-2.5 space-y-3 text-sm">
           <div className="flex flex-wrap gap-1.5">
             {metadata.patterns.map((pattern) => (
               <Badge
                 key={pattern.number}
                 variant="secondary"
-                className="bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
+                className="bg-tone-info text-tone-info-foreground"
               >
                 #{pattern.number} {pattern.name}
               </Badge>
@@ -147,7 +147,7 @@ export function TemplateBanner({
           </div>
 
           <div>
-            <p className="mb-1 text-xs font-semibold tracking-wide text-blue-700/70 uppercase dark:text-blue-400/70">
+            <p className="text-tone-info-foreground/70 mb-1 text-xs font-semibold tracking-wide uppercase">
               Flow
             </p>
             <p className="leading-relaxed">{metadata.flowSummary}</p>
@@ -155,14 +155,14 @@ export function TemplateBanner({
 
           {metadata.useCases.length > 0 && (
             <div>
-              <p className="mb-1 text-xs font-semibold tracking-wide text-blue-700/70 uppercase dark:text-blue-400/70">
+              <p className="text-tone-info-foreground/70 mb-1 text-xs font-semibold tracking-wide uppercase">
                 Use cases
               </p>
               <ul className="space-y-1">
                 {metadata.useCases.map((uc) => (
                   <li key={uc.title}>
                     <span className="font-medium">{uc.title}</span>
-                    <span className="text-blue-700 dark:text-blue-300"> &mdash; {uc.scenario}</span>
+                    <span className="text-tone-info-foreground"> &mdash; {uc.scenario}</span>
                   </li>
                 ))}
               </ul>

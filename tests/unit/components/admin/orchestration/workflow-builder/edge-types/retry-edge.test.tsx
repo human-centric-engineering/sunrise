@@ -75,7 +75,7 @@ describe('RetryEdge', () => {
       render(<RetryEdge {...(makeEdgeProps() as Parameters<typeof RetryEdge>[0])} />);
       const path = screen.getByTestId('base-edge');
       expect(path).toBeInTheDocument();
-      expect(path).toHaveStyle({ stroke: '#f59e0b' });
+      expect(path?.getAttribute('style')).toContain('stroke: var(--color-tone-warning-foreground)');
       expect(path).toHaveStyle({ strokeDasharray: '6 3' });
     });
 

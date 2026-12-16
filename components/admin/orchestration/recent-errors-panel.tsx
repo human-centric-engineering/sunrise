@@ -48,7 +48,10 @@ export function RecentErrorsPanel({ errors }: RecentErrorsPanelProps) {
           <ul className="divide-y text-sm">
             {display.map((err) => (
               <li key={err.id} className="flex items-start gap-2 py-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
+                <AlertCircle
+                  className="text-tone-danger-foreground mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`/admin/orchestration/executions/${err.id}`}

@@ -59,22 +59,22 @@ export function WebhookTestButton({ webhookId }: WebhookTestButtonProps) {
         <div
           className={`rounded-md border px-3 py-2 text-sm ${
             result.success
-              ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950'
-              : 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950'
+              ? 'border-tone-success-foreground/30 bg-tone-success'
+              : 'border-tone-danger-foreground/30 bg-tone-danger'
           }`}
         >
           <div className="flex items-center gap-2 font-medium">
             {result.success ? (
               <>
-                <CheckCircle2 className="h-4 w-4 text-green-600" />
-                <span className="text-green-700 dark:text-green-300">
+                <CheckCircle2 className="text-tone-success-foreground h-4 w-4" />
+                <span className="text-tone-success-foreground">
                   Ping delivered ({result.statusCode}) in {result.durationMs}ms
                 </span>
               </>
             ) : (
               <>
-                <AlertTriangle className="h-4 w-4 text-red-600" />
-                <span className="text-red-700 dark:text-red-300">
+                <AlertTriangle className="text-tone-danger-foreground h-4 w-4" />
+                <span className="text-tone-danger-foreground">
                   {result.error ?? `Failed with status ${result.statusCode}`}
                 </span>
               </>

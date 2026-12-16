@@ -100,7 +100,7 @@ export function MessageTrace({ toolCalls, defaultOpen = false, className }: Mess
         </span>
         {failed > 0 && (
           <span
-            className="ml-1 text-amber-700 dark:text-amber-300"
+            className="text-tone-warning-foreground ml-1"
             title={`${failed} call${failed === 1 ? '' : 's'} failed`}
           >
             · {failed} failed
@@ -132,7 +132,7 @@ export function ToolCallsList({
           key={`${tc.slug}-${idx}`}
           className={cn(
             'border-border/40 bg-muted/40 rounded border p-2',
-            !tc.success && 'border-amber-300/60 dark:border-amber-700/60'
+            !tc.success && 'border-tone-warning-foreground/60'
           )}
           data-testid="message-trace-call"
         >
@@ -142,14 +142,14 @@ export function ToolCallsList({
                 'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[11px]',
                 tc.success
                   ? 'bg-primary/10 text-primary'
-                  : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+                  : 'bg-tone-warning text-tone-warning-foreground'
               )}
             >
               <span
                 aria-hidden="true"
                 className={cn(
                   'inline-block h-1.5 w-1.5 rounded-full',
-                  tc.success ? 'bg-emerald-500' : 'bg-amber-500'
+                  tc.success ? 'bg-tone-success-foreground' : 'bg-tone-warning-foreground'
                 )}
               />
               {tc.slug}
@@ -163,7 +163,7 @@ export function ToolCallsList({
               </span>
             )}
             {tc.errorCode && (
-              <span className="text-[11px] text-amber-700 dark:text-amber-300">{tc.errorCode}</span>
+              <span className="text-tone-warning-foreground text-[11px]">{tc.errorCode}</span>
             )}
           </header>
 

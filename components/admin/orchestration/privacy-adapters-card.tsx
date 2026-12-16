@@ -66,8 +66,8 @@ export interface PrivacyAdaptersView {
 
 const EGRESS_TINT: Record<PrivacyAdapterRowView['egress'], string> = {
   in_process: 'bg-muted text-muted-foreground',
-  self_hosted: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200',
-  external: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200',
+  self_hosted: 'bg-category-1/15 text-category-1',
+  external: 'bg-category-5/15 text-category-5',
 };
 
 const code = (chunks: ReactNode) => <code className="font-mono text-xs">{chunks}</code>;
@@ -130,7 +130,7 @@ export function PrivacyAdaptersCard() {
       return <span className="text-muted-foreground">{t('healthNoCheck')}</span>;
     }
     if (h.status === 'responding') {
-      return <span className="text-green-700 dark:text-green-400">● {t('healthResponding')}</span>;
+      return <span className="text-tone-success-foreground">● {t('healthResponding')}</span>;
     }
     const why =
       h.reason === 'timeout'
@@ -142,7 +142,7 @@ export function PrivacyAdaptersCard() {
             : h.detail;
     return (
       <>
-        <span className="text-red-700 dark:text-red-400">● {t('healthNotResponding')}</span>
+        <span className="text-tone-danger-foreground">● {t('healthNotResponding')}</span>
         {/* Text, never markup: an adapter's detail is its own words. */}
         {why && <div className="text-muted-foreground text-xs break-words">{why}</div>}
       </>
@@ -224,7 +224,7 @@ export function PrivacyAdaptersCard() {
             {view.replaced.length > 0 && (
               <div
                 role="status"
-                className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+                className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm"
               >
                 <p className="font-medium">
                   {t('replacedHeading', { count: view.replaced.length })}

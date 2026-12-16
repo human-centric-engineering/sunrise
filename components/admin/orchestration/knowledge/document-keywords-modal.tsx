@@ -247,7 +247,9 @@ export function DocumentKeywordsModal({
           </div>
 
           {error ? <p className="text-destructive text-sm">{error}</p> : null}
-          {enrichResult ? <p className="text-sm text-emerald-600">{enrichResult}</p> : null}
+          {enrichResult ? (
+            <p className="text-tone-success-foreground text-sm">{enrichResult}</p>
+          ) : null}
 
           {loading ? (
             <p className="text-muted-foreground text-xs">Loading…</p>

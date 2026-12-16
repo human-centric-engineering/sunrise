@@ -809,7 +809,7 @@ export function ProviderForm({ mode, provider }: ProviderFormProps) {
             />
             {apiKeyPresent === true && (
               <span
-                className="flex items-center gap-1 text-xs text-green-600"
+                className="text-tone-success-foreground flex items-center gap-1 text-xs"
                 title="Env var is set on the server"
               >
                 <Check className="h-4 w-4" /> set
@@ -817,7 +817,7 @@ export function ProviderForm({ mode, provider }: ProviderFormProps) {
             )}
             {apiKeyPresent === false && (
               <span
-                className="flex items-center gap-1 text-xs text-red-600"
+                className="text-tone-danger-foreground flex items-center gap-1 text-xs"
                 title="Env var not set on the server"
               >
                 <X className="h-4 w-4" /> missing
@@ -828,7 +828,7 @@ export function ProviderForm({ mode, provider }: ProviderFormProps) {
             <p className="text-destructive text-xs">{errors.apiKeyEnvVar.message}</p>
           )}
           {apiKeyPresent === false && (
-            <p className="text-xs text-red-600 dark:text-red-400">
+            <p className="text-tone-danger-foreground text-xs">
               Set this env var on the server to activate this provider.
             </p>
           )}

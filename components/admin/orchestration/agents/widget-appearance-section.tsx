@@ -254,7 +254,7 @@ export function WidgetAppearanceSection({ agentId }: Props): React.ReactElement 
       </CardHeader>
       <CardContent className="space-y-4">
         {loadError && (
-          <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+          <p className="text-tone-danger-foreground text-sm" role="alert">
             {loadError}
           </p>
         )}
@@ -265,7 +265,7 @@ export function WidgetAppearanceSection({ agentId }: Props): React.ReactElement 
           // Soft warning, not a save blocker — the brand may want this.
           return (
             <p
-              className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+              className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border px-3 py-2 text-xs"
               role="status"
             >
               Contrast between text and surface is {ratio.toFixed(1)}:1, below the WCAG AA threshold
@@ -425,7 +425,7 @@ export function WidgetAppearanceSection({ agentId }: Props): React.ReactElement 
                       onClick={() => removeStarter(i)}
                       aria-label={`Remove starter ${i + 1}`}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                      <Trash2 className="text-tone-danger-foreground h-3.5 w-3.5" />
                     </Button>
                   </div>
                 ))}

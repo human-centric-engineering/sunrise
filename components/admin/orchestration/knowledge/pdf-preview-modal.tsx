@@ -179,7 +179,7 @@ export function PdfPreviewModal({
         <div className="space-y-4">
           {/* Cleanup pending notice */}
           {wantsCleanup && (
-            <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+            <div className="border-tone-info-foreground/30 bg-tone-info text-tone-info-foreground flex items-start gap-2 rounded-md border p-3 text-xs">
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <p>
                 <span className="font-medium">Clean up before chunking is on.</span> Confirming
@@ -207,12 +207,12 @@ export function PdfPreviewModal({
 
           {/* Warnings */}
           {hasWarnings && (
-            <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
-              <div className="flex items-center gap-1.5 text-sm font-medium text-amber-800 dark:text-amber-200">
+            <div className="border-tone-warning-foreground/30 bg-tone-warning space-y-1 rounded-md border p-3">
+              <div className="text-tone-warning-foreground flex items-center gap-1.5 text-sm font-medium">
                 <AlertTriangle className="h-4 w-4" />
                 Extraction warnings
               </div>
-              <ul className="space-y-0.5 pl-5 text-xs text-amber-700 dark:text-amber-300">
+              <ul className="text-tone-warning-foreground space-y-0.5 pl-5 text-xs">
                 {preview.warnings.map((w, i) => (
                   <li key={i} className="list-disc">
                     {w}
@@ -299,8 +299,8 @@ function PagesStrip({ pages }: { pages: PageStat[] }) {
       <div
         className={`flex items-start gap-2 rounded-md border p-3 text-xs ${
           healthy
-            ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-200'
-            : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+            ? 'border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground'
+            : 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground'
         }`}
       >
         {healthy ? (
@@ -361,9 +361,7 @@ function PagesStrip({ pages }: { pages: PageStat[] }) {
               >
                 <div
                   className={`min-w-[2px] flex-1 rounded-sm ${
-                    p.hasText
-                      ? 'bg-primary/60 hover:bg-primary'
-                      : 'bg-amber-400 hover:bg-amber-500 dark:bg-amber-600 dark:hover:bg-amber-500'
+                    p.hasText ? 'bg-primary/60 hover:bg-primary' : 'bg-tone-warning-foreground'
                   }`}
                   style={{ height: `${heightPct}%` }}
                 />

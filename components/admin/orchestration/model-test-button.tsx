@@ -72,13 +72,13 @@ export function ModelTestButton({ providerId, model, onResult }: ModelTestButton
         Test model
       </Button>
       {result && result.ok && (
-        <span className="flex items-center gap-1 text-sm text-green-600">
+        <span className="text-tone-success-foreground flex items-center gap-1 text-sm">
           <Check className="h-4 w-4" />
           {result.latencyMs} ms
         </span>
       )}
       {result && !result.ok && (
-        <span className="flex items-center gap-1 text-sm text-red-600">
+        <span className="text-tone-danger-foreground flex items-center gap-1 text-sm">
           <X className="h-4 w-4" />
           {result.message}
         </span>

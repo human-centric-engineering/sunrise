@@ -317,11 +317,11 @@ describe('AgentComparisonView', () => {
 
     // The lower-cost value ($1.2300 for agent A) should have green color class
     const costA = screen.getByText('$1.2300');
-    expect(costA.className).toContain('text-green-600');
+    expect(costA.className).toContain('text-tone-success-foreground');
 
     // The higher-cost value ($2.5000 for agent B) should NOT have green class
     const costB = screen.getByText('$2.5000');
-    expect(costB.className).not.toContain('text-green-600');
+    expect(costB.className).not.toContain('text-tone-success-foreground');
 
     // Container check to avoid unused var warning
     expect(container).toBeTruthy();
@@ -352,8 +352,8 @@ describe('AgentComparisonView', () => {
     const threeEl = capValues.find((el) => el.textContent === '3');
     const oneEl = capValues.find((el) => el.textContent === '1');
 
-    if (threeEl) expect(threeEl.className).toContain('text-green-600');
-    if (oneEl) expect(oneEl?.className).not.toContain('text-green-600');
+    if (threeEl) expect(threeEl.className).toContain('text-tone-success-foreground');
+    if (oneEl) expect(oneEl?.className).not.toContain('text-tone-success-foreground');
   });
 
   it('does not highlight either value when both agents have the same metric value', async () => {
@@ -374,7 +374,7 @@ describe('AgentComparisonView', () => {
       const costCells = screen.getAllByText('$5.0000');
       expect(costCells).toHaveLength(2);
       costCells.forEach((el) => {
-        expect(el.className).not.toContain('text-green-600');
+        expect(el.className).not.toContain('text-tone-success-foreground');
       });
     });
   });

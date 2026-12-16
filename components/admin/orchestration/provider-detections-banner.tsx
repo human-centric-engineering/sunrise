@@ -207,12 +207,12 @@ export function ProviderDetectionsBanner({
     return (
       <Card
         data-testid="provider-no-keys-banner"
-        className="border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-900/10"
+        className="border-tone-warning-foreground/30 bg-tone-warning"
       >
         <CardContent className="space-y-2 p-4">
           <div className="flex items-start gap-3">
             <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400"
+              className="text-tone-warning-foreground mt-0.5 h-5 w-5 shrink-0"
               aria-hidden="true"
             />
             <div className="text-sm">
@@ -282,7 +282,7 @@ export function ProviderDetectionsBanner({
               >
                 <div className="flex items-start gap-3">
                   <CheckCircle2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-green-600 dark:text-green-400"
+                    className="text-tone-success-foreground mt-0.5 h-4 w-4 shrink-0"
                     aria-hidden="true"
                   />
                   <div className="space-y-1.5">
@@ -368,7 +368,7 @@ function ConfigurePreview({ row }: { row: DetectionRow }): React.ReactElement {
       )}
 
       {noEmbedding && (
-        <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+        <div className="text-tone-warning-foreground flex items-start gap-1.5">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {row.name} doesn&apos;t offer embeddings — knowledge-base search needs a separate
@@ -378,7 +378,7 @@ function ConfigurePreview({ row }: { row: DetectionRow }): React.ReactElement {
       )}
 
       {noChat && (
-        <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+        <div className="text-tone-warning-foreground flex items-start gap-1.5">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {row.name} is embeddings-only — agent conversations need a separate chat provider.

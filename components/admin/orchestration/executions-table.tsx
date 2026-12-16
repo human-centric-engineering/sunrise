@@ -396,10 +396,7 @@ export function ExecutionsTable({
                   ex.timeInCurrentStepMs !== null && ex.timeInCurrentStepMs >= stuckThresholdMs;
                 const canForceFail = FORCE_FAILABLE.has(ex.status);
                 return (
-                  <TableRow
-                    key={ex.id}
-                    className={isStuck ? 'bg-amber-50 dark:bg-amber-950/30' : undefined}
-                  >
+                  <TableRow key={ex.id} className={isStuck ? 'bg-tone-warning' : undefined}>
                     <TableCell className="font-mono text-xs">
                       <Link
                         href={`/admin/orchestration/executions/${ex.id}`}
@@ -437,7 +434,7 @@ export function ExecutionsTable({
                         <span
                           className={
                             isStuck
-                              ? 'inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300'
+                              ? 'text-tone-warning-foreground inline-flex items-center gap-1 font-medium'
                               : undefined
                           }
                           title={
@@ -484,7 +481,7 @@ export function ExecutionsTable({
                                   setForceFailTarget(ex);
                                   setForceFailReason('');
                                 }}
-                                className="text-red-600 focus:text-red-700"
+                                className="text-tone-danger-foreground"
                               >
                                 <StopCircle className="mr-2 h-4 w-4" />
                                 Force fail…

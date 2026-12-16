@@ -9,8 +9,8 @@
  * Test Coverage:
  * - No usage data and no rate limit: badge is not rendered for zero-call capability
  * - Usage with rate limit configured: shows "12 / 60 /min" format
- * - Usage at >= 80% of limit: amber styling (text-amber-600)
- * - Usage at >= 100% of limit: red styling (text-red-600)
+ * - Usage at >= 80% of limit: amber styling (text-tone-warning-foreground)
+ * - Usage at >= 100% of limit: red styling (text-tone-danger-foreground)
  * - Usage with no rate limit (calls > 0): shows "{n} calls/min" format
  * - Auto-refresh: setInterval is called with a 15-second interval
  *
@@ -179,9 +179,9 @@ describe('AgentCapabilitiesTab — usage badges', () => {
         const badge = screen.getByText(/48 \/ 60 \/min/);
         expect(badge).toBeInTheDocument();
         // The badge element or a parent should have the amber class
-        const badgeOrParent = badge.classList.contains('text-amber-600')
+        const badgeOrParent = badge.classList.contains('text-tone-warning-foreground')
           ? badge
-          : badge.closest('.text-amber-600');
+          : badge.closest('.text-tone-warning-foreground');
         expect(badgeOrParent).toBeTruthy();
       });
     });
@@ -199,9 +199,9 @@ describe('AgentCapabilitiesTab — usage badges', () => {
       // Assert
       await waitFor(() => {
         const badge = screen.getByText(/54 \/ 60 \/min/);
-        const coloured = badge.classList.contains('text-amber-600')
+        const coloured = badge.classList.contains('text-tone-warning-foreground')
           ? badge
-          : badge.closest('.text-amber-600');
+          : badge.closest('.text-tone-warning-foreground');
         expect(coloured).toBeTruthy();
       });
     });
@@ -219,9 +219,9 @@ describe('AgentCapabilitiesTab — usage badges', () => {
       // Assert: badge has red colour class
       await waitFor(() => {
         const badge = screen.getByText(/60 \/ 60 \/min/);
-        const coloured = badge.classList.contains('text-red-600')
+        const coloured = badge.classList.contains('text-tone-danger-foreground')
           ? badge
-          : badge.closest('.text-red-600');
+          : badge.closest('.text-tone-danger-foreground');
         expect(coloured).toBeTruthy();
       });
     });
@@ -239,9 +239,9 @@ describe('AgentCapabilitiesTab — usage badges', () => {
       // Assert
       await waitFor(() => {
         const badge = screen.getByText(/75 \/ 60 \/min/);
-        const coloured = badge.classList.contains('text-red-600')
+        const coloured = badge.classList.contains('text-tone-danger-foreground')
           ? badge
-          : badge.closest('.text-red-600');
+          : badge.closest('.text-tone-danger-foreground');
         expect(coloured).toBeTruthy();
       });
     });

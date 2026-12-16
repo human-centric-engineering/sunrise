@@ -185,8 +185,8 @@ function segmentRows<Row>(
 }
 
 const ROW_TONE: Record<OpType, string> = {
-  add: 'bg-emerald-100/60 text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-200',
-  del: 'bg-red-100/60 text-red-900 dark:bg-red-900/30 dark:text-red-200',
+  add: 'bg-tone-success/60 text-tone-success-foreground',
+  del: 'bg-tone-danger/60 text-tone-danger-foreground',
   equal: 'text-muted-foreground',
 };
 
@@ -299,10 +299,8 @@ export function TextDiffViewer({
         ) : (
           <Rows3 className="h-3 w-3" aria-hidden="true" />
         )}
-        <span className="text-emerald-700 dark:text-emerald-300">
-          +{added.toLocaleString()} added
-        </span>
-        <span className="text-red-700 dark:text-red-300">−{removed.toLocaleString()} removed</span>
+        <span className="text-tone-success-foreground">+{added.toLocaleString()} added</span>
+        <span className="text-tone-danger-foreground">−{removed.toLocaleString()} removed</span>
         {added === 0 && removed === 0 ? <span>no differences</span> : null}
       </div>
 

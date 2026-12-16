@@ -88,10 +88,10 @@ const ALL_CATEGORIES = '__all__';
 function ExecutionTypeBadge({ type }: { type: string }) {
   const classes =
     type === 'internal'
-      ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+      ? 'bg-tone-info text-tone-info-foreground border-tone-info-foreground/30'
       : type === 'api'
-        ? 'bg-green-500/10 text-green-700 dark:text-green-300 border-green-500/30'
-        : 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30';
+        ? 'bg-tone-success text-tone-success-foreground border-tone-success-foreground/30'
+        : 'bg-category-2/15 text-category-2 border-category-2/30';
   return (
     <Badge variant="outline" className={classes}>
       {type}
@@ -349,8 +349,8 @@ export function CapabilitiesTable({
               onClick={() => setShowOnlyQuarantined((v) => !v)}
               className={
                 showOnlyQuarantined
-                  ? 'gap-1.5 bg-amber-500 text-white hover:bg-amber-600'
-                  : 'gap-1.5 border-amber-500/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
+                  ? 'bg-tone-warning-foreground text-tone-warning gap-1.5'
+                  : 'border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground gap-1.5'
               }
               aria-pressed={showOnlyQuarantined}
             >
@@ -472,7 +472,7 @@ export function CapabilitiesTable({
                               variant={q === 'quarantined-hard' ? 'destructive' : 'secondary'}
                               className={
                                 q === 'quarantined-soft'
-                                  ? 'border-amber-500/50 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-300'
+                                  ? 'border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground px-1.5 py-0 text-[10px] font-medium'
                                   : 'px-1.5 py-0 text-[10px] font-medium'
                               }
                             >
@@ -494,7 +494,7 @@ export function CapabilitiesTable({
                     {cap.requiresApproval ? (
                       <Badge
                         variant="outline"
-                        className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground"
                       >
                         Approval
                       </Badge>
@@ -577,7 +577,7 @@ export function CapabilitiesTable({
                         </DropdownMenuItem>
                         {!cap.isSystem && !readOnly && (
                           <DropdownMenuItem
-                            className="text-red-600"
+                            className="text-tone-danger-foreground"
                             onClick={() => setDeleteTarget(cap)}
                           >
                             <Trash2 className="mr-2 h-4 w-4" />
