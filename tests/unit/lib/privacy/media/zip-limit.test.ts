@@ -67,6 +67,55 @@ describe('measureZip', () => {
     expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
   });
 
+  /** Offsets of the one entry's central and local headers. */
+  function headers(zip: Buffer) {
+    return {
+      central: zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])),
+      local: zip.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04])),
+    };
+  }
+
+  it('is unreadable for a compression method other than stored or deflated', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    zip.writeUInt16LE(12, headers(zip).central + 10); // bzip2
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable for a ZIP64 entry', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    zip.writeUInt32LE(0xffffffff, headers(zip).central + 20);
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable when the directory entry or the local header is not where it says', () => {
+    const badCentral = deflatedZip(Buffer.alloc(100, 65));
+    badCentral.writeUInt32LE(0, headers(badCentral).central);
+    expect(measureZip(badCentral, 1_000)).toEqual({ kind: 'unreadable' });
+
+    const badLocal = deflatedZip(Buffer.alloc(100, 65));
+    badLocal.writeUInt32LE(0, headers(badLocal).local);
+    expect(measureZip(badLocal, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable when an entry claims more compressed bytes than the file holds', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    zip.writeUInt32LE(zip.length * 2, headers(zip).central + 20);
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable when an entry is not valid deflate data', () => {
+    const zip = deflatedZip(Buffer.alloc(100, 65));
+    const { local } = headers(zip);
+    const start = local + 30 + zip.readUInt16LE(local + 26);
+    zip.fill(0xff, start, start + 4);
+    expect(measureZip(zip, 1_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is too large when stored entries together pass the budget', () => {
+    const docx = makeDocx(['Hello']);
+    expect(measureZip(docx, 10)).toEqual({ kind: 'too_large' });
+  });
+
   it('is unreadable for an encrypted entry', () => {
     const zip = deflatedZip(Buffer.alloc(100, 65));
     const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
