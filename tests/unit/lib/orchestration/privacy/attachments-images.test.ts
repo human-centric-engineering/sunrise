@@ -483,6 +483,23 @@ describe('round 1 review fixes', () => {
   });
 });
 
+describe('round 2 review fixes', () => {
+  it(
+    'records nothing for a turn that ends: a painted payslip beside a blurred image',
+    async () => {
+      const low = attachment('blurry.png', 'image/png', await makeLowConfidencePng());
+      const scope = createPrivacyScope({ scopeId: 'ends' });
+      const prepared = await runInPrivacyScope(scope, () =>
+        prepareAttachments([payslip, low], { policy: policyFor('pseudonymise') })
+      );
+
+      expect(prepared.unreadable.map((u) => u.name)).toEqual(['blurry.png']);
+      expect(privacySummary(scope)).toBeUndefined();
+    },
+    SLOW
+  );
+});
+
 describe('a sideways phone photo', () => {
   it(
     'is read upright, painted where its words are, and sent upright with none of the seeded values',

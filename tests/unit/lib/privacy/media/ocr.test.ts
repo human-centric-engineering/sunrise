@@ -306,6 +306,22 @@ describe('recognizeWords', () => {
     expect(await outcome).toBeInstanceOf(OcrFailedError);
   });
 
+  it('starts the time limit once a worker is free: a read queued behind others is not failed for waiting', async () => {
+    const pending: (() => void)[] = [];
+    engine.recognize = () => new Promise((resolve) => pending.push(() => resolve(page)));
+    const first = [1, 2].map(() => recognizeWords(IMAGE, { signal: live(), timeoutMs: 5_000 }));
+    await vi.waitFor(() => expect(pending).toHaveLength(MAX_OCR_WORKERS));
+    // Its own limit is 100 ms; it waits longer than that for a worker.
+    const queued = recognizeWords(IMAGE, { signal: live(), timeoutMs: 100 });
+    await new Promise((r) => setTimeout(r, 250));
+    pending.shift()?.();
+    await vi.waitFor(() => expect(pending).toHaveLength(MAX_OCR_WORKERS));
+    pending.splice(0).forEach((done) => done());
+
+    await expect(queued).resolves.toHaveLength(2);
+    await Promise.all(first);
+  });
+
   // Last: the workers it leaves starting are counted for the rest of the file.
   it('starts no more workers while ones that never finished starting are outstanding', async () => {
     engine.start = 'hang';

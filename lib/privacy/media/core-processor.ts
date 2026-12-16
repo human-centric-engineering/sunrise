@@ -105,9 +105,9 @@ async function readWithParser(input: MediaInput): Promise<MediaReadResult> {
 export const MAX_OCR_SIDE = 4096;
 
 /**
- * How long one image may take to read, waiting for a worker included. Inside
- * the media processor's own timeout (15 s by default) so the worker is
- * closed before the runner gives up on the read.
+ * How long one image may take to read once it has a worker. Inside the media
+ * processor's own timeout (15 s by default), which also bounds the wait for a
+ * worker, so a worker is closed before the runner gives up on the read.
  */
 export const OCR_TIMEOUT_MS = 12_000;
 

@@ -460,8 +460,10 @@ export async function prepareAttachments(
   // look at (`off`), or one the agent's switch let through unchecked, which
   // the stage names on the turn's record once a call carrying it goes
   // (t-1259), so a turn refused or failed before sending names nothing.
+  // Nothing for a turn that ends here: it sends nothing.
   const record =
     (counting || protects) &&
+    unreadable.length === 0 &&
     (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0);
   if (record && scope) {
     recordPrivacyAttachments(scope, {

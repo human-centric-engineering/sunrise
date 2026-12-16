@@ -2021,9 +2021,9 @@ the model ran it. Remove `langPath` and the test fails on the CDN fetch.
   `unsupported`, in every mode: a word painted on one frame may show on the
   next, and reading every frame is not worth its time for a rare case. A
   single-frame GIF is read, painted and sent back as a GIF.
-- **Time.** 12 s for one image, waiting for a worker included
-  (`OCR_TIMEOUT_MS`), inside the media processor's 15 s, so the worker is
-  closed before the runner gives up. A read that fails, times out or is
+- **Time.** 12 s for one image once it has a worker (`OCR_TIMEOUT_MS`),
+  inside the media processor's 15 s, which also bounds the wait for a
+  worker, so the worker is closed before the runner gives up. A read that fails, times out or is
   abandoned is `other`: unreadable, never words.
 - **Workers.** At most two (`MAX_OCR_WORKERS`), started when an image is
   first read, each closed after 60 s idle. A read waits for a free one. A
@@ -2104,15 +2104,17 @@ reading photos.
   of the turn's tool loop carries it (the smoke proves both requests).
 - What was painted is **counted on the turn's privacy record** under
   `pseudonymise` and `redact` (`recordPrivacyAttachments()`): no text part
-  carries it, so the stage never counts it.
+  carries it, so the stage never counts it. Nothing is recorded for a turn
+  that ends on a file nothing could read.
 - **Confidential content (§130).** The text an image was read to is noted on
   its part under a symbol (`noteReadText()`, `media-mark.ts`; JSON never
   carries it, so it reaches no provider and no stored row), and the stage's
   sensitivity classifiers read it with the message's text
   (`sensitivityParts()`), under `detect` too. A screenshot of a medical letter
   is held to the Personal group's policy as the same text typed would be.
-  Confidential routing before the turn (`routeConfidentialTurn`) does not
-  read it: the stage's refusal is the line.
+  Confidential routing before the turn reads it too (`routingParts()`), so a
+  confidential screenshot moves the turn to the confidential model as the
+  same text typed would.
 
 **By mode**:
 

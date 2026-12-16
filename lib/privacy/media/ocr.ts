@@ -242,16 +242,19 @@ async function acquire(signal: AbortSignal): Promise<Slot> {
 }
 
 /**
- * Read `image` (a PNG) to words, in reading order, under `timeoutMs` and
- * `signal`. Throws {@link OcrFailedError}; never returns a partial read.
+ * Read `image` (a PNG) to words, in reading order: waiting for a worker under
+ * `signal`, then reading under `timeoutMs` and `signal`. Throws {@link OcrFailedError}; never returns a partial read.
  */
 export async function recognizeWords(
   image: Buffer,
   options: { signal: AbortSignal; timeoutMs: number }
 ): Promise<OcrWord[]> {
+  // Waiting for a worker is bounded by the caller's signal (the processor's
+  // own timeout); the read's time limit starts once it has one, so images
+  // queued behind others in a turn are not failed for waiting.
+  const slot = await acquire(options.signal);
   const deadline = AbortSignal.timeout(options.timeoutMs);
   const signal = AbortSignal.any([options.signal, deadline]);
-  const slot = await acquire(signal);
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const onAbort = () => reject(new OcrFailedError(deadline.aborted ? 'timeout' : 'aborted'));
   signal.addEventListener('abort', onAbort, { once: true });
