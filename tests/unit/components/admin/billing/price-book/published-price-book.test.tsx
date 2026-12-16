@@ -71,10 +71,11 @@ describe('PublishedPriceBook: read only', () => {
     ).toBeInTheDocument();
   });
 
-  it('names the version, tags it Read only, and says who published it and its note', () => {
+  it('tags the version Read only, and says who published it and its note', () => {
     view();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Price list, version 5');
+    // The header strip names the version (#1444); the view draws no title.
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText('Read only')).toBeInTheDocument();
     expect(screen.getByText('In force')).toBeInTheDocument();
     expect(screen.getByText(/Published by Ada Admin/)).toBeInTheDocument();

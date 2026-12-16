@@ -2819,7 +2819,6 @@
           "duplicateModel": "This model already has a row in this currency."
         },
         "editor": {
-          "title": "Draft price list",
           "startedFrom": "Started from version {number}.",
           "startedEmpty": "Started as an empty price list.",
           "unitIntro": "Balances are in {unit}; organisations are billed in {currencies}.",
@@ -2886,7 +2885,6 @@
           "needsNote": "Enter a note: what changed and why."
         },
         "published": {
-          "title": "Price list, version {number}",
           "readOnly": "Read only",
           "by": "Published by {name}",
           "note": "Note: {note}",

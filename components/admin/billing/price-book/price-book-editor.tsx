@@ -59,6 +59,8 @@ import { API } from '@/lib/api/endpoints';
 import { changeAt, diffPriceBooks, type PriceBookChange } from '@/lib/billing/price-book-diff';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { UNIT_BALANCE_KEY, type PriceBookContentWire } from '@/lib/validations/price-book';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 /**
  * The token rates table's model field is at least wide enough for a 30
@@ -261,487 +263,494 @@ export function PriceBookEditor({
   return (
     <>
       <form method="post" noValidate onSubmit={onSave} className="space-y-8">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold">{t('editor.title')}</h1>
-              <Badge variant="secondary">{t('status.notPublished')}</Badge>
-            </div>
-            <p className="text-muted-foreground text-sm">
-              {base ? t('editor.startedFrom', { number: base.number }) : t('editor.startedEmpty')}{' '}
-              {t('editor.unitIntro', {
-                unit: unitName,
-                currencies: charging.currencies.map((c) => c.toUpperCase()).join(', '),
-              })}
-            </p>
-          </div>
-          {mayChange && buttons('top')}
-        </div>
+        <PageHeader
+          description={
+            <>
+              <span className="mb-1 flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{t('status.notPublished')}</Badge>
+              </span>
+              <span className="block">
+                {base ? t('editor.startedFrom', { number: base.number }) : t('editor.startedEmpty')}{' '}
+                {t('editor.unitIntro', {
+                  unit: unitName,
+                  currencies: charging.currencies.map((c) => c.toUpperCase()).join(', '),
+                })}
+              </span>
+            </>
+          }
+          action={mayChange ? buttons('top') : undefined}
+        />
 
         {/* 1. What a unit (or a dollar of AI cost) is worth. */}
-        <section className="space-y-3" aria-labelledby="pb-conversion">
-          <h2 id="pb-conversion" className="text-lg font-semibold">
-            {t('sections.unitWorth', { unit: charging.unit.singular })}
-          </h2>
-          <div className="bg-card grid gap-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-3">
-            {balanceKeys.map((key) => {
-              const id = `conversion.${key}`;
-              return (
-                <div key={key}>
-                  <Label htmlFor={id} className="flex items-center gap-1.5">
-                    {t('fields.perUsd', { key: keyName(key, charging) })}
-                    <FieldHelp title={t('fields.perUsd', { key: keyName(key, charging) })}>
-                      <p>{t('help.perUsd')}</p>
-                    </FieldHelp>
-                  </Label>
-                  <Input
-                    id={id}
-                    inputMode="decimal"
-                    className="mt-1.5"
-                    disabled={disabled}
-                    {...register(`conversion.${key}`)}
-                  />
-                  <p className="text-muted-foreground mt-1 text-xs">{t('fields.beforeMarkup')}</p>
-                  <FieldError message={errors.conversion?.[key]?.message} />
-                  <Changed
-                    change={changeAt(changes, 'conversion', key)}
-                    baseNumber={baseNumber}
-                    ctx={ctx}
-                  />
-                </div>
-              );
-            })}
-            {charging.currencies.map((currency) => {
-              const id = `unitValue.${currency}`;
-              return (
-                <div key={currency}>
-                  <Label htmlFor={id} className="flex items-center gap-1.5">
-                    {t('fields.unitValue', {
-                      unit: charging.unit.singular,
-                      currency: currency.toUpperCase(),
-                    })}
-                    <FieldHelp title={t('fields.unitValueTitle')}>
-                      <p>{t('help.unitValue')}</p>
-                    </FieldHelp>
-                  </Label>
-                  <Input
-                    id={id}
-                    inputMode="decimal"
-                    className="mt-1.5"
-                    disabled={disabled}
-                    {...register(`unitValue.${currency}`)}
-                  />
-                  <FieldError message={errors.unitValue?.[currency]?.message} />
-                  <Changed
-                    change={changeAt(changes, 'unitValue', currency)}
-                    baseNumber={baseNumber}
-                    ctx={ctx}
-                  />
-                </div>
-              );
-            })}
+        <SectionCard
+          titleId="pb-conversion"
+          title={t('sections.unitWorth', { unit: charging.unit.singular })}
+        >
+          <div className="space-y-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {balanceKeys.map((key) => {
+                const id = `conversion.${key}`;
+                return (
+                  <div key={key}>
+                    <Label htmlFor={id} className="flex items-center gap-1.5">
+                      {t('fields.perUsd', { key: keyName(key, charging) })}
+                      <FieldHelp title={t('fields.perUsd', { key: keyName(key, charging) })}>
+                        <p>{t('help.perUsd')}</p>
+                      </FieldHelp>
+                    </Label>
+                    <Input
+                      id={id}
+                      inputMode="decimal"
+                      className="mt-1.5"
+                      disabled={disabled}
+                      {...register(`conversion.${key}`)}
+                    />
+                    <p className="text-muted-foreground mt-1 text-xs">{t('fields.beforeMarkup')}</p>
+                    <FieldError message={errors.conversion?.[key]?.message} />
+                    <Changed
+                      change={changeAt(changes, 'conversion', key)}
+                      baseNumber={baseNumber}
+                      ctx={ctx}
+                    />
+                  </div>
+                );
+              })}
+              {charging.currencies.map((currency) => {
+                const id = `unitValue.${currency}`;
+                return (
+                  <div key={currency}>
+                    <Label htmlFor={id} className="flex items-center gap-1.5">
+                      {t('fields.unitValue', {
+                        unit: charging.unit.singular,
+                        currency: currency.toUpperCase(),
+                      })}
+                      <FieldHelp title={t('fields.unitValueTitle')}>
+                        <p>{t('help.unitValue')}</p>
+                      </FieldHelp>
+                    </Label>
+                    <Input
+                      id={id}
+                      inputMode="decimal"
+                      className="mt-1.5"
+                      disabled={disabled}
+                      {...register(`unitValue.${currency}`)}
+                    />
+                    <FieldError message={errors.unitValue?.[currency]?.message} />
+                    <Changed
+                      change={changeAt(changes, 'unitValue', currency)}
+                      baseNumber={baseNumber}
+                      ctx={ctx}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-muted-foreground text-sm">{t('editor.unitValueNote')}</p>
           </div>
-          <p className="text-muted-foreground text-sm">{t('editor.unitValueNote')}</p>
-        </section>
+        </SectionCard>
 
         {/* 2. Tiers, and 3. the fee on an org's own keys. */}
-        <section className="space-y-3" aria-labelledby="pb-tiers">
-          <h2 id="pb-tiers" className="text-lg font-semibold">
-            {t('sections.tiers')}
-          </h2>
-          <div className="bg-card overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs">
-                  <th className="px-3 py-2 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      {t('fields.tierKey')}
-                      <FieldHelp title={t('fields.tierKey')}>
-                        <p>{t('help.tierKey')}</p>
-                      </FieldHelp>
-                    </span>
-                  </th>
-                  <th className="px-3 py-2 font-medium">{t('fields.tierName')}</th>
-                  <th className="px-3 py-2 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      {t('fields.markup')}
-                      <FieldHelp title={t('fields.markup')}>
-                        <p>{t('help.markup')}</p>
-                      </FieldHelp>
-                    </span>
-                  </th>
-                  <th className="px-3 py-2 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      {t('fields.defaultTier')}
-                      <FieldHelp title={t('fields.defaultTier')}>
-                        <p>{t('help.defaultTier')}</p>
-                      </FieldHelp>
-                    </span>
-                  </th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {tiers.fields.map((field, index) => (
-                  <TierRow
-                    key={field.id}
-                    index={index}
-                    control={control}
-                    register={register}
-                    errors={errors}
-                    disabled={disabled}
-                    changes={changes}
-                    baseNumber={baseNumber}
-                    ctx={ctx}
-                    onRemove={() => tiers.remove(index)}
-                    onDefault={(key) => setValue('defaultTier', key.trim(), { shouldDirty: true })}
-                  />
-                ))}
-                {tiers.fields.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="text-muted-foreground px-3 py-3">
-                      {t('editor.noTiers')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <Changed change={changeAt(changes, 'defaultTier')} baseNumber={baseNumber} ctx={ctx} />
-          <div className="flex flex-wrap items-center gap-4">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => tiers.append({ key: '', label: '', markup: '' })}
-            >
-              {t('editor.addTier')}
-            </Button>
-            {shown.ownKeyFee && (
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Label htmlFor="ownKeyFee" className="flex items-center gap-1.5">
-                    {t('fields.ownKeyFee')}
-                    <FieldHelp title={t('fields.ownKeyFee')}>
-                      <p>{t('help.ownKeyFee')}</p>
-                    </FieldHelp>
-                  </Label>
-                  <Input
-                    id="ownKeyFee"
-                    inputMode="decimal"
-                    className="w-24"
-                    aria-describedby="ownKeyFee-unit"
-                    disabled={disabled}
-                    {...register('ownKeyFee')}
-                  />
-                  <span id="ownKeyFee-unit" className="text-muted-foreground text-sm">
-                    %
-                  </span>
-                </div>
-                <FieldError message={errors.ownKeyFee?.message} />
-                <Changed
-                  change={changeAt(changes, 'ownKeyFee')}
-                  baseNumber={baseNumber}
-                  ctx={ctx}
-                />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* 4. Token rates, per native token only. */}
-        {shown.tokenRates && (
-          <section className="space-y-3" aria-labelledby="pb-rates">
-            <div>
-              <h2 id="pb-rates" className="text-lg font-semibold">
-                {t('sections.tokenRates')}
-              </h2>
-              <p className="text-muted-foreground text-sm">
-                {t('editor.ratesIntro', {
-                  unit: balanceKeys.map((k) => keyName(k, charging)).join(' / '),
-                })}
-              </p>
-            </div>
-            <div className="bg-card overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[880px] text-sm">
+        <SectionCard titleId="pb-tiers" title={t('sections.tiers')}>
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full min-w-[640px] text-sm">
                 <thead>
                   <tr className="text-muted-foreground border-b text-left text-xs">
-                    <th className="px-3 py-2 font-medium">{t('fields.model')}</th>
-                    {balanceKeys.length > 1 && (
-                      <th className="px-3 py-2 font-medium">{t('fields.billedIn')}</th>
-                    )}
                     <th className="px-3 py-2 font-medium">
                       <span className="inline-flex items-center gap-1.5">
-                        {t('rates.input')}
-                        <FieldHelp title={t('rates.input')}>
-                          <p>{t('help.rate')}</p>
+                        {t('fields.tierKey')}
+                        <FieldHelp title={t('fields.tierKey')}>
+                          <p>{t('help.tierKey')}</p>
                         </FieldHelp>
                       </span>
                     </th>
-                    <th className="px-3 py-2 font-medium">{t('rates.output')}</th>
+                    <th className="px-3 py-2 font-medium">{t('fields.tierName')}</th>
                     <th className="px-3 py-2 font-medium">
                       <span className="inline-flex items-center gap-1.5">
-                        {t('rates.cacheRead')}
-                        <FieldHelp title={t('rates.cacheRead')}>
-                          <p>{t('help.cache')}</p>
+                        {t('fields.markup')}
+                        <FieldHelp title={t('fields.markup')}>
+                          <p>{t('help.markup')}</p>
                         </FieldHelp>
                       </span>
                     </th>
-                    <th className="px-3 py-2 font-medium">{t('rates.cacheWrite')}</th>
+                    <th className="px-3 py-2 font-medium">
+                      <span className="inline-flex items-center gap-1.5">
+                        {t('fields.defaultTier')}
+                        <FieldHelp title={t('fields.defaultTier')}>
+                          <p>{t('help.defaultTier')}</p>
+                        </FieldHelp>
+                      </span>
+                    </th>
                     <th className="px-3 py-2" />
                   </tr>
                 </thead>
                 <tbody>
-                  {rates.fields.map((field, index) => {
-                    const rowErrors = errors.tokenRates?.[index];
-                    const rateCell = (part: 'input' | 'output' | 'cacheRead' | 'cacheWrite') => (
-                      <td className="px-3 py-2 align-top">
-                        <Input
-                          aria-label={t(`rates.${part}`)}
-                          inputMode="decimal"
-                          placeholder={
-                            part.startsWith('cache') ? t('editor.sameAsInput') : undefined
-                          }
-                          disabled={disabled}
-                          {...register(`tokenRates.${index}.${part}`)}
-                        />
-                        <FieldError message={rowErrors?.[part]?.message} />
-                        <Changed
-                          change={changeAt(
-                            changes,
-                            'tokenRates',
-                            watched.tokenRates?.[index]?.model ?? '',
-                            `${field.balanceKey}.${part}`
-                          )}
-                          baseNumber={baseNumber}
-                          ctx={ctx}
-                        />
-                      </td>
-                    );
-                    return (
-                      <tr key={field.id} className="border-b last:border-0">
-                        <td className="px-3 py-2 align-top">
-                          <Input
-                            aria-label={t('fields.model')}
-                            disabled={disabled}
-                            // The id must be exactly right, so it reads in full (t-1226).
-                            className="font-mono text-xs"
-                            style={{ minWidth: MODEL_FIELD_MIN_WIDTH }}
-                            {...register(`tokenRates.${index}.model`)}
-                          />
-                          <FieldError message={rowErrors?.model?.message} />
-                        </td>
-                        {balanceKeys.length > 1 && (
-                          <td className="px-3 py-2 align-top">
-                            {keyName(field.balanceKey, charging)}
-                          </td>
-                        )}
-                        {rateCell('input')}
-                        {rateCell('output')}
-                        {rateCell('cacheRead')}
-                        {rateCell('cacheWrite')}
-                        <td className="px-3 py-2 text-right align-top">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={disabled}
-                            onClick={() => rates.remove(index)}
-                          >
-                            {t('editor.remove')}
-                          </Button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {rates.fields.length === 0 && (
+                  {tiers.fields.map((field, index) => (
+                    <TierRow
+                      key={field.id}
+                      index={index}
+                      control={control}
+                      register={register}
+                      errors={errors}
+                      disabled={disabled}
+                      changes={changes}
+                      baseNumber={baseNumber}
+                      ctx={ctx}
+                      onRemove={() => tiers.remove(index)}
+                      onDefault={(key) =>
+                        setValue('defaultTier', key.trim(), { shouldDirty: true })
+                      }
+                    />
+                  ))}
+                  {tiers.fields.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="text-muted-foreground px-3 py-3">
-                        {t('editor.noRates')}
+                      <td colSpan={5} className="text-muted-foreground px-3 py-3">
+                        {t('editor.noTiers')}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() =>
-                rates.append(
-                  balanceKeys.map((balanceKey) => ({
-                    model: '',
-                    balanceKey,
-                    input: '',
-                    output: '',
-                    cacheRead: '',
-                    cacheWrite: '',
-                  }))
-                )
-              }
-            >
-              {t('editor.addModel')}
-            </Button>
-            <fieldset className="bg-card space-y-2 rounded-lg border p-4" disabled={disabled}>
-              <legend className="flex items-center gap-1.5 px-1 text-sm font-medium">
-                {t('fields.fallback')}
-                <FieldHelp title={t('fields.fallback')}>
-                  <p>{t('help.fallback')}</p>
-                </FieldHelp>
-              </legend>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="radio" value="refuse" {...register('fallback')} />
-                {t('editor.fallbackRefuse')}
-              </label>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label className="flex items-center gap-2">
-                  <input type="radio" value="charge" {...register('fallback')} />
-                  {t('editor.fallbackCharge')}
-                </label>
-                <Input
-                  aria-label={t('fields.fallbackMarkup')}
-                  inputMode="decimal"
-                  className="w-24"
-                  {...register('fallbackMarkup')}
-                />
-                <span className="text-muted-foreground">%</span>
-              </div>
-              <FieldError message={errors.fallbackMarkup?.message} />
-              <Changed change={changeAt(changes, 'fallback')} baseNumber={baseNumber} ctx={ctx} />
-              {modelsWithoutRate !== null && (
-                <p className="text-muted-foreground text-xs" data-testid="models-without-rate">
-                  {modelsWithoutRate.length === 0
-                    ? t('editor.allModelsRated')
-                    : t('editor.modelsWithoutRate', {
-                        count: modelsWithoutRate.length,
-                        models: modelsWithoutRate.join(', '),
-                      })}
-                </p>
+            <Changed change={changeAt(changes, 'defaultTier')} baseNumber={baseNumber} ctx={ctx} />
+            <div className="flex flex-wrap items-center gap-4">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => tiers.append({ key: '', label: '', markup: '' })}
+              >
+                {t('editor.addTier')}
+              </Button>
+              {shown.ownKeyFee && (
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Label htmlFor="ownKeyFee" className="flex items-center gap-1.5">
+                      {t('fields.ownKeyFee')}
+                      <FieldHelp title={t('fields.ownKeyFee')}>
+                        <p>{t('help.ownKeyFee')}</p>
+                      </FieldHelp>
+                    </Label>
+                    <Input
+                      id="ownKeyFee"
+                      inputMode="decimal"
+                      className="w-24"
+                      aria-describedby="ownKeyFee-unit"
+                      disabled={disabled}
+                      {...register('ownKeyFee')}
+                    />
+                    <span id="ownKeyFee-unit" className="text-muted-foreground text-sm">
+                      %
+                    </span>
+                  </div>
+                  <FieldError message={errors.ownKeyFee?.message} />
+                  <Changed
+                    change={changeAt(changes, 'ownKeyFee')}
+                    baseNumber={baseNumber}
+                    ctx={ctx}
+                  />
+                </div>
               )}
-            </fieldset>
-          </section>
-        )}
-
-        {/* 5. Packs. */}
-        <section className="space-y-3" aria-labelledby="pb-packs">
-          <h2 id="pb-packs" className="text-lg font-semibold">
-            {t('sections.packs')}
-          </h2>
-          {packs.fields.map((field, index) => (
-            <PackCard
-              key={field.id}
-              index={index}
-              control={control}
-              register={register}
-              errors={errors}
-              disabled={disabled}
-              open={openPacks.has(index)}
-              onToggle={() =>
-                setOpenPacks((open) => {
-                  const next = new Set(open);
-                  if (next.has(index)) next.delete(index);
-                  else next.add(index);
-                  return next;
-                })
-              }
-              onRemove={() => {
-                packs.remove(index);
-                setOpenPacks(new Set());
-              }}
-              charging={charging}
-              changes={changes}
-              baseNumber={baseNumber}
-              ctx={ctx}
-              t={t}
-            />
-          ))}
-          {packs.fields.length === 0 && (
-            <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => {
-              setOpenPacks((open) => new Set([...open, packs.fields.length]));
-              packs.append(emptyPack(charging));
-            }}
-          >
-            {t('editor.addPack')}
-          </Button>
-        </section>
-
-        {/* 6. Plan allowances. */}
-        <section className="space-y-3" aria-labelledby="pb-plans">
-          <div>
-            <h2 id="pb-plans" className="text-lg font-semibold">
-              {t('sections.planAllowances')}
-            </h2>
-            <p className="text-muted-foreground text-sm">{t('editor.allowancesIntro')}</p>
+            </div>
           </div>
-          <div className="bg-card overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[420px] text-sm">
-              <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs">
-                  <th className="px-3 py-2 font-medium">{t('fields.plan')}</th>
-                  {balanceKeys.map((key) => (
-                    <th key={key} className="px-3 py-2 font-medium">
-                      <span className="inline-flex items-center gap-1.5">
-                        {t('fields.eachPeriod', { key: keyName(key, charging) })}
-                        <FieldHelp title={t('fields.eachPeriod', { key: keyName(key, charging) })}>
-                          <p>{t('help.allowance')}</p>
-                        </FieldHelp>
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {allowancePlanKeys(content, charging).map((plan) => {
-                  const label = charging.plans.find((p) => p.key === plan)?.label;
-                  return (
-                    <tr key={plan} className="border-b last:border-0">
-                      <td className="px-3 py-2 align-top">
-                        {label ?? (
-                          <span>
-                            <span className="font-mono">{plan}</span>{' '}
-                            <span className="text-destructive text-xs">
-                              {t('editor.noSuchPlan')}
-                            </span>
-                          </span>
-                        )}
-                      </td>
-                      {balanceKeys.map((key) => (
-                        <td key={key} className="px-3 py-2 align-top">
+        </SectionCard>
+
+        {/* 4. Token rates, per native token only. */}
+        {shown.tokenRates && (
+          <SectionCard
+            titleId="pb-rates"
+            title={t('sections.tokenRates')}
+            description={
+              <>
+                {t('editor.ratesIntro', {
+                  unit: balanceKeys.map((k) => keyName(k, charging)).join(' / '),
+                })}
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full min-w-[880px] text-sm">
+                  <thead>
+                    <tr className="text-muted-foreground border-b text-left text-xs">
+                      <th className="px-3 py-2 font-medium">{t('fields.model')}</th>
+                      {balanceKeys.length > 1 && (
+                        <th className="px-3 py-2 font-medium">{t('fields.billedIn')}</th>
+                      )}
+                      <th className="px-3 py-2 font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          {t('rates.input')}
+                          <FieldHelp title={t('rates.input')}>
+                            <p>{t('help.rate')}</p>
+                          </FieldHelp>
+                        </span>
+                      </th>
+                      <th className="px-3 py-2 font-medium">{t('rates.output')}</th>
+                      <th className="px-3 py-2 font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          {t('rates.cacheRead')}
+                          <FieldHelp title={t('rates.cacheRead')}>
+                            <p>{t('help.cache')}</p>
+                          </FieldHelp>
+                        </span>
+                      </th>
+                      <th className="px-3 py-2 font-medium">{t('rates.cacheWrite')}</th>
+                      <th className="px-3 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rates.fields.map((field, index) => {
+                      const rowErrors = errors.tokenRates?.[index];
+                      const rateCell = (part: 'input' | 'output' | 'cacheRead' | 'cacheWrite') => (
+                        <td className="px-3 py-2 align-top">
                           <Input
-                            aria-label={t('fields.allowanceFor', {
-                              plan: label ?? plan,
-                              key: keyName(key, charging),
-                            })}
+                            aria-label={t(`rates.${part}`)}
                             inputMode="decimal"
-                            className="max-w-[200px]"
-                            disabled={disabled}
-                            {...register(`planAllowances.${plan}.${key}`)}
-                          />
-                          <FieldError message={errors.planAllowances?.[plan]?.[key]?.message} />
-                          <Changed
-                            change={
-                              changeAt(changes, 'planAllowances', plan, key) ??
-                              changeAt(changes, 'planAllowances', plan)
+                            placeholder={
+                              part.startsWith('cache') ? t('editor.sameAsInput') : undefined
                             }
+                            disabled={disabled}
+                            {...register(`tokenRates.${index}.${part}`)}
+                          />
+                          <FieldError message={rowErrors?.[part]?.message} />
+                          <Changed
+                            change={changeAt(
+                              changes,
+                              'tokenRates',
+                              watched.tokenRates?.[index]?.model ?? '',
+                              `${field.balanceKey}.${part}`
+                            )}
                             baseNumber={baseNumber}
                             ctx={ctx}
                           />
                         </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      );
+                      return (
+                        <tr key={field.id} className="border-b last:border-0">
+                          <td className="px-3 py-2 align-top">
+                            <Input
+                              aria-label={t('fields.model')}
+                              disabled={disabled}
+                              // The id must be exactly right, so it reads in full (t-1226).
+                              className="font-mono text-xs"
+                              style={{ minWidth: MODEL_FIELD_MIN_WIDTH }}
+                              {...register(`tokenRates.${index}.model`)}
+                            />
+                            <FieldError message={rowErrors?.model?.message} />
+                          </td>
+                          {balanceKeys.length > 1 && (
+                            <td className="px-3 py-2 align-top">
+                              {keyName(field.balanceKey, charging)}
+                            </td>
+                          )}
+                          {rateCell('input')}
+                          {rateCell('output')}
+                          {rateCell('cacheRead')}
+                          {rateCell('cacheWrite')}
+                          <td className="px-3 py-2 text-right align-top">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={disabled}
+                              onClick={() => rates.remove(index)}
+                            >
+                              {t('editor.remove')}
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {rates.fields.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="text-muted-foreground px-3 py-3">
+                          {t('editor.noRates')}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled}
+                onClick={() =>
+                  rates.append(
+                    balanceKeys.map((balanceKey) => ({
+                      model: '',
+                      balanceKey,
+                      input: '',
+                      output: '',
+                      cacheRead: '',
+                      cacheWrite: '',
+                    }))
+                  )
+                }
+              >
+                {t('editor.addModel')}
+              </Button>
+              <fieldset className="bg-card space-y-2 rounded-lg border p-4" disabled={disabled}>
+                <legend className="flex items-center gap-1.5 px-1 text-sm font-medium">
+                  {t('fields.fallback')}
+                  <FieldHelp title={t('fields.fallback')}>
+                    <p>{t('help.fallback')}</p>
+                  </FieldHelp>
+                </legend>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="radio" value="refuse" {...register('fallback')} />
+                  {t('editor.fallbackRefuse')}
+                </label>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <label className="flex items-center gap-2">
+                    <input type="radio" value="charge" {...register('fallback')} />
+                    {t('editor.fallbackCharge')}
+                  </label>
+                  <Input
+                    aria-label={t('fields.fallbackMarkup')}
+                    inputMode="decimal"
+                    className="w-24"
+                    {...register('fallbackMarkup')}
+                  />
+                  <span className="text-muted-foreground">%</span>
+                </div>
+                <FieldError message={errors.fallbackMarkup?.message} />
+                <Changed change={changeAt(changes, 'fallback')} baseNumber={baseNumber} ctx={ctx} />
+                {modelsWithoutRate !== null && (
+                  <p className="text-muted-foreground text-xs" data-testid="models-without-rate">
+                    {modelsWithoutRate.length === 0
+                      ? t('editor.allModelsRated')
+                      : t('editor.modelsWithoutRate', {
+                          count: modelsWithoutRate.length,
+                          models: modelsWithoutRate.join(', '),
+                        })}
+                  </p>
+                )}
+              </fieldset>
+            </div>
+          </SectionCard>
+        )}
+
+        {/* 5. Packs. */}
+        <SectionCard titleId="pb-packs" title={t('sections.packs')}>
+          <div className="space-y-3">
+            {packs.fields.map((field, index) => (
+              <PackCard
+                key={field.id}
+                index={index}
+                control={control}
+                register={register}
+                errors={errors}
+                disabled={disabled}
+                open={openPacks.has(index)}
+                onToggle={() =>
+                  setOpenPacks((open) => {
+                    const next = new Set(open);
+                    if (next.has(index)) next.delete(index);
+                    else next.add(index);
+                    return next;
+                  })
+                }
+                onRemove={() => {
+                  packs.remove(index);
+                  setOpenPacks(new Set());
+                }}
+                charging={charging}
+                changes={changes}
+                baseNumber={baseNumber}
+                ctx={ctx}
+                t={t}
+              />
+            ))}
+            {packs.fields.length === 0 && (
+              <p className="text-muted-foreground text-sm">{t('editor.noPacks')}</p>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => {
+                setOpenPacks((open) => new Set([...open, packs.fields.length]));
+                packs.append(emptyPack(charging));
+              }}
+            >
+              {t('editor.addPack')}
+            </Button>
           </div>
-        </section>
+        </SectionCard>
+
+        {/* 6. Plan allowances. */}
+        <SectionCard
+          titleId="pb-plans"
+          title={t('sections.planAllowances')}
+          description={t('editor.allowancesIntro')}
+        >
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full min-w-[420px] text-sm">
+                <thead>
+                  <tr className="text-muted-foreground border-b text-left text-xs">
+                    <th className="px-3 py-2 font-medium">{t('fields.plan')}</th>
+                    {balanceKeys.map((key) => (
+                      <th key={key} className="px-3 py-2 font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          {t('fields.eachPeriod', { key: keyName(key, charging) })}
+                          <FieldHelp
+                            title={t('fields.eachPeriod', { key: keyName(key, charging) })}
+                          >
+                            <p>{t('help.allowance')}</p>
+                          </FieldHelp>
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {allowancePlanKeys(content, charging).map((plan) => {
+                    const label = charging.plans.find((p) => p.key === plan)?.label;
+                    return (
+                      <tr key={plan} className="border-b last:border-0">
+                        <td className="px-3 py-2 align-top">
+                          {label ?? (
+                            <span>
+                              <span className="font-mono">{plan}</span>{' '}
+                              <span className="text-destructive text-xs">
+                                {t('editor.noSuchPlan')}
+                              </span>
+                            </span>
+                          )}
+                        </td>
+                        {balanceKeys.map((key) => (
+                          <td key={key} className="px-3 py-2 align-top">
+                            <Input
+                              aria-label={t('fields.allowanceFor', {
+                                plan: label ?? plan,
+                                key: keyName(key, charging),
+                              })}
+                              inputMode="decimal"
+                              className="max-w-[200px]"
+                              disabled={disabled}
+                              {...register(`planAllowances.${plan}.${key}`)}
+                            />
+                            <FieldError message={errors.planAllowances?.[plan]?.[key]?.message} />
+                            <Changed
+                              change={
+                                changeAt(changes, 'planAllowances', plan, key) ??
+                                changeAt(changes, 'planAllowances', plan)
+                              }
+                              baseNumber={baseNumber}
+                              ctx={ctx}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </SectionCard>
 
         {problems.length > 0 && (
           <section

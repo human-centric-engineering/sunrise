@@ -18,7 +18,8 @@ describe('PriceBookUnavailable', () => {
       <PriceBookUnavailable failure={{ kind: 'failed', status: 409, code: 'ai_charging_off' }} />
     );
 
-    expect(screen.getByRole('heading', { name: 'Price list' })).toBeInTheDocument();
+    // The header strip names the page (#1444); this notice draws no title.
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(
       screen.getByText('AI use is not charged on this install, so there is no price list to set.')
     ).toBeInTheDocument();
