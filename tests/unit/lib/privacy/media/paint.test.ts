@@ -134,6 +134,19 @@ describe('paintImage', () => {
     expect(at(5, 5)).toEqual([255, 255, 255]);
   });
 
+  it('keeps a palette PNG a palette PNG, with its boxes still black', async () => {
+    const input = await white().png({ palette: true }).toBuffer();
+    const out = await paintImage({
+      bytes: input,
+      mediaType: 'image/png',
+      boxes: [{ x: 30, y: 30, width: 40, height: 20 }],
+      readSize: { width: W, height: H },
+    });
+    expect((await sharp(out).metadata()).isPalette).toBe(true);
+    const { at } = await pixels(out);
+    expect(at(50, 40)).toEqual([0, 0, 0]);
+  });
+
   it('writes no metadata: a GPS position in the upload is gone, and so is an ICC profile', async () => {
     const input = await white()
       .jpeg()

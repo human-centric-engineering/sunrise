@@ -166,7 +166,9 @@ export async function paintImage(input: {
     case 'jpeg':
       return painted.jpeg({ quality: 90 }).toBuffer();
     case 'png':
-      return painted.png().toBuffer();
+      // A palette PNG (most screenshots) stays one, so painting does not
+      // grow it several times over; black is kept exactly.
+      return painted.png({ palette: meta.isPalette === true }).toBuffer();
     case 'webp':
       return painted.webp({ quality: 90 }).toBuffer();
     case 'gif':

@@ -2078,7 +2078,8 @@ reading photos.
   that touches no word** cannot be placed and makes the image unreadable
   (`other`): never sent with what could be painted.
 - **Shown to hold personal details but not painted.** A finding that cannot
-  be placed, or painting that fails after something was found, ends the turn
+  be placed, painting that fails after something was found, or detectors that
+  did not finish after one of them found something, ends the turn
   **whatever the agent's switch says**: the switch is for files nothing could
   read, and this one was read.
 - **Painting** (`paintImage()`, `lib/privacy/media/paint.ts`, `sharp`): each
@@ -2096,7 +2097,8 @@ reading photos.
   never asks: EXIF (a phone's GPS position, camera, time), XMP, IPTC and ICC
   profiles are dropped, and with them the orientation tag, which is why the
   pixels are turned first. Every image sent as `checked` is re-encoded this
-  way, in the format it arrived in (JPEG and WebP at quality 90), **even one
+  way, in the format it arrived in (JPEG and WebP at quality 90; a palette
+  PNG stays a palette PNG), **even one
   where nothing was found**. Under `off` and `detect` an image goes byte for
   byte as uploaded.
 - The painted image is sent marked `checked`; the stage's guard lets it

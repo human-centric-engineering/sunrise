@@ -500,6 +500,45 @@ describe('round 2 review fixes', () => {
   );
 });
 
+describe('round 3 review fixes', () => {
+  it('refuses, whatever the switch says, an image whose detectors did not finish but already found something', async () => {
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () =>
+          wordsResult([{ text: 'Email' }, { text: PAYSLIP_SEEDED.email }])
+        )
+      )
+    );
+    detection.override = (text) => ({
+      spans: [{ start: text.indexOf('margaret'), end: text.length, type: 'EMAIL', confidence: 1 }],
+      failedAdapters: ['app.outside'],
+      incomplete: true,
+    });
+    const prepared = await prepareAttachments([payslip], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(prepared.parts).toEqual([]);
+    expect(prepared.unreadable.map((u) => u.reason)).toEqual(['failed']);
+  });
+
+  it('with nothing found, detectors that did not finish leave a file nothing could check: the switch sends it unchecked', async () => {
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () => wordsResult([{ text: 'Gross' }, { text: 'pay' }]))
+      )
+    );
+    detection.override = () => ({ spans: [], failedAdapters: ['app.outside'], incomplete: true });
+    const prepared = await prepareAttachments([payslip], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(preparationOf(prepared.parts[0])).toBe('unchecked');
+  });
+});
+
 describe('a sideways phone photo', () => {
   it(
     'is read upright, painted where its words are, and sent upright with none of the seeded values',

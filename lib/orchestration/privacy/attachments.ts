@@ -380,7 +380,14 @@ export async function prepareAttachments(
     // neither detected nor painted.
     if (joined.text.length > MAX_DOCUMENT_TEXT_CHARS) return unread(attachment, 'too_large');
     const found = await detectInAttachmentText(joined.text, resolved.policy, signal);
-    if (found.incomplete) return unread(attachment, 'failed');
+    // A detector did not finish. With something already found the file is
+    // refused whatever the agent's switch says (below); with nothing, it is
+    // a file nothing could check.
+    if (found.incomplete) {
+      return found.spans.length > 0
+        ? { kind: 'unreadable', reason: 'failed' }
+        : unread(attachment, 'failed');
+    }
     if (mode === 'block' && found.spans.length > 0) {
       return { kind: 'unreadable', reason: 'personal_data' };
     }
