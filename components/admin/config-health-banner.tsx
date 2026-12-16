@@ -47,10 +47,7 @@ function SeverityBadge({ severity }: { severity: ConfigHealthSeverity }) {
   return (
     <Badge
       variant={severity === 'critical' ? 'destructive' : 'secondary'}
-      className={cn(
-        severity === 'warning' &&
-          'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200'
-      )}
+      className={cn(severity === 'warning' && 'bg-tone-warning text-tone-warning-foreground')}
     >
       {SEVERITY_LABEL[severity]}
     </Badge>
@@ -74,7 +71,7 @@ export function ConfigHealthBanner({ report, variant }: ConfigHealthBannerProps)
     return (
       <div
         role="alert"
-        className="flex items-center gap-2 border-b border-red-400/60 bg-red-50 px-4 py-2 text-sm text-red-900 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-200"
+        className="border-tone-danger-foreground/40 bg-tone-danger text-tone-danger-foreground flex items-center gap-2 border-b px-4 py-2 text-sm"
       >
         <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
@@ -97,8 +94,8 @@ export function ConfigHealthBanner({ report, variant }: ConfigHealthBannerProps)
             className={cn(
               'h-4 w-4',
               report.summary.critical > 0
-                ? 'text-red-600 dark:text-red-400'
-                : 'text-amber-600 dark:text-amber-400'
+                ? 'text-tone-danger-foreground'
+                : 'text-tone-warning-foreground'
             )}
             aria-hidden="true"
           />

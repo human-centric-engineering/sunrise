@@ -76,7 +76,7 @@ describe('ProviderKeysPage', () => {
     render(await ProviderKeysPage());
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/orgs/org-entered/provider-keys');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('AI keys for Acme');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(listProps).toHaveBeenCalledWith({
       orgId: ORG.id,
       providers: PROVIDERS,

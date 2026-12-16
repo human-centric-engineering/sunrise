@@ -73,6 +73,18 @@ describe('AdminHeader', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Members');
   });
 
+  // These pages draw no title of their own (#1444), so the strip must name
+  // them or they read "Admin".
+  it.each([
+    ['/admin/billing', 'Billing'],
+    ['/admin/domains', 'Domains'],
+    ['/admin/subdomains', 'Subdomains'],
+  ])('titles %s as %s', (pathname, title) => {
+    nav.pathname = pathname;
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title);
+  });
+
   it('links each breadcrumb but the last, and title-cases an unknown segment', () => {
     nav.pathname = '/admin/some-section';
     render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);

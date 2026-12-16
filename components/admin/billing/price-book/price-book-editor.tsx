@@ -108,7 +108,7 @@ function Changed({
 }) {
   if (!change || baseNumber === null) return null;
   return (
-    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+    <p className="text-tone-warning-foreground mt-1 text-xs">
       {isWholeItem(change)
         ? ctx.t('editor.newHere')
         : ctx.t('editor.changedFrom', {
@@ -832,9 +832,7 @@ function TierRow({
         />
         <FieldError message={rowErrors?.key?.message} />
         {added?.kind === 'added' && baseNumber !== null && (
-          <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-            {t('editor.newInDraft')}
-          </p>
+          <p className="text-tone-warning-foreground mt-1 text-xs">{t('editor.newInDraft')}</p>
         )}
       </td>
       <td className="px-3 py-2 align-top">
@@ -932,7 +930,7 @@ function PackCard({
 
   return (
     <div
-      className={`bg-card space-y-4 rounded-lg border p-4 ${isNew || hasChanges ? 'border-amber-500/60' : ''}`}
+      className={`bg-card space-y-4 rounded-lg border p-4 ${isNew || hasChanges ? 'border-tone-warning-foreground/40' : ''}`}
       data-testid={`pack-${index}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -945,7 +943,7 @@ function PackCard({
             ? t('editor.neverExpire')
             : t('editor.expireAfter', { days: pack.expiresAfterDays })}
           {isNew && (
-            <span className="ml-2 text-xs text-amber-700 dark:text-amber-400">
+            <span className="text-tone-warning-foreground ml-2 text-xs">
               {t('editor.newInDraft')}
             </span>
           )}

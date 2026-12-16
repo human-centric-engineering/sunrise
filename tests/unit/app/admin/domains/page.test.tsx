@@ -71,7 +71,7 @@ describe('DomainsPage', () => {
     render(await DomainsPage());
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/orgs/org-entered/subdomains');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Domains for Acme');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(bodyProps).toHaveBeenCalledWith({ orgId: ORG.id, data: VIEW });
   });
 

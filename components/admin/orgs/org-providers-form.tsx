@@ -146,7 +146,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
   return (
     <div className="space-y-5">
       {!policy.enforced && (
-        <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+        <div className="border-tone-warning-foreground/40 bg-tone-warning rounded-md border p-3 text-sm">
           {t('notEnforced')}
         </div>
       )}
@@ -175,7 +175,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
                 <label key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
                   <input
                     type="checkbox"
-                    className="rounded border-gray-300"
+                    className="border-input rounded"
                     checked={approvedIds.has(p.id)}
                     onChange={(e) => toggle(p.id, e.target.checked)}
                   />
@@ -192,7 +192,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
                     </Badge>
                   )}
                   {outside && (
-                    <span className="text-xs text-amber-700 dark:text-amber-400">
+                    <span className="text-tone-warning-foreground text-xs">
                       · outside the jurisdictions below, so still refused
                     </span>
                   )}
@@ -251,7 +251,7 @@ export function OrgProvidersForm({ orgId, policy: initial, providers }: OrgProvi
           <Button onClick={() => void save()} disabled={saving}>
             {saving ? 'Saving…' : 'Save approved providers'}
           </Button>
-          {saved && <span className="text-sm text-green-600">Saved</span>}
+          {saved && <span className="text-tone-success-foreground text-sm">Saved</span>}
         </div>
         <SaveError failure={saveFailure.failure} />
       </div>

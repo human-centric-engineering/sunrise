@@ -43,6 +43,8 @@ import { apiClient, APIClientError } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 /** One name as `GET /api/v1/orgs/[id]/subdomains` returns it. */
 export interface OrgSubdomainRow {
@@ -137,18 +139,20 @@ export function OrgSubdomains({ orgId, data }: OrgSubdomainsProps) {
   return (
     <div className="space-y-6">
       {/* A limit that cannot be read refuses every claim, so no form is offered. */}
-      {data.used !== null && data.limit !== null ? (
-        <>
-          <p className="text-sm">{t('usage', { used: data.used, limit: data.limit })}</p>
-          <SubdomainClaimForm orgId={orgId} />
-        </>
-      ) : (
-        <p className="text-sm">{t('usageUnknown')}</p>
-      )}
+      <SectionCard as="div">
+        {data.used !== null && data.limit !== null ? (
+          <div className="space-y-4">
+            <p className="text-sm">{t('usage', { used: data.used, limit: data.limit })}</p>
+            <SubdomainClaimForm orgId={orgId} />
+          </div>
+        ) : (
+          <p className="text-sm">{t('usageUnknown')}</p>
+        )}
+      </SectionCard>
 
       <div className="space-y-3">
         <SaveError failure={primarySave.failure} />
-        <div className="rounded-md border">
+        <TableCard label={t('title')}>
           <Table>
             <TableHeader>
               <TableRow>
@@ -216,38 +220,38 @@ export function OrgSubdomains({ orgId, data }: OrgSubdomainsProps) {
               )}
             </TableBody>
           </Table>
-        </div>
+        </TableCard>
       </div>
 
       {data.holds.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-medium">{t('holds.title')}</h2>
-          <p className="text-muted-foreground text-sm">{t('holds.description')}</p>
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('holds.name')}</TableHead>
-                  <TableHead>{t('holds.heldUntil')}</TableHead>
-                  <TableHead>
-                    <span className="sr-only">{t('list.status')}</span>
-                  </TableHead>
+        <TableCard
+          label={t('holds.title')}
+          title={t('holds.title')}
+          description={t('holds.description')}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('holds.name')}</TableHead>
+                <TableHead>{t('holds.heldUntil')}</TableHead>
+                <TableHead>
+                  <span className="sr-only">{t('list.status')}</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.holds.map((hold) => (
+                <TableRow key={hold.name}>
+                  <TableCell className="font-mono">{hold.name}</TableCell>
+                  <TableCell>{when(hold.heldUntil)}</TableCell>
+                  <TableCell className="text-muted-foreground text-sm">
+                    {hold.reclaimable ? t('holds.canReclaim') : t('holds.revoked')}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.holds.map((hold) => (
-                  <TableRow key={hold.name}>
-                    <TableCell className="font-mono">{hold.name}</TableCell>
-                    <TableCell>{when(hold.heldUntil)}</TableCell>
-                    <TableCell className="text-muted-foreground text-sm">
-                      {hold.reclaimable ? t('holds.canReclaim') : t('holds.revoked')}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </section>
+              ))}
+            </TableBody>
+          </Table>
+        </TableCard>
       )}
 
       <AlertDialog open={!!releasing} onOpenChange={releaseDialog.onOpenChange}>

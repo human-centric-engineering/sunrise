@@ -76,7 +76,7 @@ describe('StatusIndicator', () => {
   });
 
   it('exposes each status colour', () => {
-    expect(getStatusConfig('outage').color).toBe('bg-red-500');
+    expect(getStatusConfig('outage').color).toBe('bg-tone-danger-foreground');
   });
 });
 
@@ -138,6 +138,13 @@ describe('StatusPage', () => {
     expect(screen.getByText('2d 3h 4m 5s')).toBeInTheDocument();
     expect(screen.getByText(en.status.page.databaseDescription)).toBeInTheDocument();
     expect(screen.getByText('Auto-refreshing every 30s')).toBeInTheDocument();
+  });
+
+  it('titles itself with an h2 when it is one section of a page titled elsewhere', () => {
+    render(<StatusPage title="System Status" headingLevel="h2" />);
+
+    expect(screen.getByRole('heading', { level: 2, name: 'System Status' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('formats memory and its share with the locale formatter', () => {

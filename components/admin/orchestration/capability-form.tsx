@@ -32,7 +32,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { z } from 'zod';
-import { Check, Info, Loader2, Plus, Save, Shield, Trash2 } from 'lucide-react';
+import { Check, Loader2, Plus, Save, Shield, Trash2 } from 'lucide-react';
+import { Note } from '@/components/admin/page-parts/note';
 import type { FieldErrors } from 'react-hook-form';
 
 import { SaveError } from '@/components/forms/form-error';
@@ -1145,8 +1146,7 @@ export function CapabilityForm({
       {!isEdit && <CliAuthoringHint resource="capabilities" />}
 
       {isEdit && capability?.isSystem && (
-        <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700 dark:border-blue-800 dark:bg-blue-950/20 dark:text-blue-300">
-          <Info className="h-4 w-4 shrink-0" />
+        <Note>
           <span>
             This is a system capability, seeded from code. It cannot be deleted or deactivated, and
             changes to its <strong>slug</strong>, <strong>function definition</strong>,{' '}
@@ -1154,7 +1154,7 @@ export function CapabilityForm({
             re-seed would overwrite them. Name, description, category, rate limit, approval settings
             and execution config are yours to edit.
           </span>
-        </div>
+        </Note>
       )}
 
       <Tabs value={tab} onValueChange={setTab} className="w-full">
@@ -1409,7 +1409,7 @@ export function CapabilityForm({
           </div>
 
           {visualDisabled && (
-            <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="border-tone-warning-foreground/40 bg-tone-warning flex items-start justify-between gap-3 rounded-md border p-3 text-sm">
               <span>
                 This schema has features the Builder can&apos;t represent (nested objects, enums,
                 etc.). Simplify the schema to switch back, or stay in JSON mode to edit.

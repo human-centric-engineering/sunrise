@@ -24,6 +24,12 @@ export interface StatusPageProps extends React.HTMLAttributes<HTMLDivElement> {
   title?: string;
   /** Custom description */
   description?: string;
+  /**
+   * The title's heading level. `h1` (the default) when the status is the page;
+   * `h2` when it is one section of a page whose title is elsewhere, as on the
+   * admin overview, where the header strip is the page's one title (#1444).
+   */
+  headingLevel?: 'h1' | 'h2';
 }
 
 /**
@@ -97,9 +103,11 @@ export function StatusPage({
   onStatusChange,
   title,
   description,
+  headingLevel = 'h1',
   className,
   ...props
 }: StatusPageProps) {
+  const Heading = headingLevel;
   const hookOptions: UseHealthCheckOptions = {
     pollingInterval,
     onStatusChange,
@@ -119,7 +127,15 @@ export function StatusPage({
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{title ?? t('title')}</h1>
+          <Heading
+            className={
+              headingLevel === 'h1'
+                ? 'text-2xl font-semibold tracking-tight'
+                : 'text-base font-semibold'
+            }
+          >
+            {title ?? t('title')}
+          </Heading>
           <p className="text-muted-foreground text-sm">{description ?? t('description')}</p>
         </div>
         <div className="flex items-center gap-2">
@@ -135,9 +151,9 @@ export function StatusPage({
 
       {/* Error state */}
       {error && (
-        <Card className="border-red-500/50 bg-red-50 dark:bg-red-950/20">
+        <Card className="border-tone-danger-foreground/50 bg-tone-danger">
           <CardContent className="pt-6">
-            <p className="text-red-600 dark:text-red-400">
+            <p className="text-tone-danger-foreground">
               {t('fetchFailed', { message: error.message })}
             </p>
           </CardContent>
@@ -250,8 +266,8 @@ export function StatusPage({
                     <p
                       className={cn(
                         'font-mono text-sm',
-                        data.memory.percentage > 80 && 'text-yellow-600 dark:text-yellow-400',
-                        data.memory.percentage > 90 && 'text-red-600 dark:text-red-400'
+                        data.memory.percentage > 80 && 'text-tone-warning-foreground',
+                        data.memory.percentage > 90 && 'text-tone-danger-foreground'
                       )}
                     >
                       {format.number(data.memory.percentage / 100, 'percent')}
@@ -264,11 +280,11 @@ export function StatusPage({
                     <div
                       className={cn(
                         'h-full transition-all duration-500',
-                        data.memory.percentage <= 70 && 'bg-green-500',
+                        data.memory.percentage <= 70 && 'bg-tone-success-foreground',
                         data.memory.percentage > 70 &&
                           data.memory.percentage <= 85 &&
-                          'bg-yellow-500',
-                        data.memory.percentage > 85 && 'bg-red-500'
+                          'bg-tone-warning-foreground',
+                        data.memory.percentage > 85 && 'bg-tone-danger-foreground'
                       )}
                       style={{ width: `${data.memory.percentage}%` }}
                     />
@@ -282,12 +298,12 @@ export function StatusPage({
           <div className="text-muted-foreground flex items-center justify-center gap-2 text-xs">
             {isPolling ? (
               <>
-                <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
+                <span className="bg-tone-success-foreground h-2 w-2 animate-pulse rounded-full" />
                 {t('autoRefreshing', { seconds: pollingInterval / 1000 })}
               </>
             ) : (
               <>
-                <span className="h-2 w-2 rounded-full bg-gray-400" />
+                <span className="bg-muted-foreground h-2 w-2 rounded-full" />
                 {t('autoRefreshPaused')}
                 <button onClick={startPolling} className="text-primary hover:underline">
                   {t('resume')}

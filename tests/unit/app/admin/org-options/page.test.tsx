@@ -84,7 +84,7 @@ describe('OrgOptionsPage', () => {
 
     render(await OrgOptionsPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Options for Acme');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Language');
     expect(formProps).toHaveBeenCalledWith({ orgId: ORG.id, options: OPTIONS });
     expect(languageProps).toHaveBeenCalledWith({

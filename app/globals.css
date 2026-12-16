@@ -32,6 +32,20 @@
   --color-card-foreground: #0a0a0a;
   --color-popover: #ffffff;
   --color-popover-foreground: #0a0a0a;
+  /* The admin page parts (components/admin/page-parts/, #1444): the tint the
+     admin pages sit on, so a card stands out from it, and the four status
+     tones. Each tone is a band (`bg-tone-*`) and the text, icon or dot drawn on
+     it or on a card (`text-tone-*-foreground`, `bg-tone-*-foreground`). A fork
+     restyles them per surface in app/brand-theme.css and edits no page. */
+  --color-canvas: #f8fafc;
+  --color-tone-info: #eff6ff;
+  --color-tone-info-foreground: #1e40af;
+  --color-tone-success: #f0fdf4;
+  --color-tone-success-foreground: #15803d;
+  --color-tone-warning: #fffbeb;
+  --color-tone-warning-foreground: #92400e;
+  --color-tone-danger: #fef2f2;
+  --color-tone-danger-foreground: #b91c1c;
 }
 
 @layer base {
@@ -56,6 +70,15 @@
     --color-card-foreground: #f9fafb;
     --color-popover: #0a0a0a;
     --color-popover-foreground: #f9fafb;
+    --color-canvas: #000000;
+    --color-tone-info: #172554;
+    --color-tone-info-foreground: #bfdbfe;
+    --color-tone-success: #052e16;
+    --color-tone-success-foreground: #86efac;
+    --color-tone-warning: #451a03;
+    --color-tone-warning-foreground: #fde68a;
+    --color-tone-danger: #450a0a;
+    --color-tone-danger-foreground: #fca5a5;
   }
 }
 

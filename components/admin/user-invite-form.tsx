@@ -146,8 +146,8 @@ export function UserInviteForm() {
 
         <Card className="mx-auto max-w-lg">
           <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-              <CheckCircle className="h-6 w-6 text-green-600 dark:text-green-400" />
+            <div className="bg-tone-success mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
+              <CheckCircle className="text-tone-success-foreground h-6 w-6" />
             </div>
             <CardTitle>Invitation Sent</CardTitle>
             <CardDescription>{invitation.message}</CardDescription>
@@ -197,9 +197,7 @@ export function UserInviteForm() {
                   </Button>
                 </div>
                 {copied && (
-                  <p className="text-xs text-green-600 dark:text-green-400">
-                    Link copied to clipboard!
-                  </p>
+                  <p className="text-tone-success-foreground text-xs">Link copied to clipboard!</p>
                 )}
                 {invitation.emailStatus !== 'sent' && (
                   <p className="text-muted-foreground text-xs">

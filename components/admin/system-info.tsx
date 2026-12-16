@@ -22,7 +22,7 @@
  */
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Info } from 'lucide-react';
+import { Server } from 'lucide-react';
 import { BRAND } from '@/lib/brand';
 import type { SystemStats } from '@/types/admin';
 
@@ -72,7 +72,7 @@ export function SystemInfo({ stats }: SystemInfoProps) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <Info className="h-5 w-5" />
+          <Server className="h-5 w-5" aria-hidden />
           System Information
         </CardTitle>
       </CardHeader>

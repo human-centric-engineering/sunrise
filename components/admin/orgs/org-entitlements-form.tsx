@@ -222,7 +222,7 @@ export function OrgEntitlementsForm({
   return (
     <div className="space-y-5">
       {view.unreadable && (
-        <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+        <div className="border-tone-warning-foreground/40 bg-tone-warning rounded-md border p-3 text-sm">
           {t('unreadable')}{' '}
           {view.mayChange ? 'Tick what it should have and save.' : t('unreadableFromInstall')}
         </div>
@@ -247,7 +247,7 @@ export function OrgEntitlementsForm({
               <input
                 id={`entitlement-${s.key}`}
                 type="checkbox"
-                className="mt-0.5 rounded border-gray-300"
+                className="border-input mt-0.5 rounded"
                 checked={ticked.has(s.key)}
                 onChange={(e) => toggle(s.key, e.target.checked)}
               />
@@ -323,7 +323,7 @@ export function OrgEntitlementsForm({
                 Clear to defaults
               </Button>
             )}
-            {done && <span className="text-sm text-green-600">{done}</span>}
+            {done && <span className="text-tone-success-foreground text-sm">{done}</span>}
           </div>
           <SaveError failure={saveFailure.failure} />
         </div>

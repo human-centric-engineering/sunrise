@@ -133,7 +133,6 @@ describe('components/admin/feature-flags-page', () => {
       render(<FeatureFlagsPage />);
 
       // Assert
-      expect(screen.getByText('Feature Flags')).toBeInTheDocument();
       expect(
         screen.getByText('Toggle features on or off without redeployment.')
       ).toBeInTheDocument();

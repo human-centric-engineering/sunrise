@@ -282,7 +282,7 @@ export function OrgMetersForm({ orgId, meters: initial }: OrgMetersFormProps) {
             >
               {saving ? 'Saving…' : 'Save limits'}
             </Button>
-            {done && <span className="text-sm text-green-600">{done}</span>}
+            {done && <span className="text-tone-success-foreground text-sm">{done}</span>}
           </div>
           <SaveError failure={saveFailure.failure} />
         </div>

@@ -10,6 +10,9 @@ import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { parsePaginationMeta } from '@/lib/validations/common';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { Note } from '@/components/admin/page-parts/note';
 
 // English-only strings (#1450): a staff page stays English (§138), and reads
 // from the catalogue so an app can reword the tenant.
@@ -54,10 +57,9 @@ export default async function SubdomainsPage() {
   const t = await getTranslations('englishOnly.staff.subdomains');
   if (!isMultiTenant()) {
     return (
-      <div className="space-y-6">
-        <h1 className="text-2xl font-semibold">Subdomains</h1>
+      <SectionCard as="div">
         <p className="text-muted-foreground text-sm">{t('singleTenant')}</p>
-      </div>
+      </SectionCard>
     );
   }
 
@@ -65,42 +67,35 @@ export default async function SubdomainsPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">Subdomains</h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium">Awaiting review</h2>
-        <p className="text-muted-foreground text-sm">{t('reviewIntro')}</p>
+      <SectionCard title="Awaiting review" description={t('reviewIntro')}>
         {queue ? (
           <>
             <StaffSubdomainsTable rows={queue.rows} showOrg empty="No names are awaiting review." />
             {queue.total > queue.rows.length && (
-              <p className="text-muted-foreground text-sm">
+              <p className="text-muted-foreground mt-3 text-sm">
                 Showing the oldest {queue.rows.length} of {queue.total}. Review these to see the
                 rest.
               </p>
             )}
           </>
         ) : (
-          <p role="alert" className="text-destructive text-sm">
+          <Note tone="warning" role="alert">
             The names awaiting review could not be loaded. Reload the page to try again.
-          </p>
+          </Note>
         )}
-      </section>
+      </SectionCard>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium">Blocked names</h2>
-        <p className="text-muted-foreground text-sm">{t('blockedIntro')}</p>
+      <SectionCard title="Blocked names" description={t('blockedIntro')}>
         {blocked ? (
           <BlockedNames blocked={blocked} />
         ) : (
-          <p role="alert" className="text-destructive text-sm">
+          <Note tone="warning" role="alert">
             The blocked names could not be loaded. Reload the page to try again.
-          </p>
+          </Note>
         )}
-      </section>
+      </SectionCard>
     </div>
   );
 }

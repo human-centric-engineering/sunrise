@@ -24,10 +24,10 @@ export interface StatusIndicatorProps extends React.HTMLAttributes<HTMLDivElemen
  * catalogue under `status.indicator.<status>`.
  */
 const statusConfig = {
-  operational: { color: 'bg-green-500' },
-  degraded: { color: 'bg-yellow-500' },
-  outage: { color: 'bg-red-500' },
-  unknown: { color: 'bg-gray-400' },
+  operational: { color: 'bg-tone-success-foreground' },
+  degraded: { color: 'bg-tone-warning-foreground' },
+  outage: { color: 'bg-tone-danger-foreground' },
+  unknown: { color: 'bg-muted-foreground' },
 } as const;
 
 /**

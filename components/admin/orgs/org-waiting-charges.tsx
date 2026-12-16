@@ -58,7 +58,7 @@ export function OrgWaitingCharges({
 
   return (
     <section
-      className="min-w-0 space-y-3 rounded-md border border-amber-500/60 bg-amber-50 p-4 dark:border-amber-400/50 dark:bg-amber-950/30"
+      className="border-tone-warning-foreground/40 bg-tone-warning min-w-0 space-y-3 rounded-md border p-4"
       data-testid="org-waiting-charges"
       aria-labelledby="org-waiting-charges-heading"
     >

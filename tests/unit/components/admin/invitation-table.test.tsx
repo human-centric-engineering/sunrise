@@ -177,9 +177,9 @@ describe('components/admin/invitation-table', () => {
       // Look for the "Soon" badge
       expect(screen.getByText('Soon')).toBeInTheDocument();
 
-      // Assert: Should have orange text for expiring soon
-      const orangeDateElements = container.querySelectorAll('.text-orange-500');
-      expect(orangeDateElements.length).toBeGreaterThan(0);
+      // Assert: the date is in the warning tone for expiring soon
+      const warningDateElements = container.querySelectorAll('.text-tone-warning-foreground');
+      expect(warningDateElements.length).toBeGreaterThan(0);
     });
 
     it('should truncate long names and emails', () => {

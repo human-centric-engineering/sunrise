@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { FeatureFlagList } from '@/components/admin/feature-flag-list';
 import { FeatureFlagForm } from '@/components/admin/feature-flag-form';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 import type { FeatureFlag } from '@/types/prisma';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { API } from '@/lib/api/endpoints';
@@ -91,27 +93,19 @@ export function FeatureFlagsPage() {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div>
-          <h2 className="text-lg font-semibold">Feature Flags</h2>
-          <p className="text-muted-foreground text-sm">
-            Toggle features on or off without redeployment.
-          </p>
-        </div>
-        <div className="flex h-48 items-center justify-center">
-          <div className="text-muted-foreground">Loading...</div>
-        </div>
+        <PageHeader description="Toggle features on or off without redeployment." />
+        <SectionCard as="div">
+          <div className="flex h-48 items-center justify-center">
+            <div className="text-muted-foreground">Loading...</div>
+          </div>
+        </SectionCard>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">Feature Flags</h2>
-        <p className="text-muted-foreground text-sm">
-          Toggle features on or off without redeployment.
-        </p>
-      </div>
+      <PageHeader description="Toggle features on or off without redeployment." />
 
       <SharedSettingsReadOnlyNotice />
 

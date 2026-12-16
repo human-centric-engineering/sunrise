@@ -33,7 +33,7 @@
  *   `authClient` other than a read (`getSession`, `useSession`, `list…`).
  * - **Red box**: a JSX element whose `className` names a red or destructive
  *   colour (`bg-destructive/10`, `text-destructive`, `border-red-300`,
- *   `text-red-700`), showing the state as text inside it (`{error}`,
+ *   `text-red-700`, the admin's `bg-tone-danger`), showing the state as text inside it (`{error}`,
  *   `{error.message}`, `{error || '…'}`). A value the state can flow into
  *   (`const displayError = error || oauthMessage`) counts as the state; one
  *   it only decides (`const label = error ? 'Retry' : 'Save'`) does not.
@@ -74,7 +74,8 @@ export interface SaveErrorBox {
  */
 const IGNORE_DIRECTIVE = /save-error-box-ignore:[ \t]*[^\s*]/;
 
-const RED = /(?:^|[\s:'"`])(?:[a-z-]+:)*(?:bg|text|border)-(?:destructive|red-\d{2,3})\b/;
+const RED =
+  /(?:^|[\s:'"`])(?:[a-z-]+:)*(?:bg|text|border)-(?:destructive|red-\d{2,3}|tone-danger)\b/;
 
 const MUTATING_API = new Set(['post', 'patch', 'put', 'delete']);
 

@@ -175,7 +175,7 @@ export function UserEditForm({ user, currentUserId }: UserEditFormProps) {
             <CardContent className="space-y-6">
               {/* Success message */}
               {success && (
-                <div className="rounded-md bg-green-50 p-3 text-sm text-green-600 dark:bg-green-950/20 dark:text-green-400">
+                <div className="bg-tone-success text-tone-success-foreground rounded-md p-3 text-sm">
                   User updated successfully!
                 </div>
               )}
@@ -184,7 +184,7 @@ export function UserEditForm({ user, currentUserId }: UserEditFormProps) {
               <div className="space-y-2">
                 <Label htmlFor="name">Name</Label>
                 <Input id="name" {...register('name')} placeholder="Enter user's name" />
-                {errors.name && <p className="text-sm text-red-500">{errors.name.message}</p>}
+                {errors.name && <p className="text-destructive text-sm">{errors.name.message}</p>}
               </div>
 
               {/* Role field */}
@@ -213,7 +213,7 @@ export function UserEditForm({ user, currentUserId }: UserEditFormProps) {
                 {isCurrentUser && (
                   <p className="text-muted-foreground text-xs">You cannot change your own role</p>
                 )}
-                {errors.role && <p className="text-sm text-red-500">{errors.role.message}</p>}
+                {errors.role && <p className="text-destructive text-sm">{errors.role.message}</p>}
               </div>
 
               {/* Email Verified field */}

@@ -48,8 +48,7 @@ const twoUsers: UserListItem[] = [
 ];
 
 async function openDelete(user: ReturnType<typeof userEvent.setup>, row: number) {
-  await user.click(screen.getAllByRole('button', { name: /open menu/i })[row]);
-  await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+  await user.click(screen.getAllByRole('button', { name: /^Delete / })[row]);
   return screen.findByRole('alertdialog');
 }
 
@@ -67,8 +66,7 @@ describe('UserTable — failed delete', () => {
     const user = userEvent.setup();
     render(<UserTable initialUsers={users} initialMeta={meta} />);
 
-    await user.click(screen.getByRole('button', { name: /open menu/i }));
-    await user.click(screen.getByRole('menuitem', { name: /delete/i }));
+    await user.click(screen.getByRole('button', { name: /^Delete / }));
     const dialog = await screen.findByRole('alertdialog');
     const confirm = within(dialog).getByRole('button', { name: /^delete$/i });
     await user.click(confirm);

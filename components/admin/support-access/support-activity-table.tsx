@@ -34,6 +34,7 @@ import { API } from '@/lib/api/endpoints';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { logger } from '@/lib/logging';
 import { parsePaginationMeta } from '@/lib/validations/common';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 /** One action as the activity endpoint returns it. */
 export interface SupportActivityRow {
@@ -133,102 +134,106 @@ export function SupportActivityTable({ orgId, grants }: SupportActivityTableProp
   const totalPages = Math.max(1, Math.ceil(total / LIMIT));
 
   return (
-    <section className="space-y-3" aria-labelledby="support-activity-heading">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 id="support-activity-heading" className="text-lg font-semibold">
-            {t('title')}
-          </h2>
-          <p className="text-muted-foreground text-sm">{t('description')}</p>
+    <SectionCard labelledBy="support-activity-heading">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="support-activity-heading" className="text-base font-semibold">
+              {t('title')}
+            </h2>
+            <p className="text-muted-foreground text-sm">{t('description')}</p>
+          </div>
+          <Select
+            value={grantId}
+            onValueChange={(value) => {
+              setGrantId(value);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="w-[280px]" aria-label={t('grant')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>{t('allGrants')}</SelectItem>
+              {grants.map((grant) => (
+                <SelectItem key={grant.id} value={grant.id}>
+                  {grantLabel(grant)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        <Select
-          value={grantId}
-          onValueChange={(value) => {
-            setGrantId(value);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-[280px]" aria-label={t('grant')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>{t('allGrants')}</SelectItem>
-            {grants.map((grant) => (
-              <SelectItem key={grant.id} value={grant.id}>
-                {grantLabel(grant)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
 
-      {error && (
-        <p role="alert" className="text-destructive text-sm">
-          {error}
-        </p>
-      )}
+        {error && (
+          <p role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        )}
 
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('when')}</TableHead>
-              <TableHead>{t('who')}</TableHead>
-              <TableHead>{t('action')}</TableHead>
-              <TableHead>{t('what')}</TableHead>
-              <TableHead>{t('grant')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {entries.length === 0 ? (
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={5} className="text-muted-foreground py-8 text-center">
-                  {loading ? tShell('loading') : error ? tShell('nothingToShow') : t('empty')}
-                </TableCell>
+                <TableHead>{t('when')}</TableHead>
+                <TableHead>{t('who')}</TableHead>
+                <TableHead>{t('action')}</TableHead>
+                <TableHead>{t('what')}</TableHead>
+                <TableHead>{t('grant')}</TableHead>
               </TableRow>
-            ) : (
-              entries.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell>{format.dateTime(new Date(entry.createdAt), 'dateTime')}</TableCell>
-                  <TableCell>{actorName(entry.actor)}</TableCell>
-                  <TableCell className="font-mono text-xs">{actionLabel(entry.action)}</TableCell>
-                  <TableCell>
-                    <span className="font-medium">{entry.entityName ?? entry.entityId ?? '—'}</span>
-                    <span className="text-muted-foreground ml-2 text-xs">{entry.entityType}</span>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {grantLabel(grantsById.get(entry.grantId))}
+            </TableHeader>
+            <TableBody>
+              {entries.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-muted-foreground py-8 text-center">
+                    {loading ? tShell('loading') : error ? tShell('nothingToShow') : t('empty')}
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={tShell('previousPage')}
-            disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span className="text-sm">{t('pageOf', { page, total: totalPages })}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={tShell('nextPage')}
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
+              ) : (
+                entries.map((entry) => (
+                  <TableRow key={entry.id}>
+                    <TableCell>{format.dateTime(new Date(entry.createdAt), 'dateTime')}</TableCell>
+                    <TableCell>{actorName(entry.actor)}</TableCell>
+                    <TableCell className="font-mono text-xs">{actionLabel(entry.action)}</TableCell>
+                    <TableCell>
+                      <span className="font-medium">
+                        {entry.entityName ?? entry.entityId ?? '—'}
+                      </span>
+                      <span className="text-muted-foreground ml-2 text-xs">{entry.entityType}</span>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {grantLabel(grantsById.get(entry.grantId))}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
-      )}
-    </section>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={tShell('previousPage')}
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="text-sm">{t('pageOf', { page, total: totalPages })}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={tShell('nextPage')}
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+      </div>
+    </SectionCard>
   );
 }

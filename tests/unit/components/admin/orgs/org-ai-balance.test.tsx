@@ -662,8 +662,8 @@ describe('OrgAiBalance: every movement', () => {
     const rows = within(section).getAllByRole('row').slice(1);
     const addition = within(rows[0]).getByText('+500 credits');
     const use = within(rows[1]).getByText('−0.25 credits');
-    expect(addition).toHaveClass('text-green-700');
-    expect(use).not.toHaveClass('text-green-700');
+    expect(addition).toHaveClass('text-tone-success-foreground');
+    expect(use).not.toHaveClass('text-tone-success-foreground');
   });
 
   it('names every kind of movement', () => {
