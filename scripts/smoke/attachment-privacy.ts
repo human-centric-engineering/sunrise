@@ -20,9 +20,11 @@
  *   4. detect — nothing sent changes (the request is the one `off` sends),
  *      and what the documents hold is counted on the turn's privacy record,
  *      a PDF's included.
- *   5. pseudonymise — a PDF with no text layer, and an image, each end the
- *      turn with an error naming the file before anything is saved or sent:
- *      no conversation, no message, no provider call.
+ *   5. pseudonymise — a PDF with no text layer, a blurred image that reads
+ *      with low confidence and an image with no text, each end the turn with
+ *      an error naming the file before anything is saved or sent: no
+ *      conversation, no message, no provider call. (Before t-1258 any image
+ *      did; a readable one is now painted, case 8.)
  *   6. An app's processor is asked before core's for its media type, and an
  *      `external` one an org has not approved is never called (core reads the
  *      file); once the org approves it, it is called.
@@ -33,6 +35,18 @@
  *      the readable document in the same message is still masked (no seeded
  *      value anywhere in the whole request); on, under block, the scan is
  *      still refused.
+ *   8. Images read and painted (t-1258), each against core's real OCR:
+ *      a. pseudonymise — a payslip image holding seeded identifiers, with a
+ *         tool loop, reaches the provider as an image on both requests of
+ *         the turn; a second OCR pass over what the provider received finds
+ *         none of the seeded values, and the rest of the page still reads.
+ *         What was painted is counted on the turn's privacy record.
+ *      b. block — the payslip is refused, naming it as holding personal
+ *         details; the provider receives nothing.
+ *      c. detect — the payslip reaches the provider byte for byte as
+ *         uploaded, and what it holds is counted.
+ *      d. switch on, pseudonymise — the blurred image goes as uploaded,
+ *         named on the turn's record as sent unchecked.
  *
  * Adding a case: write an `async function` that sets the mode with
  * `setMode()`, makes its files with the helpers, runs `turn()` on the
@@ -75,13 +89,16 @@ import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { writeOrgPrivacyServices } from '@/lib/tenancy/org-settings';
 import type { ChatEvent, PrivacySummary } from '@/types/orchestration';
 import { privacySummarySchema } from '@/lib/validations/orchestration';
+import { readImage } from '@/lib/privacy/media/core-processor';
+import { closeOcrWorkers } from '@/lib/privacy/media/ocr';
+import { attachment, DOCX_MEDIA_TYPE, makeDocx, makePdf } from '@/tests/helpers/attachment-files';
 import {
-  attachment,
-  DOCX_MEDIA_TYPE,
-  makeDocx,
-  makePdf,
-  TINY_PNG,
-} from '@/tests/helpers/attachment-files';
+  makeLowConfidencePng,
+  makeNoTextPng,
+  makePayslipPng,
+  PAYSLIP_PLAIN,
+  PAYSLIP_SEEDED,
+} from '@/tests/helpers/attachment-images';
 
 const PREFIX = 'smoke-test-attachments';
 const PROVIDER = `${PREFIX}-provider`;
@@ -113,7 +130,7 @@ function check(ok: boolean, label: string): void {
   if (!ok) failures++;
 }
 
-function files() {
+async function files() {
   return {
     pdf: attachment(
       'referral letter.pdf',
@@ -142,7 +159,9 @@ function files() {
       Buffer.from(`Call him on ${TXT_PHONE} or write to ${TXT_EMAIL}.`, 'utf-8')
     ),
     md: attachment('readme.md', 'text/markdown', Buffer.from('# Plan\n\nNothing personal.')),
-    png: attachment('photo.png', 'image/png', TINY_PNG),
+    blurry: attachment('blurry photo.png', 'image/png', await makeLowConfidencePng()),
+    landscape: attachment('landscape.png', 'image/png', makeNoTextPng()),
+    payslip: attachment('payslip.png', 'image/png', makePayslipPng()),
   };
 }
 
@@ -305,7 +324,7 @@ async function pseudonymiseTurn(
   received.length = 0;
   toolLoop.on = true;
   markdownReads.count = 0;
-  const f = files();
+  const f = await files();
   const result = await turn(agent.slug, userId, 'Please summarise these for me.', [
     f.pdf,
     f.docx,
@@ -375,7 +394,7 @@ async function offTurn(userId: string, received: LlmMessage[][]) {
   await setMode('off');
   const agent = await makeAgent(userId, 'off');
   received.length = 0;
-  const f = files();
+  const f = await files();
   const result = await turn(agent.slug, userId, 'Here are two files.', [f.docx, f.pdf]);
   const parts = received.length > 0 ? lastUserParts(received[0]) : [];
   console.log(`    parts: ${JSON.stringify(parts.map((p) => p.type))}`);
@@ -398,7 +417,7 @@ async function blockTurn(userId: string, received: LlmMessage[][]) {
   await setMode('block');
   const agent = await makeAgent(userId, 'block');
   received.length = 0;
-  const result = await turn(agent.slug, userId, '', [files().docx]);
+  const result = await turn(agent.slug, userId, '', [(await files()).docx]);
   console.log(`    requests: ${received.length}; error: ${JSON.stringify(result.error ?? null)}`);
   check(received.length === 0, 'the provider received nothing');
   check(
@@ -416,7 +435,7 @@ async function detectTurn(
   await setMode('detect');
   const agent = await makeAgent(userId, 'detect');
   received.length = 0;
-  const f = files();
+  const f = await files();
   const result = await turn(agent.slug, userId, 'Here are two files.', [f.docx, f.pdf]);
   check(!result.error, 'the turn was answered');
   check(
@@ -433,13 +452,16 @@ async function detectTurn(
 }
 
 async function unreadableTurns(userId: string, received: LlmMessage[][]) {
-  console.log('\n════ 5. pseudonymise: a PDF with no text layer, and an image ════');
+  console.log(
+    '\n════ 5. pseudonymise: a PDF with no text layer, a blurred image, an image with no text ════'
+  );
   await setMode('pseudonymise');
   const agent = await makeAgent(userId, 'unreadable');
-  const f = files();
+  const f = await files();
   for (const [file, label] of [
     [f.scan, 'a PDF with no text layer'],
-    [f.png, 'an image'],
+    [f.blurry, 'a blurred image'],
+    [f.landscape, 'an image with no text'],
   ] as const) {
     received.length = 0;
     const before = await prisma.aiConversation.count({ where: { agentId: agent.id } });
@@ -491,10 +513,11 @@ async function externalProcessor() {
     confidentialPersonal: 'allow',
     confidentialCommercial: 'allow',
   };
+  const { txt } = await files();
   const prepare = () =>
     runAsOrg(org.id, () =>
       runInPrivacyScope(createPrivacyScope({ scopeId: `${PREFIX}-scope`, orgId: org.id }), () =>
-        prepareAttachments([files().txt], {
+        prepareAttachments([txt], {
           policy: { policy, forwardedUntouched: false },
         })
       )
@@ -531,7 +554,7 @@ async function switchOffRefuses(userId: string, received: LlmMessage[][]) {
   await setMode('pseudonymise');
   const agent = await makeSwitchAgent(userId, 'switch-off', false);
   received.length = 0;
-  const f = files();
+  const f = await files();
   const result = await turn(agent.slug, userId, 'Here are two files.', [f.docx, f.scan]);
   const messages = await prisma.aiMessage.count({
     where: { conversation: { agentId: agent.id } },
@@ -553,7 +576,7 @@ async function switchOnSendsUnchecked(userId: string, received: LlmMessage[][]) 
   await setMode('pseudonymise');
   const agent = await makeSwitchAgent(userId, 'switch-on', true);
   received.length = 0;
-  const f = files();
+  const f = await files();
   // The text file's bytes hold seeded values as they are, so it would show
   // in the whole-request check below if it went as uploaded.
   const result = await turn(agent.slug, userId, 'Here are three files.', [f.docx, f.txt, f.scan]);
@@ -598,7 +621,7 @@ async function switchOnUnderBlock(userId: string, received: LlmMessage[][]) {
   await setMode('block');
   const agent = await makeSwitchAgent(userId, 'switch-block', true);
   received.length = 0;
-  const f = files();
+  const f = await files();
   const result = await turn(agent.slug, userId, 'Can you read this?', [f.scan]);
   console.log(`    error: ${JSON.stringify(result.error ?? null)}`);
   check(
@@ -608,6 +631,128 @@ async function switchOnUnderBlock(userId: string, received: LlmMessage[][]) {
     'the turn ends with an error naming the scan'
   );
   check(received.length === 0, 'the provider received nothing');
+}
+
+/** The image parts of a request's last user message. */
+function imageParts(request: LlmMessage[]): Extract<ContentPart, { type: 'image' }>[] {
+  return lastUserParts(request).filter(
+    (p): p is Extract<ContentPart, { type: 'image' }> => p.type === 'image'
+  );
+}
+
+/** What core's OCR reads in an image part the provider received: a second pass. */
+async function secondPass(part: Extract<ContentPart, { type: 'image' }>): Promise<string> {
+  if (part.source.type !== 'base64') return '';
+  const read = await readImage(
+    { mediaType: part.source.mediaType, bytes: Buffer.from(part.source.data, 'base64') },
+    { signal: new AbortController().signal, scopeId: `${PREFIX}-second-pass` }
+  );
+  return read.kind === 'image' ? read.words.map((w) => w.text).join(' ') : '';
+}
+
+async function paintedPayslip(userId: string, received: LlmMessage[][], toolLoop: { on: boolean }) {
+  console.log('\n════ 8a. pseudonymise: a payslip image, painted, with a tool loop ════');
+  await setMode('pseudonymise');
+  const agent = await makeAgent(userId, 'payslip', true);
+  received.length = 0;
+  toolLoop.on = true;
+  const f = await files();
+  const started = Date.now();
+  const result = await turn(agent.slug, userId, 'What does my payslip say?', [f.payslip]);
+  toolLoop.on = false;
+  console.log(
+    `    requests: ${received.length}; error: ${JSON.stringify(result.error ?? null)}; ${Date.now() - started} ms`
+  );
+  check(!result.error, 'the turn was answered');
+  check(received.length === 2, 'the provider was called twice: the tool loop ran');
+  const images = received.map(imageParts);
+  check(
+    images.every((list) => list.length === 1 && list[0].source.mediaType === 'image/png'),
+    'every request carried the payslip as one PNG image'
+  );
+  const [first, second] = images.map((list) => list[0]);
+  check(
+    first?.source.type === 'base64' &&
+      first.source.data !== f.payslip.data &&
+      JSON.stringify(first) === JSON.stringify(second),
+    'the image sent is not the upload, and the second request resent the same painted image'
+  );
+  const seen = first ? await secondPass(first) : '';
+  console.log(`    second OCR pass: ${JSON.stringify(seen)}`);
+  const found = Object.values(PAYSLIP_SEEDED).filter((v) => seen.includes(v));
+  check(
+    found.length === 0,
+    `a second OCR pass finds none of the seeded values (${found.join(', ') || 'none'})`
+  );
+  check(
+    PAYSLIP_PLAIN.every((w) => seen.includes(w)),
+    'the text outside the painted boxes still reads'
+  );
+  const summary = await turnSummary(result.conversationId);
+  console.log(`    privacy: ${JSON.stringify(summary)}`);
+  check(
+    (summary?.counts.EMAIL ?? 0) >= 1 && (summary?.counts.UK_NINO ?? 0) >= 1,
+    "what was painted is counted on the turn's privacy record"
+  );
+}
+
+async function blockedPayslip(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 8b. block: a payslip image holding personal details ════');
+  await setMode('block');
+  const agent = await makeAgent(userId, 'payslip-block');
+  received.length = 0;
+  const f = await files();
+  const result = await turn(agent.slug, userId, 'What does my payslip say?', [f.payslip]);
+  console.log(`    error: ${JSON.stringify(result.error ?? null)}`);
+  check(
+    result.error?.type === 'error' &&
+      result.error.code === 'ATTACHMENT_UNREADABLE' &&
+      result.error.message.includes(`"${f.payslip.name}" contains personal details`),
+    'the turn ends naming the payslip as holding personal details'
+  );
+  check(received.length === 0, 'the provider received nothing');
+}
+
+async function detectedPayslip(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 8c. detect: a payslip image is sent as uploaded and counted ════');
+  await setMode('detect');
+  const agent = await makeAgent(userId, 'payslip-detect');
+  received.length = 0;
+  const f = await files();
+  const result = await turn(agent.slug, userId, 'What does my payslip say?', [f.payslip]);
+  check(!result.error, 'the turn was answered');
+  const image = received.length > 0 ? imageParts(received[0])[0] : undefined;
+  check(
+    image?.source.type === 'base64' && image.source.data === f.payslip.data,
+    'the payslip reached the provider byte for byte as uploaded'
+  );
+  const summary = await turnSummary(result.conversationId);
+  console.log(`    privacy: ${JSON.stringify(summary)}`);
+  check(
+    (summary?.counts.EMAIL ?? 0) >= 1 && (summary?.counts.PHONE ?? 0) >= 1,
+    'what the payslip holds was counted'
+  );
+}
+
+async function blurryUnchecked(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 8d. switch on, pseudonymise: a blurred image goes unchecked ════');
+  await setMode('pseudonymise');
+  const agent = await makeSwitchAgent(userId, 'blurry-switch-on', true);
+  received.length = 0;
+  const f = await files();
+  const result = await turn(agent.slug, userId, 'Can you read this?', [f.blurry]);
+  check(!result.error, 'the turn was answered');
+  const image = received.length > 0 ? imageParts(received[0])[0] : undefined;
+  check(
+    image?.source.type === 'base64' && image.source.data === f.blurry.data,
+    'the blurred image reached the provider as uploaded'
+  );
+  const summary = await turnSummary(result.conversationId);
+  check(
+    JSON.stringify(summary?.uncheckedAttachments) ===
+      JSON.stringify([{ name: f.blurry.name, mediaType: 'image/png' }]),
+    "the turn's privacy summary names it as sent unchecked"
+  );
 }
 
 async function cleanUp(): Promise<void> {
@@ -672,6 +817,10 @@ async function main(): Promise<void> {
     await detectTurn(user.id, received, offRequest);
     await unreadableTurns(user.id, received);
     await externalProcessor();
+    await paintedPayslip(user.id, received, toolLoop);
+    await blockedPayslip(user.id, received);
+    await detectedPayslip(user.id, received);
+    await blurryUnchecked(user.id, received);
     await switchOffRefuses(user.id, received);
     await switchOnSendsUnchecked(user.id, received);
     await switchOnUnderBlock(user.id, received);
@@ -680,6 +829,7 @@ async function main(): Promise<void> {
     // A turn's reply embedding is fire-and-forget: let it settle first.
     await new Promise((r) => setTimeout(r, 500));
     await cleanUp();
+    await closeOcrWorkers();
     console.log(`\n[cleanup] privacy mode restored (${before.privacyMode}); smoke rows removed`);
   }
 
