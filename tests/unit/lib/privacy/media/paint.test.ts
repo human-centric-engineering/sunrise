@@ -109,6 +109,30 @@ describe('paintImage', () => {
     expect(Math.max(...at(50, 40))).toBeLessThan(16);
   });
 
+  it('sends no transparency: what was transparent is white, as OCR read it', async () => {
+    // White text drawn on a fully transparent image: unseen on white, plain on black.
+    const input = await sharp({
+      create: {
+        width: W,
+        height: H,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const out = await paintImage({
+      bytes: input,
+      mediaType: 'image/png',
+      boxes: [],
+      readSize: { width: W, height: H },
+    });
+    const meta = await sharp(out).metadata();
+    expect(meta.hasAlpha).toBe(false);
+    const { at } = await pixels(out);
+    expect(at(5, 5)).toEqual([255, 255, 255]);
+  });
+
   it('writes no metadata: a GPS position in the upload is gone, and so is an ICC profile', async () => {
     const input = await white()
       .jpeg()

@@ -6,7 +6,8 @@
  * the way its EXIF orientation says, the boxes turned with it, and each box
  * filled with one flat colour, {@link PAINT_COLOUR}, a little larger than
  * the word ({@link padding}) so no edge of a letter shows. The result is
- * encoded in the format it arrived in, upright, with **no metadata**: `sharp`
+ * encoded in the format it arrived in, upright, flattened on white as it
+ * was read (no transparency is sent), with **no metadata**: `sharp`
  * writes none unless asked, so EXIF (a phone's GPS position, the camera, the
  * time), XMP, IPTC and ICC profiles are dropped, and with them the
  * orientation tag, which is why the pixels are turned first.
@@ -130,6 +131,10 @@ export async function paintImage(input: {
   }
   const painted = sharp(input.bytes, options)
     .autoOrient()
+    // On white, as it was read (`readImage` flattens before OCR): text drawn
+    // only in the transparent part, unseen on white, would otherwise show on
+    // a dark background where the reader never looked.
+    .flatten({ background: '#ffffff' })
     .composite(
       rects.map((r) => ({
         input: {
