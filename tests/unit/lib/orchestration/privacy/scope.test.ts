@@ -329,23 +329,27 @@ describe('confidential-content decisions (§130 t-1037)', () => {
 });
 
 describe('attachments sent unchecked (§129 t-1259)', () => {
-  it('names each file, in order, in the scope and every scope it sits in, as a copy', () => {
+  const call = (
+    unchecked: { id: string; name: string; mediaType: string }[],
+    mode: 'pseudonymise' | 'redact' = 'pseudonymise'
+  ) => ({
+    kind: 'chat' as const,
+    mode,
+    counts: {},
+    degraded: false,
+    failedAdapters: [],
+    unchecked,
+  });
+
+  it('names each file once, in order, in the scope and every scope it sits in, however many calls carried it', () => {
     const turn = createPrivacyScope({ scopeId: 'turn' });
     const step = childPrivacyScope(turn, 'step');
-    recordPrivacyAttachments(step, {
-      mode: 'pseudonymise',
-      counts: {},
-      unreadable: 0,
-      failedAdapters: [],
-      unchecked: [{ name: 'scan.pdf', mediaType: 'application/pdf' }],
-    });
-    recordPrivacyAttachments(step, {
-      mode: 'redact',
-      counts: {},
-      unreadable: 0,
-      failedAdapters: [],
-      unchecked: [{ name: 'photo.png', mediaType: 'image/png' }],
-    });
+    const scan = { id: 'a', name: 'scan.pdf', mediaType: 'application/pdf' };
+    const photo = { id: 'b', name: 'photo.png', mediaType: 'image/png' };
+    recordPrivacyCall(step, call([scan]));
+    // The tool loop's next request, and a failover, carry the same files again.
+    recordPrivacyCall(step, call([scan, photo], 'redact'));
+    recordPrivacyCall(step, call([scan, photo]));
 
     for (const scope of [step, turn]) {
       const summary = privacySummary(scope);
@@ -353,7 +357,7 @@ describe('attachments sent unchecked (§129 t-1259)', () => {
         { name: 'scan.pdf', mediaType: 'application/pdf' },
         { name: 'photo.png', mediaType: 'image/png' },
       ]);
-      expect(summary?.mode).toBe('redact');
+      expect(summary?.calls).toBe(3);
       // Not a failure and not detect's "sent unread".
       expect(summary).not.toHaveProperty('degraded');
       expect(summary).not.toHaveProperty('unreadableAttachments');
@@ -363,8 +367,21 @@ describe('attachments sent unchecked (§129 t-1259)', () => {
     expect(privacySummary(turn)?.uncheckedAttachments?.[0].name).toBe('scan.pdf');
   });
 
+  it('keeps two files that share a name apart', () => {
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    recordPrivacyCall(
+      scope,
+      call([
+        { id: 'a', name: 'scan.pdf', mediaType: 'application/pdf' },
+        { id: 'b', name: 'scan.pdf', mediaType: 'application/pdf' },
+      ])
+    );
+    expect(privacySummary(scope)?.uncheckedAttachments).toHaveLength(2);
+  });
+
   it('leaves the field out when none was sent unchecked', () => {
     const scope = createPrivacyScope({ scopeId: 'turn' });
+    recordPrivacyCall(scope, call([]));
     recordPrivacyAttachments(scope, {
       mode: 'detect',
       counts: { EMAIL: 1 },

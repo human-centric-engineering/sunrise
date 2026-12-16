@@ -46,7 +46,7 @@ import {
   ProviderError,
 } from '@/lib/orchestration/llm/provider';
 import type { LlmMessage } from '@/lib/orchestration/llm/types';
-import { mayGoUnderProtection } from '@/lib/orchestration/privacy/media-mark';
+import { mayGoUnderProtection, uncheckedFileOf } from '@/lib/orchestration/privacy/media-mark';
 import {
   CallRestorer,
   maskMessages,
@@ -1375,12 +1375,26 @@ export async function applyPrivacyStage(call: PrivacyStageCall): Promise<Privacy
       };
     }
 
+    // Files the agent's switch let through unchecked (t-1259), named on the
+    // turn's record now that a call carrying them goes, not before.
+    const unchecked =
+      call.coverage === 'full'
+        ? chatMessages(call).flatMap((m) =>
+            typeof m.content === 'string'
+              ? []
+              : m.content.flatMap((part) => {
+                  const file = uncheckedFileOf(part);
+                  return file ? [file] : [];
+                })
+          )
+        : [];
     recordPrivacyCall(scope, {
       kind: call.coverage === 'full' ? 'chat' : 'embedding',
       mode: policy.mode,
       counts,
       degraded: failures.length > 0,
       failedAdapters,
+      ...(unchecked.length > 0 ? { unchecked } : {}),
     });
     notifyPrivacyObservers({
       ...eventBase(scope, call.providerSlug),

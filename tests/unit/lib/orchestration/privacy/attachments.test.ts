@@ -38,7 +38,7 @@ import {
   ATTACHMENT_UNREADABLE,
   type PreparationPolicy,
 } from '@/lib/orchestration/privacy/attachments';
-import { preparationOf } from '@/lib/orchestration/privacy/media-mark';
+import { preparationOf, uncheckedFileOf } from '@/lib/orchestration/privacy/media-mark';
 import {
   createPrivacyScope,
   privacySummary,
@@ -316,20 +316,21 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact'])('mode %s, switch on', (mo
     expect(textOf(on.parts[0])).toContain(EMAIL);
   });
 
-  it('names each file sent unchecked on the privacy record, with its media type, in upload order', async () => {
+  it('notes each file sent unchecked on its part, for the stage to name once a call goes, and records nothing itself', async () => {
     const scope = createPrivacyScope({ scopeId: 't' });
-    await runInPrivacyScope(scope, () =>
+    const prepared = await runInPrivacyScope(scope, () =>
       prepareAttachments([scanPdf, txt, image], { policy: policyFor(mode), sendUnchecked: true })
     );
 
-    const summary = privacySummary(scope);
-    expect(summary?.mode).toBe(mode);
-    expect(summary?.uncheckedAttachments).toEqual([
+    const files = prepared.parts.map((p) => uncheckedFileOf(p));
+    expect(files.map((f) => f && { name: f.name, mediaType: f.mediaType })).toEqual([
       { name: 'scan.pdf', mediaType: PDF },
+      undefined,
       { name: 'photo.png', mediaType: 'image/png' },
     ]);
-    // Not counted as sent unread: that line is detect's.
-    expect(summary?.unreadableAttachments).toBeUndefined();
+    expect(new Set(files.filter(Boolean).map((f) => f?.id)).size).toBe(2);
+    // Nothing is recorded before a call carrying the files is let through.
+    expect(privacySummary(scope)).toBeUndefined();
   });
 
   it('refuses a DOCX nothing could read: a provider would get its zip bytes as text, not the file', async () => {

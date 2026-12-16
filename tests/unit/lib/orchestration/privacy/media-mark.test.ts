@@ -9,6 +9,8 @@ import {
   markPrepared,
   MEDIA_PREPARATIONS,
   mayGoUnderProtection,
+  noteUncheckedFile,
+  uncheckedFileOf,
   preparationOf,
 } from '@/lib/orchestration/privacy/media-mark';
 
@@ -157,4 +159,35 @@ describe('mayGoUnderProtection', () => {
 
     expect(mayGoUnderProtection(revived, 'pseudonymise')).toBe(false);
   });
+});
+
+describe('noteUncheckedFile / uncheckedFileOf (t-1259)', () => {
+  const file = { id: 'f1', name: 'scan.pdf', mediaType: 'application/pdf' };
+
+  it('reads the file back from an unchecked part, through a spread, and never into JSON', () => {
+    const part = noteUncheckedFile(markPrepared(documentPart(), 'unchecked'), file);
+
+    expect(uncheckedFileOf({ ...part })).toEqual(file);
+    expect(JSON.stringify(part)).not.toContain('scan.pdf"');
+  });
+
+  it('is undefined for a text part, an unmarked part, or a part not marked unchecked', () => {
+    expect(uncheckedFileOf({ type: 'text', text: 'x' })).toBeUndefined();
+    expect(uncheckedFileOf(documentPart())).toBeUndefined();
+    expect(
+      uncheckedFileOf(noteUncheckedFile(markPrepared(documentPart(), 'checked'), file))
+    ).toBeUndefined();
+  });
+
+  it.each([null, 'scan.pdf', { id: 1, name: 'scan.pdf', mediaType: 'application/pdf' }])(
+    'is undefined when the noted value is malformed (%j)',
+    (value) => {
+      const part = markPrepared(documentPart(), 'unchecked');
+      Object.defineProperty(part, Symbol.for('sunrise.privacy.media-unchecked-file'), {
+        value,
+        enumerable: true,
+      });
+      expect(uncheckedFileOf(part)).toBeUndefined();
+    }
+  );
 });

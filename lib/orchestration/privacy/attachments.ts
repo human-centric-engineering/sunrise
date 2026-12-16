@@ -35,16 +35,14 @@
  *
  * @see .context/privacy/llm-privacy-layer.md — *Images and documents*
  */
+import { randomUUID } from 'node:crypto';
+
 import { logger } from '@/lib/logging';
 import { detectInAttachmentText } from '@/lib/orchestration/llm/privacy-stage';
 import type { ContentPart } from '@/lib/orchestration/llm/types';
 import type { ChatAttachment } from '@/lib/orchestration/chat/types';
-import { markPrepared } from '@/lib/orchestration/privacy/media-mark';
-import {
-  currentPrivacyScope,
-  recordPrivacyAttachments,
-  type UncheckedAttachment,
-} from '@/lib/orchestration/privacy/scope';
+import { markPrepared, noteUncheckedFile } from '@/lib/orchestration/privacy/media-mark';
+import { currentPrivacyScope, recordPrivacyAttachments } from '@/lib/orchestration/privacy/scope';
 import { protectsContent } from '@/lib/orchestration/privacy/settings-policy';
 import { DEFAULT_MEDIA_TIMEOUT_MS, MAX_MEDIA_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
 import { readMedia } from '@/lib/privacy/adapters/run';
@@ -272,16 +270,17 @@ export async function prepareAttachments(
       mediaType: attachment.mediaType,
     });
     if (decided === 'refuse') return { kind: 'unreadable', reason };
-    const part = markPrepared(
-      asUploaded(attachment),
-      decided === 'send_unchecked' ? 'unchecked' : 'as_uploaded'
-    );
-    return {
-      kind: 'part',
-      part,
-      ...(decided === 'send_unchecked' ? { unchecked: true } : {}),
-      unread: true,
-    };
+    if (decided === 'send_unchecked') {
+      // Named on the turn's record by the stage, once a call carrying it goes.
+      const part = noteUncheckedFile(markPrepared(asUploaded(attachment), 'unchecked'), {
+        id: randomUUID(),
+        name: attachment.name,
+        mediaType: attachment.mediaType,
+      });
+      return { kind: 'part', part, unchecked: true, unread: true };
+    }
+    const part = markPrepared(asUploaded(attachment), 'as_uploaded');
+    return { kind: 'part', part, unread: true };
   };
 
   const counted = async (attachment: ChatAttachment, text: string): Promise<FileOutcome> => {
@@ -329,7 +328,7 @@ export async function prepareAttachments(
   const counts: Record<EntityType, number> = {};
   const failedAdapters = new Set<string>();
   let unreadSent = 0;
-  const unchecked: UncheckedAttachment[] = [];
+  let sentUnchecked = 0;
   outcomes.forEach((outcome, i) => {
     const attachment = attachments[i];
     if (outcome.kind === 'unreadable') {
@@ -342,7 +341,7 @@ export async function prepareAttachments(
     }
     parts.push(outcome.part);
     if (outcome.unchecked) {
-      unchecked.push({ name: attachment.name, mediaType: attachment.mediaType });
+      sentUnchecked++;
     } else if (outcome.unread) {
       unreadSent++;
     }
@@ -352,22 +351,18 @@ export async function prepareAttachments(
     for (const id of outcome.failed ?? []) failedAdapters.add(id);
   });
 
-  // Under `detect`, what was counted and what went unread; under a mode that
-  // protects, the files the agent's switch sent unchecked (t-1259), by name,
-  // since one went out unprotected. Under `off` a file sent unread is one the
-  // mode does not look at, and nothing is recorded. Nor for a turn that ends
-  // here: a scan the switch would send beside a DOCX it refuses never goes.
+  // Only under `detect`: elsewhere a file sent unread is one the mode does
+  // not look at (`off`), or one the agent's switch let through unchecked,
+  // which the stage names on the turn's record once a call carrying it goes
+  // (t-1259), so a turn refused or failed before sending names nothing.
   const record =
-    unreadable.length === 0 &&
-    (unchecked.length > 0 ||
-      (counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0)));
+    counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0);
   if (record && scope) {
     recordPrivacyAttachments(scope, {
       mode,
       counts,
       unreadable: unreadSent,
       failedAdapters: [...failedAdapters],
-      ...(unchecked.length > 0 ? { unchecked } : {}),
     });
   }
 
@@ -379,7 +374,7 @@ export async function prepareAttachments(
     unreadable: unreadable.length,
     unreadableReasons: unreadable.map((u) => u.reason),
     // A count only: a file's name is never logged.
-    sentUnchecked: unchecked.length,
+    sentUnchecked,
   });
 
   if (unreadable.length > 0) {

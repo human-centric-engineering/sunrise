@@ -2027,9 +2027,13 @@ details, so your message was not sent.` (`unreadableMessage()`). The names
   refuses a part marked `unchecked` (`mayGoUnderProtection(part, mode)`), so
   a failover to a provider whose policy is `block` cannot carry one either.
 - **The record.** The turn's privacy summary names each file sent this way,
-  in upload order, as `uncheckedAttachments: [{ name, mediaType }]`
-  (`recordPrivacyAttachments()`), on the assistant message that ends the
-  turn, and the conversation trace says "N attachments sent unchecked:
+  in upload order, as `uncheckedAttachments: [{ name, mediaType }]`, on the
+  assistant message that ends the turn. Preparation notes the file on its
+  part (`noteUncheckedFile()`, under a symbol like the mark), and the stage
+  names it when it lets a call carrying it through (`uncheckedFileOf()`,
+  `PrivacyCallRecord.unchecked`), once however many calls of the tool loop or
+  a failover resend it; a turn refused or failed before any call went names
+  nothing, and the conversation trace says "N attachments sent unchecked:
   "scan.pdf" (application/pdf)". Like a classifier skipped as not approved
   (`notApprovedAdapters`, see [Egress](#egress)), it is said in plain words
   and is not `degraded`: nothing failed, the agent chose it. The name is

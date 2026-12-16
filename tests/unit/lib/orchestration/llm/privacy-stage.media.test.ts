@@ -53,7 +53,12 @@ import {
 } from '@/lib/orchestration/llm/privacy-stage';
 import { PRIVACY_REFUSED } from '@/lib/orchestration/llm/provider';
 import type { ContentPart, LlmMessage } from '@/lib/orchestration/llm/types';
-import { markPrepared } from '@/lib/orchestration/privacy/media-mark';
+import { markPrepared, noteUncheckedFile } from '@/lib/orchestration/privacy/media-mark';
+import {
+  createPrivacyScope,
+  privacySummary,
+  runInPrivacyScope,
+} from '@/lib/orchestration/privacy/scope';
 import {
   __resetPrivacyAdaptersForTests,
   registerPrivacyDetector,
@@ -229,6 +234,33 @@ describe('the guard for files (media_unprepared)', () => {
       args: ['some text to embed'],
     });
     expect(result.args).toEqual(['some text to embed']);
+  });
+});
+
+describe('files sent unchecked on the turn record (t-1259)', () => {
+  const file = { id: 'f1', name: 'scan.pdf', mediaType: 'application/pdf' };
+
+  it('names the file once a call carrying it is let through, and once however often it is resent', async () => {
+    mode('pseudonymise');
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    const part = noteUncheckedFile(markPrepared(documentPart(), 'unchecked'), file);
+    await runInPrivacyScope(scope, async () => {
+      await applyPrivacyStage(chatCallWith(part));
+      await applyPrivacyStage(chatCallWith({ ...part }));
+    });
+
+    expect(privacySummary(scope)?.uncheckedAttachments).toEqual([
+      { name: 'scan.pdf', mediaType: 'application/pdf' },
+    ]);
+  });
+
+  it('names nothing when the call is refused', async () => {
+    mode('block');
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    const part = noteUncheckedFile(markPrepared(documentPart(), 'unchecked'), file);
+    await runInPrivacyScope(scope, () => refusal(applyPrivacyStage(chatCallWith(part))));
+
+    expect(privacySummary(scope)?.uncheckedAttachments).toBeUndefined();
   });
 });
 
