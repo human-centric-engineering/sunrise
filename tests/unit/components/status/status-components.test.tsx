@@ -76,7 +76,7 @@ describe('StatusIndicator', () => {
   });
 
   it('exposes each status colour', () => {
-    expect(getStatusConfig('outage').color).toBe('bg-red-500');
+    expect(getStatusConfig('outage').color).toBe('bg-tone-danger-foreground');
   });
 });
 

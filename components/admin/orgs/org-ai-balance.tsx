@@ -330,7 +330,7 @@ export function OrgAiBalance({ orgId, balance, topUp, group, links }: OrgAiBalan
                             : percent(entry.markupBps)}
                       </TableCell>
                       <TableCell
-                        className={`text-right tabular-nums ${added ? 'text-green-700 dark:text-green-400' : ''}`}
+                        className={`text-right tabular-nums ${added ? 'text-tone-success-foreground' : ''}`}
                       >
                         {signedBalanceAmount(locale, entry.amountMicros, measure)}
                       </TableCell>

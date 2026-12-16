@@ -208,7 +208,7 @@ describe('PublishedPriceBook: what changed from the version before', () => {
     const marks = screen.getAllByText(/in version 4\)/);
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveTextContent('(20% in version 4)');
-    expect(marks[0]).toHaveClass('text-amber-700');
+    expect(marks[0]).toHaveClass('text-tone-warning-foreground');
     // The marked value is the new one, in the same row.
     expect(marks[0].closest('tr')).toHaveTextContent('25% markup');
   });
@@ -276,7 +276,7 @@ describe('PublishedPriceBook: what changed from the version before', () => {
     expect(cell('cacheWrite')).toHaveTextContent('4 credits(3.75 credits in version 4)');
     // The mark is the same amber mark the other prices carry.
     expect(within(cell('cacheRead') as HTMLElement).getByText(/in version 4/)).toHaveClass(
-      'text-amber-700'
+      'text-tone-warning-foreground'
     );
     // In and out did not change, so carry no mark.
     expect(cell('input')).toHaveTextContent(/^3 credits$/);

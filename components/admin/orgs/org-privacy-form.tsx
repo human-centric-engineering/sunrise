@@ -193,7 +193,7 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
 
       {minimumMode === 'block' && terms.length > 0 && (
         <div
-          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+          className="border-tone-warning-foreground/40 bg-tone-warning rounded-md border p-3 text-sm"
           data-testid="org-privacy-block-terms"
         >
           {tEn('blockTerms', { org: orgName })}
@@ -274,7 +274,7 @@ export function OrgPrivacyForm({ orgId, orgName, privacy: initial }: OrgPrivacyF
           <Button onClick={() => void save()} disabled={saving}>
             {saving ? 'Saving…' : 'Save privacy settings'}
           </Button>
-          {saved && <span className="text-sm text-green-600">Saved</span>}
+          {saved && <span className="text-tone-success-foreground text-sm">Saved</span>}
         </div>
         <SaveError failure={saveFailure.failure} />
       </div>

@@ -74,7 +74,7 @@ function Was({
 }) {
   if (!change || previous === null) return null;
   return (
-    <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+    <span className="text-tone-warning-foreground ml-1 text-xs">
       {isWholeItem(change)
         ? ctx.t('published.newHere', { number: previous })
         : ctx.t('published.was', {
@@ -131,7 +131,7 @@ export function PublishedPriceBook({
       {status?.kind === 'starts' && (
         <div
           role="status"
-          className="rounded-lg border border-amber-500/60 bg-amber-500/10 p-4 text-sm"
+          className="border-tone-warning-foreground/40 bg-tone-warning rounded-lg border p-4 text-sm"
           data-testid="not-in-force"
         >
           <p className="font-semibold">{t('published.notYet')}</p>
@@ -222,7 +222,7 @@ export function PublishedPriceBook({
                       </Badge>
                     )}
                     {changeAt(changes, 'tiers', tier.key)?.kind === 'added' && prev !== null && (
-                      <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+                      <span className="text-tone-warning-foreground ml-1 text-xs">
                         {t('published.newHere', { number: prev })}
                       </span>
                     )}
@@ -272,7 +272,7 @@ export function PublishedPriceBook({
                         {pack.label}
                         {changeAt(changes, 'packs', pack.key)?.kind === 'added' &&
                           prev !== null && (
-                            <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+                            <span className="text-tone-warning-foreground ml-1 text-xs">
                               {t('published.newHere', { number: prev })}
                             </span>
                           )}

@@ -110,7 +110,7 @@ export function OrgOptionsForm({
       {view.unreadable && (
         <div
           role="note"
-          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+          className="border-tone-warning-foreground/40 bg-tone-warning rounded-md border p-3 text-sm"
         >
           {t('unreadable')}
         </div>
@@ -136,7 +136,7 @@ export function OrgOptionsForm({
               <input
                 id={`org-option-${s.key}`}
                 type="checkbox"
-                className="mt-0.5 rounded border-gray-300"
+                className="border-input mt-0.5 rounded"
                 checked={ticked.has(s.key)}
                 onChange={(e) => toggle(s.key, e.target.checked)}
               />
@@ -168,7 +168,7 @@ export function OrgOptionsForm({
             <Button onClick={() => void save()} disabled={saving || !anyChange}>
               {saving ? t('saving') : t('save')}
             </Button>
-            {saved && <span className="text-sm text-green-600">{t('saved')}</span>}
+            {saved && <span className="text-tone-success-foreground text-sm">{t('saved')}</span>}
           </div>
           <SaveError failure={failure.failure} />
         </div>

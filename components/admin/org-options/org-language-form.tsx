@@ -113,7 +113,7 @@ export function OrgLanguageForm({ orgId, locale, options }: OrgLanguageFormProps
         <Button onClick={() => void save()} disabled={saving || value === stored}>
           {saving ? t('saving') : t('save')}
         </Button>
-        {saved && <span className="text-sm text-green-600">{t('saved')}</span>}
+        {saved && <span className="text-tone-success-foreground text-sm">{t('saved')}</span>}
       </div>
       <SaveError failure={failure.failure} />
     </div>

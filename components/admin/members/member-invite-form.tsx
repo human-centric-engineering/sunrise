@@ -295,7 +295,7 @@ export function MemberInviteForm({ orgId, grantableTiers = [] }: MemberInviteFor
         {result && result.emailStatus !== 'pending' && (
           <div className="mt-4 space-y-2 text-sm">
             <p className="flex items-center gap-2">
-              <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400" />
+              <CheckCircle className="text-tone-success-foreground h-4 w-4" />
               {result.emailStatus === 'sent'
                 ? t('invite.sent', { email: result.invitation.email })
                 : t('invite.saved', { email: result.invitation.email })}
