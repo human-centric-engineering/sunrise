@@ -26,9 +26,12 @@
  *
  * @see .context/privacy/llm-privacy-layer.md — *Images*
  */
+import { EventEmitter } from 'node:events';
 import { access } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+
+import type Tesseract from 'tesseract.js';
 
 import { logger } from '@/lib/logging';
 
@@ -78,27 +81,8 @@ export function ocrPaths(): OcrPaths {
   };
 }
 
-interface EngineWorker {
-  /** The worker thread itself: Node's `Worker`, an event emitter. */
-  worker?: { on(event: 'error' | 'exit', listener: () => void): unknown };
-  recognize(
-    image: Buffer,
-    options: Record<string, never>,
-    output: { blocks: true; text: false }
-  ): Promise<{ data: { blocks: EngineBlock[] | null } }>;
-  terminate(): Promise<unknown>;
-}
-
-interface EngineBlock {
-  paragraphs: { lines: { words: { text: string; confidence: number; bbox: Bbox }[] }[] }[];
-}
-
-interface Bbox {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
+/** The engine's worker: tesseract.js's own type. */
+type EngineWorker = Tesseract.Worker;
 
 interface Slot {
   worker: Promise<EngineWorker>;
@@ -142,12 +126,15 @@ async function startWorker(onDeath: () => void): Promise<EngineWorker> {
     // throwing it again, uncaught, from the message handler.
     errorHandler: () => undefined,
   });
-  const engine = worker as unknown as EngineWorker;
-  // Without an `error` listener a crash in the thread would be thrown in
-  // this one, and take the server with it.
-  engine.worker?.on('error', onDeath);
-  engine.worker?.on('exit', onDeath);
-  return engine;
+  // The thread itself, which the library's types leave out: Node's `Worker`,
+  // an event emitter. Without an `error` listener a crash in the thread
+  // would be thrown in this one, and take the server with it.
+  const thread: unknown = Reflect.get(worker, 'worker');
+  if (thread instanceof EventEmitter) {
+    thread.on('error', onDeath);
+    thread.on('exit', onDeath);
+  }
+  return worker;
 }
 
 function close(slot: Slot): void {
