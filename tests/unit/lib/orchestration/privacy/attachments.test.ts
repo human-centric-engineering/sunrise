@@ -332,6 +332,18 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact'])('mode %s, switch on', (mo
     expect(summary?.unreadableAttachments).toBeUndefined();
   });
 
+  it('refuses a DOCX nothing could read: a provider would get its zip bytes as text, not the file', async () => {
+    const broken = attachment('report.docx', DOCX_MEDIA_TYPE, Buffer.from('not a zip at all'));
+    const scope = createPrivacyScope({ scopeId: 't' });
+    const prepared = await runInPrivacyScope(scope, () =>
+      prepareAttachments([scanPdf, broken], { policy: policyFor(mode), sendUnchecked: true })
+    );
+
+    expect(prepared.unreadable.map((u) => u.name)).toEqual(['report.docx']);
+    expect(prepared.parts).toEqual([]);
+    expect(privacySummary(scope)).toBeUndefined();
+  });
+
   it('records nothing when every file was read', async () => {
     const scope = createPrivacyScope({ scopeId: 't' });
     await runInPrivacyScope(scope, () =>
@@ -541,6 +553,33 @@ describe('decideUnreadable', () => {
     ['off', true, true, 'send_as_uploaded'],
     ['detect', false, true, 'send_as_uploaded'],
   ];
+  it.each([
+    ['image/png', 'send_unchecked'],
+    ['application/pdf', 'send_unchecked'],
+    [DOCX_MEDIA_TYPE, 'refuse'],
+    ['text/plain', 'refuse'],
+  ] as const)('with the switch on, a %s goes %s', (mediaType, expected) => {
+    expect(
+      decideUnreadable({
+        mode: 'pseudonymise',
+        forwardedUntouched: false,
+        sendUnchecked: true,
+        mediaType,
+      })
+    ).toBe(expected);
+  });
+
+  it('sends a DOCX as uploaded under detect whatever its type, as before', () => {
+    expect(
+      decideUnreadable({
+        mode: 'detect',
+        forwardedUntouched: false,
+        sendUnchecked: true,
+        mediaType: DOCX_MEDIA_TYPE,
+      })
+    ).toBe('send_as_uploaded');
+  });
+
   it.each(cases)(
     'mode %s, forwardedUntouched %s, sendUnchecked %s -> %s',
     (mode, forwardedUntouched, sendUnchecked, expected) => {

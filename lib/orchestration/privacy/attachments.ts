@@ -111,14 +111,27 @@ export type UnreadableDecision =
  * shown to hold none, so the switch does not apply there; the stage's guard
  * holds the same line (`mayGoUnderProtection`). Under `off` and `detect`, or
  * a local provider the stage skips, it goes as uploaded.
+ *
+ * Only a file a provider takes as a file can go unchecked: an image or a PDF
+ * (`mediaType`, when given). Any other document a provider adapter turns to
+ * text by decoding its bytes, so a DOCX nothing could read would reach the
+ * model as its zip bytes, not as uploaded; it is refused whatever the switch
+ * says.
  */
 export function decideUnreadable(input: {
   mode: PrivacyMode;
   forwardedUntouched: boolean;
   sendUnchecked?: boolean;
+  mediaType?: string;
 }): UnreadableDecision {
   if (input.forwardedUntouched || !protectsContent(input.mode)) return 'send_as_uploaded';
-  return input.sendUnchecked === true && input.mode !== 'block' ? 'send_unchecked' : 'refuse';
+  const sendsAsFile =
+    input.mediaType === undefined ||
+    input.mediaType === PDF ||
+    input.mediaType.startsWith('image/');
+  return input.sendUnchecked === true && input.mode !== 'block' && sendsAsFile
+    ? 'send_unchecked'
+    : 'refuse';
 }
 
 /** What a turn's attachments became. */
@@ -185,6 +198,8 @@ type FileOutcome =
       failed?: readonly string[];
       /** Sent as uploaded although nothing could read it. */
       unread?: true;
+      /** And marked unchecked by the agent's switch (t-1259). */
+      unchecked?: true;
     }
   | { kind: 'unreadable'; reason: UnreadableReason };
 
@@ -224,12 +239,6 @@ export async function prepareAttachments(
   const scope = currentPrivacyScope();
   const deadline = AbortSignal.timeout(PREPARATION_DEADLINE_MS);
   const readSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const decision = decideUnreadable({
-    mode,
-    forwardedUntouched,
-    ...(sendUnchecked !== undefined ? { sendUnchecked } : {}),
-  });
-
   // The org the stage would name for the call: the scope's, else the tenant
   // context's, or the install org at `single`.
   const orgId = scope?.orgId ?? orgIdForCall() ?? undefined;
@@ -255,12 +264,24 @@ export async function prepareAttachments(
   };
 
   const unread = (attachment: ChatAttachment, reason: UnreadableReason): FileOutcome => {
-    if (decision === 'refuse') return { kind: 'unreadable', reason };
+    // Per file: whether it can go unchecked depends on its type too.
+    const decided = decideUnreadable({
+      mode,
+      forwardedUntouched,
+      ...(sendUnchecked !== undefined ? { sendUnchecked } : {}),
+      mediaType: attachment.mediaType,
+    });
+    if (decided === 'refuse') return { kind: 'unreadable', reason };
     const part = markPrepared(
       asUploaded(attachment),
-      decision === 'send_unchecked' ? 'unchecked' : 'as_uploaded'
+      decided === 'send_unchecked' ? 'unchecked' : 'as_uploaded'
     );
-    return { kind: 'part', part, unread: true };
+    return {
+      kind: 'part',
+      part,
+      ...(decided === 'send_unchecked' ? { unchecked: true } : {}),
+      unread: true,
+    };
   };
 
   const counted = async (attachment: ChatAttachment, text: string): Promise<FileOutcome> => {
@@ -320,7 +341,7 @@ export async function prepareAttachments(
       return;
     }
     parts.push(outcome.part);
-    if (outcome.unread && decision === 'send_unchecked') {
+    if (outcome.unchecked) {
       unchecked.push({ name: attachment.name, mediaType: attachment.mediaType });
     } else if (outcome.unread) {
       unreadSent++;
@@ -334,11 +355,12 @@ export async function prepareAttachments(
   // Under `detect`, what was counted and what went unread; under a mode that
   // protects, the files the agent's switch sent unchecked (t-1259), by name,
   // since one went out unprotected. Under `off` a file sent unread is one the
-  // mode does not look at, and nothing is recorded. (A turn that ends here
-  // has none: the switch that sends files unchecked is the one that refuses.)
+  // mode does not look at, and nothing is recorded. Nor for a turn that ends
+  // here: a scan the switch would send beside a DOCX it refuses never goes.
   const record =
-    unchecked.length > 0 ||
-    (counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0));
+    unreadable.length === 0 &&
+    (unchecked.length > 0 ||
+      (counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0)));
   if (record && scope) {
     recordPrivacyAttachments(scope, {
       mode,

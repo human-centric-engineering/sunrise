@@ -1989,13 +1989,15 @@ processor declares, a processor that failed or ran out of time, and, under
 cannot be read). The rule does not change with what reads a file; only how
 many files reach it does.
 
-| Mode                     | Agent's switch off (the default) | Agent's switch on                                         |
-| ------------------------ | -------------------------------- | --------------------------------------------------------- |
-| `off`, `detect`          | Sent as uploaded (`as_uploaded`) | The same: the switch changes nothing                      |
-| `pseudonymise`, `redact` | The turn ends, naming the file   | Sent as uploaded, marked `unchecked`; the record names it |
-| `block`                  | The turn ends, naming the file   | The turn ends, naming the file: the switch does not apply |
+| Mode                     | Agent's switch off (the default) | Agent's switch on                                                                                         |
+| ------------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `off`, `detect`          | Sent as uploaded (`as_uploaded`) | The same: the switch changes nothing                                                                      |
+| `pseudonymise`, `redact` | The turn ends, naming the file   | An image or PDF: sent as uploaded, marked `unchecked`; the record names it. Any other file: the turn ends |
+| `block`                  | The turn ends, naming the file   | The turn ends, naming the file: the switch does not apply                                                 |
 
 A local provider the stage skips counts as `off`.
+
+**Only an image or a PDF can go unchecked** (`decideUnreadable`'s `mediaType`). A provider takes those as files; any other document a provider adapter turns into text by decoding its bytes, so a DOCX nothing could read (too large inflated, broken, or its read timed out) would reach the model as its zip bytes, not as uploaded. It ends the turn whatever the switch says, and with it the files beside it, which are then not recorded either.
 
 - **The turn ends before anything is saved or sent** (owner ruling 1): no
   conversation is created, no message saved, no provider called, and no
