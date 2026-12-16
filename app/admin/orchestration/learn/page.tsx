@@ -1,15 +1,14 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   LearningTabs,
   type LearningTabsAgent,
 } from '@/components/admin/orchestration/learn/learning-tabs';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { PATTERN_ATTRIBUTION_LINE } from '@/lib/orchestration/knowledge/attribution';
 import type { PatternSummary } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Learning · AI Orchestration',
@@ -77,44 +76,38 @@ export default async function LearnPage({ searchParams }: PageProps) {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Learning</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Learning{' '}
-          <FieldHelp
-            title="What is the learning centre?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              The learning centre is a built-in reference for agentic AI design patterns — the
-              architectural building blocks like prompt chaining, routing, parallelisation, and
-              evaluator-optimiser loops that power production AI systems.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How it works</p>
-            <p>
-              Each pattern has a detailed explanation with flow diagrams, strengths/weaknesses, and
-              real examples. The advisor chatbot can recommend which patterns suit your use case.
-              The quiz checks your understanding before you build.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              Browse the pattern catalogue, ask the advisor for guidance, and take the knowledge
-              check.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Explore agentic design patterns, get guidance from the advisor, and test your knowledge.
-        </p>
-        <p className="text-muted-foreground mt-1 text-xs">{PATTERN_ATTRIBUTION_LINE}</p>
-      </header>
+      <PageHeader
+        description={
+          <>
+            Explore agentic design patterns, get guidance from the advisor, and test your knowledge.
+            <span className="mt-1 block text-xs">{PATTERN_ATTRIBUTION_LINE}</span>
+          </>
+        }
+        help={{
+          title: 'What is the learning centre?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                The learning centre is a built-in reference for agentic AI design patterns — the
+                architectural building blocks like prompt chaining, routing, parallelisation, and
+                evaluator-optimiser loops that power production AI systems.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How it works</p>
+              <p>
+                Each pattern has a detailed explanation with flow diagrams, strengths/weaknesses,
+                and real examples. The advisor chatbot can recommend which patterns suit your use
+                case. The quiz checks your understanding before you build.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                Browse the pattern catalogue, ask the advisor for guidance, and take the knowledge
+                check.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <LearningTabs
         patterns={patterns}

@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { API } from '@/lib/api/endpoints';
 import { useThemeColours } from '@/lib/hooks/use-theme-colours';
 import { EmbeddingProjectionView } from '@/components/admin/orchestration/knowledge/embedding-projection-view';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 const ReactECharts = dynamic(() => import('echarts-for-react'), { ssr: false });
 
@@ -792,43 +793,47 @@ export function VisualizeTab({ scope }: VisualizeTabProps) {
           FieldHelp on the toggle row below, so a user can drill into the
           specific view they're looking at without re-reading shared
           intro material. */}
-      <div className="flex items-center gap-2">
-        <span className="text-sm font-medium">
-          Knowledge Graph{' '}
-          <FieldHelp
-            title="Knowledge Graph"
-            ariaLabel="About the knowledge graph"
-            contentClassName="w-96"
-          >
-            <p>
-              A <strong>knowledge graph</strong> is a visual map of how your knowledge base is
-              structured. Each circle is a <strong>node</strong> (the Knowledge Base hub, a
-              document, or a chunk) and the lines between them are <strong>edges</strong> that
-              describe relationships — e.g. &quot;contains (12 chunks)&quot; or &quot;section:
-              Implementation&quot;.
-            </p>
-            <p className="mt-2">
-              <strong>Node colours:</strong> indigo = Knowledge Base, green/amber/red =
-              ready/pending/failed documents, slate = chunks.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Interaction</p>
-            <p>
-              <strong>Hover</strong> a node to highlight its neighbours; hover an edge to see both
-              endpoints. <strong>Click</strong> for a detail panel. <strong>Drag</strong> nodes to
-              rearrange, <strong>scroll</strong> to zoom.
-            </p>
-            <p className="mt-2 text-xs">
-              Use the <strong>View</strong> toggle below to switch between Structure, Embedded, and
-              Embedding space. The ⓘ next to each toggle explains what that view shows.
-            </p>
-          </FieldHelp>
-        </span>
-      </div>
+      <SectionCard
+        title={
+          <span className="flex items-center gap-1.5">
+            Knowledge Graph
+            <FieldHelp
+              title="Knowledge Graph"
+              ariaLabel="About the knowledge graph"
+              contentClassName="w-96"
+            >
+              <p>
+                A <strong>knowledge graph</strong> is a visual map of how your knowledge base is
+                structured. Each circle is a <strong>node</strong> (the Knowledge Base hub, a
+                document, or a chunk) and the lines between them are <strong>edges</strong> that
+                describe relationships — e.g. &quot;contains (12 chunks)&quot; or &quot;section:
+                Implementation&quot;.
+              </p>
+              <p className="mt-2">
+                <strong>Node colours:</strong> indigo = Knowledge Base, green/amber/red =
+                ready/pending/failed documents, slate = chunks.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Interaction</p>
+              <p>
+                <strong>Hover</strong> a node to highlight its neighbours; hover an edge to see both
+                endpoints. <strong>Click</strong> for a detail panel. <strong>Drag</strong> nodes to
+                rearrange, <strong>scroll</strong> to zoom.
+              </p>
+              <p className="mt-2 text-xs">
+                Use the <strong>View</strong> toggle below to switch between Structure, Embedded,
+                and Embedding space. The ⓘ next to each toggle explains what that view shows.
+              </p>
+            </FieldHelp>
+          </span>
+        }
+      >
+        <div className="space-y-4">
+          {/* View toggle: Structure / Embedded / Embedding space */}
+          {viewToggle}
 
-      {/* View toggle: Structure / Embedded / Embedding space */}
-      {viewToggle}
-
-      {graphContent}
+          {graphContent}
+        </div>
+      </SectionCard>
 
       {/* Node detail dialog */}
       <Dialog open={selectedNode !== null} onOpenChange={(open) => !open && setSelectedNode(null)}>

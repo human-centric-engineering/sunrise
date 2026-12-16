@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   ProviderModelForm,
@@ -16,6 +15,8 @@ import {
   type ProviderModelLifecycleData,
   type ProviderModelUsesData,
 } from '@/components/admin/orchestration/provider-model-uses';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 /** The model route's answer: the row, plus its lifecycle and uses (§136 t-1065). */
 type EditModelData = ProviderModelData & {
@@ -51,30 +52,21 @@ export default async function EditProviderModelPage({ params, searchParams }: Pr
           Model created successfully. You can now edit its details below.
         </div>
       )}
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/providers?tab=models" className="hover:underline">
-          Provider Models
-        </Link>
-        {' / '}
-        <span>{model.name}</span>
-      </nav>
 
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">Edit: {model.name}</h1>
-        <p className="text-muted-foreground text-sm">
-          Update this model&apos;s characteristics.{' '}
-          {model.isDefault && (
-            <span className="text-tone-warning-foreground">
-              This is a seed-managed model — editing it will make it admin-managed and future
-              re-seeds will skip this row.
-            </span>
-          )}
-        </p>
-      </header>
+      <BreadcrumbLabel segment={id} label={model.name} />
+      <PageHeader
+        description={
+          <>
+            Update this model&apos;s characteristics.{' '}
+            {model.isDefault && (
+              <span className="text-tone-warning-foreground">
+                This is a seed-managed model — editing it will make it admin-managed and future
+                re-seeds will skip this row.
+              </span>
+            )}
+          </>
+        }
+      />
 
       <SharedSettingsReadOnlyNotice />
 

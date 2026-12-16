@@ -97,7 +97,7 @@ describe('NewAgentPage', () => {
     expect(metadata.description).toBe('Create a new AI agent.');
   });
 
-  it('calls the three prefetch helpers and renders the breadcrumb plus AgentForm in create mode', async () => {
+  it('calls the three prefetch helpers and renders AgentForm in create mode, with no breadcrumb of its own', async () => {
     const providers: (AiProviderConfig & { apiKeyPresent?: boolean })[] = [
       {
         id: 'p1',
@@ -137,16 +137,9 @@ describe('NewAgentPage', () => {
     expect(getAgentModels).toHaveBeenCalledTimes(1);
     expect(getEffectiveAgentDefaults).toHaveBeenCalledWith({ provider: '', model: '' });
 
-    // Breadcrumb renders the two intermediate links plus the "New" leaf.
-    expect(screen.getByRole('link', { name: /^AI Orchestration$/ })).toHaveAttribute(
-      'href',
-      '/admin/orchestration'
-    );
-    expect(screen.getByRole('link', { name: /^Agents$/ })).toHaveAttribute(
-      'href',
-      '/admin/orchestration/agents'
-    );
-    expect(screen.getByText('New')).toBeInTheDocument();
+    // The header strip holds the trail and names the page (#1444).
+    expect(screen.queryByRole('link', { name: /^AI Orchestration$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Agents$/ })).not.toBeInTheDocument();
 
     // AgentForm receives mode="create" and the prefetched data inline.
     const form = screen.getByTestId('agent-form');

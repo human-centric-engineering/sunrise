@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { ConversationTags } from '@/components/admin/orchestration/conversation-tags';
 import {
@@ -9,6 +8,9 @@ import {
 import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export const metadata: Metadata = {
   title: 'Conversation · AI Orchestration',
@@ -67,54 +69,53 @@ export default async function ConversationDetailPage({
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Conversations</span>
-        {' / '}
-        <span className="text-foreground">{conversation.title ?? 'Untitled'}</span>
-      </nav>
+      <BreadcrumbLabel segment={id} label={conversation.title ?? 'Untitled conversation'} />
 
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          {conversation.title ?? 'Untitled conversation'}{' '}
-          <FieldHelp
-            title="What is a conversation?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              A conversation is a recorded session between a user and an agent. It contains the
-              complete message history — user prompts, assistant responses, and tool call results —
-              giving you a full trace of how the agent reasoned and acted.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How to read it</p>
-            <p>
-              Messages appear chronologically. Tool-call messages show which capability was invoked
-              and what data came back. Each message includes token counts and timestamps.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              Review the full message trace, inspect tool calls, and understand how the agent
-              handled this interaction.
-            </p>
-          </FieldHelp>
-        </h1>
-        <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-4 text-sm">
-          {conversation.agent && <span>Agent: {conversation.agent.name}</span>}
-          <span>Created: {new Date(conversation.createdAt).toLocaleDateString()}</span>
-          <span>{conversation._count?.messages ?? messages.length} messages</span>
+      <PageHeader
+        description={
+          <span className="flex flex-wrap gap-x-4">
+            {conversation.agent && <span>Agent: {conversation.agent.name}</span>}
+            <span>Created: {new Date(conversation.createdAt).toLocaleDateString()}</span>
+            <span>{conversation._count?.messages ?? messages.length} messages</span>
+          </span>
+        }
+        help={{
+          title: 'What is a conversation?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                A conversation is a recorded session between a user and an agent. It contains the
+                complete message history — user prompts, assistant responses, and tool call results
+                — giving you a full trace of how the agent reasoned and acted.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How to read it</p>
+              <p>
+                Messages appear chronologically. Tool-call messages show which capability was
+                invoked and what data came back. Each message includes token counts and timestamps.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                Review the full message trace, inspect tool calls, and understand how the agent
+                handled this interaction.
+              </p>
+            </>
+          ),
+        }}
+      />
+
+      <SectionCard as="div">
+        <div className="flex items-center gap-2">
+          <span className="text-muted-foreground text-sm">Tags:</span>
+          <ConversationTags
+            conversationId={conversation.id}
+            initialTags={conversation.tags ?? []}
+          />
         </div>
-      </header>
-
-      <div className="flex items-center gap-2">
-        <span className="text-muted-foreground text-sm">Tags:</span>
-        <ConversationTags conversationId={conversation.id} initialTags={conversation.tags ?? []} />
-      </div>
+      </SectionCard>
 
       {conversation.channel && (
-        <div className="bg-muted/30 rounded-lg border p-4">
+        <div className="bg-card rounded-xl border p-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <h3 className="text-sm font-medium">

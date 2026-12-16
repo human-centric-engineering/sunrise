@@ -19,7 +19,6 @@ import {
   type CapabilityUsage,
 } from '@/components/admin/orchestration/top-capabilities-panel';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
-import { AccessExplainerLink } from '@/components/admin/access-explainer/access-explainer-link';
 import { API } from '@/lib/api/endpoints';
 import { logger } from '@/lib/logging';
 import { adminPageViewerTier } from '@/lib/auth/admin-page-viewer';
@@ -27,6 +26,9 @@ import { loadServerData } from '@/lib/api/server-load';
 import type { BudgetAlert, CostSummary } from '@/lib/orchestration/llm/cost-reports';
 import { getSetupState } from '@/lib/orchestration/setup-state';
 import type { ModelInfo } from '@/lib/orchestration/llm/types';
+import { getTranslations } from 'next-intl/server';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { ACCESS_EXPLAINER_PAGE } from '@/lib/auth/admin-tier';
 
 export const metadata: Metadata = {
   title: 'AI Orchestration',
@@ -234,18 +236,17 @@ export default async function OrchestrationDashboardPage() {
   const todayCostUsd = costSummary ? costSummary.totals.today - costSummary.ownKey.today : null;
   const trend = costSummary?.trend ?? null;
 
+  const tAccess = await getTranslations('admin.access.page');
+
   return (
     <div className="space-y-6">
-      <header className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">AI Orchestration</h1>
-          <p className="text-muted-foreground text-sm">
-            Operational overview — agents, spend, and activity.
-          </p>
-          <AccessExplainerLink className="mt-1" />
-        </div>
-        {setupState && <SetupWizardLauncher forceOpen={!setupState.hasProvider} />}
-      </header>
+      <PageHeader
+        description="Operational overview — agents, spend, and activity."
+        links={[{ label: tAccess('linkAction'), href: ACCESS_EXPLAINER_PAGE }]}
+        action={
+          setupState ? <SetupWizardLauncher forceOpen={!setupState.hasProvider} /> : undefined
+        }
+      />
 
       {setupState && <SetupRequiredBanner hasProvider={setupState.hasProvider} />}
 

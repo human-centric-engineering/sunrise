@@ -82,6 +82,8 @@ import { ExecutionStatusSynopsis } from '@/components/admin/orchestration/execut
 import { RerunExecutionDialog } from '@/components/admin/orchestration/rerun-execution-dialog';
 import type { ExecutionTraceEntry } from '@/types/orchestration';
 import { supervisorReportSchema } from '@/lib/validations/orchestration';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { Note } from '@/components/admin/page-parts/note';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1018,15 +1020,17 @@ export function ExecutionDetailView({
           a full reload to refresh the live-poll hook against the new
           execution's status. */}
       {execution.parentExecutionId && (
-        <p className="text-muted-foreground text-xs" data-testid="execution-parent-breadcrumb">
-          Re-run of execution{' '}
-          <a
-            href={`/admin/orchestration/executions/${execution.parentExecutionId}`}
-            className="hover:text-foreground underline underline-offset-2"
-          >
-            {execution.parentExecutionId.slice(0, 8)}…
-          </a>
-        </p>
+        <Note>
+          <p data-testid="execution-parent-breadcrumb">
+            Re-run of execution{' '}
+            <a
+              href={`/admin/orchestration/executions/${execution.parentExecutionId}`}
+              className="hover:text-foreground underline underline-offset-2"
+            >
+              {execution.parentExecutionId.slice(0, 8)}…
+            </a>
+          </p>
+        </Note>
       )}
 
       {/* Action result banner */}
@@ -1404,11 +1408,10 @@ export function ExecutionDetailView({
       />
 
       {/* Step timeline */}
-      <section aria-label="Execution trace" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Step Timeline</h2>
-          <ExecutionTraceFilters trace={displayTrace} active={filter} onChange={setFilter} />
-        </div>
+      <SectionCard
+        title="Step Timeline"
+        action={<ExecutionTraceFilters trace={displayTrace} active={filter} onChange={setFilter} />}
+      >
         {displayTrace.length === 0 ? (
           <p className="text-muted-foreground py-4 text-sm">No trace entries recorded.</p>
         ) : filteredTrace.length === 0 ? (
@@ -1468,7 +1471,7 @@ export function ExecutionDetailView({
             })}
           </div>
         )}
-      </section>
+      </SectionCard>
 
       {/* ─── Reject Dialog ───────────────────────────────────────────────── */}
       <AlertDialog open={rejectDialogOpen} onOpenChange={rejectDialog.onOpenChange}>

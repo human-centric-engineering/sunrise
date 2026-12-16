@@ -56,6 +56,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { promptRowSchema, type PromptRow, type McpPromptArgumentSpec } from '@/lib/validations/mcp';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface CreateForm {
   name: string;
@@ -429,7 +430,7 @@ export function McpPromptsList({ initialPrompts }: McpPromptsListProps) {
 
       {/* Table */}
       {!isEmpty && (
-        <div className="rounded-md border">
+        <TableCard label="Prompts">
           <Table>
             <TableHeader>
               <TableRow>
@@ -537,7 +538,7 @@ export function McpPromptsList({ initialPrompts }: McpPromptsListProps) {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </TableCard>
       )}
     </div>
   );

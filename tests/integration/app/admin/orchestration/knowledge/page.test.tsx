@@ -97,7 +97,7 @@ describe('KnowledgeBasePage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "Knowledge Base" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_DOCUMENTS));
 
@@ -105,7 +105,7 @@ describe('KnowledgeBasePage (server component)', () => {
 
     render(await KnowledgeBasePage());
 
-    expect(screen.getByRole('heading', { name: /^knowledge base$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders document names and status badges', async () => {
@@ -130,7 +130,7 @@ describe('KnowledgeBasePage (server component)', () => {
 
     render(await KnowledgeBasePage());
 
-    expect(screen.getByRole('heading', { name: /^knowledge base$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/no documents yet/i)).toBeInTheDocument();
   });
 

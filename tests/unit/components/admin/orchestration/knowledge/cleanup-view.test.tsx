@@ -195,6 +195,7 @@ vi.mock('@/components/admin/orchestration/knowledge/pending-change-modal', () =>
 
 import { apiClient } from '@/lib/api/client';
 import { useCleanupEditLock, type CleanupLockState } from '@/lib/hooks/use-cleanup-edit-lock';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -285,9 +286,10 @@ describe('CleanupView', () => {
 
   // ── Badge labels ─────────────────────────────────────────────────────────────
 
-  it('renders the document name in the heading', () => {
-    render(<CleanupView {...BASE_PROPS} />);
-    expect(screen.getByRole('heading', { name: DOC_NAME })).toBeInTheDocument();
+  it('draws no title of its own: the header strip names the document (#1444)', () => {
+    renderWithStrip(<CleanupView {...BASE_PROPS} />);
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()[BASE_PROPS.documentId]).toBe(DOC_NAME);
   });
 
   it('renders "Medium" badge for sizeClass="medium"', () => {

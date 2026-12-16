@@ -43,6 +43,7 @@ import { APIClientError, apiErrorFromResponse } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 // ─── Option types passed from the server page ───────────────────────────────
 
@@ -722,32 +723,34 @@ export function RunCreateForm({
 
       <SaveError failure={save.failure} />
 
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-xs">
-          <strong>{heuristicCount}</strong> heuristic, <strong>{judgeCount}</strong> judge agent
-          {judgeCount === 1 ? '' : 's'} selected. Dataset:{' '}
-          <strong>{chosenDataset?.caseCount ?? 0}</strong> cases. Judge cost is metered per case on
-          the judge agent itself — see costs on each judge&apos;s page.
-        </p>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => router.back()}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={isSubmitting || selectedMetrics.length === 0}>
-            {isSubmitting ? (
-              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
-            ) : (
-              <Play className="mr-1.5 h-4 w-4" aria-hidden />
-            )}
-            Queue run
-          </Button>
+      <SectionCard as="div">
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-muted-foreground text-xs">
+            <strong>{heuristicCount}</strong> heuristic, <strong>{judgeCount}</strong> judge agent
+            {judgeCount === 1 ? '' : 's'} selected. Dataset:{' '}
+            <strong>{chosenDataset?.caseCount ?? 0}</strong> cases. Judge cost is metered per case
+            on the judge agent itself — see costs on each judge&apos;s page.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => router.back()}
+              disabled={isSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSubmitting || selectedMetrics.length === 0}>
+              {isSubmitting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
+              ) : (
+                <Play className="mr-1.5 h-4 w-4" aria-hidden />
+              )}
+              Queue run
+            </Button>
+          </div>
         </div>
-      </div>
+      </SectionCard>
     </form>
   );
 }

@@ -49,6 +49,7 @@ import { useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useTimeout } from '@/lib/hooks/use-timeout';
 import { ProviderTestButton } from '@/components/admin/orchestration/provider-test-button';
 import type { AiProviderConfig } from '@/types/prisma';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 type Flavor =
   | 'anthropic'
@@ -629,10 +630,9 @@ export function ProviderForm({ mode, provider }: ProviderFormProps) {
       className="space-y-6"
     >
       {/* Sticky action bar, with the save error under it so it stays in view */}
-      <div className="bg-background/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
+      <div className="bg-canvas/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-semibold">{isEdit ? provider?.name : 'New provider'}</h1>
             {isEdit && <p className="text-muted-foreground font-mono text-xs">{provider?.slug}</p>}
           </div>
           <div className="flex items-center gap-2">
@@ -668,289 +668,301 @@ export function ProviderForm({ mode, provider }: ProviderFormProps) {
         />
       </div>
 
-      {/* Flavor selector */}
-      <div>
-        <Label className="mb-2 block">
-          Provider flavor{' '}
-          <FieldHelp title="Pick your backend" contentClassName="w-80">
-            Which LLM backend this config talks to. Pick a named provider (Anthropic, OpenAI, Groq,
-            Together AI, etc.) for automatic base URL and env var defaults, or use &ldquo;Other
-            (OpenAI-Compatible)&rdquo; for custom endpoints like LM Studio, vLLM, or private
-            deployments. Ollama runs open-source models locally with no API key needed.
-            <p className="mt-2 text-xs">
-              <strong>Note:</strong> Anthropic (Claude) does not offer an embeddings API. For
-              knowledge base vector search, add a Voyage AI or OpenAI provider alongside Anthropic.
-            </p>
-          </FieldHelp>
-        </Label>
-        <div role="radiogroup" aria-label="Provider flavor" className="space-y-4">
-          {FLAVOR_GROUPS.map((group) => {
-            const groupFlavors = FLAVORS.filter((f) => f.group === group.key);
-            if (groupFlavors.length === 0) return null;
-            return (
-              <div key={group.key}>
-                <div className="mb-2">
-                  <h4 className="text-sm font-medium">{group.label}</h4>
-                  <p className="text-muted-foreground text-xs">{group.description}</p>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {groupFlavors.map((f) => {
-                    const selected = currentFlavor === f.id;
-                    return (
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        key={f.id}
-                        onClick={() => handleFlavorChange(f.id)}
-                        className={`rounded-lg border p-3 text-left transition ${
-                          selected
-                            ? 'border-primary bg-primary/5 ring-primary ring-1'
-                            : 'hover:border-primary/50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-block h-3 w-3 rounded-full border ${
-                              selected ? 'border-primary bg-primary' : 'border-muted-foreground/40'
-                            }`}
-                          />
-                          <span className="font-medium">{f.label}</span>
-                        </div>
-                        <p className="text-muted-foreground mt-1 text-xs">{f.description}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Name */}
-      <div className="grid gap-2">
-        <Label htmlFor="name">
-          Name{' '}
-          <FieldHelp title="Display name">
-            A friendly label for this provider, shown on the dashboard, in agent settings, and in
-            cost reports. Pick something your team will recognise — e.g. &ldquo;Anthropic
-            Production&rdquo; or &ldquo;Local Ollama&rdquo;. Default: matches the selected type.
-          </FieldHelp>
-        </Label>
-        <Input id="name" {...register('name')} placeholder={flavorMeta.defaultName} />
-        {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
-      </div>
-
-      {/* Slug */}
-      <div className="grid gap-2">
-        <Label htmlFor="slug">
-          Slug{' '}
-          <FieldHelp title="URL-safe identifier">
-            Stable id used by agents and API calls. Change with care — existing agents reference
-            this slug.
-          </FieldHelp>
-        </Label>
-        <Input
-          id="slug"
-          {...register('slug')}
-          onChange={(e) => {
-            setSlugTouched(true);
-            setValue('slug', e.target.value, { shouldValidate: true });
-          }}
-          disabled={isEdit}
-          className="font-mono"
-          placeholder={flavorMeta.defaultSlug}
-        />
-        {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
-        {isEdit && (
-          <p className="text-muted-foreground text-xs">Slug cannot be changed after creation.</p>
-        )}
-      </div>
-
-      {/* Base URL — shown for openai | ollama | openai-compatible */}
-      {flavorMeta.showBaseUrl && (
-        <div className="grid gap-2">
-          <Label htmlFor="baseUrl">
-            Base URL{' '}
-            <FieldHelp title="API root">
-              The root URL the client will POST to. For Ollama this is typically{' '}
-              <code>http://localhost:11434/v1</code>. For OpenAI-compatible services, copy it from
-              the provider&apos;s docs.
-            </FieldHelp>
-          </Label>
-          <Input
-            id="baseUrl"
-            {...register('baseUrl')}
-            placeholder={flavorMeta.defaultBaseUrl ?? 'https://api.example.com/v1'}
-            className="font-mono text-xs"
-          />
-          {errors.baseUrl && <p className="text-destructive text-xs">{errors.baseUrl.message}</p>}
-        </div>
-      )}
-
-      {/* API key env var — shown for anthropic | openai | openai-compatible */}
-      {flavorMeta.showApiKeyEnvVar && (
-        <div className="grid gap-2">
-          <Label htmlFor="apiKeyEnvVar">
-            API key env var{' '}
-            <FieldHelp title="Env var name — not the key itself">
-              Name of the environment variable that holds your API key (e.g.{' '}
-              <code>ANTHROPIC_API_KEY</code>). The UI never stores the key itself — just this name.
-              The backend reads <code>process.env[…]</code> at request time.
-            </FieldHelp>
-          </Label>
-          <div className="flex items-center gap-2">
-            <Input
-              id="apiKeyEnvVar"
-              {...register('apiKeyEnvVar')}
-              placeholder={flavorMeta.defaultApiKeyEnvVar ?? 'MY_API_KEY'}
-              className="font-mono text-xs"
-            />
-            {apiKeyPresent === true && (
-              <span
-                className="text-tone-success-foreground flex items-center gap-1 text-xs"
-                title="Env var is set on the server"
-              >
-                <Check className="h-4 w-4" /> set
-              </span>
-            )}
-            {apiKeyPresent === false && (
-              <span
-                className="text-tone-danger-foreground flex items-center gap-1 text-xs"
-                title="Env var not set on the server"
-              >
-                <X className="h-4 w-4" /> missing
-              </span>
-            )}
-          </div>
-          {errors.apiKeyEnvVar && (
-            <p className="text-destructive text-xs">{errors.apiKeyEnvVar.message}</p>
-          )}
-          {apiKeyPresent === false && (
-            <p className="text-tone-danger-foreground text-xs">
-              Set this env var on the server to activate this provider.
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Active */}
-      <div className="flex items-center justify-between rounded-md border p-3">
-        <div>
-          <Label htmlFor="isActive" className="text-sm font-medium">
-            Active{' '}
-            <FieldHelp title="Enable this provider">
-              Inactive providers stay in the list but are skipped when resolving agents. Flip off to
-              pause a backend without deleting its config.
-            </FieldHelp>
-          </Label>
-        </div>
-        <Switch
-          id="isActive"
-          checked={watch('isActive')}
-          onCheckedChange={(checked) => setValue('isActive', checked)}
-        />
-      </div>
-
-      {/* Trusted with confidential content (§130). A local provider always is. */}
-      {!flavorMeta.isLocal && (
-        <div className="flex items-center justify-between rounded-md border p-3">
+      <SectionCard as="div">
+        <div className="space-y-6">
+          {/* Flavor selector */}
           <div>
-            <Label htmlFor="trustedForConfidential" className="text-sm font-medium">
-              Trusted with confidential content{' '}
-              <FieldHelp title="Trusted with confidential content">
-                Tick this when your agreement with this provider covers confidential content, such
-                as a health or HR matter or a client&apos;s unannounced plans. An agent whose
-                confidential-content policy is &ldquo;trusted or local providers only&rdquo; then
-                sends a message holding that content here; to any other provider it is refused.
-                Local providers always count as trusted. Leave it off if you are not sure: nothing
-                else changes.
+            <Label className="mb-2 block">
+              Provider flavor{' '}
+              <FieldHelp title="Pick your backend" contentClassName="w-80">
+                Which LLM backend this config talks to. Pick a named provider (Anthropic, OpenAI,
+                Groq, Together AI, etc.) for automatic base URL and env var defaults, or use
+                &ldquo;Other (OpenAI-Compatible)&rdquo; for custom endpoints like LM Studio, vLLM,
+                or private deployments. Ollama runs open-source models locally with no API key
+                needed.
+                <p className="mt-2 text-xs">
+                  <strong>Note:</strong> Anthropic (Claude) does not offer an embeddings API. For
+                  knowledge base vector search, add a Voyage AI or OpenAI provider alongside
+                  Anthropic.
+                </p>
               </FieldHelp>
             </Label>
+            <div role="radiogroup" aria-label="Provider flavor" className="space-y-4">
+              {FLAVOR_GROUPS.map((group) => {
+                const groupFlavors = FLAVORS.filter((f) => f.group === group.key);
+                if (groupFlavors.length === 0) return null;
+                return (
+                  <div key={group.key}>
+                    <div className="mb-2">
+                      <h4 className="text-sm font-medium">{group.label}</h4>
+                      <p className="text-muted-foreground text-xs">{group.description}</p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {groupFlavors.map((f) => {
+                        const selected = currentFlavor === f.id;
+                        return (
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            key={f.id}
+                            onClick={() => handleFlavorChange(f.id)}
+                            className={`rounded-lg border p-3 text-left transition ${
+                              selected
+                                ? 'border-primary bg-primary/5 ring-primary ring-1'
+                                : 'hover:border-primary/50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-block h-3 w-3 rounded-full border ${
+                                  selected
+                                    ? 'border-primary bg-primary'
+                                    : 'border-muted-foreground/40'
+                                }`}
+                              />
+                              <span className="font-medium">{f.label}</span>
+                            </div>
+                            <p className="text-muted-foreground mt-1 text-xs">{f.description}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <Switch
-            id="trustedForConfidential"
-            checked={watch('trustedForConfidential')}
-            onCheckedChange={(checked) => setValue('trustedForConfidential', checked)}
-          />
-        </div>
-      )}
 
-      {/* Advanced settings — collapsible */}
-      <div className="rounded-md border">
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 p-3 text-sm font-medium"
-          onClick={() => setAdvancedOpen(!advancedOpen)}
-          aria-expanded={advancedOpen}
-        >
-          {advancedOpen ? (
-            <ChevronDown className="h-4 w-4" />
-          ) : (
-            <ChevronRight className="h-4 w-4" />
+          {/* Name */}
+          <div className="grid gap-2">
+            <Label htmlFor="name">
+              Name{' '}
+              <FieldHelp title="Display name">
+                A friendly label for this provider, shown on the dashboard, in agent settings, and
+                in cost reports. Pick something your team will recognise — e.g. &ldquo;Anthropic
+                Production&rdquo; or &ldquo;Local Ollama&rdquo;. Default: matches the selected type.
+              </FieldHelp>
+            </Label>
+            <Input id="name" {...register('name')} placeholder={flavorMeta.defaultName} />
+            {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
+          </div>
+
+          {/* Slug */}
+          <div className="grid gap-2">
+            <Label htmlFor="slug">
+              Slug{' '}
+              <FieldHelp title="URL-safe identifier">
+                Stable id used by agents and API calls. Change with care — existing agents reference
+                this slug.
+              </FieldHelp>
+            </Label>
+            <Input
+              id="slug"
+              {...register('slug')}
+              onChange={(e) => {
+                setSlugTouched(true);
+                setValue('slug', e.target.value, { shouldValidate: true });
+              }}
+              disabled={isEdit}
+              className="font-mono"
+              placeholder={flavorMeta.defaultSlug}
+            />
+            {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
+            {isEdit && (
+              <p className="text-muted-foreground text-xs">
+                Slug cannot be changed after creation.
+              </p>
+            )}
+          </div>
+
+          {/* Base URL — shown for openai | ollama | openai-compatible */}
+          {flavorMeta.showBaseUrl && (
+            <div className="grid gap-2">
+              <Label htmlFor="baseUrl">
+                Base URL{' '}
+                <FieldHelp title="API root">
+                  The root URL the client will POST to. For Ollama this is typically{' '}
+                  <code>http://localhost:11434/v1</code>. For OpenAI-compatible services, copy it
+                  from the provider&apos;s docs.
+                </FieldHelp>
+              </Label>
+              <Input
+                id="baseUrl"
+                {...register('baseUrl')}
+                placeholder={flavorMeta.defaultBaseUrl ?? 'https://api.example.com/v1'}
+                className="font-mono text-xs"
+              />
+              {errors.baseUrl && (
+                <p className="text-destructive text-xs">{errors.baseUrl.message}</p>
+              )}
+            </div>
           )}
-          Advanced settings
-        </button>
-        {advancedOpen && (
-          <div className="space-y-4 border-t px-3 pt-3 pb-4">
-            <div className="grid gap-2">
-              <Label htmlFor="timeoutMs">
-                Timeout (ms){' '}
-                <FieldHelp title="Request timeout">
-                  Maximum time in milliseconds to wait for a response from this provider. Leave
-                  empty to use the system default.
-                </FieldHelp>
-              </Label>
-              <Input
-                id="timeoutMs"
-                type="number"
-                {...register('timeoutMs', { valueAsNumber: true })}
-                placeholder="e.g. 30000"
-                className="font-mono text-xs"
-                min={1000}
-                max={300000}
-              />
-              {errors.timeoutMs && (
-                <p className="text-destructive text-xs">{errors.timeoutMs.message}</p>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="maxRetries">
-                Max retries{' '}
-                <FieldHelp title="Automatic retries">
-                  Number of automatic retries on transient failures (network errors, 5xx responses).
-                  Leave empty to use the system default.
-                </FieldHelp>
-              </Label>
-              <Input
-                id="maxRetries"
-                type="number"
-                {...register('maxRetries', { valueAsNumber: true })}
-                placeholder="e.g. 3"
-                className="font-mono text-xs"
-                min={0}
-                max={10}
-              />
-              {errors.maxRetries && (
-                <p className="text-destructive text-xs">{errors.maxRetries.message}</p>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
 
-      {/* Test connection — edit only (create mode has no id yet) */}
-      {isEdit && provider && (
-        <div className="rounded-md border p-4">
-          <p className="mb-2 text-sm font-medium">Test connection</p>
-          <p className="text-muted-foreground mb-3 text-xs">
-            Calls the provider&apos;s list-models endpoint and reports back. Errors are sanitized —
-            check the server logs for upstream detail.
-          </p>
-          <ProviderTestButton providerId={provider.id} />
+          {/* API key env var — shown for anthropic | openai | openai-compatible */}
+          {flavorMeta.showApiKeyEnvVar && (
+            <div className="grid gap-2">
+              <Label htmlFor="apiKeyEnvVar">
+                API key env var{' '}
+                <FieldHelp title="Env var name — not the key itself">
+                  Name of the environment variable that holds your API key (e.g.{' '}
+                  <code>ANTHROPIC_API_KEY</code>). The UI never stores the key itself — just this
+                  name. The backend reads <code>process.env[…]</code> at request time.
+                </FieldHelp>
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="apiKeyEnvVar"
+                  {...register('apiKeyEnvVar')}
+                  placeholder={flavorMeta.defaultApiKeyEnvVar ?? 'MY_API_KEY'}
+                  className="font-mono text-xs"
+                />
+                {apiKeyPresent === true && (
+                  <span
+                    className="text-tone-success-foreground flex items-center gap-1 text-xs"
+                    title="Env var is set on the server"
+                  >
+                    <Check className="h-4 w-4" /> set
+                  </span>
+                )}
+                {apiKeyPresent === false && (
+                  <span
+                    className="text-tone-danger-foreground flex items-center gap-1 text-xs"
+                    title="Env var not set on the server"
+                  >
+                    <X className="h-4 w-4" /> missing
+                  </span>
+                )}
+              </div>
+              {errors.apiKeyEnvVar && (
+                <p className="text-destructive text-xs">{errors.apiKeyEnvVar.message}</p>
+              )}
+              {apiKeyPresent === false && (
+                <p className="text-tone-danger-foreground text-xs">
+                  Set this env var on the server to activate this provider.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Active */}
+          <div className="flex items-center justify-between rounded-md border p-3">
+            <div>
+              <Label htmlFor="isActive" className="text-sm font-medium">
+                Active{' '}
+                <FieldHelp title="Enable this provider">
+                  Inactive providers stay in the list but are skipped when resolving agents. Flip
+                  off to pause a backend without deleting its config.
+                </FieldHelp>
+              </Label>
+            </div>
+            <Switch
+              id="isActive"
+              checked={watch('isActive')}
+              onCheckedChange={(checked) => setValue('isActive', checked)}
+            />
+          </div>
+
+          {/* Trusted with confidential content (§130). A local provider always is. */}
+          {!flavorMeta.isLocal && (
+            <div className="flex items-center justify-between rounded-md border p-3">
+              <div>
+                <Label htmlFor="trustedForConfidential" className="text-sm font-medium">
+                  Trusted with confidential content{' '}
+                  <FieldHelp title="Trusted with confidential content">
+                    Tick this when your agreement with this provider covers confidential content,
+                    such as a health or HR matter or a client&apos;s unannounced plans. An agent
+                    whose confidential-content policy is &ldquo;trusted or local providers
+                    only&rdquo; then sends a message holding that content here; to any other
+                    provider it is refused. Local providers always count as trusted. Leave it off if
+                    you are not sure: nothing else changes.
+                  </FieldHelp>
+                </Label>
+              </div>
+              <Switch
+                id="trustedForConfidential"
+                checked={watch('trustedForConfidential')}
+                onCheckedChange={(checked) => setValue('trustedForConfidential', checked)}
+              />
+            </div>
+          )}
+
+          {/* Advanced settings — collapsible */}
+          <div className="rounded-md border">
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 p-3 text-sm font-medium"
+              onClick={() => setAdvancedOpen(!advancedOpen)}
+              aria-expanded={advancedOpen}
+            >
+              {advancedOpen ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+              Advanced settings
+            </button>
+            {advancedOpen && (
+              <div className="space-y-4 border-t px-3 pt-3 pb-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="timeoutMs">
+                    Timeout (ms){' '}
+                    <FieldHelp title="Request timeout">
+                      Maximum time in milliseconds to wait for a response from this provider. Leave
+                      empty to use the system default.
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="timeoutMs"
+                    type="number"
+                    {...register('timeoutMs', { valueAsNumber: true })}
+                    placeholder="e.g. 30000"
+                    className="font-mono text-xs"
+                    min={1000}
+                    max={300000}
+                  />
+                  {errors.timeoutMs && (
+                    <p className="text-destructive text-xs">{errors.timeoutMs.message}</p>
+                  )}
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="maxRetries">
+                    Max retries{' '}
+                    <FieldHelp title="Automatic retries">
+                      Number of automatic retries on transient failures (network errors, 5xx
+                      responses). Leave empty to use the system default.
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="maxRetries"
+                    type="number"
+                    {...register('maxRetries', { valueAsNumber: true })}
+                    placeholder="e.g. 3"
+                    className="font-mono text-xs"
+                    min={0}
+                    max={10}
+                  />
+                  {errors.maxRetries && (
+                    <p className="text-destructive text-xs">{errors.maxRetries.message}</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Test connection — edit only (create mode has no id yet) */}
+          {isEdit && provider && (
+            <div className="rounded-md border p-4">
+              <p className="mb-2 text-sm font-medium">Test connection</p>
+              <p className="text-muted-foreground mb-3 text-xs">
+                Calls the provider&apos;s list-models endpoint and reports back. Errors are
+                sanitized — check the server logs for upstream detail.
+              </p>
+              <ProviderTestButton providerId={provider.id} />
+            </div>
+          )}
         </div>
-      )}
+      </SectionCard>
     </form>
   );
 }

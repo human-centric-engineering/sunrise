@@ -51,6 +51,7 @@ import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { McpScope, ALL_MCP_SCOPES } from '@/types/mcp';
 import { apiKeyRowSchema, type ApiKeyRow } from '@/lib/validations/mcp';
 import { z } from 'zod';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface McpKeysListProps {
   initialKeys: ApiKeyRow[];
@@ -370,7 +371,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
       <SaveError failure={listFailure.failure} />
 
       {/* Keys Table */}
-      <div className="rounded-md border">
+      <TableCard label="API keys">
         <Table>
           <TableHeader>
             <TableRow>
@@ -529,7 +530,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
     </div>
   );
 }

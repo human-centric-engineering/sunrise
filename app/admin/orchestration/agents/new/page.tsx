@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { AgentForm, type AgentProfileSummary } from '@/components/admin/orchestration/agent-form';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
@@ -10,6 +9,7 @@ import {
   getEffectiveAgentDefaults,
   getProviders,
 } from '@/lib/orchestration/prefetch-helpers';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'New agent · AI Orchestration',
@@ -43,17 +43,7 @@ export default async function NewAgentPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/agents" className="hover:underline">
-          Agents
-        </Link>
-        {' / '}
-        <span>New</span>
-      </nav>
+      <BreadcrumbLabel segment="new" label="New agent" />
 
       {!profiles.ok && <LoadFailedNotice what="agent profiles" />}
 

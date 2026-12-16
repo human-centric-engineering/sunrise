@@ -240,10 +240,13 @@ describe('ProvidersList', () => {
       expect(screen.getByRole('link', { name: /add your first provider/i })).toBeInTheDocument();
     });
 
-    it('renders "N providers configured" count', () => {
+    it('shows a card per provider and no count line on the background (#1444)', () => {
       render(<ProvidersList initialProviders={THREE_PROVIDERS} />);
 
-      expect(screen.getByText(/3 providers configured/i)).toBeInTheDocument();
+      expect(screen.getByText('Anthropic')).toBeInTheDocument();
+      expect(screen.getByText('OpenAI')).toBeInTheDocument();
+      expect(screen.getByText('Ollama')).toBeInTheDocument();
+      expect(screen.queryByText(/providers configured/i)).not.toBeInTheDocument();
     });
   });
 
@@ -873,7 +876,6 @@ describe('ProvidersList', () => {
       expect(screen.getByText('Anthropic')).toBeInTheDocument();
       expect(screen.getByText('OpenAI')).toBeInTheDocument();
       expect(screen.getByText('Ollama')).toBeInTheDocument();
-      expect(screen.getByText(/3 providers configured/i)).toBeInTheDocument();
     });
 
     it('hides the empty-state Add provider CTA but keeps the empty message', () => {

@@ -4,7 +4,6 @@ import { getTranslations } from 'next-intl/server';
 import type { PerModelRow } from '@/components/admin/orchestration/costs/cost-trend-chart';
 import { CostsView } from '@/components/admin/orchestration/costs/costs-view';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { adminPageViewerTier } from '@/lib/auth/admin-page-viewer';
 import { loadServerData, requireServerData, type LoadResult } from '@/lib/api/server-load';
@@ -16,6 +15,7 @@ import type {
   OrgUsageReport,
 } from '@/lib/orchestration/llm/cost-reports';
 import type { ModelInfo } from '@/lib/orchestration/llm/types';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Costs & Budget · AI Orchestration',
@@ -108,35 +108,35 @@ export default async function CostsPage() {
 
   return (
     <div className="space-y-8">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          Costs &amp; Budget{' '}
-          <FieldHelp
-            title="What is costs & budget?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              This tracks the dollar cost of every LLM API call your agents and workflows make. It
-              aggregates spending by agent, model, and time period so you can see where your AI
-              budget goes.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How it works</p>
-            <p>
-              Each API call records the token count and the model&apos;s per-token price. The system
-              totals these into daily, weekly, and monthly figures. Budget alerts fire when spending
-              crosses warning or critical thresholds you configure.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              View spend trends, per-agent and per-model breakdowns, configure alert thresholds, and
-              set default budget caps for new agents.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Spend for the rolling month, per-agent utilisation, and orchestration defaults.
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>Spend for the rolling month, per-agent utilisation, and orchestration defaults.</>
+        }
+        help={{
+          title: 'What is costs & budget?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                This tracks the dollar cost of every LLM API call your agents and workflows make. It
+                aggregates spending by agent, model, and time period so you can see where your AI
+                budget goes.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How it works</p>
+              <p>
+                Each API call records the token count and the model&apos;s per-token price. The
+                system totals these into daily, weekly, and monthly figures. Budget alerts fire when
+                spending crosses warning or critical thresholds you configure.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                View spend trends, per-agent and per-model breakdowns, configure alert thresholds,
+                and set default budget caps for new agents.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       {!perModel.ok && <LoadFailedNotice what="the per-model spend breakdown" />}
       {!modelsResponse.ok && <LoadFailedNotice what="the model registry" />}

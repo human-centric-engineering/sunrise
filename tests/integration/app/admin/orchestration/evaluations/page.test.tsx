@@ -111,7 +111,7 @@ describe('EvaluationsListPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders Evaluations heading and description', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     // Arrange
     await mockEndpoints({
       evaluations: () => Promise.resolve(apiSuccess(MOCK_EVALUATIONS, MOCK_META)),
@@ -125,7 +125,7 @@ describe('EvaluationsListPage (server component)', () => {
     render(await EvaluationsListPage());
 
     // Assert: headings present
-    expect(screen.getByRole('heading', { name: /^testing/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(
       screen.getByText(/evaluate agent quality and run a\/b experiments/i)
     ).toBeInTheDocument();

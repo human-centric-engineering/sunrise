@@ -32,15 +32,14 @@ vi.mock('@/lib/api/client', () => ({
 }));
 
 describe('NewAgentProfilePage (server component)', () => {
-  it('renders the create form and the breadcrumb back to the list', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     const { default: Page } = await import('@/app/admin/orchestration/agent-profiles/new/page');
 
     render(Page());
 
-    expect(screen.getByRole('heading', { name: /new agent profile/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     // Breadcrumb link back to the list.
-    const back = screen.getByRole('link', { name: /agent profiles/i });
-    expect(back).toHaveAttribute('href', '/admin/orchestration/agent-profiles');
+    expect(screen.queryByRole('link', { name: /agent profiles/i })).not.toBeInTheDocument();
     // CTA on the form is "Create profile" (create mode).
     expect(screen.getByRole('button', { name: /create profile/i })).toBeInTheDocument();
   });

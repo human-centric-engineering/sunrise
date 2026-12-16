@@ -15,6 +15,7 @@ import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import type { AiWorkflowWithVersion } from '@/types/orchestration';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'Edit workflow · AI Orchestration',
@@ -104,6 +105,7 @@ export default async function EditWorkflowPage({ params }: { params: Promise<{ i
 
   return (
     <div className="space-y-8">
+      <BreadcrumbLabel segment={id} label={workflow.name} />
       <OptionLoadFailures capabilities={capabilities} agents={agents} templates={templates} />
       <WorkflowBuilder
         mode="edit"
@@ -112,7 +114,6 @@ export default async function EditWorkflowPage({ params }: { params: Promise<{ i
         initialAgents={agents ?? []}
         initialTemplates={templates ?? []}
       />
-      <hr />
       <WorkflowSchedulesTab workflowId={workflow.id} />
     </div>
   );

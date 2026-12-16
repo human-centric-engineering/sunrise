@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
 
@@ -93,7 +93,7 @@ describe('EvaluationDetailPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders evaluation title as heading when found', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     // Arrange
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_EVALUATION));
@@ -105,9 +105,7 @@ describe('EvaluationDetailPage (server component)', () => {
     render(await EvaluationDetailPage({ params: Promise.resolve({ id: 'eval-edit-id' }) }));
 
     // Assert: evaluation title rendered as heading, fetched by id
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /my tone check/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toContain('eval-edit-id');
   });
 

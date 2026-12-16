@@ -73,6 +73,7 @@ import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { parseApiResponse } from '@/lib/api/parse-response';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 export interface WorkflowsTableProps {
   initialWorkflows: AiWorkflowListItem[];
@@ -319,39 +320,6 @@ export function WorkflowsTable({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-3">
-          <div className="relative max-w-sm flex-1">
-            {isLoading ? (
-              <Loader2 className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 animate-spin" />
-            ) : (
-              <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-            )}
-            <Input
-              placeholder="Search workflows..."
-              value={search}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <Tip label={showTemplates ? 'Hide template workflows' : 'Show template workflows'}>
-            <Button
-              variant={showTemplates ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => handleToggleTemplates(!showTemplates)}
-            >
-              Templates
-            </Button>
-          </Tip>
-        </div>
-        <Button asChild size="sm">
-          <Link href="/admin/orchestration/workflows/new">
-            <Plus className="mr-2 h-4 w-4" />
-            New workflow
-          </Link>
-        </Button>
-      </div>
-
       {listError && (
         <div className="border-destructive/50 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
           {listError}
@@ -359,7 +327,74 @@ export function WorkflowsTable({
       )}
       <SaveError failure={rowSave.failure} />
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Workflows"
+        toolbar={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-1 items-center gap-3">
+              <div className="relative max-w-sm flex-1">
+                {isLoading ? (
+                  <Loader2 className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 animate-spin" />
+                ) : (
+                  <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                )}
+                <Input
+                  placeholder="Search workflows..."
+                  value={search}
+                  onChange={(e) => handleSearch(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+              <Tip label={showTemplates ? 'Hide template workflows' : 'Show template workflows'}>
+                <Button
+                  variant={showTemplates ? 'secondary' : 'outline'}
+                  size="sm"
+                  onClick={() => handleToggleTemplates(!showTemplates)}
+                >
+                  Templates
+                </Button>
+              </Tip>
+            </div>
+            <Button asChild size="sm">
+              <Link href="/admin/orchestration/workflows/new">
+                <Plus className="mr-2 h-4 w-4" />
+                New workflow
+              </Link>
+            </Button>
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              Showing {workflows.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
+              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} workflows
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page + 1)}
+                disabled={meta.page >= meta.totalPages || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -535,37 +570,7 @@ export function WorkflowsTable({
             )}
           </TableBody>
         </Table>
-      </div>
-
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Showing {workflows.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
-          {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} workflows
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page + 1)}
-            disabled={meta.page >= meta.totalPages || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
+      </TableCard>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={deleteDialog.onOpenChange}>
         <AlertDialogContent>

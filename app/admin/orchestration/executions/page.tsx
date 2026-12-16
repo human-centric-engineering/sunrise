@@ -1,9 +1,7 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
-import Link from 'next/link';
 
 import { ExecutionsListView } from '@/components/admin/orchestration/executions-list-view';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { adminPageViewerTier } from '@/lib/auth/admin-page-viewer';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
@@ -13,6 +11,7 @@ import { getOrchestrationSettings } from '@/lib/orchestration/settings';
 import type { LiveEngineSnapshotView } from '@/components/admin/orchestration/live-engine-dashboard';
 import type { PaginationMeta } from '@/types/api';
 import type { ExecutionListItem } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Executions · AI Orchestration',
@@ -116,38 +115,36 @@ export default async function ExecutionsListPage({ searchParams }: PageProps) {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Executions</span>
-      </nav>
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Executions{' '}
-          <FieldHelp title="What are executions?" contentClassName="w-96 max-h-80 overflow-y-auto">
-            <p>
-              An execution is a single run of a workflow. It records every step the engine processed
-              — inputs, outputs, tokens, cost, and errors.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            {platform ? (
+      <PageHeader
+        description={
+          <>
+            {platform ? 'In-flight engine state plus past execution runs.' : 'Past execution runs.'}
+          </>
+        }
+        help={{
+          title: 'What are executions?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
               <p>
-                The cards above the table show in-flight engine state and auto-refresh every 5
-                seconds while this tab is in the foreground. The list below shows every execution —
-                click any row to inspect the step-by-step trace, or use the row menu to force-fail a
-                stuck run.
+                An execution is a single run of a workflow. It records every step the engine
+                processed — inputs, outputs, tokens, cost, and errors.
               </p>
-            ) : (
-              <p>{t('orgHelp')}</p>
-            )}
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          {platform ? 'In-flight engine state plus past execution runs.' : 'Past execution runs.'}
-        </p>
-      </header>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              {platform ? (
+                <p>
+                  The cards above the table show in-flight engine state and auto-refresh every 5
+                  seconds while this tab is in the foreground. The list below shows every execution
+                  — click any row to inspect the step-by-step trace, or use the row menu to
+                  force-fail a stuck run.
+                </p>
+              ) : (
+                <p>{t('orgHelp')}</p>
+              )}
+            </>
+          ),
+        }}
+      />
 
       {dropped.length > 0 && (
         <p role="status" className="bg-muted/40 rounded-md border px-4 py-3 text-sm">

@@ -433,24 +433,21 @@ describe('OrchestrationSettingsPage', () => {
     });
   });
 
-  // 7. Renders breadcrumb link to /admin/orchestration
-  it('renders breadcrumb link to /admin/orchestration', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     answer();
 
     render(await OrchestrationSettingsPage());
 
-    const link = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(link).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
   });
 
-  // 8. Renders h1 containing "Settings"
-  it('renders h1 heading containing "Settings"', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     answer();
 
     render(await OrchestrationSettingsPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Settings');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   // 9. Renders subtitle paragraph with exact copy

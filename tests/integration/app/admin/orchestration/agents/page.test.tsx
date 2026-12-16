@@ -98,7 +98,7 @@ describe('AgentsListPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders Agents heading and description', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     // Arrange
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_AGENTS, MOCK_META));
@@ -110,7 +110,7 @@ describe('AgentsListPage (server component)', () => {
     render(await AgentsListPage());
 
     // Assert: headings present
-    expect(screen.getByRole('heading', { name: /^agents$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(
       screen.getByText(/create, edit, duplicate, import\/export, and test/i)
     ).toBeInTheDocument();
@@ -141,7 +141,7 @@ describe('AgentsListPage (server component)', () => {
 
     render(await AgentsListPage());
 
-    expect(screen.getByRole('heading', { name: /^agents$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/no agents yet/i)).toBeInTheDocument();
   });
 

@@ -47,6 +47,7 @@ import { ClientDate } from '@/components/ui/client-date';
 import { createKnowledgeTagSchema } from '@/lib/validations/orchestration';
 import type { PaginationMeta } from '@/types/api';
 import type { KnowledgeTagListItem } from '@/types/orchestration';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 /**
  * Mirror of the slug regex from `createKnowledgeTagSchema`. Used to derive a
@@ -227,21 +228,24 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
 
   return (
     <>
-      {!readOnly && (
-        <div className="flex items-center justify-between gap-2">
-          <BulkDeleteUnusedButton
-            tags={tags}
-            onStart={listFailure.clear}
-            onFailure={(err) => listFailure.report(err, "Couldn't delete the unused tags")}
-            onRefresh={() => void refresh()}
-          />
-          <Button onClick={() => openForm({ kind: 'create' })}>New tag</Button>
-        </div>
-      )}
-
       <SaveError failure={listFailure.failure} />
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Knowledge tags"
+        toolbar={
+          !readOnly ? (
+            <div className="flex items-center justify-between gap-2">
+              <BulkDeleteUnusedButton
+                tags={tags}
+                onStart={listFailure.clear}
+                onFailure={(err) => listFailure.report(err, "Couldn't delete the unused tags")}
+                onRefresh={() => void refresh()}
+              />
+              <Button onClick={() => openForm({ kind: 'create' })}>New tag</Button>
+            </div>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -349,7 +353,7 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       <CreateOrEditDialog
         // Re-mount when transitioning between tags (or between create/edit/closed)

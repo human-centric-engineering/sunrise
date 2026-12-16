@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
 import { CleanupView } from '@/components/admin/orchestration/knowledge/cleanup-view';
@@ -51,18 +50,6 @@ export default async function CleanupPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="space-y-4">
-      <nav className="text-muted-foreground -mb-2 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/knowledge" className="hover:underline">
-          Knowledge Base
-        </Link>
-        {' / '}
-        <span>Document Clean Up</span>
-      </nav>
-
       <CleanupView
         documentId={document.id}
         documentName={document.name}

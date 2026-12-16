@@ -30,6 +30,8 @@ import { SaveError } from '@/components/forms/form-error';
 import { apiErrorFromResponse } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -232,36 +234,37 @@ export function RunDetailView({ runId }: { runId: string }): React.ReactElement 
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight">
-            {run.name}
+      <BreadcrumbLabel segment={run.id} label={run.name} />
+      <PageHeader
+        description={
+          <span className="flex flex-wrap items-center gap-2">
             <Badge className={`${STATUS_STYLES[run.status]} text-xs`}>{run.status}</Badge>
-          </h1>
-          {run.description ? (
-            <p className="text-muted-foreground mt-1 text-sm">{run.description}</p>
-          ) : null}
-        </div>
-        {/* A refused cancel outlives the button: "already completed" arrives
+            {run.description}
+          </span>
+        }
+        action={
+          <>
+            {/* A refused cancel outlives the button: "already completed" arrives
             just as the run finishes, and the next poll removes Cancel. */}
-        {ACTIVE_STATUSES.has(run.status) || cancelSave.failure ? (
-          <div className="flex max-w-sm flex-col items-end gap-2">
-            <SaveError failure={cancelSave.failure} />
-            {ACTIVE_STATUSES.has(run.status) ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleCancel()}
-                disabled={cancelling}
-              >
-                <X className="mr-1 h-4 w-4" aria-hidden />
-                {cancelling ? 'Cancelling…' : 'Cancel run'}
-              </Button>
+            {ACTIVE_STATUSES.has(run.status) || cancelSave.failure ? (
+              <div className="flex max-w-sm flex-col items-end gap-2">
+                <SaveError failure={cancelSave.failure} />
+                {ACTIVE_STATUSES.has(run.status) ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCancel()}
+                    disabled={cancelling}
+                  >
+                    <X className="mr-1 h-4 w-4" aria-hidden />
+                    {cancelling ? 'Cancelling…' : 'Cancel run'}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
-          </div>
-        ) : null}
-      </div>
+          </>
+        }
+      />
 
       {/* Top metadata strip */}
       <div className="grid gap-3 sm:grid-cols-4">

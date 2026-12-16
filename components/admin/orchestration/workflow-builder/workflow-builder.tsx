@@ -859,7 +859,7 @@ function WorkflowBuilderInner({
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="bg-card text-card-foreground flex h-[calc(100vh-4rem)] flex-col overflow-hidden rounded-xl border">
       <BuilderToolbar
         mode={mode}
         workflowName={workflowName}

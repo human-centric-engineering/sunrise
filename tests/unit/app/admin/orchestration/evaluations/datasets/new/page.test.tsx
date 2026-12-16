@@ -70,7 +70,7 @@ describe('NewDatasetPage', () => {
 
     render(await NewDatasetPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('New dataset');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByTestId('dataset-new-tabs')).toHaveAttribute('data-agent-count', '1');
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe(
       `${API.ADMIN.ORCHESTRATION.AGENTS}?limit=100&kind=chat`
@@ -90,7 +90,7 @@ describe('NewDatasetPage', () => {
 
     render(await NewDatasetPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('New dataset');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByTestId('dataset-anatomy-card')).toBeInTheDocument();
     expect(screen.getByTestId('dataset-new-tabs')).toHaveAttribute('data-agent-count', 'failed');
     expect(logger.error).toHaveBeenCalledWith(

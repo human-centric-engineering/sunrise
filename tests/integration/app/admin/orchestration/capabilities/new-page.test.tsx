@@ -120,7 +120,7 @@ describe('NewCapabilityPage (server component)', () => {
     });
   });
 
-  it('renders breadcrumb navigation links', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
@@ -129,8 +129,8 @@ describe('NewCapabilityPage (server component)', () => {
 
     render(await NewCapabilityPage());
 
-    expect(screen.getByRole('link', { name: /ai orchestration/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /capabilities/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /ai orchestration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /capabilities/i })).not.toBeInTheDocument();
   });
 
   it('shows no load-failed notice when the categories load succeeds', async () => {

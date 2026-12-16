@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { Plus, Users } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import type { AgentProfileRow } from '@/components/admin/orchestration/agent-profile-form';
@@ -11,6 +10,9 @@ import {
   SharedSettingsEditOnly,
   SharedSettingsReadOnlyNotice,
 } from '@/components/admin/shared-settings-access';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 type ProfileListRow = AgentProfileRow & { agentCount: number; updatedAt: string };
 
@@ -32,18 +34,13 @@ export default async function AgentProfilesListPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Agent Profiles</span>
-      </nav>
-      <header className="bg-background sticky top-0 z-30 -mx-6 flex items-start justify-between gap-4 border-b px-6 pt-3 pb-3">
-        <div>
-          <h1 className="text-2xl font-semibold">
-            Agent Profiles{' '}
-            <FieldHelp title="What is an agent profile?" contentClassName="w-96">
+      <PageHeader
+        description={<>Shared persona / voice / guardrails that agents inherit and override.</>}
+        help={{
+          title: 'What is an agent profile?',
+          contentClassName: 'w-96',
+          body: (
+            <>
               <p>
                 A profile is a reusable bundle of <strong>persona</strong>,{' '}
                 <strong>brand voice</strong>, and <strong>guardrails</strong>. Multiple agents can
@@ -54,34 +51,33 @@ export default async function AgentProfilesListPage() {
                 Each agent can override or append per-field, so role-specific tweaks stay local
                 while shared identity stays central.
               </p>
-            </FieldHelp>
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Shared persona / voice / guardrails that agents inherit and override.
-          </p>
-        </div>
-        <SharedSettingsEditOnly>
-          <Button asChild>
-            <Link href="/admin/orchestration/agent-profiles/new">
-              <Plus className="mr-2 h-4 w-4" />
-              New profile
-            </Link>
-          </Button>
-        </SharedSettingsEditOnly>
-      </header>
+            </>
+          ),
+        }}
+        action={
+          <SharedSettingsEditOnly>
+            <Button asChild>
+              <Link href="/admin/orchestration/agent-profiles/new">
+                <Plus className="mr-2 h-4 w-4" />
+                New profile
+              </Link>
+            </Button>
+          </SharedSettingsEditOnly>
+        }
+      />
 
       <SharedSettingsReadOnlyNotice />
 
       {profiles.length === 0 ? (
-        <div className="text-muted-foreground rounded-md border border-dashed p-8 text-center text-sm">
+        <SectionCard as="div" className="text-muted-foreground p-4 text-center text-sm">
           <Users className="mx-auto mb-2 h-8 w-8 opacity-40" />
           <p>No profiles yet.</p>
           <p className="mt-1 text-xs">
             Create a profile to share persona / brand voice / guardrails across several agents.
           </p>
-        </div>
+        </SectionCard>
       ) : (
-        <div className="overflow-x-auto rounded-md border">
+        <TableCard label="Agent profiles">
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-muted-foreground text-left text-xs uppercase">
               <tr>
@@ -111,7 +107,7 @@ export default async function AgentProfilesListPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableCard>
       )}
     </div>
   );

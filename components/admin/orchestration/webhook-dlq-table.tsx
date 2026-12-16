@@ -55,6 +55,7 @@ import { formatEventLabel } from '@/lib/orchestration/webhooks/event-labels';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import { WEBHOOK_EVENT_TYPES } from '@/lib/validations/orchestration';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -222,77 +223,109 @@ export function WebhookDlqTable({
   return (
     <div className="space-y-4">
       {/* Filter bar */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-        <div className="grid gap-1">
-          <span className="text-muted-foreground text-xs">Subscription</span>
-          <Select value={subscriptionFilter} onValueChange={setSubscriptionFilter}>
-            <SelectTrigger>
-              <SelectValue placeholder="All subscriptions" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All subscriptions</SelectItem>
-              {subscriptions.map((sub) => (
-                <SelectItem key={sub.id} value={sub.id}>
-                  {sub.description ?? sub.url}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid gap-1">
-          <span className="text-muted-foreground text-xs">Event type</span>
-          <Select value={eventFilter} onValueChange={setEventFilter}>
-            <SelectTrigger>
-              <SelectValue placeholder="All events" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All events</SelectItem>
-              {WEBHOOK_EVENT_TYPES.map((event) => (
-                <SelectItem key={event} value={event}>
-                  {formatEventLabel(event)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid gap-1">
-          <label className="text-muted-foreground text-xs" htmlFor="dlq-since">
-            From
-          </label>
-          <DatePicker id="dlq-since" value={since} onChange={setSince} />
-        </div>
-        <div className="grid gap-1">
-          <label className="text-muted-foreground text-xs" htmlFor="dlq-until">
-            To
-          </label>
-          <DatePicker id="dlq-until" value={until} onChange={setUntil} />
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-xs">
-          {subscriptionFilter === 'all'
-            ? 'Bulk replay re-dispatches every row on this page whose subscription still exists.'
-            : 'Bulk replay re-dispatches every exhausted delivery for the selected subscription (optionally before the "To" date).'}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={actionId !== null}
-          onClick={() => void handleBulkReplay()}
-        >
-          {actionId === 'bulk' ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
-            <Repeat className="mr-2 h-4 w-4" />
-          )}
-          Bulk replay
-        </Button>
-      </div>
 
       <SaveError failure={actionSave.failure} />
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Exhausted deliveries"
+        toolbar={
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              <div className="grid gap-1">
+                <span className="text-muted-foreground text-xs">Subscription</span>
+                <Select value={subscriptionFilter} onValueChange={setSubscriptionFilter}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All subscriptions" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All subscriptions</SelectItem>
+                    {subscriptions.map((sub) => (
+                      <SelectItem key={sub.id} value={sub.id}>
+                        {sub.description ?? sub.url}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1">
+                <span className="text-muted-foreground text-xs">Event type</span>
+                <Select value={eventFilter} onValueChange={setEventFilter}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="All events" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All events</SelectItem>
+                    {WEBHOOK_EVENT_TYPES.map((event) => (
+                      <SelectItem key={event} value={event}>
+                        {formatEventLabel(event)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1">
+                <label className="text-muted-foreground text-xs" htmlFor="dlq-since">
+                  From
+                </label>
+                <DatePicker id="dlq-since" value={since} onChange={setSince} />
+              </div>
+              <div className="grid gap-1">
+                <label className="text-muted-foreground text-xs" htmlFor="dlq-until">
+                  To
+                </label>
+                <DatePicker id="dlq-until" value={until} onChange={setUntil} />
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <p className="text-muted-foreground text-xs">
+                {subscriptionFilter === 'all'
+                  ? 'Bulk replay re-dispatches every row on this page whose subscription still exists.'
+                  : 'Bulk replay re-dispatches every exhausted delivery for the selected subscription (optionally before the "To" date).'}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={actionId !== null}
+                onClick={() => void handleBulkReplay()}
+              >
+                {actionId === 'bulk' ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Repeat className="mr-2 h-4 w-4" />
+                )}
+                Bulk replay
+              </Button>
+            </div>
+          </div>
+        }
+        footer={
+          meta.totalPages > 1 ? (
+            <>
+              <span className="text-muted-foreground">
+                Page {meta.page} of {meta.totalPages} ({meta.total} total)
+              </span>
+              <div className="flex gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page <= 1 || loading}
+                  onClick={() => void fetchPage(meta.page - 1)}
+                >
+                  <ChevronLeft className="mr-1 h-4 w-4" /> Prev
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page >= meta.totalPages || loading}
+                  onClick={() => void fetchPage(meta.page + 1)}
+                >
+                  Next <ChevronRight className="ml-1 h-4 w-4" />
+                </Button>
+              </div>
+            </>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -417,33 +450,7 @@ export function WebhookDlqTable({
             )}
           </TableBody>
         </Table>
-      </div>
-
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
-          </span>
-          <div className="flex gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page <= 1 || loading}
-              onClick={() => void fetchPage(meta.page - 1)}
-            >
-              <ChevronLeft className="mr-1 h-4 w-4" /> Prev
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page >= meta.totalPages || loading}
-              onClick={() => void fetchPage(meta.page + 1)}
-            >
-              Next <ChevronRight className="ml-1 h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
+      </TableCard>
     </div>
   );
 }

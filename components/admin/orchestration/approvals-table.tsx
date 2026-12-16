@@ -60,6 +60,7 @@ import { reviewSchemaSchema } from '@/lib/orchestration/review-schema/types';
 import type { ReviewSchema } from '@/lib/orchestration/review-schema/types';
 import type { PaginationMeta } from '@/types/api';
 import type { ExecutionListItem, ExecutionTraceEntry } from '@/types/orchestration';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 const STRUCTURED_APPROVAL_WORKFLOW_SLUGS = new Set(['tpl-provider-model-audit']);
 
@@ -353,7 +354,43 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
         </div>
       )}
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Pending approvals"
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              {meta.total === 0
+                ? 'No pending approvals'
+                : `${meta.total} pending approval${meta.total === 1 ? '' : 's'}`}
+            </p>
+            {meta.totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void fetchApprovals(meta.page - 1)}
+                  disabled={meta.page <= 1 || isLoading}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Previous
+                </Button>
+                <span className="text-sm">
+                  Page {meta.page} of {meta.totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void fetchApprovals(meta.page + 1)}
+                  disabled={meta.page >= meta.totalPages || isLoading}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -636,41 +673,9 @@ export function ApprovalsTable({ initialApprovals, initialMeta }: ApprovalsTable
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          {meta.total === 0
-            ? 'No pending approvals'
-            : `${meta.total} pending approval${meta.total === 1 ? '' : 's'}`}
-        </p>
-        {meta.totalPages > 1 && (
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void fetchApprovals(meta.page - 1)}
-              disabled={meta.page <= 1 || isLoading}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Previous
-            </Button>
-            <span className="text-sm">
-              Page {meta.page} of {meta.totalPages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void fetchApprovals(meta.page + 1)}
-              disabled={meta.page >= meta.totalPages || isLoading}
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
-      </div>
 
       {/* ─── Approve Dialog ──────────────────────────────────────────────── */}
       <AlertDialog open={approveTarget !== null} onOpenChange={approveDialog.onOpenChange}>

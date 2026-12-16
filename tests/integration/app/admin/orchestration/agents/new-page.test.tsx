@@ -172,16 +172,14 @@ describe('NewAgentPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "New agent" heading in create mode', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await mockApi();
 
     const { default: NewAgentPage } = await import('@/app/admin/orchestration/agents/new/page');
 
     render(await NewAgentPage());
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /new agent/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders Create agent submit button', async () => {
@@ -260,7 +258,7 @@ describe('NewAgentPage (server component)', () => {
 
       render(await NewAgentPage());
 
-      expect(screen.getByRole('heading', { name: /new agent/i })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^create agent$/i })).toBeInTheDocument();
     });
 
@@ -271,7 +269,7 @@ describe('NewAgentPage (server component)', () => {
 
       render(await NewAgentPage());
 
-      expect(screen.getByRole('heading', { name: /new agent/i })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^create agent$/i })).toBeInTheDocument();
     });
 
@@ -282,7 +280,7 @@ describe('NewAgentPage (server component)', () => {
 
       render(await NewAgentPage());
 
-      expect(screen.getByRole('heading', { name: /new agent/i })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^create agent$/i })).toBeInTheDocument();
     });
 

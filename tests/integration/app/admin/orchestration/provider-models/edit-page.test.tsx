@@ -147,7 +147,7 @@ describe('EditProviderModelPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders model name in heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await answerWith(makeModel());
 
     const { default: EditPage } =
@@ -160,7 +160,7 @@ describe('EditProviderModelPage (server component)', () => {
       })
     );
 
-    expect(screen.getByRole('heading', { name: /GPT-5/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('shows seed-managed warning when isDefault is true', async () => {

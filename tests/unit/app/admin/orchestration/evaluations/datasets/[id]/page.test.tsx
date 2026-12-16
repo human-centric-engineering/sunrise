@@ -118,7 +118,7 @@ describe('DatasetDetailPage', () => {
 
     render(await DatasetDetailPage({ params: params() }));
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Refund questions');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByTestId('dataset-cases-table')).toHaveAttribute('data-case-count', '2');
     expect(screen.getByTestId('generate-cases-button')).toHaveAttribute('data-agent-count', '1');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

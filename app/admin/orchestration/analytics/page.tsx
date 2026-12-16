@@ -15,6 +15,7 @@ import type {
   FeedbackSummary,
 } from '@/lib/orchestration/analytics';
 import { getAnalyticsDefaultDateInputs } from '@/lib/orchestration/analytics/date-range';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Analytics · AI Orchestration',
@@ -104,12 +105,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Analytics</h1>
-        <p className="text-muted-foreground text-sm">
-          Usage patterns, popular topics, feedback, and content gaps across your agents.
-        </p>
-      </div>
+      <PageHeader description="Usage patterns, popular topics, feedback, and content gaps across your agents." />
 
       {!feedback.ok && <LoadFailedNotice what="the feedback summary" />}
       {!agents.ok && <LoadFailedNotice what="the agent filter options" />}

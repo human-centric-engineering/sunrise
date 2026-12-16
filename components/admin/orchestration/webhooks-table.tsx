@@ -61,6 +61,7 @@ import { parseApiResponse } from '@/lib/api/parse-response';
 import { formatEventLabel } from '@/lib/orchestration/webhooks/event-labels';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -204,26 +205,6 @@ export function WebhooksTable({ initialWebhooks, initialMeta }: WebhooksTablePro
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Select value={activeFilter} onValueChange={setActiveFilter}>
-            <SelectTrigger className="w-36">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="true">Active</SelectItem>
-              <SelectItem value="false">Inactive</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Button asChild>
-          <Link href="/admin/orchestration/event-subscriptions/new">
-            <Plus className="mr-2 h-4 w-4" />
-            New subscription
-          </Link>
-        </Button>
-      </div>
 
       {listError && (
         <div className="border-destructive/50 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
@@ -240,7 +221,58 @@ export function WebhooksTable({ initialWebhooks, initialMeta }: WebhooksTablePro
       <SaveError failure={rowSave.failure} />
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Event subscriptions"
+        toolbar={
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Select value={activeFilter} onValueChange={setActiveFilter}>
+                <SelectTrigger className="w-36">
+                  <SelectValue placeholder="Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All</SelectItem>
+                  <SelectItem value="true">Active</SelectItem>
+                  <SelectItem value="false">Inactive</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button asChild>
+              <Link href="/admin/orchestration/event-subscriptions/new">
+                <Plus className="mr-2 h-4 w-4" />
+                New subscription
+              </Link>
+            </Button>
+          </div>
+        }
+        footer={
+          meta.totalPages > 1 ? (
+            <>
+              <span className="text-muted-foreground">
+                Page {meta.page} of {meta.totalPages} ({meta.total} total)
+              </span>
+              <div className="flex gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page <= 1 || loading}
+                  onClick={() => void fetchPage(meta.page - 1)}
+                >
+                  <ChevronLeft className="mr-1 h-4 w-4" /> Prev
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page >= meta.totalPages || loading}
+                  onClick={() => void fetchPage(meta.page + 1)}
+                >
+                  Next <ChevronRight className="ml-1 h-4 w-4" />
+                </Button>
+              </div>
+            </>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -354,34 +386,9 @@ export function WebhooksTable({ initialWebhooks, initialMeta }: WebhooksTablePro
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Pagination */}
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
-          </span>
-          <div className="flex gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page <= 1 || loading}
-              onClick={() => void fetchPage(meta.page - 1)}
-            >
-              <ChevronLeft className="mr-1 h-4 w-4" /> Prev
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page >= meta.totalPages || loading}
-              onClick={() => void fetchPage(meta.page + 1)}
-            >
-              Next <ChevronRight className="ml-1 h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={deleteDialog.onOpenChange}>

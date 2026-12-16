@@ -893,7 +893,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Left: Chat */}
-        <div className="flex flex-col rounded-md border">
+        <div className="bg-card text-card-foreground flex flex-col rounded-xl border">
           <div className="border-b px-4 py-2">
             <h3 className="text-sm font-medium">Chat with {evaluation.agent?.name ?? 'Agent'}</h3>
             <Badge variant="secondary" className="mt-1 text-xs">
@@ -980,7 +980,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
         </div>
 
         {/* Right: Annotations */}
-        <div className="flex flex-col rounded-md border">
+        <div className="bg-card text-card-foreground flex flex-col rounded-xl border">
           <div className="flex items-center justify-between border-b px-4 py-2">
             <div>
               <h3 className="text-sm font-medium">Annotations</h3>

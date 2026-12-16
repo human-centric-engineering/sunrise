@@ -7,6 +7,7 @@ import { ProviderForm } from '@/components/admin/orchestration/provider-form';
 import { Card, CardContent } from '@/components/ui/card';
 import { getSetupState } from '@/lib/orchestration/setup-state';
 import { KNOWN_PROVIDERS, detectApiKeyEnvVar } from '@/lib/orchestration/llm/known-providers';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'New provider · AI Orchestration',
@@ -32,17 +33,7 @@ export default async function NewProviderPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/providers" className="hover:underline">
-          Providers
-        </Link>
-        {' / '}
-        <span>New</span>
-      </nav>
+      <BreadcrumbLabel segment="new" label="New provider" />
 
       {!hasAnyEnvKey && (
         <Card className="border-tone-warning-foreground/30 bg-tone-warning">

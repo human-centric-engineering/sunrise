@@ -46,6 +46,7 @@ import { SaveError } from '@/components/forms/form-error';
 import { apiClient, APIClientError } from '@/lib/api/client';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -455,22 +456,26 @@ export function ExperimentsList(): React.ReactElement {
       )}
 
       {/* Status filter */}
-      <div className="flex gap-1" role="group" aria-label="Filter by status">
-        {(['all', 'draft', 'running', 'completed'] as const).map((status) => (
-          <Button
-            key={status}
-            variant={statusFilter === status ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter(status)}
-          >
-            {status === 'all' ? 'All' : status.charAt(0).toUpperCase() + status.slice(1)}
-          </Button>
-        ))}
-      </div>
 
       {/* Experiment table */}
       <SaveError failure={rowSave.failure} />
-      <div className="rounded-md border">
+      <TableCard
+        label="Experiments"
+        toolbar={
+          <div className="flex gap-1" role="group" aria-label="Filter by status">
+            {(['all', 'draft', 'running', 'completed'] as const).map((status) => (
+              <Button
+                key={status}
+                variant={statusFilter === status ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setStatusFilter(status)}
+              >
+                {status === 'all' ? 'All' : status.charAt(0).toUpperCase() + status.slice(1)}
+              </Button>
+            ))}
+          </div>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -612,7 +617,7 @@ export function ExperimentsList(): React.ReactElement {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={deleteDialog.onOpenChange}>

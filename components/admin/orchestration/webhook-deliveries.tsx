@@ -35,6 +35,7 @@ import { parseApiResponse } from '@/lib/api/parse-response';
 import { formatEventLabel } from '@/lib/orchestration/webhooks/event-labels';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -133,25 +134,53 @@ export function WebhookDeliveries({ webhookId }: WebhookDeliveriesProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Delivery history</h2>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-36">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All</SelectItem>
-            <SelectItem value="delivered">Delivered</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="failed">Failed</SelectItem>
-            <SelectItem value="exhausted">Exhausted</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
       <SaveError failure={retrySave.failure} />
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Delivery history"
+        title="Delivery history"
+        footer={
+          meta.totalPages > 1 ? (
+            <>
+              <span className="text-muted-foreground">
+                Page {meta.page} of {meta.totalPages} ({meta.total} total)
+              </span>
+              <div className="flex gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page <= 1 || loading}
+                  onClick={() => void fetchDeliveries(meta.page - 1)}
+                >
+                  <ChevronLeft className="mr-1 h-4 w-4" /> Prev
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={meta.page >= meta.totalPages || loading}
+                  onClick={() => void fetchDeliveries(meta.page + 1)}
+                >
+                  Next <ChevronRight className="ml-1 h-4 w-4" />
+                </Button>
+              </div>
+            </>
+          ) : undefined
+        }
+        action={
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-36">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All</SelectItem>
+              <SelectItem value="delivered">Delivered</SelectItem>
+              <SelectItem value="pending">Pending</SelectItem>
+              <SelectItem value="failed">Failed</SelectItem>
+              <SelectItem value="exhausted">Exhausted</SelectItem>
+            </SelectContent>
+          </Select>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -214,33 +243,7 @@ export function WebhookDeliveries({ webhookId }: WebhookDeliveriesProps) {
             )}
           </TableBody>
         </Table>
-      </div>
-
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
-          </span>
-          <div className="flex gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page <= 1 || loading}
-              onClick={() => void fetchDeliveries(meta.page - 1)}
-            >
-              <ChevronLeft className="mr-1 h-4 w-4" /> Prev
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={meta.page >= meta.totalPages || loading}
-              onClick={() => void fetchDeliveries(meta.page + 1)}
-            >
-              Next <ChevronRight className="ml-1 h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
+      </TableCard>
     </div>
   );
 }

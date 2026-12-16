@@ -91,6 +91,7 @@ import {
   getCachedTestResult,
   setCachedTestResult,
 } from '@/lib/orchestration/provider-test-cache';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export interface ProviderRow extends AiProviderConfig {
   apiKeyPresent: boolean;
@@ -592,19 +593,16 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          {providers.length} provider{providers.length === 1 ? '' : 's'} configured
-        </p>
-        {hasAnyEnvKey && !readOnly && (
+      {hasAnyEnvKey && !readOnly && (
+        <div className="flex justify-end">
           <Button asChild>
             <Link href="/admin/orchestration/providers/new">
               <Plus className="mr-2 h-4 w-4" />
               Add provider
             </Link>
           </Button>
-        )}
-      </div>
+        </div>
+      )}
 
       <ProviderDetectionsBanner
         onProviderCreated={() => {
@@ -616,7 +614,7 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
       <SaveError failure={listSave.failure} />
 
       {providers.length === 0 ? (
-        <div className="rounded-md border border-dashed py-12 text-center">
+        <SectionCard as="div" className="py-8 text-center">
           <p className="text-muted-foreground text-sm">
             {readOnly
               ? tEn('readOnlyEmpty')
@@ -632,7 +630,7 @@ export function ProvidersList({ initialProviders, hasAnyEnvKey = true }: Provide
               </Link>
             </Button>
           )}
-        </div>
+        </SectionCard>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => {

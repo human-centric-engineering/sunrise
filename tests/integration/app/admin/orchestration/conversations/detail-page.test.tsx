@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -119,18 +120,19 @@ describe('ConversationDetailPage (server component)', () => {
     vi.clearAllMocks();
   });
 
-  it('renders conversation title as heading', async () => {
+  it('names the conversation in the header strip, not in a title of its own (#1444)', async () => {
     await route(apiSuccess(MOCK_CONVERSATION), apiSuccess({ messages: MOCK_MESSAGES }));
 
     const { default: ConversationDetailPage } =
       await import('@/app/admin/orchestration/conversations/[id]/page');
 
-    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+    renderWithStrip(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
 
-    expect(screen.getByRole('heading', { name: /My Test Conversation/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()[CONV_ID]).toBe(MOCK_CONVERSATION.title);
   });
 
-  it('shows "AI Orchestration" breadcrumb link', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     await route(apiSuccess(MOCK_CONVERSATION), apiSuccess({ messages: MOCK_MESSAGES }));
 
     const { default: ConversationDetailPage } =
@@ -138,9 +140,7 @@ describe('ConversationDetailPage (server component)', () => {
 
     render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
 
-    const breadcrumbLink = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(breadcrumbLink).toBeInTheDocument();
-    expect(breadcrumbLink).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
   });
 
   it('renders the ConversationTraceViewer', async () => {
@@ -180,14 +180,14 @@ describe('ConversationDetailPage (server component)', () => {
     expect(mockNotFound).not.toHaveBeenCalled();
   });
 
-  it('shows "Untitled conversation" as heading when title is null', async () => {
+  it('names an untitled conversation "Untitled conversation" in the header strip', async () => {
     await route(apiSuccess({ ...MOCK_CONVERSATION, title: null }), apiSuccess({ messages: [] }));
 
     const { default: ConversationDetailPage } =
       await import('@/app/admin/orchestration/conversations/[id]/page');
 
-    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+    renderWithStrip(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
 
-    expect(screen.getByRole('heading', { name: /Untitled conversation/i })).toBeInTheDocument();
+    expect(stripLabels()[CONV_ID]).toBe('Untitled conversation');
   });
 });

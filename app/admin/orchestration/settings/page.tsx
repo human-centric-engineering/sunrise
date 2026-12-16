@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
-import Link from 'next/link';
 
 import {
   ActiveEmbeddingModelForm,
@@ -14,7 +13,6 @@ import {
 } from '@/components/admin/orchestration/settings-form';
 import { BackupPanel } from '@/components/admin/orchestration/settings/backup-panel';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
-import { FieldHelp } from '@/components/ui/field-help';
 import { env } from '@/lib/env';
 import { isMultiTenant } from '@/lib/tenancy/context';
 import { API } from '@/lib/api/endpoints';
@@ -22,6 +20,7 @@ import { buildsLocalClient } from '@/lib/orchestration/llm/provider-locality';
 import { loadServerData, requireServerData, type LoadResult } from '@/lib/api/server-load';
 import type { ModelInfo } from '@/lib/orchestration/llm/types';
 import type { OrchestrationSettings as FullOrchestrationSettings } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Settings · AI Orchestration',
@@ -272,29 +271,26 @@ export default async function OrchestrationSettingsPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Settings</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Settings{' '}
-          <FieldHelp title="Global orchestration settings" contentClassName="w-96">
-            <p>
-              These settings apply platform-wide. Individual agents can override some of these (like
-              guard mode) in their own configuration.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Default models, guard modes, spending caps, usage limits, retention, approvals, and search
-          tuning.
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>
+            Default models, guard modes, spending caps, usage limits, retention, approvals, and
+            search tuning.
+          </>
+        }
+        help={{
+          title: 'Global orchestration settings',
+          contentClassName: 'w-96',
+          body: (
+            <>
+              <p>
+                These settings apply platform-wide. Individual agents can override some of these
+                (like guard mode) in their own configuration.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <SharedSettingsReadOnlyNotice />
 

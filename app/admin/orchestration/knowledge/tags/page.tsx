@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
-import Link from 'next/link';
 
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
 import { KnowledgeTagsTable } from '@/components/admin/orchestration/knowledge/knowledge-tags-table';
 import type { KnowledgeTagListItem } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Knowledge tags · AI Orchestration',
@@ -31,49 +30,35 @@ export default async function KnowledgeTagsPage(): Promise<React.ReactElement> {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/knowledge" className="hover:underline">
-          Knowledge
-        </Link>
-        {' / '}
-        <span>Tags</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Knowledge tags{' '}
-          <FieldHelp
-            title="What are knowledge tags?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              Tags are a managed taxonomy applied to knowledge-base documents. They let you scope an
-              agent&apos;s knowledge access to a deliberate subset of the library instead of giving
-              every agent access to everything.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How they work</p>
-            <p>
-              A tag has a slug (stable, cross-environment key) and a human-readable name. Apply tags
-              to documents during upload, then grant agents access to one or more tags. When an
-              agent runs in <strong>restricted</strong> mode, the resolver expands its granted tags
-              into the underlying documents and applies that as a filter on knowledge search.
-            </p>
-            <p className="text-foreground mt-2 font-medium">System-seeded docs</p>
-            <p>
-              Documents with <em>scope = system</em> are always visible to every agent regardless of
-              tag grants — they&apos;re shared platform reference material and gating them per agent
-              is confusing.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Define the taxonomy used to scope what each agent can search.
-        </p>
-      </header>
+      <PageHeader
+        description={<>Define the taxonomy used to scope what each agent can search.</>}
+        help={{
+          title: 'What are knowledge tags?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                Tags are a managed taxonomy applied to knowledge-base documents. They let you scope
+                an agent&apos;s knowledge access to a deliberate subset of the library instead of
+                giving every agent access to everything.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How they work</p>
+              <p>
+                A tag has a slug (stable, cross-environment key) and a human-readable name. Apply
+                tags to documents during upload, then grant agents access to one or more tags. When
+                an agent runs in <strong>restricted</strong> mode, the resolver expands its granted
+                tags into the underlying documents and applies that as a filter on knowledge search.
+              </p>
+              <p className="text-foreground mt-2 font-medium">System-seeded docs</p>
+              <p>
+                Documents with <em>scope = system</em> are always visible to every agent regardless
+                of tag grants — they&apos;re shared platform reference material and gating them per
+                agent is confusing.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <SharedSettingsReadOnlyNotice />
 

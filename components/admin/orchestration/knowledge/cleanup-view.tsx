@@ -36,6 +36,7 @@ import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { detectSections } from '@/lib/orchestration/knowledge/section-detection';
 import { useCleanupEditLock } from '@/lib/hooks/use-cleanup-edit-lock';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 interface CleanupViewProps {
   documentId: string;
@@ -215,14 +216,13 @@ export function CleanupView({
 
   return (
     <div className="space-y-4">
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
+      {/* The header strip names the document; this page draws no title (#1444). */}
+      <BreadcrumbLabel segment={documentId} label={documentName} />
+      <div className="bg-canvas sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Sparkles className="text-muted-foreground h-5 w-5" />
-              <h1 className="truncate text-xl font-semibold" title={documentName}>
-                {documentName}
-              </h1>
               <span
                 className={`rounded-full px-2 py-0.5 text-xs font-medium ${sizeTone}`}
                 title={`~${sizeTokens.toLocaleString()} tokens`}
@@ -322,7 +322,7 @@ export function CleanupView({
             </span>
           </div>
         ) : null}
-      </header>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className={`rounded-lg border ${previewExpanded ? 'lg:col-span-2' : ''}`}>

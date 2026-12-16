@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { McpAuditLog } from '@/components/admin/orchestration/mcp/mcp-audit-log';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'MCP Audit Log · AI Orchestration',
@@ -55,25 +55,14 @@ export default async function McpAuditPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/mcp" className="hover:underline">
-          MCP Server
-        </Link>
-        {' / '}
-        <span>Audit Log</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">Audit Log</h1>
-        <p className="text-muted-foreground text-sm">
-          Every MCP operation is logged with client IP, duration, and result.
-          {meta && meta.total > 0 && ` ${meta.total} total entries.`}
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>
+            Every MCP operation is logged with client IP, duration, and result.
+            {meta && meta.total > 0 && ` ${meta.total} total entries.`}
+          </>
+        }
+      />
 
       <McpAuditLog initialEntries={items} initialMeta={meta} />
     </div>

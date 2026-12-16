@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   TriggerForm,
@@ -11,6 +10,8 @@ import { API } from '@/lib/api/endpoints';
 import { getPublicUrl } from '@/lib/api/server-fetch';
 import { requireAllServerData, requireServerData } from '@/lib/api/server-load';
 import { parseEnabledChannelsFromMeta } from '@/lib/orchestration/admin/trigger-meta';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'Edit Trigger · AI Orchestration',
@@ -76,19 +77,8 @@ export default async function EditTriggerPage({ params }: { params: Promise<{ id
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href="/admin/orchestration/triggers"
-          className="text-muted-foreground text-sm hover:underline"
-        >
-          ← Triggers
-        </Link>
-        <h2 className="mt-2 text-2xl font-semibold tracking-tight">Edit trigger</h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Channel and workflow cannot be changed after creation. Delete and recreate if you need to
-          move this trigger to a different channel or workflow.
-        </p>
-      </div>
+      <BreadcrumbLabel segment={id} label={trigger.name} />
+      <PageHeader description="Channel and workflow cannot be changed after creation. Delete and recreate if you need to move this trigger to a different channel or workflow." />
 
       <TriggerForm
         mode="edit"

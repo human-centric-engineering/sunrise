@@ -26,6 +26,7 @@ import { FieldHelp } from '@/components/ui/field-help';
 import { useAutoRefresh } from '@/lib/hooks/use-auto-refresh';
 import { API } from '@/lib/api/endpoints';
 import { parseApiResponse } from '@/lib/api/parse-response';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export interface LiveEngineSnapshotView {
   running: {
@@ -114,197 +115,205 @@ export function LiveEngineDashboard({
         </div>
       )}
 
-      <div className="flex items-center gap-1.5">
-        <h2 className="text-sm font-semibold">Live engine</h2>
-        <FieldHelp
-          title="What does 'stuck' mean?"
-          contentClassName="w-[26rem] max-h-[28rem] overflow-y-auto"
-          ariaLabel="What does stuck mean"
-        >
-          <p>
-            A running execution whose current step has been in flight longer than the{' '}
-            <strong>stuck threshold</strong> (currently {stuckThresholdMins} minute
-            {stuckThresholdMins === 1 ? '' : 's'}, set in{' '}
-            <Link
-              href="/admin/orchestration/settings#stuckExecutionThresholdMins"
-              className="text-foreground underline"
+      <SectionCard
+        title={
+          <span className="flex items-center gap-1.5">
+            Live engine
+            <FieldHelp
+              title="What does 'stuck' mean?"
+              contentClassName="w-[26rem] max-h-[28rem] overflow-y-auto"
+              ariaLabel="What does stuck mean"
             >
-              Settings → Limits
-            </Link>
-            ). Stuck rows get an amber background and a ⚠ in the <em>Step age</em> column of the
-            list below.
-          </p>
-          <p className="mt-2">
-            <strong>The threshold is a visibility flag, not a processing rule.</strong> The engine
-            does not auto-fail, cancel, retry, or time out a row that crosses it. LLM calls keep
-            streaming, external HTTP steps keep waiting, approval steps keep waiting on humans.
-            Force-fail is a separate manual action on the row menu.
-          </p>
-
-          <p className="text-foreground mt-3 font-medium">How executions get stuck</p>
-          <ul className="ml-4 list-disc space-y-1">
-            <li>
-              A provider call hangs — e.g. an OpenAI request that exceeded its HTTP timeout but the
-              connection is still open.
-            </li>
-            <li>An external HTTP step is waiting on a slow vendor API.</li>
-            <li>
-              A <code>paused_for_approval</code> step is waiting on a human in the Approvals queue.
-            </li>
-            <li>
-              The worker driving the run crashed mid-step (deploy, OOM, process exit). These also
-              show as <strong>Orphaned</strong>; the engine sweeps and re-claims them every ~60s.
-            </li>
-            <li>
-              The workflow genuinely takes that long — long RAG retrievals, large embeddings,
-              multi-step LLM chains. If this is normal for your workflows, raise the threshold in{' '}
-              <Link
-                href="/admin/orchestration/settings#stuckExecutionThresholdMins"
-                className="text-foreground underline"
-              >
-                Settings → Limits
-              </Link>
-              .
-            </li>
-          </ul>
-
-          <p className="text-foreground mt-3 font-medium">How to get an execution unstuck</p>
-          <ol className="ml-4 list-decimal space-y-1">
-            <li>
-              Click the row → <strong>View trace</strong> to see which step is hanging and why.
-            </li>
-            <li>
-              If a human approval is pending → action it on the <strong>Approvals</strong> page.
-            </li>
-            <li>
-              If the row is <strong>Orphaned</strong> → wait ~60s for the sweep to re-claim it, or
-              force-fail.
-            </li>
-            <li>
-              If it is genuinely hung → row menu → <strong>Force fail</strong>. This sets{' '}
-              <code>status=failed</code> immediately, emits the <code>workflow.failed</code> and{' '}
-              <code>execution.force_failed</code> hooks, and records the action with your reason in
-              the admin audit log. It does <strong>not</strong> roll back side-effects that already
-              ran (external API calls made, notifications sent).
-            </li>
-          </ol>
-        </FieldHelp>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <DrillInCard
-          href={`/admin/orchestration/executions?status=running`}
-          onClick={onCardClick ? () => onCardClick('running') : undefined}
-          icon={<Gauge className="h-5 w-5" aria-hidden />}
-          title="Running"
-          primary={snapshot.running.count.toLocaleString()}
-          secondary={
-            snapshot.running.count === 0
-              ? 'No executions in flight'
-              : `p95 step age ${formatMs(snapshot.running.p95AgeMs)} · max ${formatMs(snapshot.running.maxAgeMs)}`
-          }
-          hint={`Stuck threshold: ${stuckThresholdMins}m`}
-          info={
-            <>
               <p>
-                Executions the engine is driving right now. The age numbers (p95 / max) measure time
-                spent in the <em>current</em> step, not total run time. For a parallel fan-out, the
-                oldest in-flight branch wins so the number reflects &quot;how long has this been
-                waiting&quot;, not &quot;how recently did something happen&quot;.
-              </p>
-              <p className="mt-2">
-                Rows past the stuck threshold ({stuckThresholdMins}m, set in{' '}
+                A running execution whose current step has been in flight longer than the{' '}
+                <strong>stuck threshold</strong> (currently {stuckThresholdMins} minute
+                {stuckThresholdMins === 1 ? '' : 's'}, set in{' '}
                 <Link
                   href="/admin/orchestration/settings#stuckExecutionThresholdMins"
                   className="text-foreground underline"
                 >
                   Settings → Limits
                 </Link>
-                ) are highlighted amber in the list below. They are flagged for your attention, not
-                auto-failed — use the row menu to <strong>View trace</strong> or{' '}
-                <strong>Force fail</strong>.
+                ). Stuck rows get an amber background and a ⚠ in the <em>Step age</em> column of the
+                list below.
               </p>
               <p className="mt-2">
-                Example: p95 = 12s, max = 47s on a chat workflow → healthy. p95 = 4m, max = 18m on
-                the same workflow → something is hanging; check the longest row.
+                <strong>The threshold is a visibility flag, not a processing rule.</strong> The
+                engine does not auto-fail, cancel, retry, or time out a row that crosses it. LLM
+                calls keep streaming, external HTTP steps keep waiting, approval steps keep waiting
+                on humans. Force-fail is a separate manual action on the row menu.
               </p>
-            </>
-          }
-        />
-        <DrillInCard
-          href={`/admin/orchestration/executions?status=pending`}
-          onClick={onCardClick ? () => onCardClick('pending') : undefined}
-          icon={<Clock className="h-5 w-5" aria-hidden />}
-          title="Pending"
-          primary={snapshot.queued.count.toLocaleString()}
-          secondary={
-            snapshot.queued.count === 0
-              ? 'Nothing waiting to start'
-              : `Oldest wait: ${formatMs(snapshot.queued.maxWaitMs)}`
-          }
-          info={
-            <>
-              <p>
-                Executions triggered but not yet picked up by the engine.{' '}
-                <strong>Steady state should be 0</strong> — workflows are normally claimed within a
-                tick of being created.
-              </p>
-              <p className="mt-2">A sustained non-zero count usually means one of:</p>
-              <ul className="ml-4 list-disc space-y-1">
-                <li>The engine worker is not running (check the process).</li>
-                <li>A burst is queuing behind currently-running work.</li>
-                <li>Engine concurrency is set too low for current volume.</li>
-              </ul>
-              <p className="mt-2">
-                <em>Oldest wait</em> shows how long the longest-waiting row has been queued. A few
-                hundred ms is normal; minutes is not.
-              </p>
-            </>
-          }
-        />
-        <DrillInCard
-          href={`/admin/orchestration/executions?status=running`}
-          onClick={onCardClick ? () => onCardClick('running') : undefined}
-          icon={<AlertTriangle className="h-5 w-5" aria-hidden />}
-          title="Orphaned"
-          primary={snapshot.orphaned.count.toLocaleString()}
-          secondary={
-            snapshot.orphaned.count === 0
-              ? 'No orphaned executions'
-              : 'Running rows with no live worker'
-          }
-          variant={snapshot.orphaned.count > 0 ? 'warning' : 'default'}
-          info={
-            <>
-              <p>
-                When a worker picks up an execution it acquires a <strong>lease</strong> — a
-                time-limited claim it renews while it&apos;s actively driving the run. If the worker
-                dies or stops responding, the lease stops renewing and expires; the row then shows
-                here as orphaned.
-              </p>
-              <p className="mt-2">
-                Common causes: deploy rollover, OOM kill, process crash, network partition.
-              </p>
-              <p className="mt-2">
-                The maintenance sweep re-claims these every ~60s, so a brief blip during a deploy is
-                expected and self-heals. A <strong>persistent</strong> non-zero count means either
-                the sweep is not running, or runs are crashing faster than recovery can keep up —
-                check worker logs.
-              </p>
-              <p className="mt-2">
-                To inspect one: open the row in the list below, then row menu →{' '}
-                <strong>View lease</strong> to see the lease event history (claim, renew, expire).
-              </p>
-            </>
-          }
-        />
-        <ProviderCard providers={snapshot.providers} />
-      </div>
 
-      <p className="text-muted-foreground text-xs">
-        Last refreshed {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every{' '}
-        {Math.round(pollIntervalMs / 1000)} s while this tab is in the foreground.
-      </p>
+              <p className="text-foreground mt-3 font-medium">How executions get stuck</p>
+              <ul className="ml-4 list-disc space-y-1">
+                <li>
+                  A provider call hangs — e.g. an OpenAI request that exceeded its HTTP timeout but
+                  the connection is still open.
+                </li>
+                <li>An external HTTP step is waiting on a slow vendor API.</li>
+                <li>
+                  A <code>paused_for_approval</code> step is waiting on a human in the Approvals
+                  queue.
+                </li>
+                <li>
+                  The worker driving the run crashed mid-step (deploy, OOM, process exit). These
+                  also show as <strong>Orphaned</strong>; the engine sweeps and re-claims them every
+                  ~60s.
+                </li>
+                <li>
+                  The workflow genuinely takes that long — long RAG retrievals, large embeddings,
+                  multi-step LLM chains. If this is normal for your workflows, raise the threshold
+                  in{' '}
+                  <Link
+                    href="/admin/orchestration/settings#stuckExecutionThresholdMins"
+                    className="text-foreground underline"
+                  >
+                    Settings → Limits
+                  </Link>
+                  .
+                </li>
+              </ul>
+
+              <p className="text-foreground mt-3 font-medium">How to get an execution unstuck</p>
+              <ol className="ml-4 list-decimal space-y-1">
+                <li>
+                  Click the row → <strong>View trace</strong> to see which step is hanging and why.
+                </li>
+                <li>
+                  If a human approval is pending → action it on the <strong>Approvals</strong> page.
+                </li>
+                <li>
+                  If the row is <strong>Orphaned</strong> → wait ~60s for the sweep to re-claim it,
+                  or force-fail.
+                </li>
+                <li>
+                  If it is genuinely hung → row menu → <strong>Force fail</strong>. This sets{' '}
+                  <code>status=failed</code> immediately, emits the <code>workflow.failed</code> and{' '}
+                  <code>execution.force_failed</code> hooks, and records the action with your reason
+                  in the admin audit log. It does <strong>not</strong> roll back side-effects that
+                  already ran (external API calls made, notifications sent).
+                </li>
+              </ol>
+            </FieldHelp>
+          </span>
+        }
+        description={
+          <>
+            Last refreshed {lastUpdatedAt.toLocaleTimeString()} · auto-refreshes every{' '}
+            {Math.round(pollIntervalMs / 1000)} s while this tab is in the foreground.
+          </>
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <DrillInCard
+            href={`/admin/orchestration/executions?status=running`}
+            onClick={onCardClick ? () => onCardClick('running') : undefined}
+            icon={<Gauge className="h-5 w-5" aria-hidden />}
+            title="Running"
+            primary={snapshot.running.count.toLocaleString()}
+            secondary={
+              snapshot.running.count === 0
+                ? 'No executions in flight'
+                : `p95 step age ${formatMs(snapshot.running.p95AgeMs)} · max ${formatMs(snapshot.running.maxAgeMs)}`
+            }
+            hint={`Stuck threshold: ${stuckThresholdMins}m`}
+            info={
+              <>
+                <p>
+                  Executions the engine is driving right now. The age numbers (p95 / max) measure
+                  time spent in the <em>current</em> step, not total run time. For a parallel
+                  fan-out, the oldest in-flight branch wins so the number reflects &quot;how long
+                  has this been waiting&quot;, not &quot;how recently did something happen&quot;.
+                </p>
+                <p className="mt-2">
+                  Rows past the stuck threshold ({stuckThresholdMins}m, set in{' '}
+                  <Link
+                    href="/admin/orchestration/settings#stuckExecutionThresholdMins"
+                    className="text-foreground underline"
+                  >
+                    Settings → Limits
+                  </Link>
+                  ) are highlighted amber in the list below. They are flagged for your attention,
+                  not auto-failed — use the row menu to <strong>View trace</strong> or{' '}
+                  <strong>Force fail</strong>.
+                </p>
+                <p className="mt-2">
+                  Example: p95 = 12s, max = 47s on a chat workflow → healthy. p95 = 4m, max = 18m on
+                  the same workflow → something is hanging; check the longest row.
+                </p>
+              </>
+            }
+          />
+          <DrillInCard
+            href={`/admin/orchestration/executions?status=pending`}
+            onClick={onCardClick ? () => onCardClick('pending') : undefined}
+            icon={<Clock className="h-5 w-5" aria-hidden />}
+            title="Pending"
+            primary={snapshot.queued.count.toLocaleString()}
+            secondary={
+              snapshot.queued.count === 0
+                ? 'Nothing waiting to start'
+                : `Oldest wait: ${formatMs(snapshot.queued.maxWaitMs)}`
+            }
+            info={
+              <>
+                <p>
+                  Executions triggered but not yet picked up by the engine.{' '}
+                  <strong>Steady state should be 0</strong> — workflows are normally claimed within
+                  a tick of being created.
+                </p>
+                <p className="mt-2">A sustained non-zero count usually means one of:</p>
+                <ul className="ml-4 list-disc space-y-1">
+                  <li>The engine worker is not running (check the process).</li>
+                  <li>A burst is queuing behind currently-running work.</li>
+                  <li>Engine concurrency is set too low for current volume.</li>
+                </ul>
+                <p className="mt-2">
+                  <em>Oldest wait</em> shows how long the longest-waiting row has been queued. A few
+                  hundred ms is normal; minutes is not.
+                </p>
+              </>
+            }
+          />
+          <DrillInCard
+            href={`/admin/orchestration/executions?status=running`}
+            onClick={onCardClick ? () => onCardClick('running') : undefined}
+            icon={<AlertTriangle className="h-5 w-5" aria-hidden />}
+            title="Orphaned"
+            primary={snapshot.orphaned.count.toLocaleString()}
+            secondary={
+              snapshot.orphaned.count === 0
+                ? 'No orphaned executions'
+                : 'Running rows with no live worker'
+            }
+            variant={snapshot.orphaned.count > 0 ? 'warning' : 'default'}
+            info={
+              <>
+                <p>
+                  When a worker picks up an execution it acquires a <strong>lease</strong> — a
+                  time-limited claim it renews while it&apos;s actively driving the run. If the
+                  worker dies or stops responding, the lease stops renewing and expires; the row
+                  then shows here as orphaned.
+                </p>
+                <p className="mt-2">
+                  Common causes: deploy rollover, OOM kill, process crash, network partition.
+                </p>
+                <p className="mt-2">
+                  The maintenance sweep re-claims these every ~60s, so a brief blip during a deploy
+                  is expected and self-heals. A <strong>persistent</strong> non-zero count means
+                  either the sweep is not running, or runs are crashing faster than recovery can
+                  keep up — check worker logs.
+                </p>
+                <p className="mt-2">
+                  To inspect one: open the row in the list below, then row menu →{' '}
+                  <strong>View lease</strong> to see the lease event history (claim, renew, expire).
+                </p>
+              </>
+            }
+          />
+          <ProviderCard providers={snapshot.providers} />
+        </div>
+      </SectionCard>
     </div>
   );
 }

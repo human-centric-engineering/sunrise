@@ -56,6 +56,7 @@ import {
   type ModelCapability,
   type TierRole,
 } from '@/types/orchestration';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 // Display metadata for each capability checkbox. Order here matches
 // render order in the UI. FieldHelp copy mirrors the test-model route's
@@ -529,7 +530,7 @@ export function ProviderModelForm({ model, replacementOptions = [] }: ProviderMo
       className="space-y-6"
     >
       {/* Sticky action bar, with the save error under it so it stays in view */}
-      <div className="bg-background sticky top-0 z-10 space-y-2 border-b pb-4">
+      <div className="bg-canvas/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>{saved && <p className="text-tone-success-foreground text-sm">Saved</p>}</div>
           <div className="flex items-center gap-2">
@@ -544,703 +545,719 @@ export function ProviderModelForm({ model, replacementOptions = [] }: ProviderMo
         </div>
         <SaveError failure={save.failure} />
       </div>
-      <fieldset disabled={submitting} className="space-y-6">
-        {/* Provider Slug & Model ID */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="providerSlug">
-              Provider Slug{' '}
-              <FieldHelp title="Provider slug">
-                The slug of the provider this model belongs to (e.g. &quot;openai&quot;,
-                &quot;anthropic&quot;, &quot;voyage&quot;). Must match an existing provider config
-                for the configured-status dot to appear green in the matrix.
-              </FieldHelp>
-            </Label>
-            <Input id="providerSlug" {...register('providerSlug')} placeholder="e.g. openai" />
-            {errors.providerSlug && (
-              <p className="text-destructive text-xs">{errors.providerSlug.message}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="modelId">
-              Model ID{' '}
-              <FieldHelp title="Model ID">
-                The API model identifier sent to the provider (e.g. &quot;gpt-5&quot;,
-                &quot;claude-opus-4-6&quot;, &quot;voyage-3&quot;).
-              </FieldHelp>
-            </Label>
-            <Input id="modelId" {...register('modelId')} placeholder="e.g. gpt-5" />
-            {errors.modelId && <p className="text-destructive text-xs">{errors.modelId.message}</p>}
-          </div>
-        </div>
-
-        {/* Name & Slug */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="name">Display Name</Label>
-            <Input id="name" {...register('name')} placeholder="e.g. GPT-5" />
-            {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="slug">
-              Slug{' '}
-              <FieldHelp title="Slug">
-                Unique identifier used in URLs and API references. Auto-derived from provider slug +
-                name in create mode.{isEdit ? ' Cannot be changed after creation.' : ''}
-              </FieldHelp>
-            </Label>
-            <Input
-              id="slug"
-              {...register('slug', {
-                onChange: () => setSlugEdited(true),
-              })}
-              disabled={isEdit}
-              placeholder="e.g. openai-gpt-5"
-            />
-            {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
-          </div>
-        </div>
-
-        {/* Description */}
-        <div className="space-y-2">
-          <Label htmlFor="description">Description</Label>
-          <Textarea
-            id="description"
-            {...register('description')}
-            rows={3}
-            placeholder="Brief description of this model's strengths and characteristics."
-          />
-          {errors.description && (
-            <p className="text-destructive text-xs">{errors.description.message}</p>
-          )}
-        </div>
-
-        {/* Capabilities */}
-        <div className="space-y-2">
-          <Label>
-            Capabilities{' '}
-            <FieldHelp title="Capabilities">
-              Select every capability this model serves. Most rows are single-capability; some
-              models support both chat and embedding. Image and moderation are stored as inventory —
-              the orchestration engine does not invoke these capabilities at runtime.
-            </FieldHelp>
-          </Label>
-          {/* The field's id, and focusable, so a rejected set can take focus. */}
-          <div
-            id="capabilities"
-            tabIndex={-1}
-            className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3"
-            role="group"
-            aria-label="Model capabilities"
-          >
-            {MODEL_CAPABILITIES.map((cap) => {
-              const meta = CAPABILITY_META[cap];
-              const id = `cap-${cap}`;
-              return (
-                <div key={cap} className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    id={id}
-                    checked={capabilities.includes(cap)}
-                    onCheckedChange={(v) => toggleCapability(cap, !!v)}
-                  />
-                  <label htmlFor={id} className="flex items-center gap-1">
-                    {meta.label}
-                    <FieldHelp title={meta.label}>{meta.help}</FieldHelp>
-                  </label>
-                </div>
-              );
-            })}
-          </div>
-          {errors.capabilities && (
-            <p className="text-destructive text-xs">{errors.capabilities.message}</p>
-          )}
-          {isStorageOnly && (
-            <p className="text-muted-foreground text-xs">
-              Storage-only — the orchestration engine does not currently invoke image or moderation
-              models from chat or workflow runs. The row appears in audits and inventory but cannot
-              be bound to an agent as a runtime model.
-            </p>
-          )}
-        </div>
-
-        {/* Tier Role */}
-        <div className="space-y-2">
-          <Label htmlFor="tierRole">
-            Tier Role{' '}
-            <FieldHelp title="Tier roles">
-              <p>
-                Each model belongs to a tier that describes its primary role in an agent
-                architecture. The decision heuristic uses this to recommend models.
-              </p>
-            </FieldHelp>
-          </Label>
-          <Select
-            defaultValue={model?.tierRole ?? 'thinking'}
-            onValueChange={(v) => setValue('tierRole', v as ModelFormData['tierRole'])}
-          >
-            <SelectTrigger id="tierRole">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(
-                Object.entries(TIER_ROLE_META) as [
-                  TierRole,
-                  { label: string; description: string },
-                ][]
-              ).map(([key, meta]) => (
-                <SelectItem key={key} value={key}>
-                  {meta.label} — {meta.description}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {errors.tierRole && <p className="text-destructive text-xs">{errors.tierRole.message}</p>}
-        </div>
-
-        {/* Deployment profile — orthogonal to tier role. A model carries
-            one or more profiles describing where it runs. */}
-        <div className="space-y-2">
-          <Label>
-            Deployment{' '}
-            <FieldHelp title="Deployment profile">
-              <p>
-                Where the model runs &mdash; orthogonal to its tier role. <strong>Hosted</strong>{' '}
-                means the vendor&apos;s managed API; <strong>Sovereign</strong> means it runs on
-                your own infrastructure (Ollama, vLLM, self-hosted). A model can carry both if
-                it&apos;s available either way.
-              </p>
-            </FieldHelp>
-          </Label>
-          {/* The field's id, and focusable, so a rejected set can take focus. */}
-          <div
-            id="deploymentProfiles"
-            tabIndex={-1}
-            className="space-y-2"
-            role="group"
-            aria-label="Deployment profiles"
-          >
-            {DEPLOYMENT_PROFILES.map((profile) => {
-              const meta = DEPLOYMENT_PROFILE_META[profile];
-              const checked = watch('deploymentProfiles')?.includes(profile) ?? false;
-              const inputId = `deployment-profile-${profile}`;
-              return (
-                <label
-                  key={profile}
-                  htmlFor={inputId}
-                  className="hover:bg-muted/50 flex items-start gap-3 rounded-md border p-3"
-                >
-                  <Checkbox
-                    id={inputId}
-                    checked={checked}
-                    onCheckedChange={(next) => {
-                      const current = new Set<DeploymentProfile>(watch('deploymentProfiles') ?? []);
-                      if (next) current.add(profile);
-                      else current.delete(profile);
-                      setValue('deploymentProfiles', Array.from(current), {
-                        shouldValidate: true,
-                        shouldDirty: true,
-                      });
-                    }}
-                  />
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-medium">{meta.label}</p>
-                    <p className="text-muted-foreground text-xs">{meta.description}</p>
-                  </div>
-                </label>
-              );
-            })}
-          </div>
-          {errors.deploymentProfiles && (
-            <p className="text-destructive text-xs">{errors.deploymentProfiles.message}</p>
-          )}
-        </div>
-
-        {/* Rating dimensions */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label>
-              Reasoning Depth{' '}
-              <FieldHelp title="Reasoning depth">
-                How deeply the model can reason through complex, multi-step problems. &quot;Very
-                High&quot; = frontier reasoning models, &quot;None&quot; = no chain-of-thought
-                capability.
-              </FieldHelp>
-            </Label>
-            <Select
-              defaultValue={model?.reasoningDepth ?? 'medium'}
-              onValueChange={(v) =>
-                setValue('reasoningDepth', v as ModelFormData['reasoningDepth'])
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="very_high">Very High</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="none">None</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label>
-              Latency{' '}
-              <FieldHelp title="Latency">
-                Response speed. &quot;Very Fast&quot; = sub-second first token (e.g. Groq),
-                &quot;Medium&quot; = typical cloud API latency.
-              </FieldHelp>
-            </Label>
-            <Select
-              defaultValue={model?.latency ?? 'medium'}
-              onValueChange={(v) => setValue('latency', v as ModelFormData['latency'])}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="very_fast">Very Fast</SelectItem>
-                <SelectItem value="fast">Fast</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label>
-              Cost Efficiency{' '}
-              <FieldHelp title="Cost efficiency">
-                How cost-effective the model is per token. &quot;Very High&quot; = cheapest tier
-                (e.g. open models, small workers), &quot;None&quot; = premium pricing.
-              </FieldHelp>
-            </Label>
-            <Select
-              defaultValue={model?.costEfficiency ?? 'medium'}
-              onValueChange={(v) =>
-                setValue('costEfficiency', v as ModelFormData['costEfficiency'])
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="very_high">Very High</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="none">None</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label>
-              Context Length{' '}
-              <FieldHelp title="Context length">
-                Maximum input context window. &quot;Very High&quot; = 200k+ tokens, &quot;N/A&quot;
-                = not applicable (e.g. embedding models).
-              </FieldHelp>
-            </Label>
-            <Select
-              defaultValue={model?.contextLength ?? 'medium'}
-              onValueChange={(v) => setValue('contextLength', v as ModelFormData['contextLength'])}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="very_high">Very High</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="n_a">N/A</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label>
-              Tool Use{' '}
-              <FieldHelp title="Tool use">
-                Function calling / tool-use capability. &quot;Strong&quot; = reliable structured
-                output and parallel tool calls, &quot;None&quot; = no function calling support.
-              </FieldHelp>
-            </Label>
-            <Select
-              defaultValue={model?.toolUse ?? 'moderate'}
-              onValueChange={(v) => setValue('toolUse', v as ModelFormData['toolUse'])}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="strong">Strong</SelectItem>
-                <SelectItem value="moderate">Moderate</SelectItem>
-                <SelectItem value="none">None</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {/* Param Profile — wire-level convention. Drives whether the
-            runtime sends `max_tokens` vs `max_completion_tokens`, etc. */}
-        <div className="space-y-2">
-          <Label>
-            Param Profile{' '}
-            <FieldHelp title="Param profile">
-              <p>
-                Wire-level parameter convention the model expects. Determines whether the runtime
-                sends <code>max_tokens</code> or <code>max_completion_tokens</code>, and whether
-                <code> temperature</code> is honoured.
-              </p>
-              <ul className="mt-2 list-disc space-y-1 pl-4">
-                <li>
-                  <strong>OpenAI legacy</strong> — <code>max_tokens</code>, free{' '}
-                  <code>temperature</code>. Use for gpt-4o, gpt-4, gpt-3.5, and any Llama / Mixtral
-                  hosted via Groq / Together / Fireworks.
-                </li>
-                <li>
-                  <strong>OpenAI reasoning</strong> — <code>max_completion_tokens</code>,{' '}
-                  <code>temperature</code> locked to 1 (engine skips the send). Use for o1/o3/o4 and
-                  gpt-5 family.
-                </li>
-                <li>
-                  <strong>Anthropic</strong> — used by the Anthropic provider class only.
-                </li>
-                <li>
-                  <strong>Gemini</strong> — reserved for a future Gemini provider class.
-                </li>
-              </ul>
-              <p className="mt-2">
-                Leave on <em>Auto</em> to let the runtime derive a profile from the model id and
-                provider — safe default for most rows. Set explicitly when an automated derivation
-                gets it wrong (e.g. a renamed o-series model that no longer matches the heuristic).
-              </p>
-            </FieldHelp>
-          </Label>
-          <Select
-            defaultValue={model?.paramProfile ?? 'auto'}
-            onValueChange={(v) => setValue('paramProfile', v as ModelFormData['paramProfile'])}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="auto">Auto (derive from model id)</SelectItem>
-              <SelectItem value="openai-legacy">
-                OpenAI legacy — max_tokens, free temperature
-              </SelectItem>
-              <SelectItem value="openai-reasoning">
-                OpenAI reasoning — max_completion_tokens, temperature locked
-              </SelectItem>
-              <SelectItem value="anthropic">Anthropic — max_tokens required</SelectItem>
-              <SelectItem value="gemini">Gemini — maxOutputTokens</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Best Role */}
-        <div className="space-y-2">
-          <Label htmlFor="bestRole">
-            Best Role{' '}
-            <FieldHelp title="Best role">
-              Free-text description of what this model is best suited for in an agent architecture
-              (e.g. &quot;Planner / orchestrator&quot;, &quot;Premium embeddings&quot;).
-            </FieldHelp>
-          </Label>
-          <Input
-            id="bestRole"
-            {...register('bestRole')}
-            placeholder="e.g. Planner / orchestrator"
-          />
-          {errors.bestRole && <p className="text-destructive text-xs">{errors.bestRole.message}</p>}
-        </div>
-
-        {/* Chat pricing (t-774) */}
-        {hasPricing && (
-          <div className="space-y-4 rounded-md border p-4">
-            <h3 className="text-sm font-semibold">Chat Pricing</h3>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="inputCostPerMillionTokens">
-                  Input / 1M Tokens (USD){' '}
-                  <FieldHelp title="Input price per million tokens">
-                    <p>
-                      The provider&apos;s published price per million <strong>input</strong> tokens
-                      (the prompt: system instructions, history, retrieved context), in USD.
-                    </p>
-                    <p className="mt-2">
-                      Used to record the cost of each chat turn, and by budgets and cost caps. A
-                      model with a published price in the built-in list or OpenRouter&apos;s
-                      catalogue keeps that price, whatever is set here; this sets the price for
-                      models only the matrix knows, such as dated snapshots and new releases. Set it
-                      together with the output price.
-                    </p>
-                  </FieldHelp>
-                </Label>
-                <Input
-                  id="inputCostPerMillionTokens"
-                  {...register('inputCostPerMillionTokens')}
-                  placeholder="e.g. 3"
-                />
-                {errors.inputCostPerMillionTokens && (
-                  <p className="text-destructive text-xs">
-                    {errors.inputCostPerMillionTokens.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="outputCostPerMillionTokens">
-                  Output / 1M Tokens (USD){' '}
-                  <FieldHelp title="Output price per million tokens">
-                    <p>
-                      The provider&apos;s published price per million <strong>output</strong> tokens
-                      (the model&apos;s reply, including any reasoning tokens), in USD. Usually
-                      several times the input price.
-                    </p>
-                    <p className="mt-2">Set it together with the input price.</p>
-                  </FieldHelp>
-                </Label>
-                <Input
-                  id="outputCostPerMillionTokens"
-                  {...register('outputCostPerMillionTokens')}
-                  placeholder="e.g. 15"
-                />
-                {errors.outputCostPerMillionTokens && (
-                  <p className="text-destructive text-xs">
-                    {errors.outputCostPerMillionTokens.message}
-                  </p>
-                )}
-              </div>
-            </div>
-            {model?.costPerMillionTokens != null &&
-              model.inputCostPerMillionTokens == null &&
-              model.outputCostPerMillionTokens == null && (
-                <p className="text-muted-foreground text-xs">
-                  Until these are set, this row&apos;s single blended rate of $
-                  {model.costPerMillionTokens} per million tokens is used for input and output alike
-                  — unless the built-in price list or OpenRouter publishes a price for this model,
-                  which is used instead.
-                </p>
-              )}
-          </div>
-        )}
-
-        {/* Embedding-specific fields */}
-        {hasEmbedding && (
-          <div className="space-y-4 rounded-md border p-4">
-            <h3 className="text-sm font-semibold">Embedding Details</h3>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="dimensions">
-                  Dimensions{' '}
-                  <FieldHelp title="Dimensions">
-                    Native output dimensions of the embedding vector (e.g. 1536, 1024, 768).
-                  </FieldHelp>
-                </Label>
-                <Input id="dimensions" {...register('dimensions')} placeholder="e.g. 1536" />
-                {errors.dimensions && (
-                  <p className="text-destructive text-xs">{errors.dimensions.message}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="costPerMillionTokens">
-                  Cost / 1M Tokens (USD){' '}
-                  <FieldHelp title="Cost per million tokens">
-                    The provider&apos;s published price per million input tokens in USD. Used for
-                    cost comparison in the embedding provider modal.
-                  </FieldHelp>
-                </Label>
-                <Input
-                  id="costPerMillionTokens"
-                  {...register('costPerMillionTokens')}
-                  placeholder="e.g. 0.02"
-                />
-                {errors.costPerMillionTokens && (
-                  <p className="text-destructive text-xs">{errors.costPerMillionTokens.message}</p>
-                )}
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-6">
-              <div className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  id="schemaCompatible"
-                  checked={watch('schemaCompatible')}
-                  onCheckedChange={(v) => setValue('schemaCompatible', !!v)}
-                />
-                <label htmlFor="schemaCompatible">
-                  Schema Compatible (1536-dim){' '}
-                  <FieldHelp title="Schema compatible">
-                    Can this model produce 1536-dim vectors compatible with the pgvector column?
-                  </FieldHelp>
-                </label>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  id="hasFreeTier"
-                  checked={watch('hasFreeTier')}
-                  onCheckedChange={(v) => setValue('hasFreeTier', !!v)}
-                />
-                <label htmlFor="hasFreeTier">
-                  Free Tier{' '}
-                  <FieldHelp title="Free tier">
-                    Whether the provider offers a free usage tier or free credits for this model.
-                  </FieldHelp>
-                </label>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  id="localModel"
-                  checked={watch('local')}
-                  onCheckedChange={(v) => setValue('local', !!v)}
-                />
-                <label htmlFor="localModel">
-                  Local / Self-hosted{' '}
-                  <FieldHelp title="Local / self-hosted">
-                    Whether this model runs on your own infrastructure (e.g. via Ollama). Local
-                    models are preferred for the &quot;private&quot; intent.
-                  </FieldHelp>
-                </label>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>
-                  Quality{' '}
-                  <FieldHelp title="Embedding quality">
-                    Relative quality rating for embedding output. &quot;High&quot; = best retrieval
-                    accuracy, &quot;Budget&quot; = optimised for cost over quality.
-                  </FieldHelp>
-                </Label>
-                <Select
-                  defaultValue={model?.quality ?? ''}
-                  onValueChange={(v) => setValue('quality', v as ModelFormData['quality'])}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select quality" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="high">High</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="budget">Budget</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+      <SectionCard as="div">
+        <fieldset disabled={submitting} className="space-y-6">
+          {/* Provider Slug & Model ID */}
+          <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="strengths">
-                Strengths{' '}
-                <FieldHelp title="Strengths">
-                  Short description of what this embedding model excels at (e.g. &quot;Best-in-class
-                  code retrieval&quot;, &quot;Multilingual support&quot;).
+              <Label htmlFor="providerSlug">
+                Provider Slug{' '}
+                <FieldHelp title="Provider slug">
+                  The slug of the provider this model belongs to (e.g. &quot;openai&quot;,
+                  &quot;anthropic&quot;, &quot;voyage&quot;). Must match an existing provider config
+                  for the configured-status dot to appear green in the matrix.
                 </FieldHelp>
               </Label>
-              <Textarea
-                id="strengths"
-                {...register('strengths')}
-                rows={2}
-                placeholder="Brief description of this model's strengths"
-              />
+              <Input id="providerSlug" {...register('providerSlug')} placeholder="e.g. openai" />
+              {errors.providerSlug && (
+                <p className="text-destructive text-xs">{errors.providerSlug.message}</p>
+              )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="setup">
-                Setup Instructions{' '}
-                <FieldHelp title="Setup">
-                  One-line setup hint for admins (e.g. &quot;API key → add as provider&quot;,
-                  &quot;ollama pull nomic-embed-text&quot;).
+              <Label htmlFor="modelId">
+                Model ID{' '}
+                <FieldHelp title="Model ID">
+                  The API model identifier sent to the provider (e.g. &quot;gpt-5&quot;,
+                  &quot;claude-opus-4-6&quot;, &quot;voyage-3&quot;).
+                </FieldHelp>
+              </Label>
+              <Input id="modelId" {...register('modelId')} placeholder="e.g. gpt-5" />
+              {errors.modelId && (
+                <p className="text-destructive text-xs">{errors.modelId.message}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Name & Slug */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Display Name</Label>
+              <Input id="name" {...register('name')} placeholder="e.g. GPT-5" />
+              {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="slug">
+                Slug{' '}
+                <FieldHelp title="Slug">
+                  Unique identifier used in URLs and API references. Auto-derived from provider slug
+                  + name in create mode.{isEdit ? ' Cannot be changed after creation.' : ''}
                 </FieldHelp>
               </Label>
               <Input
-                id="setup"
-                {...register('setup')}
-                placeholder="e.g. API key → add as provider"
+                id="slug"
+                {...register('slug', {
+                  onChange: () => setSlugEdited(true),
+                })}
+                disabled={isEdit}
+                placeholder="e.g. openai-gpt-5"
               />
+              {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
             </div>
           </div>
-        )}
 
-        {isEdit && (
-          <div className="space-y-4 rounded-md border p-4">
-            <div>
-              <h3 className="text-sm font-medium">Retirement</h3>
-              <p className="text-muted-foreground text-xs">
-                When the provider has announced it will stop serving this model. It keeps working
-                until that day, so whatever uses it can be moved to the replacement first.
-              </p>
+          {/* Description */}
+          <div className="space-y-2">
+            <Label htmlFor="description">Description</Label>
+            <Textarea
+              id="description"
+              {...register('description')}
+              rows={3}
+              placeholder="Brief description of this model's strengths and characteristics."
+            />
+            {errors.description && (
+              <p className="text-destructive text-xs">{errors.description.message}</p>
+            )}
+          </div>
+
+          {/* Capabilities */}
+          <div className="space-y-2">
+            <Label>
+              Capabilities{' '}
+              <FieldHelp title="Capabilities">
+                Select every capability this model serves. Most rows are single-capability; some
+                models support both chat and embedding. Image and moderation are stored as inventory
+                — the orchestration engine does not invoke these capabilities at runtime.
+              </FieldHelp>
+            </Label>
+            {/* The field's id, and focusable, so a rejected set can take focus. */}
+            <div
+              id="capabilities"
+              tabIndex={-1}
+              className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3"
+              role="group"
+              aria-label="Model capabilities"
+            >
+              {MODEL_CAPABILITIES.map((cap) => {
+                const meta = CAPABILITY_META[cap];
+                const id = `cap-${cap}`;
+                return (
+                  <div key={cap} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={id}
+                      checked={capabilities.includes(cap)}
+                      onCheckedChange={(v) => toggleCapability(cap, !!v)}
+                    />
+                    <label htmlFor={id} className="flex items-center gap-1">
+                      {meta.label}
+                      <FieldHelp title={meta.label}>{meta.help}</FieldHelp>
+                    </label>
+                  </div>
+                );
+              })}
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            {errors.capabilities && (
+              <p className="text-destructive text-xs">{errors.capabilities.message}</p>
+            )}
+            {isStorageOnly && (
+              <p className="text-muted-foreground text-xs">
+                Storage-only — the orchestration engine does not currently invoke image or
+                moderation models from chat or workflow runs. The row appears in audits and
+                inventory but cannot be bound to an agent as a runtime model.
+              </p>
+            )}
+          </div>
+
+          {/* Tier Role */}
+          <div className="space-y-2">
+            <Label htmlFor="tierRole">
+              Tier Role{' '}
+              <FieldHelp title="Tier roles">
+                <p>
+                  Each model belongs to a tier that describes its primary role in an agent
+                  architecture. The decision heuristic uses this to recommend models.
+                </p>
+              </FieldHelp>
+            </Label>
+            <Select
+              defaultValue={model?.tierRole ?? 'thinking'}
+              onValueChange={(v) => setValue('tierRole', v as ModelFormData['tierRole'])}
+            >
+              <SelectTrigger id="tierRole">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(
+                  Object.entries(TIER_ROLE_META) as [
+                    TierRole,
+                    { label: string; description: string },
+                  ][]
+                ).map(([key, meta]) => (
+                  <SelectItem key={key} value={key}>
+                    {meta.label} — {meta.description}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {errors.tierRole && (
+              <p className="text-destructive text-xs">{errors.tierRole.message}</p>
+            )}
+          </div>
+
+          {/* Deployment profile — orthogonal to tier role. A model carries
+            one or more profiles describing where it runs. */}
+          <div className="space-y-2">
+            <Label>
+              Deployment{' '}
+              <FieldHelp title="Deployment profile">
+                <p>
+                  Where the model runs &mdash; orthogonal to its tier role. <strong>Hosted</strong>{' '}
+                  means the vendor&apos;s managed API; <strong>Sovereign</strong> means it runs on
+                  your own infrastructure (Ollama, vLLM, self-hosted). A model can carry both if
+                  it&apos;s available either way.
+                </p>
+              </FieldHelp>
+            </Label>
+            {/* The field's id, and focusable, so a rejected set can take focus. */}
+            <div
+              id="deploymentProfiles"
+              tabIndex={-1}
+              className="space-y-2"
+              role="group"
+              aria-label="Deployment profiles"
+            >
+              {DEPLOYMENT_PROFILES.map((profile) => {
+                const meta = DEPLOYMENT_PROFILE_META[profile];
+                const checked = watch('deploymentProfiles')?.includes(profile) ?? false;
+                const inputId = `deployment-profile-${profile}`;
+                return (
+                  <label
+                    key={profile}
+                    htmlFor={inputId}
+                    className="hover:bg-muted/50 flex items-start gap-3 rounded-md border p-3"
+                  >
+                    <Checkbox
+                      id={inputId}
+                      checked={checked}
+                      onCheckedChange={(next) => {
+                        const current = new Set<DeploymentProfile>(
+                          watch('deploymentProfiles') ?? []
+                        );
+                        if (next) current.add(profile);
+                        else current.delete(profile);
+                        setValue('deploymentProfiles', Array.from(current), {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        });
+                      }}
+                    />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-medium">{meta.label}</p>
+                      <p className="text-muted-foreground text-xs">{meta.description}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            {errors.deploymentProfiles && (
+              <p className="text-destructive text-xs">{errors.deploymentProfiles.message}</p>
+            )}
+          </div>
+
+          {/* Rating dimensions */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>
+                Reasoning Depth{' '}
+                <FieldHelp title="Reasoning depth">
+                  How deeply the model can reason through complex, multi-step problems. &quot;Very
+                  High&quot; = frontier reasoning models, &quot;None&quot; = no chain-of-thought
+                  capability.
+                </FieldHelp>
+              </Label>
+              <Select
+                defaultValue={model?.reasoningDepth ?? 'medium'}
+                onValueChange={(v) =>
+                  setValue('reasoningDepth', v as ModelFormData['reasoningDepth'])
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="very_high">Very High</SelectItem>
+                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="none">None</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>
+                Latency{' '}
+                <FieldHelp title="Latency">
+                  Response speed. &quot;Very Fast&quot; = sub-second first token (e.g. Groq),
+                  &quot;Medium&quot; = typical cloud API latency.
+                </FieldHelp>
+              </Label>
+              <Select
+                defaultValue={model?.latency ?? 'medium'}
+                onValueChange={(v) => setValue('latency', v as ModelFormData['latency'])}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="very_fast">Very Fast</SelectItem>
+                  <SelectItem value="fast">Fast</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>
+                Cost Efficiency{' '}
+                <FieldHelp title="Cost efficiency">
+                  How cost-effective the model is per token. &quot;Very High&quot; = cheapest tier
+                  (e.g. open models, small workers), &quot;None&quot; = premium pricing.
+                </FieldHelp>
+              </Label>
+              <Select
+                defaultValue={model?.costEfficiency ?? 'medium'}
+                onValueChange={(v) =>
+                  setValue('costEfficiency', v as ModelFormData['costEfficiency'])
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="very_high">Very High</SelectItem>
+                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="none">None</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>
+                Context Length{' '}
+                <FieldHelp title="Context length">
+                  Maximum input context window. &quot;Very High&quot; = 200k+ tokens,
+                  &quot;N/A&quot; = not applicable (e.g. embedding models).
+                </FieldHelp>
+              </Label>
+              <Select
+                defaultValue={model?.contextLength ?? 'medium'}
+                onValueChange={(v) =>
+                  setValue('contextLength', v as ModelFormData['contextLength'])
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="very_high">Very High</SelectItem>
+                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="n_a">N/A</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>
+                Tool Use{' '}
+                <FieldHelp title="Tool use">
+                  Function calling / tool-use capability. &quot;Strong&quot; = reliable structured
+                  output and parallel tool calls, &quot;None&quot; = no function calling support.
+                </FieldHelp>
+              </Label>
+              <Select
+                defaultValue={model?.toolUse ?? 'moderate'}
+                onValueChange={(v) => setValue('toolUse', v as ModelFormData['toolUse'])}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="strong">Strong</SelectItem>
+                  <SelectItem value="moderate">Moderate</SelectItem>
+                  <SelectItem value="none">None</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* Param Profile — wire-level convention. Drives whether the
+            runtime sends `max_tokens` vs `max_completion_tokens`, etc. */}
+          <div className="space-y-2">
+            <Label>
+              Param Profile{' '}
+              <FieldHelp title="Param profile">
+                <p>
+                  Wire-level parameter convention the model expects. Determines whether the runtime
+                  sends <code>max_tokens</code> or <code>max_completion_tokens</code>, and whether
+                  <code> temperature</code> is honoured.
+                </p>
+                <ul className="mt-2 list-disc space-y-1 pl-4">
+                  <li>
+                    <strong>OpenAI legacy</strong> — <code>max_tokens</code>, free{' '}
+                    <code>temperature</code>. Use for gpt-4o, gpt-4, gpt-3.5, and any Llama /
+                    Mixtral hosted via Groq / Together / Fireworks.
+                  </li>
+                  <li>
+                    <strong>OpenAI reasoning</strong> — <code>max_completion_tokens</code>,{' '}
+                    <code>temperature</code> locked to 1 (engine skips the send). Use for o1/o3/o4
+                    and gpt-5 family.
+                  </li>
+                  <li>
+                    <strong>Anthropic</strong> — used by the Anthropic provider class only.
+                  </li>
+                  <li>
+                    <strong>Gemini</strong> — reserved for a future Gemini provider class.
+                  </li>
+                </ul>
+                <p className="mt-2">
+                  Leave on <em>Auto</em> to let the runtime derive a profile from the model id and
+                  provider — safe default for most rows. Set explicitly when an automated derivation
+                  gets it wrong (e.g. a renamed o-series model that no longer matches the
+                  heuristic).
+                </p>
+              </FieldHelp>
+            </Label>
+            <Select
+              defaultValue={model?.paramProfile ?? 'auto'}
+              onValueChange={(v) => setValue('paramProfile', v as ModelFormData['paramProfile'])}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">Auto (derive from model id)</SelectItem>
+                <SelectItem value="openai-legacy">
+                  OpenAI legacy — max_tokens, free temperature
+                </SelectItem>
+                <SelectItem value="openai-reasoning">
+                  OpenAI reasoning — max_completion_tokens, temperature locked
+                </SelectItem>
+                <SelectItem value="anthropic">Anthropic — max_tokens required</SelectItem>
+                <SelectItem value="gemini">Gemini — maxOutputTokens</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Best Role */}
+          <div className="space-y-2">
+            <Label htmlFor="bestRole">
+              Best Role{' '}
+              <FieldHelp title="Best role">
+                Free-text description of what this model is best suited for in an agent architecture
+                (e.g. &quot;Planner / orchestrator&quot;, &quot;Premium embeddings&quot;).
+              </FieldHelp>
+            </Label>
+            <Input
+              id="bestRole"
+              {...register('bestRole')}
+              placeholder="e.g. Planner / orchestrator"
+            />
+            {errors.bestRole && (
+              <p className="text-destructive text-xs">{errors.bestRole.message}</p>
+            )}
+          </div>
+
+          {/* Chat pricing (t-774) */}
+          {hasPricing && (
+            <div className="space-y-4 rounded-md border p-4">
+              <h3 className="text-sm font-semibold">Chat Pricing</h3>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="inputCostPerMillionTokens">
+                    Input / 1M Tokens (USD){' '}
+                    <FieldHelp title="Input price per million tokens">
+                      <p>
+                        The provider&apos;s published price per million <strong>input</strong>{' '}
+                        tokens (the prompt: system instructions, history, retrieved context), in
+                        USD.
+                      </p>
+                      <p className="mt-2">
+                        Used to record the cost of each chat turn, and by budgets and cost caps. A
+                        model with a published price in the built-in list or OpenRouter&apos;s
+                        catalogue keeps that price, whatever is set here; this sets the price for
+                        models only the matrix knows, such as dated snapshots and new releases. Set
+                        it together with the output price.
+                      </p>
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="inputCostPerMillionTokens"
+                    {...register('inputCostPerMillionTokens')}
+                    placeholder="e.g. 3"
+                  />
+                  {errors.inputCostPerMillionTokens && (
+                    <p className="text-destructive text-xs">
+                      {errors.inputCostPerMillionTokens.message}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="outputCostPerMillionTokens">
+                    Output / 1M Tokens (USD){' '}
+                    <FieldHelp title="Output price per million tokens">
+                      <p>
+                        The provider&apos;s published price per million <strong>output</strong>{' '}
+                        tokens (the model&apos;s reply, including any reasoning tokens), in USD.
+                        Usually several times the input price.
+                      </p>
+                      <p className="mt-2">Set it together with the input price.</p>
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="outputCostPerMillionTokens"
+                    {...register('outputCostPerMillionTokens')}
+                    placeholder="e.g. 15"
+                  />
+                  {errors.outputCostPerMillionTokens && (
+                    <p className="text-destructive text-xs">
+                      {errors.outputCostPerMillionTokens.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {model?.costPerMillionTokens != null &&
+                model.inputCostPerMillionTokens == null &&
+                model.outputCostPerMillionTokens == null && (
+                  <p className="text-muted-foreground text-xs">
+                    Until these are set, this row&apos;s single blended rate of $
+                    {model.costPerMillionTokens} per million tokens is used for input and output
+                    alike — unless the built-in price list or OpenRouter publishes a price for this
+                    model, which is used instead.
+                  </p>
+                )}
+            </div>
+          )}
+
+          {/* Embedding-specific fields */}
+          {hasEmbedding && (
+            <div className="space-y-4 rounded-md border p-4">
+              <h3 className="text-sm font-semibold">Embedding Details</h3>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="dimensions">
+                    Dimensions{' '}
+                    <FieldHelp title="Dimensions">
+                      Native output dimensions of the embedding vector (e.g. 1536, 1024, 768).
+                    </FieldHelp>
+                  </Label>
+                  <Input id="dimensions" {...register('dimensions')} placeholder="e.g. 1536" />
+                  {errors.dimensions && (
+                    <p className="text-destructive text-xs">{errors.dimensions.message}</p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="costPerMillionTokens">
+                    Cost / 1M Tokens (USD){' '}
+                    <FieldHelp title="Cost per million tokens">
+                      The provider&apos;s published price per million input tokens in USD. Used for
+                      cost comparison in the embedding provider modal.
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="costPerMillionTokens"
+                    {...register('costPerMillionTokens')}
+                    placeholder="e.g. 0.02"
+                  />
+                  {errors.costPerMillionTokens && (
+                    <p className="text-destructive text-xs">
+                      {errors.costPerMillionTokens.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-6">
+                <div className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id="schemaCompatible"
+                    checked={watch('schemaCompatible')}
+                    onCheckedChange={(v) => setValue('schemaCompatible', !!v)}
+                  />
+                  <label htmlFor="schemaCompatible">
+                    Schema Compatible (1536-dim){' '}
+                    <FieldHelp title="Schema compatible">
+                      Can this model produce 1536-dim vectors compatible with the pgvector column?
+                    </FieldHelp>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id="hasFreeTier"
+                    checked={watch('hasFreeTier')}
+                    onCheckedChange={(v) => setValue('hasFreeTier', !!v)}
+                  />
+                  <label htmlFor="hasFreeTier">
+                    Free Tier{' '}
+                    <FieldHelp title="Free tier">
+                      Whether the provider offers a free usage tier or free credits for this model.
+                    </FieldHelp>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id="localModel"
+                    checked={watch('local')}
+                    onCheckedChange={(v) => setValue('local', !!v)}
+                  />
+                  <label htmlFor="localModel">
+                    Local / Self-hosted{' '}
+                    <FieldHelp title="Local / self-hosted">
+                      Whether this model runs on your own infrastructure (e.g. via Ollama). Local
+                      models are preferred for the &quot;private&quot; intent.
+                    </FieldHelp>
+                  </label>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>
+                    Quality{' '}
+                    <FieldHelp title="Embedding quality">
+                      Relative quality rating for embedding output. &quot;High&quot; = best
+                      retrieval accuracy, &quot;Budget&quot; = optimised for cost over quality.
+                    </FieldHelp>
+                  </Label>
+                  <Select
+                    defaultValue={model?.quality ?? ''}
+                    onValueChange={(v) => setValue('quality', v as ModelFormData['quality'])}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select quality" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="high">High</SelectItem>
+                      <SelectItem value="medium">Medium</SelectItem>
+                      <SelectItem value="budget">Budget</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
               <div className="space-y-2">
-                <Label htmlFor="retiresAt">
-                  Retires on{' '}
-                  <FieldHelp title="Retires on">
-                    The day the provider stops serving this model, from its deprecation notice, read
-                    in UTC. Before that day the model is <em>retiring</em>; from that day it is{' '}
-                    <em>retired</em> and calls to it fail at the provider. It stays offered until
-                    you turn it off with the Active switch below. Leave empty when no retirement is
-                    announced; clearing it also clears the replacement.
+                <Label htmlFor="strengths">
+                  Strengths{' '}
+                  <FieldHelp title="Strengths">
+                    Short description of what this embedding model excels at (e.g.
+                    &quot;Best-in-class code retrieval&quot;, &quot;Multilingual support&quot;).
+                  </FieldHelp>
+                </Label>
+                <Textarea
+                  id="strengths"
+                  {...register('strengths')}
+                  rows={2}
+                  placeholder="Brief description of this model's strengths"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="setup">
+                  Setup Instructions{' '}
+                  <FieldHelp title="Setup">
+                    One-line setup hint for admins (e.g. &quot;API key → add as provider&quot;,
+                    &quot;ollama pull nomic-embed-text&quot;).
                   </FieldHelp>
                 </Label>
                 <Input
-                  id="retiresAt"
-                  type="date"
-                  {...register('retiresAt', {
-                    // A replacement only means something beside a day, so
-                    // clearing the day clears it too, where the admin sees it.
-                    onChange: (event: ChangeEvent<HTMLInputElement>) => {
-                      if (event.target.value === '') {
-                        setValue('replacementId', NO_REPLACEMENT, { shouldDirty: true });
-                      }
-                    },
-                  })}
+                  id="setup"
+                  {...register('setup')}
+                  placeholder="e.g. API key → add as provider"
                 />
-                {errors.retiresAt && (
-                  <p className="text-destructive text-xs">{errors.retiresAt.message}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label>
-                  Replacement <FieldHelp title="Replacement">{tEn('replacementHelp')}</FieldHelp>
-                </Label>
-                <Select
-                  value={providerChanged ? NO_REPLACEMENT : replacementId}
-                  onValueChange={(v) =>
-                    setValue('replacementId', v, { shouldDirty: true, shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger aria-label="Replacement">
-                    <SelectValue placeholder="No replacement" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_REPLACEMENT}>No replacement</SelectItem>
-                    {offeredReplacements.map((option) => (
-                      <SelectItem key={option.id} value={option.id}>
-                        {option.name} ({option.modelId})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {providerChanged && (
-                  <p className="text-muted-foreground text-xs">
-                    Saving a new provider clears the replacement. Choose one on that provider after
-                    saving.
-                  </p>
-                )}
-                {errors.replacementId && (
-                  <p className="text-destructive text-xs">{errors.replacementId.message}</p>
-                )}
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Active toggle */}
-        <div className="flex items-center gap-3">
-          <Switch
-            id="isActive"
-            checked={isActive}
-            onCheckedChange={(v) => setValue('isActive', v)}
-          />
-          <Label htmlFor="isActive">Active</Label>
-          <span className="text-muted-foreground text-xs">
-            Inactive models are hidden from the matrix and recommendations.
-          </span>
-        </div>
-      </fieldset>
+          {isEdit && (
+            <div className="space-y-4 rounded-md border p-4">
+              <div>
+                <h3 className="text-sm font-medium">Retirement</h3>
+                <p className="text-muted-foreground text-xs">
+                  When the provider has announced it will stop serving this model. It keeps working
+                  until that day, so whatever uses it can be moved to the replacement first.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="retiresAt">
+                    Retires on{' '}
+                    <FieldHelp title="Retires on">
+                      The day the provider stops serving this model, from its deprecation notice,
+                      read in UTC. Before that day the model is <em>retiring</em>; from that day it
+                      is <em>retired</em> and calls to it fail at the provider. It stays offered
+                      until you turn it off with the Active switch below. Leave empty when no
+                      retirement is announced; clearing it also clears the replacement.
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="retiresAt"
+                    type="date"
+                    {...register('retiresAt', {
+                      // A replacement only means something beside a day, so
+                      // clearing the day clears it too, where the admin sees it.
+                      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                        if (event.target.value === '') {
+                          setValue('replacementId', NO_REPLACEMENT, { shouldDirty: true });
+                        }
+                      },
+                    })}
+                  />
+                  {errors.retiresAt && (
+                    <p className="text-destructive text-xs">{errors.retiresAt.message}</p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label>
+                    Replacement <FieldHelp title="Replacement">{tEn('replacementHelp')}</FieldHelp>
+                  </Label>
+                  <Select
+                    value={providerChanged ? NO_REPLACEMENT : replacementId}
+                    onValueChange={(v) =>
+                      setValue('replacementId', v, { shouldDirty: true, shouldValidate: true })
+                    }
+                  >
+                    <SelectTrigger aria-label="Replacement">
+                      <SelectValue placeholder="No replacement" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_REPLACEMENT}>No replacement</SelectItem>
+                      {offeredReplacements.map((option) => (
+                        <SelectItem key={option.id} value={option.id}>
+                          {option.name} ({option.modelId})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {providerChanged && (
+                    <p className="text-muted-foreground text-xs">
+                      Saving a new provider clears the replacement. Choose one on that provider
+                      after saving.
+                    </p>
+                  )}
+                  {errors.replacementId && (
+                    <p className="text-destructive text-xs">{errors.replacementId.message}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Active toggle */}
+          <div className="flex items-center gap-3">
+            <Switch
+              id="isActive"
+              checked={isActive}
+              onCheckedChange={(v) => setValue('isActive', v)}
+            />
+            <Label htmlFor="isActive">Active</Label>
+            <span className="text-muted-foreground text-xs">
+              Inactive models are hidden from the matrix and recommendations.
+            </span>
+          </div>
+        </fieldset>
+      </SectionCard>
     </form>
   );
 }

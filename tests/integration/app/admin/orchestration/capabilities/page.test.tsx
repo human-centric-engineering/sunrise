@@ -115,7 +115,7 @@ describe('CapabilitiesListPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "Capabilities" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_CAPABILITIES, MOCK_META));
 
@@ -124,7 +124,7 @@ describe('CapabilitiesListPage (server component)', () => {
 
     render(await CapabilitiesListPage());
 
-    expect(screen.getByRole('heading', { name: /^capabilities$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders capability names from pre-fetched data', async () => {
@@ -166,7 +166,7 @@ describe('CapabilitiesListPage (server component)', () => {
 
     render(await CapabilitiesListPage());
 
-    expect(screen.getByRole('heading', { name: /^capabilities$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/no capabilities found/i)).toBeInTheDocument();
   });
 

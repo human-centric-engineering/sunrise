@@ -36,6 +36,7 @@ import { ReasoningPanel } from '@/components/admin/orchestration/chat/reasoning-
 import { SaveToDatasetButton } from '@/components/admin/orchestration/evaluations-foundations/save-to-dataset-button';
 import { PrivacyCounts } from '@/components/admin/orchestration/privacy-counts';
 import type { Citation, PrivacySummary, ToolCallTrace } from '@/types/orchestration';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -373,20 +374,24 @@ export function ConversationTraceViewer({
     <div className="space-y-6">
       <SummaryBar messages={messages} />
 
-      {conversationId && <DownloadProvenance conversationId={conversationId} />}
+      <SectionCard title="Messages">
+        <div className="space-y-4">
+          {conversationId && <DownloadProvenance conversationId={conversationId} />}
 
-      {messages.length === 0 ? (
-        <div className="text-muted-foreground flex items-center gap-2 py-8 text-sm">
-          <MessageSquare className="h-4 w-4" />
-          <span>No messages in this conversation.</span>
+          {messages.length === 0 ? (
+            <div className="text-muted-foreground flex items-center gap-2 py-8 text-sm">
+              <MessageSquare className="h-4 w-4" />
+              <span>No messages in this conversation.</span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {messages.map((msg) => (
+                <MessageCard key={msg.id} message={msg} />
+              ))}
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="space-y-3">
-          {messages.map((msg) => (
-            <MessageCard key={msg.id} message={msg} />
-          ))}
-        </div>
-      )}
+      </SectionCard>
     </div>
   );
 }

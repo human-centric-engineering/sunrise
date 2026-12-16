@@ -95,6 +95,7 @@ import { slugSchema } from '@/lib/validations/common';
 import { useTimeout } from '@/lib/hooks/use-timeout';
 import type { EffectiveAgentDefaults, ModelOption } from '@/lib/orchestration/prefetch-helpers';
 import type { AiAgent, AiProviderConfig } from '@/types/prisma';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export type { ModelOption };
 
@@ -946,13 +947,10 @@ export function AgentForm({
       className="space-y-6"
     >
       {/* Sticky action bar, with the save error under it so it stays in view */}
-      <div className="bg-background/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
+      <div className="bg-canvas/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-semibold">
-                {isEdit ? agent?.name : initialKind === 'judge' ? 'New judge agent' : 'New agent'}
-              </h1>
               {isEdit && agent?.isSystem && (
                 <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[10px] font-medium">
                   <Shield className="h-3 w-3" />
@@ -1083,1643 +1081,1711 @@ export function AgentForm({
         </TabsList>
 
         {/* ================= TAB 1 — GENERAL ================= */}
-        <TabsContent value="general" className="space-y-4 pt-4">
-          <div className="grid gap-2">
-            <Label htmlFor="name">
-              Name{' '}
-              <FieldHelp title="Agent name">
-                A human-readable label. This is what admins and end-users see in lists and in the
-                chat UI.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="name"
-              {...register('name')}
-              placeholder="Research Assistant"
-              disabled={locked('name')}
-            />
-            {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
-          </div>
+        <TabsContent value="general" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-4">
+              <div className="grid gap-2">
+                <Label htmlFor="name">
+                  Name{' '}
+                  <FieldHelp title="Agent name">
+                    A human-readable label. This is what admins and end-users see in lists and in
+                    the chat UI.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="name"
+                  {...register('name')}
+                  placeholder="Research Assistant"
+                  disabled={locked('name')}
+                />
+                {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="slug">
-              Slug{' '}
-              <FieldHelp title="URL-safe identifier">
-                The stable identifier used in URLs and the chat stream endpoint. Auto-generated from
-                the name on first type, but you can edit it. Lowercase letters, numbers, and hyphens
-                only.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="slug"
-              {...register('slug')}
-              onChange={(e) => {
-                setSlugTouched(true);
-                setValue('slug', e.target.value, { shouldValidate: true });
-              }}
-              disabled={isEdit}
-              className="font-mono"
-              placeholder="research-assistant"
-            />
-            {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
-            {isEdit && (
-              <p className="text-muted-foreground text-xs">
-                Slug cannot be changed after creation.
-              </p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="description">
-              Description{' '}
-              <FieldHelp title="What this agent does">
-                A short summary that helps other admins understand this agent at a glance. It
-                appears on the agents list page and in search results. Keep it to one or two
-                sentences — e.g. &ldquo;Answers customer billing questions using the help docs
-                knowledge base&rdquo; or &ldquo;Triages incoming support requests and routes to
-                specialists.&rdquo;
-              </FieldHelp>
-            </Label>
-            <Textarea
-              id="description"
-              rows={3}
-              disabled={locked('description')}
-              {...register('description')}
-              placeholder="Summarizes research papers and answers follow-up questions."
-            />
-            {errors.description && (
-              <p className="text-destructive text-xs">{errors.description.message}</p>
-            )}
-          </div>
-
-          {profiles && profiles.length > 0 && (
-            <div className="grid gap-2">
-              <Label htmlFor="profileId">
-                Inherit from profile{' '}
-                <FieldHelp title="Agent profile" contentClassName="w-96">
-                  <p>
-                    Profiles supply default <strong>persona</strong>, <strong>brand voice</strong>,
-                    and <strong>guardrails</strong>. Pick one to inherit them; leave the matching
-                    fields below blank to use the profile&apos;s text, populate them to override on
-                    this agent only.
+              <div className="grid gap-2">
+                <Label htmlFor="slug">
+                  Slug{' '}
+                  <FieldHelp title="URL-safe identifier">
+                    The stable identifier used in URLs and the chat stream endpoint. Auto-generated
+                    from the name on first type, but you can edit it. Lowercase letters, numbers,
+                    and hyphens only.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="slug"
+                  {...register('slug')}
+                  onChange={(e) => {
+                    setSlugTouched(true);
+                    setValue('slug', e.target.value, { shouldValidate: true });
+                  }}
+                  disabled={isEdit}
+                  className="font-mono"
+                  placeholder="research-assistant"
+                />
+                {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
+                {isEdit && (
+                  <p className="text-muted-foreground text-xs">
+                    Slug cannot be changed after creation.
                   </p>
-                  <p className="mt-2">
-                    Use the{' '}
-                    <Link href="/admin/orchestration/agent-profiles" className="underline">
-                      Agent Profiles
-                    </Link>{' '}
-                    page to create, edit, and review what each profile defines.
+                )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="description">
+                  Description{' '}
+                  <FieldHelp title="What this agent does">
+                    A short summary that helps other admins understand this agent at a glance. It
+                    appears on the agents list page and in search results. Keep it to one or two
+                    sentences — e.g. &ldquo;Answers customer billing questions using the help docs
+                    knowledge base&rdquo; or &ldquo;Triages incoming support requests and routes to
+                    specialists.&rdquo;
+                  </FieldHelp>
+                </Label>
+                <Textarea
+                  id="description"
+                  rows={3}
+                  disabled={locked('description')}
+                  {...register('description')}
+                  placeholder="Summarizes research papers and answers follow-up questions."
+                />
+                {errors.description && (
+                  <p className="text-destructive text-xs">{errors.description.message}</p>
+                )}
+              </div>
+
+              {profiles && profiles.length > 0 && (
+                <div className="grid gap-2">
+                  <Label htmlFor="profileId">
+                    Inherit from profile{' '}
+                    <FieldHelp title="Agent profile" contentClassName="w-96">
+                      <p>
+                        Profiles supply default <strong>persona</strong>,{' '}
+                        <strong>brand voice</strong>, and <strong>guardrails</strong>. Pick one to
+                        inherit them; leave the matching fields below blank to use the
+                        profile&apos;s text, populate them to override on this agent only.
+                      </p>
+                      <p className="mt-2">
+                        Use the{' '}
+                        <Link href="/admin/orchestration/agent-profiles" className="underline">
+                          Agent Profiles
+                        </Link>{' '}
+                        page to create, edit, and review what each profile defines.
+                      </p>
+                    </FieldHelp>
+                  </Label>
+                  <Select
+                    value={currentProfileId ?? '__none__'}
+                    disabled={locked('profileId')}
+                    onValueChange={(v) =>
+                      setValue('profileId', v === '__none__' ? null : v, { shouldDirty: true })
+                    }
+                  >
+                    <SelectTrigger id="profileId">
+                      <SelectValue placeholder="No profile" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">No profile (agent-only)</SelectItem>
+                      {profiles.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="isActive">
+                    Active{' '}
+                    <FieldHelp title="Is this agent available?">
+                      Inactive agents are hidden from consumer lists and reject new chats. Existing
+                      conversations, cost logs, and history are preserved. Default: on.
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    Toggle this off to pause the agent without deleting it.
                   </p>
-                </FieldHelp>
-              </Label>
-              <Select
-                value={currentProfileId ?? '__none__'}
-                disabled={locked('profileId')}
-                onValueChange={(v) =>
-                  setValue('profileId', v === '__none__' ? null : v, { shouldDirty: true })
-                }
-              >
-                <SelectTrigger id="profileId">
-                  <SelectValue placeholder="No profile" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">No profile (agent-only)</SelectItem>
-                  {profiles.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                </div>
+                <Switch
+                  id="isActive"
+                  checked={currentIsActive}
+                  onCheckedChange={(v) => setValue('isActive', v)}
+                  disabled={locked('isActive')}
+                />
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="visibility">
+                  Visibility{' '}
+                  <FieldHelp title="Who can access this agent">
+                    <strong>Internal</strong> — Admins only, via the dashboard. For internal tools,
+                    testing, or sensitive data.
+                    <br />
+                    <br />
+                    <strong>Public</strong> — Anyone with the chat URL. For support bots, Q&amp;A,
+                    or open demos.
+                    <br />
+                    <br />
+                    <strong>Invite only</strong> — Requires an invite token. For beta programs,
+                    partner access, or gated agents. Use the Invite tokens tab above to create and
+                    manage tokens.
+                  </FieldHelp>
+                </Label>
+                <Select
+                  value={currentVisibility}
+                  disabled={locked('visibility')}
+                  onValueChange={(v) =>
+                    setValue('visibility', v as AgentFormData['visibility'], {
+                      shouldValidate: true,
+                    })
+                  }
+                >
+                  <SelectTrigger id="visibility">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="internal">Internal</SelectItem>
+                    <SelectItem value="public">Public</SelectItem>
+                    <SelectItem value="invite_only">Invite only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="retentionDays">
+                  Conversation retention (days){' '}
+                  <FieldHelp title="Auto-delete old conversations">
+                    Conversations with no activity for this many days are automatically deleted,
+                    including their messages and embeddings. Cleanup runs as part of the scheduled
+                    maintenance job. Leave blank to keep conversations forever.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="retentionDays"
+                  type="number"
+                  placeholder="Keep forever"
+                  {...register('retentionDays', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? null : Number(v),
+                  })}
+                />
+                {errors.retentionDays && (
+                  <p className="text-destructive text-xs">{errors.retentionDays.message}</p>
+                )}
+              </div>
             </div>
-          )}
-
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="isActive">
-                Active{' '}
-                <FieldHelp title="Is this agent available?">
-                  Inactive agents are hidden from consumer lists and reject new chats. Existing
-                  conversations, cost logs, and history are preserved. Default: on.
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                Toggle this off to pause the agent without deleting it.
-              </p>
-            </div>
-            <Switch
-              id="isActive"
-              checked={currentIsActive}
-              onCheckedChange={(v) => setValue('isActive', v)}
-              disabled={locked('isActive')}
-            />
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="visibility">
-              Visibility{' '}
-              <FieldHelp title="Who can access this agent">
-                <strong>Internal</strong> — Admins only, via the dashboard. For internal tools,
-                testing, or sensitive data.
-                <br />
-                <br />
-                <strong>Public</strong> — Anyone with the chat URL. For support bots, Q&amp;A, or
-                open demos.
-                <br />
-                <br />
-                <strong>Invite only</strong> — Requires an invite token. For beta programs, partner
-                access, or gated agents. Use the Invite tokens tab above to create and manage
-                tokens.
-              </FieldHelp>
-            </Label>
-            <Select
-              value={currentVisibility}
-              disabled={locked('visibility')}
-              onValueChange={(v) =>
-                setValue('visibility', v as AgentFormData['visibility'], { shouldValidate: true })
-              }
-            >
-              <SelectTrigger id="visibility">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="internal">Internal</SelectItem>
-                <SelectItem value="public">Public</SelectItem>
-                <SelectItem value="invite_only">Invite only</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="retentionDays">
-              Conversation retention (days){' '}
-              <FieldHelp title="Auto-delete old conversations">
-                Conversations with no activity for this many days are automatically deleted,
-                including their messages and embeddings. Cleanup runs as part of the scheduled
-                maintenance job. Leave blank to keep conversations forever.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="retentionDays"
-              type="number"
-              placeholder="Keep forever"
-              {...register('retentionDays', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? null : Number(v),
-              })}
-            />
-            {errors.retentionDays && (
-              <p className="text-destructive text-xs">{errors.retentionDays.message}</p>
-            )}
-          </div>
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 2 — MODEL ================= */}
-        <TabsContent value="model" className="space-y-4 pt-4">
-          {isEdit && agent && platformAgent?.picksOwnBinding && (
-            <PlatformBindingOwner
-              agentId={agent.id}
-              bindingOwner={agent.bindingOwner}
-              // A save in flight counts: it re-seeds the form when it lands,
-              // which would put back the binding the hand-back replaced.
-              hasUnsavedChanges={isDirty || authored.provider || authored.model || submitting}
-              onHandedBack={(handedBack) => {
-                // The PATCH returns the row after its reconcile. Nothing else
-                // was unsaved (the control is disabled otherwise), so the form
-                // keeps its values and takes the row's provider and model,
-                // seeded as at mount: the row's own values, never the preview.
-                reset({ ...getValues(), provider: handedBack.provider, model: handedBack.model });
-                setAuthored({ provider: false, model: false });
-                // Re-render the server page, so the owner shown here and the
-                // restore dialog follow the hand-back.
-                router.refresh();
-              }}
-            />
-          )}
-          {(providerFallback || modelFallback) && (
-            <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
-              We couldn&apos;t load the{' '}
-              {providerFallback && modelFallback
-                ? 'provider and model lists'
-                : providerFallback
-                  ? 'provider list'
-                  : 'model list'}{' '}
-              from the server. You can still enter {providerFallback ? 'a provider slug and ' : ''}a
-              model id by hand below.
-            </div>
-          )}
-
-          <div className="grid gap-2">
-            <Label htmlFor="provider">
-              Provider{' '}
-              <FieldHelp title="LLM provider">
-                The AI service that powers this agent (e.g. Anthropic for Claude, OpenAI for GPT, or
-                a local Ollama server). Each provider is configured on the{' '}
-                <Link href="/admin/orchestration/providers" className="underline">
-                  Providers page
-                </Link>{' '}
-                with its own API key. If the selected provider&apos;s key is missing, this agent
-                won&apos;t be able to respond — look for the red &ldquo;no key&rdquo; indicator in
-                the dropdown. There is no default vendor: the field is pre-filled with the provider
-                this agent would actually use, and left empty when none could be resolved.
-              </FieldHelp>
-              {someNotApproved && (
-                <FieldHelp
-                  title={tEn('notApprovedTitle')}
-                  ariaLabel="Why some providers are unavailable"
-                >
-                  {tEn('notApprovedHelp')}
-                </FieldHelp>
-              )}
-            </Label>
-            {providerFallback ? (
-              <Input
-                id="provider"
-                {...register('provider', { onChange: authorProvider })}
-                className="font-mono"
-              />
-            ) : (
-              <Select
-                value={currentProvider}
-                onValueChange={(v) => {
-                  authorProvider();
-                  setValue('provider', v, { shouldValidate: true, shouldDirty: true });
-                }}
-              >
-                <SelectTrigger id="provider">
-                  <SelectValue placeholder="Pick a provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  {providers.map((p) => (
-                    <SelectItem key={p.id} value={p.slug} disabled={notApproved(p)}>
-                      <span className="flex items-center gap-2">
-                        {p.name}
-                        {p.apiKeyPresent ? (
-                          <span className="text-tone-success-foreground text-xs">● key set</span>
-                        ) : (
-                          <span className="text-tone-danger-foreground text-xs">● no key</span>
-                        )}
-                        {p.approvedForOrg === false && (
-                          <span className="text-muted-foreground text-xs">
-                            {tEn('notApprovedSuffix')}
-                          </span>
-                        )}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {isEdit && !agent?.provider && (
-              <p className="text-muted-foreground text-xs">
-                This agent has no provider of its own — it resolves one per turn
-                {previewProvider ? (
-                  <>
-                    , currently <code className="font-mono">{previewProvider}</code>
-                  </>
-                ) : null}
-                . Leave this empty to keep it that way; saving other fields will not change it.{' '}
-                <strong className="font-medium">Selecting one pins it permanently</strong>, and no
-                policy will override it afterwards.
-              </p>
-            )}
-            {!isEdit && !currentProvider && (
-              <p className="text-muted-foreground text-xs">
-                No provider could be resolved automatically — none of the configured providers may
-                be active, reachable or permitted. Pick one to continue.
-              </p>
-            )}
-            {errors.provider && (
-              <p className="text-destructive text-xs">{errors.provider.message}</p>
-            )}
-          </div>
-
-          {!providerFallback && providers.length > 1 && (
-            <div className="grid gap-2">
-              <Label>
-                Fallback providers{' '}
-                <FieldHelp title="Automatic provider failover">{tEn('fallbackHelp')}</FieldHelp>
-              </Label>
-              <div className="space-y-2 rounded-md border p-3">
-                {providers
-                  .filter((p) => p.slug !== currentProvider)
-                  .map((p) => {
-                    const checked = watch('fallbackProviders').includes(p.slug);
-                    const disabled = notApproved(p);
-                    return (
-                      <label
-                        key={p.id}
-                        className={cn(
-                          'flex items-center gap-2 text-sm',
-                          disabled && 'text-muted-foreground'
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          className="border-border rounded"
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={(e) => {
-                            const current = watch('fallbackProviders');
-                            setValue(
-                              'fallbackProviders',
-                              e.target.checked
-                                ? [...current, p.slug]
-                                : current.filter((s: string) => s !== p.slug)
-                            );
-                          }}
-                        />
-                        {p.name}
-                        <span className="text-muted-foreground font-mono text-xs">{p.slug}</span>
-                        {p.approvedForOrg === false && (
-                          <span className="text-muted-foreground text-xs">
-                            {tEn('notApprovedSuffix')}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
-
-          <div className="grid gap-2">
-            <Label htmlFor="model">
-              Model{' '}
-              <FieldHelp title="Which model answers">
-                The specific AI model this agent uses. Changing it switches which model actually
-                answers — cost, speed, and quality all shift. Smaller models (e.g. Haiku, GPT-4o
-                mini) are faster and cheaper; larger models (e.g. Opus, GPT-4o) are more capable but
-                cost more per message. There is no default model: the field is pre-filled from the
-                system default chat model, and left empty when none is configured.
-              </FieldHelp>
-            </Label>
-            {modelFallback ? (
-              <Input
-                id="model"
-                {...register('model', { onChange: authorModel })}
-                className="font-mono"
-              />
-            ) : filteredModels.length === 0 ? (
-              <>
-                <Select
-                  value=""
-                  onValueChange={(v) => {
-                    authorModel();
-                    setValue('model', v, { shouldValidate: true, shouldDirty: true });
+        <TabsContent value="model" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-4">
+              {isEdit && agent && platformAgent?.picksOwnBinding && (
+                <PlatformBindingOwner
+                  agentId={agent.id}
+                  bindingOwner={agent.bindingOwner}
+                  // A save in flight counts: it re-seeds the form when it lands,
+                  // which would put back the binding the hand-back replaced.
+                  hasUnsavedChanges={isDirty || authored.provider || authored.model || submitting}
+                  onHandedBack={(handedBack) => {
+                    // The PATCH returns the row after its reconcile. Nothing else
+                    // was unsaved (the control is disabled otherwise), so the form
+                    // keeps its values and takes the row's provider and model,
+                    // seeded as at mount: the row's own values, never the preview.
+                    reset({
+                      ...getValues(),
+                      provider: handedBack.provider,
+                      model: handedBack.model,
+                    });
+                    setAuthored({ provider: false, model: false });
+                    // Re-render the server page, so the owner shown here and the
+                    // restore dialog follow the hand-back.
+                    router.refresh();
                   }}
-                  disabled
-                >
-                  <SelectTrigger id="model">
-                    <SelectValue placeholder="No models registered for this provider" />
-                  </SelectTrigger>
-                  <SelectContent />
-                </Select>
-                <p className="text-muted-foreground text-xs">
-                  No models are registered for{' '}
-                  <code className="font-mono">{currentProvider || '(no provider)'}</code>. Add one
-                  on the{' '}
-                  <Link href="/admin/orchestration/providers" className="underline">
-                    Providers page
-                  </Link>{' '}
-                  or pick a different provider above.
-                  {currentModel ? (
-                    <>
-                      {' '}
-                      Saving now would keep <code className="font-mono">{currentModel}</code>, which
-                      this provider does not list — the auto-reset only replaces a model when the
-                      new provider has one to offer, so nothing has cleared it.
-                    </>
-                  ) : null}
-                </p>
-              </>
-            ) : (
-              <Select
-                value={currentModel}
-                onValueChange={(v) => {
-                  authorModel();
-                  setValue('model', v, { shouldValidate: true, shouldDirty: true });
-                }}
-              >
-                <SelectTrigger id="model">
-                  <SelectValue placeholder="Pick a model" />
-                </SelectTrigger>
-                {/* Cap the popover at 60% of viewport height so a provider
+                />
+              )}
+              {(providerFallback || modelFallback) && (
+                <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
+                  We couldn&apos;t load the{' '}
+                  {providerFallback && modelFallback
+                    ? 'provider and model lists'
+                    : providerFallback
+                      ? 'provider list'
+                      : 'model list'}{' '}
+                  from the server. You can still enter{' '}
+                  {providerFallback ? 'a provider slug and ' : ''}a model id by hand below.
+                </div>
+              )}
+
+              <div className="grid gap-2">
+                <Label htmlFor="provider">
+                  Provider{' '}
+                  <FieldHelp title="LLM provider">
+                    The AI service that powers this agent (e.g. Anthropic for Claude, OpenAI for
+                    GPT, or a local Ollama server). Each provider is configured on the{' '}
+                    <Link href="/admin/orchestration/providers" className="underline">
+                      Providers page
+                    </Link>{' '}
+                    with its own API key. If the selected provider&apos;s key is missing, this agent
+                    won&apos;t be able to respond — look for the red &ldquo;no key&rdquo; indicator
+                    in the dropdown. There is no default vendor: the field is pre-filled with the
+                    provider this agent would actually use, and left empty when none could be
+                    resolved.
+                  </FieldHelp>
+                  {someNotApproved && (
+                    <FieldHelp
+                      title={tEn('notApprovedTitle')}
+                      ariaLabel="Why some providers are unavailable"
+                    >
+                      {tEn('notApprovedHelp')}
+                    </FieldHelp>
+                  )}
+                </Label>
+                {providerFallback ? (
+                  <Input
+                    id="provider"
+                    {...register('provider', { onChange: authorProvider })}
+                    className="font-mono"
+                  />
+                ) : (
+                  <Select
+                    value={currentProvider}
+                    onValueChange={(v) => {
+                      authorProvider();
+                      setValue('provider', v, { shouldValidate: true, shouldDirty: true });
+                    }}
+                  >
+                    <SelectTrigger id="provider">
+                      <SelectValue placeholder="Pick a provider" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {providers.map((p) => (
+                        <SelectItem key={p.id} value={p.slug} disabled={notApproved(p)}>
+                          <span className="flex items-center gap-2">
+                            {p.name}
+                            {p.apiKeyPresent ? (
+                              <span className="text-tone-success-foreground text-xs">
+                                ● key set
+                              </span>
+                            ) : (
+                              <span className="text-tone-danger-foreground text-xs">● no key</span>
+                            )}
+                            {p.approvedForOrg === false && (
+                              <span className="text-muted-foreground text-xs">
+                                {tEn('notApprovedSuffix')}
+                              </span>
+                            )}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {isEdit && !agent?.provider && (
+                  <p className="text-muted-foreground text-xs">
+                    This agent has no provider of its own — it resolves one per turn
+                    {previewProvider ? (
+                      <>
+                        , currently <code className="font-mono">{previewProvider}</code>
+                      </>
+                    ) : null}
+                    . Leave this empty to keep it that way; saving other fields will not change it.{' '}
+                    <strong className="font-medium">Selecting one pins it permanently</strong>, and
+                    no policy will override it afterwards.
+                  </p>
+                )}
+                {!isEdit && !currentProvider && (
+                  <p className="text-muted-foreground text-xs">
+                    No provider could be resolved automatically — none of the configured providers
+                    may be active, reachable or permitted. Pick one to continue.
+                  </p>
+                )}
+                {errors.provider && (
+                  <p className="text-destructive text-xs">{errors.provider.message}</p>
+                )}
+              </div>
+
+              {!providerFallback && providers.length > 1 && (
+                <div className="grid gap-2">
+                  <Label>
+                    Fallback providers{' '}
+                    <FieldHelp title="Automatic provider failover">{tEn('fallbackHelp')}</FieldHelp>
+                  </Label>
+                  <div className="space-y-2 rounded-md border p-3">
+                    {providers
+                      .filter((p) => p.slug !== currentProvider)
+                      .map((p) => {
+                        const checked = watch('fallbackProviders').includes(p.slug);
+                        const disabled = notApproved(p);
+                        return (
+                          <label
+                            key={p.id}
+                            className={cn(
+                              'flex items-center gap-2 text-sm',
+                              disabled && 'text-muted-foreground'
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              className="border-border rounded"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={(e) => {
+                                const current = watch('fallbackProviders');
+                                setValue(
+                                  'fallbackProviders',
+                                  e.target.checked
+                                    ? [...current, p.slug]
+                                    : current.filter((s: string) => s !== p.slug)
+                                );
+                              }}
+                            />
+                            {p.name}
+                            <span className="text-muted-foreground font-mono text-xs">
+                              {p.slug}
+                            </span>
+                            {p.approvedForOrg === false && (
+                              <span className="text-muted-foreground text-xs">
+                                {tEn('notApprovedSuffix')}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-2">
+                <Label htmlFor="model">
+                  Model{' '}
+                  <FieldHelp title="Which model answers">
+                    The specific AI model this agent uses. Changing it switches which model actually
+                    answers — cost, speed, and quality all shift. Smaller models (e.g. Haiku, GPT-4o
+                    mini) are faster and cheaper; larger models (e.g. Opus, GPT-4o) are more capable
+                    but cost more per message. There is no default model: the field is pre-filled
+                    from the system default chat model, and left empty when none is configured.
+                  </FieldHelp>
+                </Label>
+                {modelFallback ? (
+                  <Input
+                    id="model"
+                    {...register('model', { onChange: authorModel })}
+                    className="font-mono"
+                  />
+                ) : filteredModels.length === 0 ? (
+                  <>
+                    <Select
+                      value=""
+                      onValueChange={(v) => {
+                        authorModel();
+                        setValue('model', v, { shouldValidate: true, shouldDirty: true });
+                      }}
+                      disabled
+                    >
+                      <SelectTrigger id="model">
+                        <SelectValue placeholder="No models registered for this provider" />
+                      </SelectTrigger>
+                      <SelectContent />
+                    </Select>
+                    <p className="text-muted-foreground text-xs">
+                      No models are registered for{' '}
+                      <code className="font-mono">{currentProvider || '(no provider)'}</code>. Add
+                      one on the{' '}
+                      <Link href="/admin/orchestration/providers" className="underline">
+                        Providers page
+                      </Link>{' '}
+                      or pick a different provider above.
+                      {currentModel ? (
+                        <>
+                          {' '}
+                          Saving now would keep <code className="font-mono">{currentModel}</code>,
+                          which this provider does not list — the auto-reset only replaces a model
+                          when the new provider has one to offer, so nothing has cleared it.
+                        </>
+                      ) : null}
+                    </p>
+                  </>
+                ) : (
+                  <Select
+                    value={currentModel}
+                    onValueChange={(v) => {
+                      authorModel();
+                      setValue('model', v, { shouldValidate: true, shouldDirty: true });
+                    }}
+                  >
+                    <SelectTrigger id="model">
+                      <SelectValue placeholder="Pick a model" />
+                    </SelectTrigger>
+                    {/* Cap the popover at 60% of viewport height so a provider
                     with 20–30+ models still scrolls instead of running off
                     the screen on shorter monitors. The primitive's default
                     `max-h-[--radix-select-content-available-height]` only
                     covers the space below the trigger; on mid-page short
                     screens that's not enough. Combines with the existing
                     overflow-y-auto in the SelectContent base styles. */}
-                <SelectContent className="max-h-[60vh]">
-                  {filteredModels.map((m) => {
-                    const isLegacy = (m as ModelOption & { isLegacy?: boolean }).isLegacy === true;
-                    return (
-                      <SelectItem
-                        key={`${m.provider}:${m.id}`}
-                        value={m.id}
-                        data-testid={isLegacy ? `model-option-legacy-${m.id}` : undefined}
-                      >
-                        <span className="flex items-center gap-2">
-                          <span className={isLegacy ? 'italic' : undefined}>{m.id}</span>
-                          {isLegacy ? (
-                            <span className="bg-tone-warning text-tone-warning-foreground rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase">
-                              no longer in matrix
+                    <SelectContent className="max-h-[60vh]">
+                      {filteredModels.map((m) => {
+                        const isLegacy =
+                          (m as ModelOption & { isLegacy?: boolean }).isLegacy === true;
+                        return (
+                          <SelectItem
+                            key={`${m.provider}:${m.id}`}
+                            value={m.id}
+                            data-testid={isLegacy ? `model-option-legacy-${m.id}` : undefined}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className={isLegacy ? 'italic' : undefined}>{m.id}</span>
+                              {isLegacy ? (
+                                <span className="bg-tone-warning text-tone-warning-foreground rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase">
+                                  no longer in matrix
+                                </span>
+                              ) : m.tier ? (
+                                <span className="text-muted-foreground text-xs">— {m.tier}</span>
+                              ) : null}
                             </span>
-                          ) : m.tier ? (
-                            <span className="text-muted-foreground text-xs">— {m.tier}</span>
-                          ) : null}
-                        </span>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-            )}
-            {isEdit && !agent?.model && (
-              <p className="text-muted-foreground text-xs">
-                This agent has no model of its own — it resolves one per turn
-                {previewModel ? (
-                  <>
-                    , currently <code className="font-mono">{previewModel}</code>
-                  </>
-                ) : null}
-                . Leave this empty to keep it that way; saving other fields will not change it.{' '}
-                <strong className="font-medium">Selecting one pins it permanently.</strong>
-              </p>
-            )}
-            {errors.model && <p className="text-destructive text-xs">{errors.model.message}</p>}
-          </div>
-
-          <div className="grid gap-2">
-            <Label>
-              Temperature: <span className="tabular-nums">{currentTemp.toFixed(2)}</span>{' '}
-              <FieldHelp title="Creativity dial">
-                How much the model varies its wording. 0 = always picks the most likely next word
-                (good for deterministic tasks). 1 = balanced. 2 = very creative, sometimes
-                incoherent. Default: <code>0.7</code>.
-              </FieldHelp>
-            </Label>
-            <Slider
-              min={0}
-              max={2}
-              step={0.05}
-              value={[currentTemp]}
-              onValueChange={([v]) => setValue('temperature', v, { shouldValidate: true })}
-              disabled={locked('temperature')}
-            />
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="maxTokens">
-              Max output tokens{' '}
-              <FieldHelp title="Maximum reply length">
-                Upper bound on how long one reply can be, measured in tokens (roughly &frac34; of a
-                word — so 4 096 tokens &asymp; 3 000 words). Defaults to <code>4096</code>. Only
-                raise this if replies are getting cut off — higher values cost more on every turn.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="maxTokens"
-              type="number"
-              {...register('maxTokens', { valueAsNumber: true })}
-              disabled={locked('maxTokens')}
-            />
-            {errors.maxTokens && (
-              <p className="text-destructive text-xs">{errors.maxTokens.message}</p>
-            )}
-          </div>
-
-          <ReasoningEffortSelect
-            id="reasoningEffort"
-            value={watch('reasoningEffort')}
-            onChange={(v) => setValue('reasoningEffort', v, { shouldDirty: true })}
-            disabled={locked('reasoningEffort')}
-          />
-
-          <ModelParamsFields
-            idPrefix="agent"
-            value={{
-              stopSequences: watch('stopSequences'),
-              topP: watch('topP'),
-              verbosity: watch('verbosity'),
-              parallelToolCalls: watch('parallelToolCalls'),
-              serviceTier: watch('serviceTier'),
-            }}
-            onChange={(patch) => {
-              for (const [field, v] of Object.entries(patch) as Array<
-                [ModelParamField, ModelParamsValue[ModelParamField]]
-              >) {
-                setValue(field, v as never, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
-            isLocked={locked}
-          />
-
-          <WebSearchFields
-            idPrefix="agent"
-            value={watch('providerTools')}
-            onChange={(next) =>
-              setValue('providerTools', next, { shouldDirty: true, shouldValidate: true })
-            }
-            disabled={locked('providerTools')}
-            error={firstErrorMessage(errors.providerTools)}
-          />
-
-          <CodeExecutionField
-            idPrefix="agent"
-            value={watch('providerTools')}
-            onChange={(next) =>
-              setValue('providerTools', next, { shouldDirty: true, shouldValidate: true })
-            }
-            disabled={locked('providerTools')}
-          />
-
-          <div className="grid gap-2">
-            <Label htmlFor="monthlyBudgetUsd">
-              Monthly budget (USD){' '}
-              <FieldHelp title="Hard spend cap">
-                Hard spend cap for this agent, in USD. When month-to-date spend reaches the cap, new
-                chats are rejected with a friendly &ldquo;budget exhausted&rdquo; message until the
-                calendar month rolls over or you raise the limit. Actual cost varies significantly
-                by model — check the Costs page for per-model pricing. Leave blank to disable the
-                cap.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="monthlyBudgetUsd"
-              type="number"
-              step="0.01"
-              {...register('monthlyBudgetUsd', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? undefined : Number(v),
-              })}
-            />
-            {errors.monthlyBudgetUsd && (
-              <p className="text-destructive text-xs">{errors.monthlyBudgetUsd.message}</p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="maxCostPerTurnUsd">
-              Per-turn cost cap (USD){' '}
-              <FieldHelp title="Runaway-loop guard">{tEn('perTurnHelp')}</FieldHelp>
-            </Label>
-            <Input
-              id="maxCostPerTurnUsd"
-              type="number"
-              step="0.01"
-              {...register('maxCostPerTurnUsd', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? null : Number(v),
-              })}
-            />
-            {errors.maxCostPerTurnUsd && (
-              <p className="text-destructive text-xs">{errors.maxCostPerTurnUsd.message}</p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="rateLimitRpm">
-              Rate limit (RPM){' '}
-              <FieldHelp title="Per-user request throttle">
-                Maximum requests per minute each user can send to this specific agent. Limits are
-                tracked per user per agent — a user&apos;s activity on one agent does not affect
-                their limit on another. Leave blank to use the global default.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="rateLimitRpm"
-              type="number"
-              placeholder="Use global default"
-              {...register('rateLimitRpm', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? null : Number(v),
-              })}
-            />
-            {errors.rateLimitRpm && (
-              <p className="text-destructive text-xs">{errors.rateLimitRpm.message}</p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="enableVoiceInput">
-                Enable voice input{' '}
-                <FieldHelp title="Speech-to-text">
-                  When on, users see a microphone control in this agent&apos;s chat surfaces (admin
-                  test panel and any embed widgets) and can record audio that&apos;s transcribed
-                  before sending. Audio is forwarded to the configured speech-to-text provider and
-                  discarded after transcription — only the transcript is stored as a normal user
-                  message. Default: off.
-                  <br />
-                  <br />
-                  <strong>Requirements:</strong>
-                  <ul className="mt-1 list-disc pl-4">
-                    <li>
-                      The platform-wide switch at{' '}
-                      <strong>
-                        Admin → Orchestration → Settings → Voice input globally enabled
-                      </strong>{' '}
-                      must be on.
-                    </li>
-                    <li>
-                      An audio-capable model row in the provider-models matrix (
-                      <code>capability: audio</code>) — Whisper-1 ships in the default seed.
-                    </li>
-                    <li>
-                      The audio default model under{' '}
-                      <strong>Admin → Orchestration → Settings → Default models → Audio</strong>{' '}
-                      pins which row <code>getAudioProvider()</code> selects at runtime. If unset,
-                      the matrix falls back to the first audio-capable row by <code>isDefault</code>{' '}
-                      /<code>createdAt</code>.
-                    </li>
-                  </ul>
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                Lets users speak instead of typing. Requires an audio-capable provider to be
-                configured.
-              </p>
-            </div>
-            <Switch
-              id="enableVoiceInput"
-              checked={currentVoiceInput}
-              disabled={locked('enableVoiceInput')}
-              onCheckedChange={(v) => setValue('enableVoiceInput', v, { shouldDirty: true })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="enableImageInput">
-                Enable image input{' '}
-                <FieldHelp title="Image attachments on chat">
-                  When on, users see a paperclip control in this agent&apos;s chat surfaces (admin
-                  test panel and any embed widgets) and can attach images (JPEG, PNG, WebP, GIF) to
-                  their message. Images are forwarded to the LLM as multimodal parts and discarded
-                  after the turn — bytes are not persisted. Default: off.
-                  <br />
-                  <br />
-                  <strong>Requirements:</strong>
-                  <ul className="mt-1 list-disc pl-4">
-                    <li>
-                      The platform-wide switch at{' '}
-                      <strong>
-                        Admin → Orchestration → Settings → Image input globally enabled
-                      </strong>{' '}
-                      must be on.
-                    </li>
-                    <li>
-                      The agent&apos;s resolved chat model must carry the <code>vision</code>{' '}
-                      capability. Open the provider-models matrix to see which seeded rows qualify —
-                      models without the capability return <code>IMAGE_NOT_SUPPORTED</code> at send
-                      time.
-                    </li>
-                    <li>
-                      Per-attachment cap: ~5 MB. Per-turn combined cap: ~25 MB. Max 10 attachments.
-                    </li>
-                  </ul>
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                {supportsVision ? (
-                  <>Lets users attach images to a turn. Requires a vision-capable model.</>
-                ) : (
-                  <>
-                    The current model doesn&apos;t support image input. Switch to a{' '}
-                    <code>vision</code>-capable model in the Model tab to enable.
-                  </>
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
                 )}
-              </p>
-            </div>
-            <Switch
-              id="enableImageInput"
-              checked={currentImageInput}
-              disabled={locked('enableImageInput') || !supportsVision}
-              onCheckedChange={(v) => setValue('enableImageInput', v, { shouldDirty: true })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="enableDocumentInput">
-                Enable document (PDF) input{' '}
-                <FieldHelp title="PDF attachments on chat">
-                  When on, users can attach PDFs to a chat turn alongside images. PDFs are sent to
-                  the LLM as native document parts (no pre-extraction). Bytes are not persisted.
-                  Default: off.
-                  <br />
-                  <br />
-                  <strong>Requirements:</strong>
-                  <ul className="mt-1 list-disc pl-4">
-                    <li>
-                      The platform-wide switch at{' '}
-                      <strong>
-                        Admin → Orchestration → Settings → Document input globally enabled
-                      </strong>{' '}
-                      must be on.
-                    </li>
-                    <li>
-                      The agent&apos;s resolved chat model must carry the <code>documents</code>{' '}
-                      capability. Open the provider-models matrix to see which seeded rows qualify —
-                      models without the capability return <code>PDF_NOT_SUPPORTED</code>
-                      at send time.
-                    </li>
-                    <li>
-                      Per-attachment cap: ~5 MB. Counts against the same per-turn 25 MB combined cap
-                      as images.
-                    </li>
-                  </ul>
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                {supportsDocuments ? (
-                  <>
-                    Lets users attach PDFs to a turn. Requires a model with the{' '}
-                    <code>documents</code> capability.
-                  </>
-                ) : (
-                  <>
-                    The current model doesn&apos;t support PDF input. Switch to a model with the{' '}
-                    <code>documents</code> capability in the Model tab to enable.
-                  </>
+                {isEdit && !agent?.model && (
+                  <p className="text-muted-foreground text-xs">
+                    This agent has no model of its own — it resolves one per turn
+                    {previewModel ? (
+                      <>
+                        , currently <code className="font-mono">{previewModel}</code>
+                      </>
+                    ) : null}
+                    . Leave this empty to keep it that way; saving other fields will not change it.{' '}
+                    <strong className="font-medium">Selecting one pins it permanently.</strong>
+                  </p>
                 )}
-              </p>
-            </div>
-            <Switch
-              id="enableDocumentInput"
-              checked={currentDocumentInput}
-              disabled={locked('enableDocumentInput') || !supportsDocuments}
-              onCheckedChange={(v) => setValue('enableDocumentInput', v, { shouldDirty: true })}
-            />
-          </div>
+                {errors.model && <p className="text-destructive text-xs">{errors.model.message}</p>}
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="maxHistoryTokens">
-              Max history tokens{' '}
-              <FieldHelp title="Context window override">
-                Override the context window budget used when building the prompt. The system fits as
-                much conversation history as possible after reserving space for instructions and the
-                current message. Lower values reduce cost; higher values let the agent remember
-                more. Leave blank to use the model&apos;s full context window.
-                <br />
-                <br />
-                Token counts are computed with a provider-aware tokeniser — exact for OpenAI
-                (gpt-4o, gpt-4, etc.) and a calibrated approximation for Anthropic, Gemini, and
-                Llama-family models. Estimates lean conservative, so the agent may drop a slightly
-                older message rather than risk overflowing the model&apos;s window.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="maxHistoryTokens"
-              type="number"
-              disabled={locked('maxHistoryTokens')}
-              placeholder="Use model default"
-              {...register('maxHistoryTokens', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? null : Number(v),
-              })}
-            />
-            {errors.maxHistoryTokens && (
-              <p className="text-destructive text-xs">{errors.maxHistoryTokens.message}</p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="maxHistoryMessages">
-              Memory length (messages){' '}
-              <FieldHelp title="Behavioural memory length">
-                How many prior messages this agent remembers verbatim per turn. Older messages get
-                rolled into a rolling summary that&apos;s persisted on the conversation row, so
-                older context survives even when dropped from the live history — just in compressed
-                form. Leave blank to use the platform default (50). At most {HISTORY_LOAD_LIMIT}{' '}
-                messages are read per turn, so verbatim memory never exceeds that however high this
-                is set; the rolling summary covers everything before it.
-                <br />
-                <br />
-                Lower this for stateless or single-turn agents (e.g. classifiers, summarisers); use
-                <code className="font-mono"> 0</code> for &ldquo;no verbatim history at all&rdquo;.
-                Raise it for support concierges that benefit from a long memory. Distinct from
-                <em> Max history tokens</em> above: that knob protects the model&apos;s context
-                window; this one controls cost and behaviour even when the window has plenty of
-                room.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="maxHistoryMessages"
-              type="number"
-              disabled={locked('maxHistoryMessages')}
-              min={0}
-              max={500}
-              placeholder="Use platform default (50)"
-              {...register('maxHistoryMessages', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? null : Number(v),
-              })}
-            />
-            {errors.maxHistoryMessages && (
-              <p className="text-destructive text-xs">{errors.maxHistoryMessages.message}</p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="grid gap-2 rounded-md border p-3">
-              <Label htmlFor="inputGuardMode">
-                Input guard{' '}
-                <FieldHelp title="Prompt injection protection">
-                  Controls how the agent handles suspected prompt injection in user messages.
-                  &ldquo;Log only&rdquo; silently logs, &ldquo;Warn&rdquo; shows a warning in the
-                  chat, &ldquo;Block&rdquo; rejects the message. Leave on &ldquo;Use global
-                  default&rdquo; to inherit the platform-wide setting.
-                </FieldHelp>
-              </Label>
-              <Select
-                value={currentInputGuard ?? '__global__'}
-                disabled={locked('inputGuardMode')}
-                onValueChange={(v) =>
-                  setValue(
-                    'inputGuardMode',
-                    v === '__global__' ? null : (v as 'log_only' | 'warn_and_continue' | 'block'),
-                    {
-                      shouldValidate: true,
-                    }
-                  )
-                }
-              >
-                <SelectTrigger id="inputGuardMode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__global__">Use global default</SelectItem>
-                  <SelectItem value="log_only">Log only</SelectItem>
-                  <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
-                  <SelectItem value="block">Block</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="grid gap-2 rounded-md border p-3">
-              <Label htmlFor="outputGuardMode">
-                Output guard{' '}
-                <FieldHelp title="Response content filtering">
-                  Controls how the agent handles flagged content in its own responses (off-topic,
-                  PII, brand-voice violations). Same modes as the input guard. Leave on &ldquo;Use
-                  global default&rdquo; to inherit the platform-wide setting.
-                </FieldHelp>
-              </Label>
-              <Select
-                value={currentOutputGuard ?? '__global__'}
-                disabled={locked('outputGuardMode')}
-                onValueChange={(v) =>
-                  setValue(
-                    'outputGuardMode',
-                    v === '__global__' ? null : (v as 'log_only' | 'warn_and_continue' | 'block'),
-                    {
-                      shouldValidate: true,
-                    }
-                  )
-                }
-              >
-                <SelectTrigger id="outputGuardMode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__global__">Use global default</SelectItem>
-                  <SelectItem value="log_only">Log only</SelectItem>
-                  <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
-                  <SelectItem value="block">Block</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="grid gap-2 rounded-md border p-3">
-              <Label htmlFor="citationGuardMode">
-                Citation guard{' '}
-                <FieldHelp title="Citation hygiene">
-                  Validates that responses grounded in retrieved knowledge include the{' '}
-                  <code>[N]</code> markers that align to the citation envelope. Flags under-citation
-                  (sources retrieved but none cited) and hallucinated markers (a marker referenced
-                  that no source produced). Leave on &ldquo;Use global default&rdquo; to inherit the
-                  platform-wide setting.
-                </FieldHelp>
-              </Label>
-              <Select
-                value={currentCitationGuard ?? '__global__'}
-                disabled={locked('citationGuardMode')}
-                onValueChange={(v) =>
-                  setValue(
-                    'citationGuardMode',
-                    v === '__global__' ? null : (v as 'log_only' | 'warn_and_continue' | 'block'),
-                    {
-                      shouldValidate: true,
-                    }
-                  )
-                }
-              >
-                <SelectTrigger id="citationGuardMode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__global__">Use global default</SelectItem>
-                  <SelectItem value="log_only">Log only</SelectItem>
-                  <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
-                  <SelectItem value="block">Block</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="grid gap-2 rounded-md border p-3">
-              <Label htmlFor="privacyMode">
-                LLM privacy mode{' '}
-                <FieldHelp title="LLM privacy mode">{tEn('privacyHelp')}</FieldHelp>
-              </Label>
-              <Select
-                value={
-                  storedPrivacyModeUnknown && !privacyModeChosen
-                    ? '__unknown__'
-                    : (currentPrivacyMode ?? '__global__')
-                }
-                disabled={locked('privacyMode')}
-                onValueChange={(v) => {
-                  // Any choice, "the install's mode" included, replaces a
-                  // stored mode the select cannot show.
-                  setPrivacyModeChosen(true);
-                  setValue('privacyMode', isTighteningMode(v) ? v : null, { shouldValidate: true });
-                }}
-              >
-                <SelectTrigger id="privacyMode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {storedPrivacyModeUnknown && !privacyModeChosen && (
-                    <SelectItem value="__unknown__" disabled>
-                      Not a mode this version knows (calls refused)
-                    </SelectItem>
-                  )}
-                  <SelectItem value="__global__">Use the install&apos;s mode</SelectItem>
-                  {PRIVACY_TIGHTENING_MODES.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {PRIVACY_MODE_LABELS[mode]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {storedPrivacyModeUnknown && !privacyModeChosen && (
-                <p
-                  className="text-tone-warning-foreground text-xs"
-                  data-testid="privacy-mode-unknown"
-                >
-                  The stored mode is not one this version knows, so every call this agent makes is
-                  refused. Saving keeps it until you choose a mode here.
-                </p>
-              )}
-            </div>
-
-            {CONFIDENTIAL_FIELDS.map((field) => (
-              <div key={field} className="grid gap-2 rounded-md border p-3">
-                <Label htmlFor={field}>
-                  {CONFIDENTIAL_FIELD_TEXT[field].label}{' '}
-                  <FieldHelp title={CONFIDENTIAL_FIELD_TEXT[field].label}>
-                    <p>{CONFIDENTIAL_FIELD_TEXT[field].help}</p>
-                    <p className="mt-2">
-                      Where this agent may send a message that holds it. It can only make the
-                      install&apos;s setting (Settings &rarr; LLM privacy) stricter. &ldquo;Trusted
-                      or local providers only&rdquo; sends it to a provider ticked &ldquo;Trusted
-                      with confidential content&rdquo;, or a local one; anywhere else the message is
-                      refused. Confidential content is spotted by a phrase list, which catches what
-                      is said outright and misses what is only implied: an agent whose whole job is
-                      this kind of content belongs on a local or trusted provider from the start.
-                      Leave on &ldquo;Use the install&apos;s setting&rdquo; to inherit it.
-                    </p>
+              <div className="grid gap-2">
+                <Label>
+                  Temperature: <span className="tabular-nums">{currentTemp.toFixed(2)}</span>{' '}
+                  <FieldHelp title="Creativity dial">
+                    How much the model varies its wording. 0 = always picks the most likely next
+                    word (good for deterministic tasks). 1 = balanced. 2 = very creative, sometimes
+                    incoherent. Default: <code>0.7</code>.
                   </FieldHelp>
                 </Label>
-                <Select
-                  value={
-                    confidentialUnknown(field) ? '__unknown__' : (watch(field) ?? '__global__')
-                  }
-                  disabled={locked(field)}
-                  onValueChange={(v) => {
-                    setConfidentialChosen((prev) => new Set(prev).add(field));
-                    setValue(field, isConfidentialTighteningPolicy(v) ? v : null, {
-                      shouldValidate: true,
-                    });
-                  }}
-                >
-                  <SelectTrigger id={field}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {confidentialUnknown(field) && (
-                      <SelectItem value="__unknown__" disabled>
-                        Not a setting this version knows (calls refused)
-                      </SelectItem>
-                    )}
-                    <SelectItem value="__global__">Use the install&apos;s setting</SelectItem>
-                    {CONFIDENTIAL_TIGHTENING_POLICIES.map((policy) => (
-                      <SelectItem key={policy} value={policy}>
-                        {CONFIDENTIAL_POLICY_LABELS[policy]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Slider
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={[currentTemp]}
+                  onValueChange={([v]) => setValue('temperature', v, { shouldValidate: true })}
+                  disabled={locked('temperature')}
+                />
               </div>
-            ))}
-          </div>
 
-          <AgentTestCard providerId={currentProviderId} model={currentModel || null} />
+              <div className="grid gap-2">
+                <Label htmlFor="maxTokens">
+                  Max output tokens{' '}
+                  <FieldHelp title="Maximum reply length">
+                    Upper bound on how long one reply can be, measured in tokens (roughly &frac34;
+                    of a word — so 4 096 tokens &asymp; 3 000 words). Defaults to <code>4096</code>.
+                    Only raise this if replies are getting cut off — higher values cost more on
+                    every turn.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="maxTokens"
+                  type="number"
+                  {...register('maxTokens', { valueAsNumber: true })}
+                  disabled={locked('maxTokens')}
+                />
+                {errors.maxTokens && (
+                  <p className="text-destructive text-xs">{errors.maxTokens.message}</p>
+                )}
+              </div>
+
+              <ReasoningEffortSelect
+                id="reasoningEffort"
+                value={watch('reasoningEffort')}
+                onChange={(v) => setValue('reasoningEffort', v, { shouldDirty: true })}
+                disabled={locked('reasoningEffort')}
+              />
+
+              <ModelParamsFields
+                idPrefix="agent"
+                value={{
+                  stopSequences: watch('stopSequences'),
+                  topP: watch('topP'),
+                  verbosity: watch('verbosity'),
+                  parallelToolCalls: watch('parallelToolCalls'),
+                  serviceTier: watch('serviceTier'),
+                }}
+                onChange={(patch) => {
+                  for (const [field, v] of Object.entries(patch) as Array<
+                    [ModelParamField, ModelParamsValue[ModelParamField]]
+                  >) {
+                    setValue(field, v as never, { shouldDirty: true, shouldValidate: true });
+                  }
+                }}
+                isLocked={locked}
+              />
+
+              <WebSearchFields
+                idPrefix="agent"
+                value={watch('providerTools')}
+                onChange={(next) =>
+                  setValue('providerTools', next, { shouldDirty: true, shouldValidate: true })
+                }
+                disabled={locked('providerTools')}
+                error={firstErrorMessage(errors.providerTools)}
+              />
+
+              <CodeExecutionField
+                idPrefix="agent"
+                value={watch('providerTools')}
+                onChange={(next) =>
+                  setValue('providerTools', next, { shouldDirty: true, shouldValidate: true })
+                }
+                disabled={locked('providerTools')}
+              />
+
+              <div className="grid gap-2">
+                <Label htmlFor="monthlyBudgetUsd">
+                  Monthly budget (USD){' '}
+                  <FieldHelp title="Hard spend cap">
+                    Hard spend cap for this agent, in USD. When month-to-date spend reaches the cap,
+                    new chats are rejected with a friendly &ldquo;budget exhausted&rdquo; message
+                    until the calendar month rolls over or you raise the limit. Actual cost varies
+                    significantly by model — check the Costs page for per-model pricing. Leave blank
+                    to disable the cap.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="monthlyBudgetUsd"
+                  type="number"
+                  step="0.01"
+                  {...register('monthlyBudgetUsd', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? undefined : Number(v),
+                  })}
+                />
+                {errors.monthlyBudgetUsd && (
+                  <p className="text-destructive text-xs">{errors.monthlyBudgetUsd.message}</p>
+                )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="maxCostPerTurnUsd">
+                  Per-turn cost cap (USD){' '}
+                  <FieldHelp title="Runaway-loop guard">{tEn('perTurnHelp')}</FieldHelp>
+                </Label>
+                <Input
+                  id="maxCostPerTurnUsd"
+                  type="number"
+                  step="0.01"
+                  {...register('maxCostPerTurnUsd', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? null : Number(v),
+                  })}
+                />
+                {errors.maxCostPerTurnUsd && (
+                  <p className="text-destructive text-xs">{errors.maxCostPerTurnUsd.message}</p>
+                )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="rateLimitRpm">
+                  Rate limit (RPM){' '}
+                  <FieldHelp title="Per-user request throttle">
+                    Maximum requests per minute each user can send to this specific agent. Limits
+                    are tracked per user per agent — a user&apos;s activity on one agent does not
+                    affect their limit on another. Leave blank to use the global default.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="rateLimitRpm"
+                  type="number"
+                  placeholder="Use global default"
+                  {...register('rateLimitRpm', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? null : Number(v),
+                  })}
+                />
+                {errors.rateLimitRpm && (
+                  <p className="text-destructive text-xs">{errors.rateLimitRpm.message}</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="enableVoiceInput">
+                    Enable voice input{' '}
+                    <FieldHelp title="Speech-to-text">
+                      When on, users see a microphone control in this agent&apos;s chat surfaces
+                      (admin test panel and any embed widgets) and can record audio that&apos;s
+                      transcribed before sending. Audio is forwarded to the configured
+                      speech-to-text provider and discarded after transcription — only the
+                      transcript is stored as a normal user message. Default: off.
+                      <br />
+                      <br />
+                      <strong>Requirements:</strong>
+                      <ul className="mt-1 list-disc pl-4">
+                        <li>
+                          The platform-wide switch at{' '}
+                          <strong>
+                            Admin → Orchestration → Settings → Voice input globally enabled
+                          </strong>{' '}
+                          must be on.
+                        </li>
+                        <li>
+                          An audio-capable model row in the provider-models matrix (
+                          <code>capability: audio</code>) — Whisper-1 ships in the default seed.
+                        </li>
+                        <li>
+                          The audio default model under{' '}
+                          <strong>Admin → Orchestration → Settings → Default models → Audio</strong>{' '}
+                          pins which row <code>getAudioProvider()</code> selects at runtime. If
+                          unset, the matrix falls back to the first audio-capable row by{' '}
+                          <code>isDefault</code> /<code>createdAt</code>.
+                        </li>
+                      </ul>
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    Lets users speak instead of typing. Requires an audio-capable provider to be
+                    configured.
+                  </p>
+                </div>
+                <Switch
+                  id="enableVoiceInput"
+                  checked={currentVoiceInput}
+                  disabled={locked('enableVoiceInput')}
+                  onCheckedChange={(v) => setValue('enableVoiceInput', v, { shouldDirty: true })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="enableImageInput">
+                    Enable image input{' '}
+                    <FieldHelp title="Image attachments on chat">
+                      When on, users see a paperclip control in this agent&apos;s chat surfaces
+                      (admin test panel and any embed widgets) and can attach images (JPEG, PNG,
+                      WebP, GIF) to their message. Images are forwarded to the LLM as multimodal
+                      parts and discarded after the turn — bytes are not persisted. Default: off.
+                      <br />
+                      <br />
+                      <strong>Requirements:</strong>
+                      <ul className="mt-1 list-disc pl-4">
+                        <li>
+                          The platform-wide switch at{' '}
+                          <strong>
+                            Admin → Orchestration → Settings → Image input globally enabled
+                          </strong>{' '}
+                          must be on.
+                        </li>
+                        <li>
+                          The agent&apos;s resolved chat model must carry the <code>vision</code>{' '}
+                          capability. Open the provider-models matrix to see which seeded rows
+                          qualify — models without the capability return{' '}
+                          <code>IMAGE_NOT_SUPPORTED</code> at send time.
+                        </li>
+                        <li>
+                          Per-attachment cap: ~5 MB. Per-turn combined cap: ~25 MB. Max 10
+                          attachments.
+                        </li>
+                      </ul>
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    {supportsVision ? (
+                      <>Lets users attach images to a turn. Requires a vision-capable model.</>
+                    ) : (
+                      <>
+                        The current model doesn&apos;t support image input. Switch to a{' '}
+                        <code>vision</code>-capable model in the Model tab to enable.
+                      </>
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id="enableImageInput"
+                  checked={currentImageInput}
+                  disabled={locked('enableImageInput') || !supportsVision}
+                  onCheckedChange={(v) => setValue('enableImageInput', v, { shouldDirty: true })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="enableDocumentInput">
+                    Enable document (PDF) input{' '}
+                    <FieldHelp title="PDF attachments on chat">
+                      When on, users can attach PDFs to a chat turn alongside images. PDFs are sent
+                      to the LLM as native document parts (no pre-extraction). Bytes are not
+                      persisted. Default: off.
+                      <br />
+                      <br />
+                      <strong>Requirements:</strong>
+                      <ul className="mt-1 list-disc pl-4">
+                        <li>
+                          The platform-wide switch at{' '}
+                          <strong>
+                            Admin → Orchestration → Settings → Document input globally enabled
+                          </strong>{' '}
+                          must be on.
+                        </li>
+                        <li>
+                          The agent&apos;s resolved chat model must carry the <code>documents</code>{' '}
+                          capability. Open the provider-models matrix to see which seeded rows
+                          qualify — models without the capability return{' '}
+                          <code>PDF_NOT_SUPPORTED</code>
+                          at send time.
+                        </li>
+                        <li>
+                          Per-attachment cap: ~5 MB. Counts against the same per-turn 25 MB combined
+                          cap as images.
+                        </li>
+                      </ul>
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    {supportsDocuments ? (
+                      <>
+                        Lets users attach PDFs to a turn. Requires a model with the{' '}
+                        <code>documents</code> capability.
+                      </>
+                    ) : (
+                      <>
+                        The current model doesn&apos;t support PDF input. Switch to a model with the{' '}
+                        <code>documents</code> capability in the Model tab to enable.
+                      </>
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id="enableDocumentInput"
+                  checked={currentDocumentInput}
+                  disabled={locked('enableDocumentInput') || !supportsDocuments}
+                  onCheckedChange={(v) => setValue('enableDocumentInput', v, { shouldDirty: true })}
+                />
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="maxHistoryTokens">
+                  Max history tokens{' '}
+                  <FieldHelp title="Context window override">
+                    Override the context window budget used when building the prompt. The system
+                    fits as much conversation history as possible after reserving space for
+                    instructions and the current message. Lower values reduce cost; higher values
+                    let the agent remember more. Leave blank to use the model&apos;s full context
+                    window.
+                    <br />
+                    <br />
+                    Token counts are computed with a provider-aware tokeniser — exact for OpenAI
+                    (gpt-4o, gpt-4, etc.) and a calibrated approximation for Anthropic, Gemini, and
+                    Llama-family models. Estimates lean conservative, so the agent may drop a
+                    slightly older message rather than risk overflowing the model&apos;s window.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="maxHistoryTokens"
+                  type="number"
+                  disabled={locked('maxHistoryTokens')}
+                  placeholder="Use model default"
+                  {...register('maxHistoryTokens', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? null : Number(v),
+                  })}
+                />
+                {errors.maxHistoryTokens && (
+                  <p className="text-destructive text-xs">{errors.maxHistoryTokens.message}</p>
+                )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="maxHistoryMessages">
+                  Memory length (messages){' '}
+                  <FieldHelp title="Behavioural memory length">
+                    How many prior messages this agent remembers verbatim per turn. Older messages
+                    get rolled into a rolling summary that&apos;s persisted on the conversation row,
+                    so older context survives even when dropped from the live history — just in
+                    compressed form. Leave blank to use the platform default (50). At most{' '}
+                    {HISTORY_LOAD_LIMIT} messages are read per turn, so verbatim memory never
+                    exceeds that however high this is set; the rolling summary covers everything
+                    before it.
+                    <br />
+                    <br />
+                    Lower this for stateless or single-turn agents (e.g. classifiers, summarisers);
+                    use
+                    <code className="font-mono"> 0</code> for &ldquo;no verbatim history at
+                    all&rdquo;. Raise it for support concierges that benefit from a long memory.
+                    Distinct from
+                    <em> Max history tokens</em> above: that knob protects the model&apos;s context
+                    window; this one controls cost and behaviour even when the window has plenty of
+                    room.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="maxHistoryMessages"
+                  type="number"
+                  disabled={locked('maxHistoryMessages')}
+                  min={0}
+                  max={500}
+                  placeholder="Use platform default (50)"
+                  {...register('maxHistoryMessages', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? null : Number(v),
+                  })}
+                />
+                {errors.maxHistoryMessages && (
+                  <p className="text-destructive text-xs">{errors.maxHistoryMessages.message}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="grid gap-2 rounded-md border p-3">
+                  <Label htmlFor="inputGuardMode">
+                    Input guard{' '}
+                    <FieldHelp title="Prompt injection protection">
+                      Controls how the agent handles suspected prompt injection in user messages.
+                      &ldquo;Log only&rdquo; silently logs, &ldquo;Warn&rdquo; shows a warning in
+                      the chat, &ldquo;Block&rdquo; rejects the message. Leave on &ldquo;Use global
+                      default&rdquo; to inherit the platform-wide setting.
+                    </FieldHelp>
+                  </Label>
+                  <Select
+                    value={currentInputGuard ?? '__global__'}
+                    disabled={locked('inputGuardMode')}
+                    onValueChange={(v) =>
+                      setValue(
+                        'inputGuardMode',
+                        v === '__global__'
+                          ? null
+                          : (v as 'log_only' | 'warn_and_continue' | 'block'),
+                        {
+                          shouldValidate: true,
+                        }
+                      )
+                    }
+                  >
+                    <SelectTrigger id="inputGuardMode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__global__">Use global default</SelectItem>
+                      <SelectItem value="log_only">Log only</SelectItem>
+                      <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
+                      <SelectItem value="block">Block</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid gap-2 rounded-md border p-3">
+                  <Label htmlFor="outputGuardMode">
+                    Output guard{' '}
+                    <FieldHelp title="Response content filtering">
+                      Controls how the agent handles flagged content in its own responses
+                      (off-topic, PII, brand-voice violations). Same modes as the input guard. Leave
+                      on &ldquo;Use global default&rdquo; to inherit the platform-wide setting.
+                    </FieldHelp>
+                  </Label>
+                  <Select
+                    value={currentOutputGuard ?? '__global__'}
+                    disabled={locked('outputGuardMode')}
+                    onValueChange={(v) =>
+                      setValue(
+                        'outputGuardMode',
+                        v === '__global__'
+                          ? null
+                          : (v as 'log_only' | 'warn_and_continue' | 'block'),
+                        {
+                          shouldValidate: true,
+                        }
+                      )
+                    }
+                  >
+                    <SelectTrigger id="outputGuardMode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__global__">Use global default</SelectItem>
+                      <SelectItem value="log_only">Log only</SelectItem>
+                      <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
+                      <SelectItem value="block">Block</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid gap-2 rounded-md border p-3">
+                  <Label htmlFor="citationGuardMode">
+                    Citation guard{' '}
+                    <FieldHelp title="Citation hygiene">
+                      Validates that responses grounded in retrieved knowledge include the{' '}
+                      <code>[N]</code> markers that align to the citation envelope. Flags
+                      under-citation (sources retrieved but none cited) and hallucinated markers (a
+                      marker referenced that no source produced). Leave on &ldquo;Use global
+                      default&rdquo; to inherit the platform-wide setting.
+                    </FieldHelp>
+                  </Label>
+                  <Select
+                    value={currentCitationGuard ?? '__global__'}
+                    disabled={locked('citationGuardMode')}
+                    onValueChange={(v) =>
+                      setValue(
+                        'citationGuardMode',
+                        v === '__global__'
+                          ? null
+                          : (v as 'log_only' | 'warn_and_continue' | 'block'),
+                        {
+                          shouldValidate: true,
+                        }
+                      )
+                    }
+                  >
+                    <SelectTrigger id="citationGuardMode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__global__">Use global default</SelectItem>
+                      <SelectItem value="log_only">Log only</SelectItem>
+                      <SelectItem value="warn_and_continue">Warn and continue</SelectItem>
+                      <SelectItem value="block">Block</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid gap-2 rounded-md border p-3">
+                  <Label htmlFor="privacyMode">
+                    LLM privacy mode{' '}
+                    <FieldHelp title="LLM privacy mode">{tEn('privacyHelp')}</FieldHelp>
+                  </Label>
+                  <Select
+                    value={
+                      storedPrivacyModeUnknown && !privacyModeChosen
+                        ? '__unknown__'
+                        : (currentPrivacyMode ?? '__global__')
+                    }
+                    disabled={locked('privacyMode')}
+                    onValueChange={(v) => {
+                      // Any choice, "the install's mode" included, replaces a
+                      // stored mode the select cannot show.
+                      setPrivacyModeChosen(true);
+                      setValue('privacyMode', isTighteningMode(v) ? v : null, {
+                        shouldValidate: true,
+                      });
+                    }}
+                  >
+                    <SelectTrigger id="privacyMode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {storedPrivacyModeUnknown && !privacyModeChosen && (
+                        <SelectItem value="__unknown__" disabled>
+                          Not a mode this version knows (calls refused)
+                        </SelectItem>
+                      )}
+                      <SelectItem value="__global__">Use the install&apos;s mode</SelectItem>
+                      {PRIVACY_TIGHTENING_MODES.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {PRIVACY_MODE_LABELS[mode]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {storedPrivacyModeUnknown && !privacyModeChosen && (
+                    <p
+                      className="text-tone-warning-foreground text-xs"
+                      data-testid="privacy-mode-unknown"
+                    >
+                      The stored mode is not one this version knows, so every call this agent makes
+                      is refused. Saving keeps it until you choose a mode here.
+                    </p>
+                  )}
+                </div>
+
+                {CONFIDENTIAL_FIELDS.map((field) => (
+                  <div key={field} className="grid gap-2 rounded-md border p-3">
+                    <Label htmlFor={field}>
+                      {CONFIDENTIAL_FIELD_TEXT[field].label}{' '}
+                      <FieldHelp title={CONFIDENTIAL_FIELD_TEXT[field].label}>
+                        <p>{CONFIDENTIAL_FIELD_TEXT[field].help}</p>
+                        <p className="mt-2">
+                          Where this agent may send a message that holds it. It can only make the
+                          install&apos;s setting (Settings &rarr; LLM privacy) stricter.
+                          &ldquo;Trusted or local providers only&rdquo; sends it to a provider
+                          ticked &ldquo;Trusted with confidential content&rdquo;, or a local one;
+                          anywhere else the message is refused. Confidential content is spotted by a
+                          phrase list, which catches what is said outright and misses what is only
+                          implied: an agent whose whole job is this kind of content belongs on a
+                          local or trusted provider from the start. Leave on &ldquo;Use the
+                          install&apos;s setting&rdquo; to inherit it.
+                        </p>
+                      </FieldHelp>
+                    </Label>
+                    <Select
+                      value={
+                        confidentialUnknown(field) ? '__unknown__' : (watch(field) ?? '__global__')
+                      }
+                      disabled={locked(field)}
+                      onValueChange={(v) => {
+                        setConfidentialChosen((prev) => new Set(prev).add(field));
+                        setValue(field, isConfidentialTighteningPolicy(v) ? v : null, {
+                          shouldValidate: true,
+                        });
+                      }}
+                    >
+                      <SelectTrigger id={field}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {confidentialUnknown(field) && (
+                          <SelectItem value="__unknown__" disabled>
+                            Not a setting this version knows (calls refused)
+                          </SelectItem>
+                        )}
+                        <SelectItem value="__global__">Use the install&apos;s setting</SelectItem>
+                        {CONFIDENTIAL_TIGHTENING_POLICIES.map((policy) => (
+                          <SelectItem key={policy} value={policy}>
+                            {CONFIDENTIAL_POLICY_LABELS[policy]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+              </div>
+
+              <AgentTestCard providerId={currentProviderId} model={currentModel || null} />
+            </div>
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 3 — INSTRUCTIONS ================= */}
-        <TabsContent value="instructions" className="space-y-6 pt-4">
-          {/* Runtime-built prompt — advisory honesty flag (issue #304). When
+        <TabsContent value="instructions" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-6">
+              {/* Runtime-built prompt — advisory honesty flag (issue #304). When
               set, the instruction fields below and the effective-prompt
               preview do not reflect what the live model receives, because the
               prompt is assembled in application code per call (the capability
               pattern). Behaviour-neutral: the runtime never reads this flag. */}
-          <div className="grid gap-2">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="runtimePromptManaged"
-                checked={currentRuntimePromptManaged}
-                disabled={locked('runtimePromptManaged')}
-                onCheckedChange={(v) => {
-                  const next = v === true;
-                  setValue('runtimePromptManaged', next, { shouldDirty: true });
-                  // Clear the note when turning the flag off so a stale note
-                  // isn't persisted (and silently resurrected) against an agent
-                  // that no longer claims a runtime-built prompt.
-                  if (!next) setValue('runtimePromptNote', null, { shouldDirty: true });
-                }}
-              />
-              <Label htmlFor="runtimePromptManaged" className="font-normal">
-                Prompt is built at runtime (stored instructions not sent to the model){' '}
-                <FieldHelp title="For agents dispatched by code, not by their stored prompt">
-                  Tick this when the agent is dispatched for its provider/model binding only and its
-                  system prompt is assembled in application code per call — the capability pattern,
-                  where a capability <code>extends BaseCapability</code> and builds its prompt from
-                  live runtime data. When set, the persona, system instructions, guardrails, and
-                  brand voice below are <strong>not</strong> sent to the model, and the effective
-                  prompt preview is re-labelled to say so. This is an advisory marker only — it does
-                  not change what the runtime does.
-                </FieldHelp>
-              </Label>
-            </div>
-            {currentRuntimePromptManaged && (
-              <>
-                <div className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground flex items-start gap-2 rounded-md border p-3 text-sm">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    This agent&apos;s prompt is built in application code. The persona, system
-                    instructions, guardrails, and brand voice on this tab are{' '}
-                    <strong>not sent to the model</strong> — editing them changes nothing at
-                    runtime. The &ldquo;Effective prompt preview&rdquo; below shows the stored
-                    fields, not what the LLM actually receives.
-                  </span>
+              <div className="grid gap-2">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="runtimePromptManaged"
+                    checked={currentRuntimePromptManaged}
+                    disabled={locked('runtimePromptManaged')}
+                    onCheckedChange={(v) => {
+                      const next = v === true;
+                      setValue('runtimePromptManaged', next, { shouldDirty: true });
+                      // Clear the note when turning the flag off so a stale note
+                      // isn't persisted (and silently resurrected) against an agent
+                      // that no longer claims a runtime-built prompt.
+                      if (!next) setValue('runtimePromptNote', null, { shouldDirty: true });
+                    }}
+                  />
+                  <Label htmlFor="runtimePromptManaged" className="font-normal">
+                    Prompt is built at runtime (stored instructions not sent to the model){' '}
+                    <FieldHelp title="For agents dispatched by code, not by their stored prompt">
+                      Tick this when the agent is dispatched for its provider/model binding only and
+                      its system prompt is assembled in application code per call — the capability
+                      pattern, where a capability <code>extends BaseCapability</code> and builds its
+                      prompt from live runtime data. When set, the persona, system instructions,
+                      guardrails, and brand voice below are <strong>not</strong> sent to the model,
+                      and the effective prompt preview is re-labelled to say so. This is an advisory
+                      marker only — it does not change what the runtime does.
+                    </FieldHelp>
+                  </Label>
                 </div>
+                {currentRuntimePromptManaged && (
+                  <>
+                    <div className="border-tone-warning-foreground/50 bg-tone-warning text-tone-warning-foreground flex items-start gap-2 rounded-md border p-3 text-sm">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>
+                        This agent&apos;s prompt is built in application code. The persona, system
+                        instructions, guardrails, and brand voice on this tab are{' '}
+                        <strong>not sent to the model</strong> — editing them changes nothing at
+                        runtime. The &ldquo;Effective prompt preview&rdquo; below shows the stored
+                        fields, not what the LLM actually receives.
+                      </span>
+                    </div>
+                    <Textarea
+                      id="runtimePromptNote"
+                      rows={2}
+                      disabled={locked('runtimePromptNote')}
+                      placeholder="Optional: where is the real prompt built? e.g. lib/questionnaire/extractor-capability.ts"
+                      {...register('runtimePromptNote', {
+                        setValueAs: (v: string) => (v === '' ? null : v),
+                      })}
+                    />
+                    {errors.runtimePromptNote && (
+                      <p className="text-destructive text-xs">{errors.runtimePromptNote.message}</p>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Persona — inheritable */}
+              <div className="grid gap-2">
+                <Label htmlFor="persona">
+                  Persona{' '}
+                  <FieldHelp title="Who the agent is">
+                    Identity, role, perspective, backstory. Goes into the LLM&apos;s system message
+                    under a <code>[Persona]</code> header before the instructions below. Inheritable
+                    from the selected profile — leave blank to inherit, or populate to override (or
+                    append, see the checkbox).
+                  </FieldHelp>
+                </Label>
+                {selectedProfile?.persona && !currentPersona && (
+                  <p className="text-muted-foreground text-xs">
+                    Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
+                  </p>
+                )}
                 <Textarea
-                  id="runtimePromptNote"
-                  rows={2}
-                  disabled={locked('runtimePromptNote')}
-                  placeholder="Optional: where is the real prompt built? e.g. lib/questionnaire/extractor-capability.ts"
-                  {...register('runtimePromptNote', {
+                  id="persona"
+                  rows={5}
+                  disabled={locked('persona')}
+                  placeholder={
+                    selectedProfile?.persona
+                      ? `Profile says: ${selectedProfile.persona.slice(0, 80)}${selectedProfile.persona.length > 80 ? '…' : ''}`
+                      : 'You are Sky, a calm senior support specialist...'
+                  }
+                  {...register('persona', { setValueAs: (v: string) => (v === '' ? null : v) })}
+                />
+                {selectedProfile && currentPersona && (
+                  <div className="text-muted-foreground flex items-center gap-2 text-xs">
+                    <Checkbox
+                      id="personaAppend"
+                      checked={currentPersonaMode === 'append'}
+                      disabled={locked('personaMode')}
+                      onCheckedChange={(v) =>
+                        setValue('personaMode', v ? 'append' : 'override', { shouldDirty: true })
+                      }
+                    />
+                    <Label
+                      htmlFor="personaAppend"
+                      className="text-muted-foreground text-xs font-normal"
+                    >
+                      Append to profile (otherwise this overrides the profile&apos;s persona)
+                    </Label>
+                  </div>
+                )}
+                {errors.persona && (
+                  <p className="text-destructive text-xs">{errors.persona.message}</p>
+                )}
+              </div>
+
+              {/* System instructions — never inherited */}
+              <div className="grid gap-2">
+                <Label htmlFor="systemInstructions">
+                  System instructions{' '}
+                  <FieldHelp title="What the agent does">
+                    The task description — what this agent is for, what it should and shouldn&apos;t
+                    do, formatting rules. Always agent-specific, never inherited from a profile.
+                    Every save snapshots the previous value to the version history below for compare
+                    and rollback.
+                  </FieldHelp>
+                </Label>
+                <Textarea
+                  id="systemInstructions"
+                  rows={16}
+                  disabled={locked('systemInstructions')}
+                  {...register('systemInstructions')}
+                  className="font-mono text-xs"
+                />
+                <div className="text-muted-foreground flex justify-between text-xs">
+                  <span>
+                    {errors.systemInstructions ? (
+                      <span className="text-destructive">{errors.systemInstructions.message}</span>
+                    ) : locked('systemInstructions') ? (
+                      'Set by the platform.'
+                    ) : (
+                      'Changes are saved when you click Save changes.'
+                    )}
+                  </span>
+                  <span>{currentInstructions.length.toLocaleString()} characters</span>
+                </div>
+              </div>
+
+              {/* Guardrails — inheritable */}
+              <div className="grid gap-2">
+                <Label htmlFor="guardrails">
+                  Guardrails{' '}
+                  <FieldHelp title="What the agent must not do">
+                    Refusals, escalation triggers, topic boundaries. Goes into the system message
+                    under a <code>[Guardrails]</code> header after the instructions. Inheritable
+                    from the selected profile. For hard enforcement use the workflow guard step —
+                    this is in-prompt steering.
+                  </FieldHelp>
+                </Label>
+                {selectedProfile?.guardrails && !currentGuardrails && (
+                  <p className="text-muted-foreground text-xs">
+                    Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
+                  </p>
+                )}
+                <Textarea
+                  id="guardrails"
+                  rows={4}
+                  disabled={locked('guardrails')}
+                  placeholder={
+                    selectedProfile?.guardrails
+                      ? `Profile says: ${selectedProfile.guardrails.slice(0, 80)}${selectedProfile.guardrails.length > 80 ? '…' : ''}`
+                      : 'Never give medical or legal advice...'
+                  }
+                  {...register('guardrails', { setValueAs: (v: string) => (v === '' ? null : v) })}
+                />
+                {selectedProfile && currentGuardrails && (
+                  <div className="text-muted-foreground flex items-center gap-2 text-xs">
+                    <Checkbox
+                      id="guardrailsAppend"
+                      checked={currentGuardrailsMode === 'append'}
+                      disabled={locked('guardrailsMode')}
+                      onCheckedChange={(v) =>
+                        setValue('guardrailsMode', v ? 'append' : 'override', { shouldDirty: true })
+                      }
+                    />
+                    <Label
+                      htmlFor="guardrailsAppend"
+                      className="text-muted-foreground text-xs font-normal"
+                    >
+                      Append to profile (otherwise this overrides the profile&apos;s guardrails)
+                    </Label>
+                  </div>
+                )}
+                {errors.guardrails && (
+                  <p className="text-destructive text-xs">{errors.guardrails.message}</p>
+                )}
+              </div>
+
+              {/* Brand voice — inheritable */}
+              <div className="grid gap-2">
+                <Label htmlFor="brandVoiceInstructions">
+                  Brand voice{' '}
+                  <FieldHelp title="How the agent should sound">
+                    Tone, register, style — short rules. Goes into the system message under a{' '}
+                    <code>[Brand Voice]</code> header as the final section. Inheritable from the
+                    selected profile.
+                  </FieldHelp>
+                </Label>
+                {selectedProfile?.brandVoiceInstructions && !currentVoice && (
+                  <p className="text-muted-foreground text-xs">
+                    Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
+                  </p>
+                )}
+                <Textarea
+                  id="brandVoiceInstructions"
+                  rows={4}
+                  disabled={locked('brandVoiceInstructions')}
+                  placeholder={
+                    selectedProfile?.brandVoiceInstructions
+                      ? `Profile says: ${selectedProfile.brandVoiceInstructions.slice(0, 80)}${selectedProfile.brandVoiceInstructions.length > 80 ? '…' : ''}`
+                      : 'e.g. Use a friendly, professional tone. Avoid jargon.'
+                  }
+                  {...register('brandVoiceInstructions', {
                     setValueAs: (v: string) => (v === '' ? null : v),
                   })}
                 />
-                {errors.runtimePromptNote && (
-                  <p className="text-destructive text-xs">{errors.runtimePromptNote.message}</p>
+                {selectedProfile && currentVoice && (
+                  <div className="text-muted-foreground flex items-center gap-2 text-xs">
+                    <Checkbox
+                      id="voiceAppend"
+                      checked={currentVoiceMode === 'append'}
+                      disabled={locked('voiceMode')}
+                      onCheckedChange={(v) =>
+                        setValue('voiceMode', v ? 'append' : 'override', { shouldDirty: true })
+                      }
+                    />
+                    <Label
+                      htmlFor="voiceAppend"
+                      className="text-muted-foreground text-xs font-normal"
+                    >
+                      Append to profile (otherwise this overrides the profile&apos;s brand voice)
+                    </Label>
+                  </div>
                 )}
-              </>
-            )}
-          </div>
-
-          {/* Persona — inheritable */}
-          <div className="grid gap-2">
-            <Label htmlFor="persona">
-              Persona{' '}
-              <FieldHelp title="Who the agent is">
-                Identity, role, perspective, backstory. Goes into the LLM&apos;s system message
-                under a <code>[Persona]</code> header before the instructions below. Inheritable
-                from the selected profile — leave blank to inherit, or populate to override (or
-                append, see the checkbox).
-              </FieldHelp>
-            </Label>
-            {selectedProfile?.persona && !currentPersona && (
-              <p className="text-muted-foreground text-xs">
-                Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
-              </p>
-            )}
-            <Textarea
-              id="persona"
-              rows={5}
-              disabled={locked('persona')}
-              placeholder={
-                selectedProfile?.persona
-                  ? `Profile says: ${selectedProfile.persona.slice(0, 80)}${selectedProfile.persona.length > 80 ? '…' : ''}`
-                  : 'You are Sky, a calm senior support specialist...'
-              }
-              {...register('persona', { setValueAs: (v: string) => (v === '' ? null : v) })}
-            />
-            {selectedProfile && currentPersona && (
-              <div className="text-muted-foreground flex items-center gap-2 text-xs">
-                <Checkbox
-                  id="personaAppend"
-                  checked={currentPersonaMode === 'append'}
-                  disabled={locked('personaMode')}
-                  onCheckedChange={(v) =>
-                    setValue('personaMode', v ? 'append' : 'override', { shouldDirty: true })
-                  }
-                />
-                <Label
-                  htmlFor="personaAppend"
-                  className="text-muted-foreground text-xs font-normal"
-                >
-                  Append to profile (otherwise this overrides the profile&apos;s persona)
-                </Label>
-              </div>
-            )}
-            {errors.persona && <p className="text-destructive text-xs">{errors.persona.message}</p>}
-          </div>
-
-          {/* System instructions — never inherited */}
-          <div className="grid gap-2">
-            <Label htmlFor="systemInstructions">
-              System instructions{' '}
-              <FieldHelp title="What the agent does">
-                The task description — what this agent is for, what it should and shouldn&apos;t do,
-                formatting rules. Always agent-specific, never inherited from a profile. Every save
-                snapshots the previous value to the version history below for compare and rollback.
-              </FieldHelp>
-            </Label>
-            <Textarea
-              id="systemInstructions"
-              rows={16}
-              disabled={locked('systemInstructions')}
-              {...register('systemInstructions')}
-              className="font-mono text-xs"
-            />
-            <div className="text-muted-foreground flex justify-between text-xs">
-              <span>
-                {errors.systemInstructions ? (
-                  <span className="text-destructive">{errors.systemInstructions.message}</span>
-                ) : locked('systemInstructions') ? (
-                  'Set by the platform.'
-                ) : (
-                  'Changes are saved when you click Save changes.'
+                {errors.brandVoiceInstructions && (
+                  <p className="text-destructive text-xs">
+                    {errors.brandVoiceInstructions.message}
+                  </p>
                 )}
-              </span>
-              <span>{currentInstructions.length.toLocaleString()} characters</span>
-            </div>
-          </div>
-
-          {/* Guardrails — inheritable */}
-          <div className="grid gap-2">
-            <Label htmlFor="guardrails">
-              Guardrails{' '}
-              <FieldHelp title="What the agent must not do">
-                Refusals, escalation triggers, topic boundaries. Goes into the system message under
-                a <code>[Guardrails]</code> header after the instructions. Inheritable from the
-                selected profile. For hard enforcement use the workflow guard step — this is
-                in-prompt steering.
-              </FieldHelp>
-            </Label>
-            {selectedProfile?.guardrails && !currentGuardrails && (
-              <p className="text-muted-foreground text-xs">
-                Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
-              </p>
-            )}
-            <Textarea
-              id="guardrails"
-              rows={4}
-              disabled={locked('guardrails')}
-              placeholder={
-                selectedProfile?.guardrails
-                  ? `Profile says: ${selectedProfile.guardrails.slice(0, 80)}${selectedProfile.guardrails.length > 80 ? '…' : ''}`
-                  : 'Never give medical or legal advice...'
-              }
-              {...register('guardrails', { setValueAs: (v: string) => (v === '' ? null : v) })}
-            />
-            {selectedProfile && currentGuardrails && (
-              <div className="text-muted-foreground flex items-center gap-2 text-xs">
-                <Checkbox
-                  id="guardrailsAppend"
-                  checked={currentGuardrailsMode === 'append'}
-                  disabled={locked('guardrailsMode')}
-                  onCheckedChange={(v) =>
-                    setValue('guardrailsMode', v ? 'append' : 'override', { shouldDirty: true })
-                  }
-                />
-                <Label
-                  htmlFor="guardrailsAppend"
-                  className="text-muted-foreground text-xs font-normal"
-                >
-                  Append to profile (otherwise this overrides the profile&apos;s guardrails)
-                </Label>
               </div>
-            )}
-            {errors.guardrails && (
-              <p className="text-destructive text-xs">{errors.guardrails.message}</p>
-            )}
-          </div>
 
-          {/* Brand voice — inheritable */}
-          <div className="grid gap-2">
-            <Label htmlFor="brandVoiceInstructions">
-              Brand voice{' '}
-              <FieldHelp title="How the agent should sound">
-                Tone, register, style — short rules. Goes into the system message under a{' '}
-                <code>[Brand Voice]</code> header as the final section. Inheritable from the
-                selected profile.
-              </FieldHelp>
-            </Label>
-            {selectedProfile?.brandVoiceInstructions && !currentVoice && (
-              <p className="text-muted-foreground text-xs">
-                Inheriting from profile &ldquo;{selectedProfile.name}&rdquo;.
-              </p>
-            )}
-            <Textarea
-              id="brandVoiceInstructions"
-              rows={4}
-              disabled={locked('brandVoiceInstructions')}
-              placeholder={
-                selectedProfile?.brandVoiceInstructions
-                  ? `Profile says: ${selectedProfile.brandVoiceInstructions.slice(0, 80)}${selectedProfile.brandVoiceInstructions.length > 80 ? '…' : ''}`
-                  : 'e.g. Use a friendly, professional tone. Avoid jargon.'
-              }
-              {...register('brandVoiceInstructions', {
-                setValueAs: (v: string) => (v === '' ? null : v),
-              })}
-            />
-            {selectedProfile && currentVoice && (
-              <div className="text-muted-foreground flex items-center gap-2 text-xs">
-                <Checkbox
-                  id="voiceAppend"
-                  checked={currentVoiceMode === 'append'}
-                  disabled={locked('voiceMode')}
-                  onCheckedChange={(v) =>
-                    setValue('voiceMode', v ? 'append' : 'override', { shouldDirty: true })
-                  }
-                />
-                <Label htmlFor="voiceAppend" className="text-muted-foreground text-xs font-normal">
-                  Append to profile (otherwise this overrides the profile&apos;s brand voice)
-                </Label>
-              </div>
-            )}
-            {errors.brandVoiceInstructions && (
-              <p className="text-destructive text-xs">{errors.brandVoiceInstructions.message}</p>
-            )}
-          </div>
-
-          {/* Effective prompt preview — live merge of agent + profile */}
-          <EffectivePromptPreview
-            resolved={effectivePrompt}
-            profile={selectedProfile}
-            runtimePromptManaged={currentRuntimePromptManaged}
-          />
-
-          <KnowledgeAccessSection
-            mode={watch('knowledgeAccessMode')}
-            tagIds={watch('knowledgeTagIds')}
-            documentIds={watch('knowledgeDocumentIds')}
-            agentId={agent?.id}
-            disabled={locked('knowledgeAccessMode')}
-            onModeChange={(next) => setValue('knowledgeAccessMode', next, { shouldDirty: true })}
-            onTagsChange={(next) => setValue('knowledgeTagIds', next, { shouldDirty: true })}
-            onDocumentsChange={(next) =>
-              setValue('knowledgeDocumentIds', next, { shouldDirty: true })
-            }
-          />
-
-          <div className="grid gap-2">
-            <Label htmlFor="knowledgeRetrievalMode">
-              Knowledge retrieval{' '}
-              <FieldHelp title="When the agent searches its knowledge base">
-                Controls when a knowledge base search is forced.
-                <br />
-                <br />
-                <strong>Model decides</strong> — the agent searches only when it judges the question
-                needs it (default).
-                <br />
-                <br />
-                <strong>Force on first message</strong> — search on the first message of each
-                conversation, then let the agent decide.
-                <br />
-                <br />
-                <strong>Force on every message</strong> — search before answering every message.
-                <br />
-                <br />
-                <strong>Force on keywords</strong> — search whenever the message contains a trigger
-                word from the list below.
-                <br />
-                <br />
-                Forcing has no effect unless the Search Knowledge Base capability is enabled for
-                this agent on the Capabilities tab.
-              </FieldHelp>
-            </Label>
-            <Select
-              value={watch('knowledgeRetrievalMode')}
-              disabled={locked('knowledgeRetrievalMode')}
-              onValueChange={(v) =>
-                setValue('knowledgeRetrievalMode', v as AgentFormData['knowledgeRetrievalMode'], {
-                  shouldDirty: true,
-                })
-              }
-            >
-              <SelectTrigger id="knowledgeRetrievalMode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="model">Model decides (default)</SelectItem>
-                <SelectItem value="first_turn">Force on first message</SelectItem>
-                <SelectItem value="every_turn">Force on every message</SelectItem>
-                <SelectItem value="keywords">Force on keywords</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {currentRetrievalMode === 'keywords' && (
-            <div className="grid gap-2">
-              <Label htmlFor="knowledgeTriggerKeywords">
-                Trigger keywords{' '}
-                <FieldHelp title="Words that force a knowledge base search">
-                  Comma-separated words or phrases. When a user message contains any of them
-                  (matched whole-word, case-insensitive), the agent must search the knowledge base
-                  before replying. For example: &ldquo;refund, warranty, returns&rdquo;.
-                </FieldHelp>
-              </Label>
-              <Input
-                id="knowledgeTriggerKeywords"
-                placeholder="e.g. refund, warranty, returns"
-                {...register('knowledgeTriggerKeywords')}
-                disabled={locked('knowledgeTriggerKeywords')}
+              {/* Effective prompt preview — live merge of agent + profile */}
+              <EffectivePromptPreview
+                resolved={effectivePrompt}
+                profile={selectedProfile}
+                runtimePromptManaged={currentRuntimePromptManaged}
               />
-              {errors.knowledgeTriggerKeywords && (
-                <p className="text-destructive text-xs">
-                  {errors.knowledgeTriggerKeywords.message}
-                </p>
+
+              <KnowledgeAccessSection
+                mode={watch('knowledgeAccessMode')}
+                tagIds={watch('knowledgeTagIds')}
+                documentIds={watch('knowledgeDocumentIds')}
+                agentId={agent?.id}
+                disabled={locked('knowledgeAccessMode')}
+                onModeChange={(next) =>
+                  setValue('knowledgeAccessMode', next, { shouldDirty: true })
+                }
+                onTagsChange={(next) => setValue('knowledgeTagIds', next, { shouldDirty: true })}
+                onDocumentsChange={(next) =>
+                  setValue('knowledgeDocumentIds', next, { shouldDirty: true })
+                }
+              />
+
+              <div className="grid gap-2">
+                <Label htmlFor="knowledgeRetrievalMode">
+                  Knowledge retrieval{' '}
+                  <FieldHelp title="When the agent searches its knowledge base">
+                    Controls when a knowledge base search is forced.
+                    <br />
+                    <br />
+                    <strong>Model decides</strong> — the agent searches only when it judges the
+                    question needs it (default).
+                    <br />
+                    <br />
+                    <strong>Force on first message</strong> — search on the first message of each
+                    conversation, then let the agent decide.
+                    <br />
+                    <br />
+                    <strong>Force on every message</strong> — search before answering every message.
+                    <br />
+                    <br />
+                    <strong>Force on keywords</strong> — search whenever the message contains a
+                    trigger word from the list below.
+                    <br />
+                    <br />
+                    Forcing has no effect unless the Search Knowledge Base capability is enabled for
+                    this agent on the Capabilities tab.
+                  </FieldHelp>
+                </Label>
+                <Select
+                  value={watch('knowledgeRetrievalMode')}
+                  disabled={locked('knowledgeRetrievalMode')}
+                  onValueChange={(v) =>
+                    setValue(
+                      'knowledgeRetrievalMode',
+                      v as AgentFormData['knowledgeRetrievalMode'],
+                      {
+                        shouldDirty: true,
+                      }
+                    )
+                  }
+                >
+                  <SelectTrigger id="knowledgeRetrievalMode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="model">Model decides (default)</SelectItem>
+                    <SelectItem value="first_turn">Force on first message</SelectItem>
+                    <SelectItem value="every_turn">Force on every message</SelectItem>
+                    <SelectItem value="keywords">Force on keywords</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {currentRetrievalMode === 'keywords' && (
+                <div className="grid gap-2">
+                  <Label htmlFor="knowledgeTriggerKeywords">
+                    Trigger keywords{' '}
+                    <FieldHelp title="Words that force a knowledge base search">
+                      Comma-separated words or phrases. When a user message contains any of them
+                      (matched whole-word, case-insensitive), the agent must search the knowledge
+                      base before replying. For example: &ldquo;refund, warranty, returns&rdquo;.
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="knowledgeTriggerKeywords"
+                    placeholder="e.g. refund, warranty, returns"
+                    {...register('knowledgeTriggerKeywords')}
+                    disabled={locked('knowledgeTriggerKeywords')}
+                  />
+                  {errors.knowledgeTriggerKeywords && (
+                    <p className="text-destructive text-xs">
+                      {errors.knowledgeTriggerKeywords.message}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid gap-2">
+                <Label htmlFor="topicBoundaries">
+                  Topic boundaries{' '}
+                  <FieldHelp title="Forbidden topics for output guard">
+                    Comma-separated list of topics the agent should not discuss. The output guard
+                    checks responses against these boundaries and takes action based on the guard
+                    mode (log, warn, or block). For example: &ldquo;competitor pricing, legal
+                    advice, medical&rdquo;.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="topicBoundaries"
+                  placeholder="e.g. competitor pricing, legal advice, medical"
+                  {...register('topicBoundaries')}
+                  disabled={locked('topicBoundaries')}
+                />
+              </div>
+
+              {isEdit && agent && (
+                <InstructionsHistoryPanel
+                  agentId={agent.id}
+                  readOnly={locked('systemInstructions')}
+                  onReverted={() => {
+                    // Revert mutates the server-side instructions; re-pull the
+                    // fresh agent into the form so the textarea reflects reality.
+                    void (async () => {
+                      try {
+                        const fresh = await apiClient.get<AiAgent>(
+                          API.ADMIN.ORCHESTRATION.agentById(agent.id)
+                        );
+                        setValue('systemInstructions', fresh.systemInstructions, {
+                          shouldValidate: true,
+                        });
+                      } catch {
+                        // Silent — the panel already shows its own error state.
+                      }
+                    })();
+                  }}
+                />
               )}
             </div>
-          )}
-
-          <div className="grid gap-2">
-            <Label htmlFor="topicBoundaries">
-              Topic boundaries{' '}
-              <FieldHelp title="Forbidden topics for output guard">
-                Comma-separated list of topics the agent should not discuss. The output guard checks
-                responses against these boundaries and takes action based on the guard mode (log,
-                warn, or block). For example: &ldquo;competitor pricing, legal advice,
-                medical&rdquo;.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="topicBoundaries"
-              placeholder="e.g. competitor pricing, legal advice, medical"
-              {...register('topicBoundaries')}
-              disabled={locked('topicBoundaries')}
-            />
-          </div>
-
-          {isEdit && agent && (
-            <InstructionsHistoryPanel
-              agentId={agent.id}
-              readOnly={locked('systemInstructions')}
-              onReverted={() => {
-                // Revert mutates the server-side instructions; re-pull the
-                // fresh agent into the form so the textarea reflects reality.
-                void (async () => {
-                  try {
-                    const fresh = await apiClient.get<AiAgent>(
-                      API.ADMIN.ORCHESTRATION.agentById(agent.id)
-                    );
-                    setValue('systemInstructions', fresh.systemInstructions, {
-                      shouldValidate: true,
-                    });
-                  } catch {
-                    // Silent — the panel already shows its own error state.
-                  }
-                })();
-              }}
-            />
-          )}
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 4 — CAPABILITIES ================= */}
         <TabsContent value="capabilities" className="pt-4">
-          {isEdit && agent ? (
-            <AgentCapabilitiesTab
-              agentId={agent.id}
-              bindingsLocked={platformAgent?.bindingsLocked ?? false}
-            />
-          ) : (
-            <div className="text-muted-foreground space-y-2 rounded-md border p-6 text-sm leading-relaxed">
-              <p>
-                <strong className="text-foreground">Capabilities</strong> are tools the agent can
-                call mid-conversation — e.g. search a knowledge base, look up an order, send an
-                email, hit an external API. The model picks them up automatically when a user&apos;s
-                message needs one.
-              </p>
-              <p>
-                Save the agent first, then come back to this tab to attach capabilities from the
-                catalogue.
-              </p>
-            </div>
-          )}
+          <SectionCard as="div">
+            {isEdit && agent ? (
+              <AgentCapabilitiesTab
+                agentId={agent.id}
+                bindingsLocked={platformAgent?.bindingsLocked ?? false}
+              />
+            ) : (
+              <div className="text-muted-foreground space-y-2 rounded-md border p-6 text-sm leading-relaxed">
+                <p>
+                  <strong className="text-foreground">Capabilities</strong> are tools the agent can
+                  call mid-conversation — e.g. search a knowledge base, look up an order, send an
+                  email, hit an external API. The model picks them up automatically when a
+                  user&apos;s message needs one.
+                </p>
+                <p>
+                  Save the agent first, then come back to this tab to attach capabilities from the
+                  catalogue.
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 5 — INVITE TOKENS ================= */}
         <TabsContent value="invite-tokens" className="pt-4">
-          {isEdit && agent && currentVisibility === 'invite_only' ? (
-            <AgentInviteTokensTab agentId={agent.id} />
-          ) : (
-            <div className="rounded-md border p-6 text-center text-sm">
-              <p className="text-muted-foreground">
-                {!isEdit
-                  ? 'Save the agent first, then manage invite tokens.'
-                  : 'Set visibility to "Invite only" to manage tokens.'}
-              </p>
-            </div>
-          )}
+          <SectionCard as="div">
+            {isEdit && agent && currentVisibility === 'invite_only' ? (
+              <AgentInviteTokensTab agentId={agent.id} />
+            ) : (
+              <div className="rounded-md border p-6 text-center text-sm">
+                <p className="text-muted-foreground">
+                  {!isEdit
+                    ? 'Save the agent first, then manage invite tokens.'
+                    : 'Set visibility to "Invite only" to manage tokens.'}
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 6 — VERSIONS ================= */}
         <TabsContent value="versions" className="pt-4">
-          {isEdit && agent ? (
-            <AgentVersionHistoryTab
-              agentId={agent.id}
-              platformTunableFields={platformAgent?.tunableFields ?? null}
-              bindingFollowsPlatform={platformAgent?.bindingFollowsPlatform === true}
-              onRestored={() => {
-                // Re-pull the fresh agent into the form after a version restore.
-                void (async () => {
-                  try {
-                    const fresh = await apiClient.get<AgentWithGrants>(
-                      API.ADMIN.ORCHESTRATION.agentById(agent.id)
-                    );
-                    const modelParams = toModelParamsValue(fresh);
-                    reset({
-                      name: fresh.name,
-                      slug: fresh.slug,
-                      description: fresh.description,
-                      systemInstructions: fresh.systemInstructions,
-                      // Same chain as `initialProvider` / `initialModel` at
-                      // mount. A restore returns the ROW's values, and a
-                      // system-seeded agent's row holds '' — the
-                      // dynamic-resolution contract. Writing that raw blanked
-                      // the Select, fired the "no provider could be resolved"
-                      // hint (false: resolution had just succeeded on this very
-                      // page), and then `onInvalid` blocked the save until the
-                      // operator pinned a provider onto an agent designed to
-                      // resolve one per turn. That is this PR's own defect
-                      // reached from the other direction.
-                      provider: fresh.provider || (effectiveDefaults?.provider ?? ''),
-                      model: fresh.model || (effectiveDefaults?.model ?? ''),
-                      temperature: fresh.temperature,
-                      maxTokens: fresh.maxTokens,
-                      reasoningEffort: toReasoningEffortFormValue(fresh.reasoningEffort),
-                      // Named, not spread: the reset-parity test reads these keys
-                      // from the source.
-                      stopSequences: modelParams.stopSequences,
-                      topP: modelParams.topP,
-                      verbosity: modelParams.verbosity,
-                      parallelToolCalls: modelParams.parallelToolCalls,
-                      serviceTier: modelParams.serviceTier,
-                      providerTools: narrowProviderTools(fresh.providerTools) ?? null,
-                      monthlyBudgetUsd: fresh.monthlyBudgetUsd ?? undefined,
-                      maxCostPerTurnUsd: fresh.maxCostPerTurnUsd ?? null,
-                      isActive: fresh.isActive,
-                      inputGuardMode:
-                        (fresh.inputGuardMode as AgentFormData['inputGuardMode']) ?? null,
-                      outputGuardMode:
-                        (fresh.outputGuardMode as AgentFormData['outputGuardMode']) ?? null,
-                      citationGuardMode:
-                        (fresh.citationGuardMode as AgentFormData['citationGuardMode']) ?? null,
-                      privacyMode: isTighteningMode(fresh.privacyMode) ? fresh.privacyMode : null,
-                      privacyConfidentialPersonal: isConfidentialTighteningPolicy(
-                        fresh.privacyConfidentialPersonal
-                      )
-                        ? fresh.privacyConfidentialPersonal
-                        : null,
-                      privacyConfidentialCommercial: isConfidentialTighteningPolicy(
-                        fresh.privacyConfidentialCommercial
-                      )
-                        ? fresh.privacyConfidentialCommercial
-                        : null,
-                      maxHistoryTokens: fresh.maxHistoryTokens ?? null,
-                      maxHistoryMessages: fresh.maxHistoryMessages ?? null,
-                      retentionDays: fresh.retentionDays ?? null,
-                      visibility: (fresh.visibility as AgentFormData['visibility']) ?? 'internal',
-                      rateLimitRpm: fresh.rateLimitRpm ?? null,
-                      fallbackProviders: fresh.fallbackProviders ?? [],
-                      knowledgeAccessMode:
-                        (fresh.knowledgeAccessMode as 'full' | 'restricted' | undefined) ?? 'full',
-                      knowledgeRetrievalMode:
-                        (fresh.knowledgeRetrievalMode as
-                          AgentFormData['knowledgeRetrievalMode'] | undefined) ?? 'model',
-                      knowledgeTriggerKeywords: fresh.knowledgeTriggerKeywords?.join(', ') ?? '',
-                      knowledgeTagIds: fresh.grantedTagIds ?? [],
-                      knowledgeDocumentIds: fresh.grantedDocumentIds ?? [],
-                      topicBoundaries: fresh.topicBoundaries?.join(', ') ?? '',
-                      brandVoiceInstructions: fresh.brandVoiceInstructions ?? null,
-                      runtimePromptManaged: fresh.runtimePromptManaged ?? false,
-                      runtimePromptNote: fresh.runtimePromptNote ?? null,
-                      // `reset(values)` REPLACES form state wholesale, so any
-                      // required field missing here becomes `undefined` and
-                      // every later save fails the resolver. These ten used to
-                      // be absent: seven are required enums/booleans, so a
-                      // restore left the form permanently unsavable. It failed
-                      // SILENTLY before `onInvalid` existed — the banner is
-                      // what surfaced it, which is the whole argument for
-                      // having one.
-                      kind: fresh.kind ?? 'chat',
-                      profileId: fresh.profileId ?? null,
-                      persona: fresh.persona ?? null,
-                      guardrails: fresh.guardrails ?? null,
-                      personaMode: (fresh.personaMode as 'override' | 'append') ?? 'override',
-                      voiceMode: (fresh.voiceMode as 'override' | 'append') ?? 'override',
-                      guardrailsMode: (fresh.guardrailsMode as 'override' | 'append') ?? 'override',
-                      enableVoiceInput: fresh.enableVoiceInput ?? false,
-                      enableImageInput: fresh.enableImageInput ?? false,
-                      enableDocumentInput: fresh.enableDocumentInput ?? false,
-                    });
-                    // The restored row's privacy mode is the stored one now.
-                    setStoredPrivacyMode(fresh.privacyMode ?? null);
-                    setPrivacyModeChosen(false);
-                    setStoredConfidential({
-                      privacyConfidentialPersonal: fresh.privacyConfidentialPersonal ?? null,
-                      privacyConfidentialCommercial: fresh.privacyConfidentialCommercial ?? null,
-                    });
-                    setConfidentialChosen(new Set());
-                    // MUST clear authorship. `reset` replaces the form values
-                    // but not this state, so without it a provider the operator
-                    // picked-but-did-not-save left `authored.provider` true
-                    // while the reset put the PREVIEW back in the field — and
-                    // the next save pinned the preview. That is precisely the
-                    // defect this form exists to prevent, arriving through the
-                    // restore path.
-                    setAuthored({ provider: false, model: false });
-                    // A restore can change the provider and fallbacks, so the
-                    // server page re-derives the stranded-provider banner and
-                    // the held set, as after a save (§120 t-745).
-                    router.refresh();
-                  } catch {
-                    // Silent — the version tab already shows its own error state.
-                  }
-                })();
-              }}
-            />
-          ) : (
-            <div className="rounded-md border p-6 text-center text-sm">
-              <p className="text-muted-foreground">Save the agent first to view version history.</p>
-            </div>
-          )}
+          <SectionCard as="div">
+            {isEdit && agent ? (
+              <AgentVersionHistoryTab
+                agentId={agent.id}
+                platformTunableFields={platformAgent?.tunableFields ?? null}
+                bindingFollowsPlatform={platformAgent?.bindingFollowsPlatform === true}
+                onRestored={() => {
+                  // Re-pull the fresh agent into the form after a version restore.
+                  void (async () => {
+                    try {
+                      const fresh = await apiClient.get<AgentWithGrants>(
+                        API.ADMIN.ORCHESTRATION.agentById(agent.id)
+                      );
+                      const modelParams = toModelParamsValue(fresh);
+                      reset({
+                        name: fresh.name,
+                        slug: fresh.slug,
+                        description: fresh.description,
+                        systemInstructions: fresh.systemInstructions,
+                        // Same chain as `initialProvider` / `initialModel` at
+                        // mount. A restore returns the ROW's values, and a
+                        // system-seeded agent's row holds '' — the
+                        // dynamic-resolution contract. Writing that raw blanked
+                        // the Select, fired the "no provider could be resolved"
+                        // hint (false: resolution had just succeeded on this very
+                        // page), and then `onInvalid` blocked the save until the
+                        // operator pinned a provider onto an agent designed to
+                        // resolve one per turn. That is this PR's own defect
+                        // reached from the other direction.
+                        provider: fresh.provider || (effectiveDefaults?.provider ?? ''),
+                        model: fresh.model || (effectiveDefaults?.model ?? ''),
+                        temperature: fresh.temperature,
+                        maxTokens: fresh.maxTokens,
+                        reasoningEffort: toReasoningEffortFormValue(fresh.reasoningEffort),
+                        // Named, not spread: the reset-parity test reads these keys
+                        // from the source.
+                        stopSequences: modelParams.stopSequences,
+                        topP: modelParams.topP,
+                        verbosity: modelParams.verbosity,
+                        parallelToolCalls: modelParams.parallelToolCalls,
+                        serviceTier: modelParams.serviceTier,
+                        providerTools: narrowProviderTools(fresh.providerTools) ?? null,
+                        monthlyBudgetUsd: fresh.monthlyBudgetUsd ?? undefined,
+                        maxCostPerTurnUsd: fresh.maxCostPerTurnUsd ?? null,
+                        isActive: fresh.isActive,
+                        inputGuardMode:
+                          (fresh.inputGuardMode as AgentFormData['inputGuardMode']) ?? null,
+                        outputGuardMode:
+                          (fresh.outputGuardMode as AgentFormData['outputGuardMode']) ?? null,
+                        citationGuardMode:
+                          (fresh.citationGuardMode as AgentFormData['citationGuardMode']) ?? null,
+                        privacyMode: isTighteningMode(fresh.privacyMode) ? fresh.privacyMode : null,
+                        privacyConfidentialPersonal: isConfidentialTighteningPolicy(
+                          fresh.privacyConfidentialPersonal
+                        )
+                          ? fresh.privacyConfidentialPersonal
+                          : null,
+                        privacyConfidentialCommercial: isConfidentialTighteningPolicy(
+                          fresh.privacyConfidentialCommercial
+                        )
+                          ? fresh.privacyConfidentialCommercial
+                          : null,
+                        maxHistoryTokens: fresh.maxHistoryTokens ?? null,
+                        maxHistoryMessages: fresh.maxHistoryMessages ?? null,
+                        retentionDays: fresh.retentionDays ?? null,
+                        visibility: (fresh.visibility as AgentFormData['visibility']) ?? 'internal',
+                        rateLimitRpm: fresh.rateLimitRpm ?? null,
+                        fallbackProviders: fresh.fallbackProviders ?? [],
+                        knowledgeAccessMode:
+                          (fresh.knowledgeAccessMode as 'full' | 'restricted' | undefined) ??
+                          'full',
+                        knowledgeRetrievalMode:
+                          (fresh.knowledgeRetrievalMode as
+                            AgentFormData['knowledgeRetrievalMode'] | undefined) ?? 'model',
+                        knowledgeTriggerKeywords: fresh.knowledgeTriggerKeywords?.join(', ') ?? '',
+                        knowledgeTagIds: fresh.grantedTagIds ?? [],
+                        knowledgeDocumentIds: fresh.grantedDocumentIds ?? [],
+                        topicBoundaries: fresh.topicBoundaries?.join(', ') ?? '',
+                        brandVoiceInstructions: fresh.brandVoiceInstructions ?? null,
+                        runtimePromptManaged: fresh.runtimePromptManaged ?? false,
+                        runtimePromptNote: fresh.runtimePromptNote ?? null,
+                        // `reset(values)` REPLACES form state wholesale, so any
+                        // required field missing here becomes `undefined` and
+                        // every later save fails the resolver. These ten used to
+                        // be absent: seven are required enums/booleans, so a
+                        // restore left the form permanently unsavable. It failed
+                        // SILENTLY before `onInvalid` existed — the banner is
+                        // what surfaced it, which is the whole argument for
+                        // having one.
+                        kind: fresh.kind ?? 'chat',
+                        profileId: fresh.profileId ?? null,
+                        persona: fresh.persona ?? null,
+                        guardrails: fresh.guardrails ?? null,
+                        personaMode: (fresh.personaMode as 'override' | 'append') ?? 'override',
+                        voiceMode: (fresh.voiceMode as 'override' | 'append') ?? 'override',
+                        guardrailsMode:
+                          (fresh.guardrailsMode as 'override' | 'append') ?? 'override',
+                        enableVoiceInput: fresh.enableVoiceInput ?? false,
+                        enableImageInput: fresh.enableImageInput ?? false,
+                        enableDocumentInput: fresh.enableDocumentInput ?? false,
+                      });
+                      // The restored row's privacy mode is the stored one now.
+                      setStoredPrivacyMode(fresh.privacyMode ?? null);
+                      setPrivacyModeChosen(false);
+                      setStoredConfidential({
+                        privacyConfidentialPersonal: fresh.privacyConfidentialPersonal ?? null,
+                        privacyConfidentialCommercial: fresh.privacyConfidentialCommercial ?? null,
+                      });
+                      setConfidentialChosen(new Set());
+                      // MUST clear authorship. `reset` replaces the form values
+                      // but not this state, so without it a provider the operator
+                      // picked-but-did-not-save left `authored.provider` true
+                      // while the reset put the PREVIEW back in the field — and
+                      // the next save pinned the preview. That is precisely the
+                      // defect this form exists to prevent, arriving through the
+                      // restore path.
+                      setAuthored({ provider: false, model: false });
+                      // A restore can change the provider and fallbacks, so the
+                      // server page re-derives the stranded-provider banner and
+                      // the held set, as after a save (§120 t-745).
+                      router.refresh();
+                    } catch {
+                      // Silent — the version tab already shows its own error state.
+                    }
+                  })();
+                }}
+              />
+            ) : (
+              <div className="rounded-md border p-6 text-center text-sm">
+                <p className="text-muted-foreground">
+                  Save the agent first to view version history.
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 7 — TEST ================= */}
         <TabsContent value="test" className="pt-4">
-          {isEdit && agent ? (
-            <ChatInterface
-              agentSlug={agent.slug}
-              agentId={agent.id}
-              voiceInputEnabled={currentVoiceInput}
-              imageInputEnabled={currentImageInput}
-              documentInputEnabled={currentDocumentInput}
-              showClearButton
-              persistenceKey={`agent-test-chat:${agent.id}`}
-              // Internal test surface — surface tool-call diagnostics
-              // so the author can see exactly which capabilities the
-              // model invoked and inspect their arguments.
-              showInlineTrace
-              className="h-[500px]"
-            />
-          ) : (
-            <div className="rounded-md border p-6 text-center text-sm">
-              <p className="text-muted-foreground">Save the agent first to test a chat.</p>
-            </div>
-          )}
+          <SectionCard as="div">
+            {isEdit && agent ? (
+              <ChatInterface
+                agentSlug={agent.slug}
+                agentId={agent.id}
+                voiceInputEnabled={currentVoiceInput}
+                imageInputEnabled={currentImageInput}
+                documentInputEnabled={currentDocumentInput}
+                showClearButton
+                persistenceKey={`agent-test-chat:${agent.id}`}
+                // Internal test surface — surface tool-call diagnostics
+                // so the author can see exactly which capabilities the
+                // model invoked and inspect their arguments.
+                showInlineTrace
+                className="h-[500px]"
+              />
+            ) : (
+              <div className="rounded-md border p-6 text-center text-sm">
+                <p className="text-muted-foreground">Save the agent first to test a chat.</p>
+              </div>
+            )}
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 8 — EMBED ================= */}
         <TabsContent value="embed" className="pt-4">
-          {isEdit && agent ? (
-            <EmbedConfigPanel
-              agentId={agent.id}
-              appUrl={process.env.NEXT_PUBLIC_APP_URL ?? ''}
-              appearanceLocked={locked('widgetConfig')}
-            />
-          ) : (
-            <div className="text-muted-foreground space-y-2 rounded-md border p-6 text-sm leading-relaxed">
-              <p>
-                <strong className="text-foreground">Embed</strong> drops this agent onto a
-                third-party site as a floating chat widget. You generate an origin-scoped token,
-                paste a <code>&lt;script&gt;</code> snippet into the partner site&apos;s HTML, and
-                the widget loads in a Shadow DOM (no CSS clash with the host page).
-              </p>
-              <p>
-                Save the agent first to generate embed tokens and configure the widget&apos;s
-                appearance.
-              </p>
-            </div>
-          )}
+          <SectionCard as="div">
+            {isEdit && agent ? (
+              <EmbedConfigPanel
+                agentId={agent.id}
+                appUrl={process.env.NEXT_PUBLIC_APP_URL ?? ''}
+                appearanceLocked={locked('widgetConfig')}
+              />
+            ) : (
+              <div className="text-muted-foreground space-y-2 rounded-md border p-6 text-sm leading-relaxed">
+                <p>
+                  <strong className="text-foreground">Embed</strong> drops this agent onto a
+                  third-party site as a floating chat widget. You generate an origin-scoped token,
+                  paste a <code>&lt;script&gt;</code> snippet into the partner site&apos;s HTML, and
+                  the widget loads in a Shadow DOM (no CSS clash with the host page).
+                </p>
+                <p>
+                  Save the agent first to generate embed tokens and configure the widget&apos;s
+                  appearance.
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </TabsContent>
       </Tabs>
     </form>
