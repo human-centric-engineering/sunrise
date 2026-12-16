@@ -86,8 +86,9 @@ type EngineWorker = Tesseract.Worker;
 
 interface Slot {
   worker: Promise<EngineWorker>;
-  /** Rejects when the worker thread dies: a crash, or an exit nobody asked for. */
+  /** Rejects when the worker thread dies, or the worker is closed: a read on it then fails at once. */
   died: Promise<never>;
+  kill: (err: OcrFailedError) => void;
   busy: boolean;
   idle: ReturnType<typeof setTimeout> | null;
   /** The worker finished starting. */
@@ -140,6 +141,7 @@ async function startWorker(onDeath: () => void): Promise<EngineWorker> {
 function close(slot: Slot): void {
   if (slot.closed) return;
   slot.closed = true;
+  slot.kill(new OcrFailedError('failed'));
   const i = slots.indexOf(slot);
   if (i >= 0) slots.splice(i, 1);
   if (slot.idle) clearTimeout(slot.idle);
@@ -188,6 +190,7 @@ async function acquire(signal: AbortSignal): Promise<Slot> {
       const slot: Slot = {
         worker: startWorker(() => reject(new OcrFailedError('failed'))),
         died,
+        kill: reject,
         busy: true,
         idle: null,
         started: false,

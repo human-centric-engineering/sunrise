@@ -22,8 +22,12 @@ const engine = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
   /** What each new worker's `recognize` does. */
   recognize: null as null | (() => Promise<unknown>),
-  /** What `createWorker` does: resolve, or never settle. */
+  /** What `createWorker` does: resolve, reject, never settle, or wait for `release`. */
   start: 'resolve',
+  /** Starts left waiting under 'deferred': call one to let that worker start. */
+  release: [] as (() => void)[],
+  /** Whether new fakes carry the thread (`worker`) the library exposes. */
+  withThread: true,
 }));
 
 vi.mock('tesseract.js', () => {
@@ -31,17 +35,31 @@ vi.mock('tesseract.js', () => {
     async (_lang: string, _oem: number, options: Record<string, unknown>) => {
       engine.options.push(options);
       if (engine.start === 'hang') return new Promise(() => undefined);
+      if (engine.start === 'reject') throw new Error('could not load the model');
+      if (engine.start === 'deferred') {
+        await new Promise<void>((resolve) => engine.release.push(resolve));
+      }
       const fake: FakeWorker = {
         worker: new EventEmitter(),
         recognize: vi.fn(() => (engine.recognize ? engine.recognize() : Promise.resolve(page))),
         terminate: vi.fn(async () => undefined),
       };
       engine.created.push(fake);
+      if (!engine.withThread) return { recognize: fake.recognize, terminate: fake.terminate };
       return fake;
     }
   );
   const api = { createWorker, OEM: { LSTM_ONLY: 1 } };
   return { ...api, default: api };
+});
+const files = vi.hoisted(() => ({ missing: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const access = vi.fn(async (p: string) => {
+    if (files.missing) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return real.access(p);
+  });
+  return { ...real, access, default: { ...real, access } };
 });
 vi.mock('@/lib/logging', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -86,6 +104,9 @@ beforeEach(() => {
   engine.options.length = 0;
   engine.recognize = null;
   engine.start = 'resolve';
+  engine.release.length = 0;
+  engine.withThread = true;
+  files.missing = false;
 });
 
 afterEach(async () => {
@@ -200,6 +221,89 @@ describe('recognizeWords', () => {
     await expect(read).rejects.toBeInstanceOf(OcrFailedError);
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(ocrWorkerCount()).toBe(0);
+  });
+
+  it('returns no words for a page with no blocks', async () => {
+    engine.recognize = () => Promise.resolve({ data: { blocks: null } });
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).resolves.toEqual([]);
+  });
+
+  it('fails with failed when the engine rejects with something that is not an Error', async () => {
+    // A rejection that is not an Error is the case under test.
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    engine.recognize = () => Promise.reject('broken');
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).rejects.toMatchObject(
+      { reason: 'failed' }
+    );
+  });
+
+  it('reads with a worker whose thread the library does not expose', async () => {
+    engine.withThread = false;
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).resolves.toHaveLength(
+      2
+    );
+  });
+
+  it('fails, starting no thread, when the model file is missing', async () => {
+    files.missing = true;
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).rejects.toMatchObject(
+      { reason: 'failed' }
+    );
+    expect(engine.options).toHaveLength(0);
+    expect(ocrWorkerCount()).toBe(0);
+  });
+
+  it('fails when the engine cannot start, and keeps no worker', async () => {
+    engine.start = 'reject';
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).rejects.toMatchObject(
+      { reason: 'failed' }
+    );
+    expect(ocrWorkerCount()).toBe(0);
+  });
+
+  it('fails with aborted when the turn is abandoned while waiting for a worker', async () => {
+    engine.recognize = () => new Promise(() => undefined);
+    const busy = [1, 2].map(() => recognizeWords(IMAGE, { signal: live(), timeoutMs: 300 }));
+    await vi.waitFor(() => expect(engine.created).toHaveLength(MAX_OCR_WORKERS));
+    const controller = new AbortController();
+    const queued = recognizeWords(IMAGE, { signal: controller.signal, timeoutMs: 5_000 });
+
+    controller.abort();
+
+    await expect(queued).rejects.toMatchObject({ reason: 'aborted' });
+    await Promise.allSettled(busy);
+  });
+
+  it('stops a worker that finishes starting after it was given up on, and starts new ones again', async () => {
+    engine.start = 'deferred';
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 30 })).rejects.toMatchObject({
+      reason: 'timeout',
+    });
+    engine.release.shift()?.();
+    await vi.waitFor(() => expect(engine.created[0]?.terminate).toHaveBeenCalled());
+
+    engine.start = 'resolve';
+    await expect(recognizeWords(IMAGE, { signal: live(), timeoutMs: 1_000 })).resolves.toHaveLength(
+      2
+    );
+  });
+
+  it('closeOcrWorkers does not wait for a worker still starting, and fails the read waiting on it', async () => {
+    engine.start = 'deferred';
+    const read = recognizeWords(IMAGE, { signal: live(), timeoutMs: 5_000 });
+    // Closed under it, the read fails at once: hold its outcome from now.
+    const outcome = read.then(
+      () => 'resolved',
+      (err: unknown) => err
+    );
+    await vi.waitFor(() => expect(engine.release).toHaveLength(1));
+
+    await closeOcrWorkers();
+    expect(ocrWorkerCount()).toBe(0);
+
+    engine.release.shift()?.();
+    await vi.waitFor(() => expect(engine.created[0]?.terminate).toHaveBeenCalled());
+    expect(await outcome).toBeInstanceOf(OcrFailedError);
   });
 
   // Last: the workers it leaves starting are counted for the rest of the file.
