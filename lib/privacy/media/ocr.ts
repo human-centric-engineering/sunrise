@@ -26,6 +26,7 @@
  *
  * @see .context/privacy/llm-privacy-layer.md — *Images*
  */
+import { access } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -105,15 +106,33 @@ interface Slot {
   died: Promise<never>;
   busy: boolean;
   idle: ReturnType<typeof setTimeout> | null;
+  /** The worker finished starting. */
+  started: boolean;
+  closed: boolean;
 }
 
 const slots: Slot[] = [];
 const waiting: (() => void)[] = [];
 
+/**
+ * Workers closed before they finished starting. The library gives no handle
+ * on a worker until it has started, so one that never does (a model it could
+ * not load) cannot be stopped: it is counted, stopped if it ever starts, and
+ * while {@link MAX_OCR_WORKERS} of them are outstanding no more are started,
+ * so a broken install cannot pile up threads.
+ */
+let stuckStarts = 0;
+
 async function startWorker(onDeath: () => void): Promise<EngineWorker> {
   const tesseract = await import('tesseract.js');
   const { createWorker, OEM } = tesseract.default ?? tesseract;
   const paths = ocrPaths();
+  // A missing file fails here, before a thread is started that could never
+  // load it.
+  await Promise.all([
+    access(path.join(paths.langPath, 'eng.traineddata.gz')),
+    access(paths.workerPath),
+  ]);
   const worker = await createWorker('eng', OEM.LSTM_ONLY, {
     ...paths,
     cacheMethod: 'none',
@@ -132,12 +151,21 @@ async function startWorker(onDeath: () => void): Promise<EngineWorker> {
 }
 
 function close(slot: Slot): void {
+  if (slot.closed) return;
+  slot.closed = true;
   const i = slots.indexOf(slot);
   if (i >= 0) slots.splice(i, 1);
   if (slot.idle) clearTimeout(slot.idle);
+  const stuck = !slot.started;
+  if (stuck) stuckStarts++;
   slot.worker.then(
-    (w) => w.terminate().catch(() => undefined),
-    () => undefined
+    (w) => {
+      if (stuck) stuckStarts--;
+      w.terminate().catch(() => undefined);
+    },
+    () => {
+      if (stuck) stuckStarts--;
+    }
   );
   waiting.shift()?.();
 }
@@ -164,7 +192,10 @@ async function acquire(signal: AbortSignal): Promise<Slot> {
       free.idle = null;
       return free;
     }
-    if (slots.length < MAX_OCR_WORKERS) {
+    if (slots.length === 0 && stuckStarts >= MAX_OCR_WORKERS) {
+      throw new OcrFailedError('failed');
+    }
+    if (slots.length < MAX_OCR_WORKERS && stuckStarts < MAX_OCR_WORKERS) {
       const { promise: died, reject } = Promise.withResolvers<never>();
       died.catch(() => undefined);
       const slot: Slot = {
@@ -172,7 +203,15 @@ async function acquire(signal: AbortSignal): Promise<Slot> {
         died,
         busy: true,
         idle: null,
+        started: false,
+        closed: false,
       };
+      slot.worker.then(
+        () => {
+          slot.started = true;
+        },
+        () => undefined
+      );
       // A worker that cannot start, or dies, is not kept.
       slot.worker.catch(() => close(slot));
       died.catch(() => close(slot));
@@ -244,10 +283,14 @@ export async function recognizeWords(
 
 /** Close every worker now (tests, and a smoke that wants to exit). */
 export async function closeOcrWorkers(): Promise<void> {
-  const all = slots.splice(0);
+  const all = [...slots];
   await Promise.all(
     all.map(async (slot) => {
-      if (slot.idle) clearTimeout(slot.idle);
+      const started = slot.started;
+      close(slot);
+      // One still starting is stopped when it starts (`close`); waiting for
+      // it could wait for ever.
+      if (!started) return;
       try {
         await (await slot.worker).terminate();
       } catch {

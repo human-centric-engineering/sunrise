@@ -8,7 +8,7 @@
  *
  * @see lib/orchestration/privacy/attachments.ts
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const seam = vi.hoisted(() => ({ init: vi.fn<() => void>() }));
 
@@ -108,6 +108,11 @@ function textOf(part: { type: string } | undefined): string {
   if (!part || part.type !== 'text') throw new Error(`expected a text part, got ${part?.type}`);
   return (part as { type: 'text'; text: string }).text;
 }
+
+afterAll(async () => {
+  const { closeOcrWorkers } = await import('@/lib/privacy/media/ocr');
+  await closeOcrWorkers();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -256,12 +261,13 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact', 'block'])('mode %s', (mode
     expect(prepared.sendsDocumentFile).toBe(false);
   });
 
-  it('ends on a PDF with no text layer and an image, naming each with its reason, and sends no parts', async () => {
+  it('ends on a PDF with no text layer and an image with no text, naming each with its reason, and sends no parts', async () => {
     const prepared = await prepareAttachments([txt, scanPdf, image], { policy: policyFor(mode) });
 
+    // The 1×1 image is read with core's OCR (t-1258) and holds no words.
     expect(prepared.unreadable).toEqual([
       { name: 'scan.pdf', mediaType: PDF, reason: 'no_text_layer' },
-      { name: 'photo.png', mediaType: 'image/png', reason: 'unsupported' },
+      { name: 'photo.png', mediaType: 'image/png', reason: 'no_text_layer' },
     ]);
     // Even the readable text file is not sent: the turn ends.
     expect(prepared.parts).toEqual([]);
@@ -765,7 +771,7 @@ describe('review fixes (round 1)', () => {
 });
 
 describe('review fixes (round 2)', () => {
-  it('reads no image under a mode that protects, since nothing would use what was read', async () => {
+  it('reads an image under a mode that protects (t-1258), and one with no words is unreadable', async () => {
     const read = vi.fn<MediaProcessor['read']>(async () => ({
       kind: 'image',
       width: 1,
@@ -778,9 +784,9 @@ describe('review fixes (round 2)', () => {
 
     const prepared = await prepareAttachments([image], { policy: policyFor('pseudonymise') });
 
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
     expect(prepared.unreadable).toEqual([
-      { name: 'photo.png', mediaType: 'image/png', reason: 'unsupported' },
+      { name: 'photo.png', mediaType: 'image/png', reason: 'no_text_layer' },
     ]);
   });
 
