@@ -23,11 +23,17 @@ import {
 } from '@/lib/privacy/adapters/policy';
 import { getPrivacyAdapters } from '@/lib/privacy/adapters/registry';
 import { MalformedSpansError, resolveOverlaps, validateSpans } from '@/lib/privacy/adapters/spans';
+import { MEDIA_UNREADABLE_REASONS } from '@/lib/privacy/adapters/types';
+import { isRecord } from '@/lib/utils';
 import type {
   AttributedSpan,
   ClassifyContext,
   DetectContext,
   EntityType,
+  MediaInput,
+  MediaReadContext,
+  MediaReadResult,
+  MediaWord,
   PolicyInput,
   PrivacyEvent,
   PrivacyPolicy,
@@ -163,7 +169,7 @@ async function externalRefusal(
   adapter: { id: string; jurisdiction: string | undefined },
   orgId: string | undefined,
   required: boolean,
-  kind: 'detector' | 'sensitivity classifier',
+  kind: 'detector' | 'sensitivity classifier' | 'media processor',
   timeoutMs: number,
   outer: AbortSignal | undefined
 ): Promise<AdapterFailureReason | null> {
@@ -519,4 +525,207 @@ export async function runSensitivityClassifiers(
     .map(([category, group]) => ({ category, group }))
     .sort((a, b) => a.category.localeCompare(b.category));
   return { categories, failures, notApproved };
+}
+
+// ---------------------------------------------------------------------------
+// Media processors (§129)
+// ---------------------------------------------------------------------------
+
+/** What reading one file came to. */
+export interface MediaReadOutcome {
+  /**
+   * The read that won: the first processor's text or words. When none read
+   * the file, the first `unreadable` answer, or `other` when every processor
+   * failed, or `unsupported` when none declares the type.
+   */
+  result: MediaReadResult;
+  /** The processor whose answer `result` is; `null` when none answered. */
+  processorId: string | null;
+  /**
+   * Processors that timed out, threw, answered something that is not a
+   * result, or were not approved for the org (`not_approved`, never called).
+   * Each handed the file on to the next.
+   */
+  failures: AdapterFailure[];
+}
+
+/** Thrown inside the runner when a processor's answer is not a {@link MediaReadResult}. */
+class MalformedMediaResultError extends Error {
+  constructor(readonly reason: string) {
+    super(`malformed media result: ${reason}`);
+    this.name = 'MalformedMediaResultError';
+  }
+}
+
+/** The longest `detail` an unreadable answer may carry into the log. */
+const MEDIA_DETAIL_MAX = 200;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function checkWord(value: unknown, width: number, height: number): MediaWord {
+  if (!isRecord(value)) throw new MalformedMediaResultError('a word is not an object');
+  const word = value;
+  const box = word.box;
+  if (typeof word.text !== 'string') throw new MalformedMediaResultError('a word has no text');
+  if (!isFiniteNumber(word.confidence) || word.confidence < 0 || word.confidence > 1) {
+    throw new MalformedMediaResultError('a word confidence is not between 0 and 1');
+  }
+  if (!isRecord(box)) throw new MalformedMediaResultError('a word has no box');
+  const { x, y, width: w, height: h } = box;
+  if (
+    !isFiniteNumber(x) ||
+    !isFiniteNumber(y) ||
+    !isFiniteNumber(w) ||
+    !isFiniteNumber(h) ||
+    x < 0 ||
+    y < 0 ||
+    w < 0 ||
+    h < 0 ||
+    x + w > width ||
+    y + h > height
+  ) {
+    throw new MalformedMediaResultError('a word box is not inside the image');
+  }
+  return Object.freeze({
+    text: word.text,
+    box: Object.freeze({ x, y, width: w, height: h }),
+    confidence: word.confidence,
+  });
+}
+
+/**
+ * The processor's answer, checked and copied, or a throw. An image is read
+ * to words and boxes, never to plain text (core paints by box), and any
+ * other file to text; either may be `unreadable`.
+ */
+function validateMediaResult(value: unknown, mediaType: string): MediaReadResult {
+  if (!isRecord(value)) throw new MalformedMediaResultError('not a result');
+  const result = value;
+  const isImage = mediaType.startsWith('image/');
+  if (result.kind === 'unreadable') {
+    const reason = MEDIA_UNREADABLE_REASONS.find((r) => r === result.reason);
+    if (reason === undefined) throw new MalformedMediaResultError('an unknown unreadable reason');
+    const detail =
+      typeof result.detail === 'string' && result.detail.trim() !== ''
+        ? result.detail.slice(0, MEDIA_DETAIL_MAX)
+        : undefined;
+    return Object.freeze({
+      kind: 'unreadable' as const,
+      reason,
+      ...(detail !== undefined ? { detail } : {}),
+    });
+  }
+  if (result.kind === 'document' && !isImage) {
+    if (typeof result.text !== 'string') throw new MalformedMediaResultError('no text');
+    const pages: unknown = result.pagesWithoutText;
+    const list: number[] = [];
+    if (pages !== undefined) {
+      if (!Array.isArray(pages)) {
+        throw new MalformedMediaResultError('pagesWithoutText is not a list of page numbers');
+      }
+      for (const n of pages) {
+        if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) {
+          throw new MalformedMediaResultError('pagesWithoutText is not a list of page numbers');
+        }
+        list.push(n);
+      }
+    }
+    return Object.freeze({
+      kind: 'document' as const,
+      text: result.text,
+      ...(list.length > 0 ? { pagesWithoutText: Object.freeze(list) } : {}),
+    });
+  }
+  if (result.kind === 'image' && isImage) {
+    const { width, height, words } = result;
+    if (!isFiniteNumber(width) || !isFiniteNumber(height) || width <= 0 || height <= 0) {
+      throw new MalformedMediaResultError('the image size is not positive');
+    }
+    if (!Array.isArray(words)) throw new MalformedMediaResultError('words is not a list');
+    return Object.freeze({
+      kind: 'image' as const,
+      width,
+      height,
+      words: Object.freeze(words.map((w: unknown) => checkWord(w, width, height))),
+    });
+  }
+  throw new MalformedMediaResultError(
+    isImage ? 'an image must be read to words' : 'a document must be read to text'
+  );
+}
+
+/**
+ * Offer one file to the media processors that declare its type, in the
+ * registry's order (the app's before core's), and return the first that
+ * reads it (§129).
+ *
+ * Each gets its own copy of the bytes, under its own timeout. One that says
+ * it could not read the file, fails, or answers something that is not a
+ * result hands the file to the next; so does an `external` one the call's
+ * org has not approved, which is never called. Nothing here logs the file or
+ * its text: a failure is logged with the processor's id, the reason and the
+ * error's class name.
+ */
+export async function readMedia(
+  input: MediaInput,
+  ctx: Omit<MediaReadContext, 'signal'> & { signal?: AbortSignal }
+): Promise<MediaReadOutcome> {
+  const { mediaProcessors } = getPrivacyAdapters();
+  const { signal: outer, ...rest } = ctx;
+  const candidates = mediaProcessors.filter((p) => p.mediaTypes.includes(input.mediaType));
+  const failures: AdapterFailure[] = [];
+  let firstUnreadable: { result: MediaReadResult; processorId: string } | null = null;
+  for (const { processor, id, egress, jurisdiction, timeoutMs } of candidates) {
+    if (outer?.aborted) {
+      failures.push({ adapterId: id, required: false, reason: 'aborted' });
+      continue;
+    }
+    const refused =
+      egress === 'external'
+        ? await externalRefusal(
+            { id, jurisdiction },
+            rest.orgId,
+            false,
+            'media processor',
+            timeoutMs,
+            outer
+          )
+        : null;
+    if (refused !== null) {
+      failures.push({ adapterId: id, required: false, reason: refused });
+      continue;
+    }
+    try {
+      const answer: unknown = await raceAdapter(
+        (signal) =>
+          processor.read(
+            { mediaType: input.mediaType, bytes: new Uint8Array(input.bytes) },
+            { ...rest, signal }
+          ),
+        timeoutMs,
+        outer
+      );
+      const result = validateMediaResult(answer, input.mediaType);
+      if (result.kind !== 'unreadable') return { result, processorId: id, failures };
+      firstUnreadable ??= { result, processorId: id };
+    } catch (err) {
+      const reason = err instanceof MalformedMediaResultError ? 'malformed' : classify(err, outer);
+      failures.push({ adapterId: id, required: false, reason });
+      logger.warn('privacy-adapters: media processor failed', {
+        adapterId: id,
+        mediaType: input.mediaType,
+        reason,
+        errorName: errorName(err),
+        ...(err instanceof MalformedMediaResultError ? { detail: err.reason } : {}),
+      });
+    }
+  }
+  if (firstUnreadable) return { ...firstUnreadable, failures };
+  return {
+    result: { kind: 'unreadable', reason: candidates.length === 0 ? 'unsupported' : 'other' },
+    processorId: null,
+    failures,
+  };
 }

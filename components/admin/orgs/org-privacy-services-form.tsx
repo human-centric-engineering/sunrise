@@ -42,7 +42,7 @@ export interface OrgPrivacyServicesView {
   appInitFailed: boolean;
   services: {
     id: string;
-    kind: 'detector' | 'classifier';
+    kind: 'detector' | 'classifier' | 'processor';
     jurisdiction: string | null;
     approved: boolean;
     permitted: boolean;

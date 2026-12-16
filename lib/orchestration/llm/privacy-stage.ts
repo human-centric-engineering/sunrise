@@ -46,6 +46,7 @@ import {
   ProviderError,
 } from '@/lib/orchestration/llm/provider';
 import type { LlmMessage } from '@/lib/orchestration/llm/types';
+import { mayGoUnderProtection } from '@/lib/orchestration/privacy/media-mark';
 import {
   CallRestorer,
   maskMessages,
@@ -84,8 +85,10 @@ import {
 } from '@/lib/privacy/adapters/run';
 import {
   SENSITIVITY_GROUPS,
+  type AttributedSpan,
   type ConfidentialPolicy,
   type EntityType,
+  type KnownValue,
   type PrivacyEvent,
   type PrivacyPolicy,
   type SensitivityGroup,
@@ -124,6 +127,7 @@ export type PrivacyRefusalReason =
   | 'confidential_blocked'
   | 'confidential_not_permitted'
   | 'confidential_unchecked'
+  | 'media_unprepared'
   | 'stage_error';
 
 const OPERATOR_MESSAGES: Record<PrivacyRefusalReason, string> = {
@@ -147,6 +151,8 @@ const OPERATOR_MESSAGES: Record<PrivacyRefusalReason, string> = {
     'The LLM privacy layer refused the call: it held confidential content of a group whose policy sends it only to local providers (local_only) or to trusted and local ones (approved_only), or a confidential-content classifier failed under that policy, and the call\'s provider is neither. A chat turn or agent step moves to the model for confidential messages (Settings → LLM privacy) when one is set and permitted; this call was not moved, because none is, or because the caller chose its own model. Choose that model, put the agent on a local provider, tick the provider "Trusted with confidential content" if your contract with it covers this content, or loosen the group\'s policy.',
   confidential_unchecked:
     'The LLM privacy layer refused the call: a confidential-content classifier failed or ran out of time, and a group whose policy is approved_only, local_only or block would have refused the call had it found that content, so a call it could not check is not sent. See the server log for which classifier; it is tried again on the next call.',
+  media_unprepared:
+    'The LLM privacy layer refused the call: it carried an image or document that attachment preparation had not checked, and the privacy mode changes what is sent, so a file it cannot mask is not sent. Chat attachments are prepared by the chat handler (lib/orchestration/privacy/attachments.ts); code that builds an image or document part another way must prepare it the same way, or the call must run under a mode that does not protect content.',
   stage_error:
     'The LLM privacy layer refused the call because of an internal error. Nothing was sent. See the server log.',
 };
@@ -1036,6 +1042,117 @@ export async function confidentialRouting(input: {
 }
 
 /**
+ * What the detectors are given besides the text, for a call in `scope`: the
+ * scope's known values and the org's protected terms (t-1010), each read once
+ * per scope with the modes the resolver read; and the policy's ignored types,
+ * less any type the org protects names of (fewer ignored types is the
+ * stricter policy, and the install's would otherwise drop the org's own
+ * terms).
+ */
+async function detectionInputs(
+  scope: PrivacyScope,
+  orgId: string | undefined,
+  policy: PrivacyPolicy
+): Promise<{ knownValues: readonly KnownValue[]; ignoredEntityTypes: readonly EntityType[] }> {
+  const [scopeValues, scopeSettings] = await Promise.all([
+    knownValuesOf(scope),
+    scopePrivacySettings(
+      {
+        ...(orgId !== undefined ? { orgId } : {}),
+        ...(scope.agentId !== undefined ? { agentId: scope.agentId } : {}),
+      },
+      scope
+    ),
+  ]);
+  const knownValues =
+    scopeSettings.protectedTerms.length === 0
+      ? scopeValues
+      : [...scopeValues, ...scopeSettings.protectedTerms];
+  const protectedTypes = new Set(scopeSettings.protectedTerms.map((t) => t.type));
+  const ignoredEntityTypes =
+    protectedTypes.size === 0
+      ? policy.ignoredEntityTypes
+      : policy.ignoredEntityTypes.filter((type) => !protectedTypes.has(type));
+  return { knownValues, ignoredEntityTypes };
+}
+
+/**
+ * The policy the stage would run a turn's first chat call to `provider`
+ * under, resolved exactly as the stage resolves it (the settings' base, then
+ * every resolver, in the current privacy scope), for attachment preparation
+ * (§129): it decides what is read and what is refused before the message is
+ * built. `forwardedUntouched` is true when the stage would send the call
+ * as it is (mode `off`, or a local provider the layer skips).
+ *
+ * `null` when the stage would refuse every call whatever it carried (a failed
+ * app init or core install, an unreadable stored mode, a resolver that
+ * failed). Preparation then changes nothing a mode decides, and the stage
+ * refuses the call with its own reason.
+ */
+export async function attachmentPolicyFor(
+  provider: { slug: string; isLocal: boolean },
+  signal?: AbortSignal
+): Promise<{ policy: PrivacyPolicy; forwardedUntouched: boolean } | null> {
+  const adapters = getPrivacyAdapters();
+  if (adapters.coreFailure !== null || adapters.appInitFailure !== null) return null;
+  const base = basePolicyFromSettings(await getOrchestrationSettings());
+  if (base === null) return null;
+  const { scope } = scopeFor();
+  const { policy, failures } = await resolvePolicyFor(scope, base, provider, signal);
+  if (failures.length > 0) return null;
+  return {
+    policy,
+    forwardedUntouched:
+      policy.mode === 'off' || (provider.isLocal && !policy.protectLocalProviders),
+  };
+}
+
+/** What the detectors found in text read from an attachment. */
+export interface AttachmentDetection {
+  /** Validated, merged and sorted by start, offsets into the text given. */
+  spans: readonly AttributedSpan[];
+  /** Detectors that failed or ran out of time. */
+  failedAdapters: readonly string[];
+  /** Whether a failed detector was required: the text was not fully checked. */
+  incomplete: boolean;
+}
+
+/**
+ * Run the detectors the stage runs over text read from an attachment (§129),
+ * with the stage's inputs (the scope's known values, the org's protected
+ * terms, the policy's ignored types) and its pass deadline. For counting a
+ * document that goes as the file under `detect`, and for task 2, which maps
+ * each span onto the words an image was read to and paints them over.
+ *
+ * Records nothing and refuses nothing: the caller decides. Throws only when
+ * `signal` aborts.
+ */
+export async function detectInAttachmentText(
+  text: string,
+  policy: PrivacyPolicy,
+  signal?: AbortSignal
+): Promise<AttachmentDetection> {
+  const { scope } = scopeFor();
+  const orgId = orgOf(scope);
+  const { knownValues, ignoredEntityTypes } = await detectionInputs(scope, orgId, policy);
+  const deadline = AbortSignal.timeout(PRIVACY_PASS_DEADLINE_MS);
+  const { spans, failures } = await runPrivacyDetectors(text, {
+    scopeId: scope.scopeId,
+    ...(orgId !== undefined ? { orgId } : {}),
+    ...(scope.agentId !== undefined ? { agentId: scope.agentId } : {}),
+    knownValues,
+    ignoredEntityTypes,
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+  });
+  if (signal?.aborted) throw new CallAbandonedError();
+  return {
+    spans,
+    failedAdapters: failures.map((f) => f.adapterId),
+    incomplete: failures.some((f) => f.required),
+  };
+}
+
+/**
  * Run the stage on one call. Returns the arguments to send, and under
  * `pseudonymise` a restorer for the reply, or throws a
  * {@link PrivacyRefusedError}, in which case nothing may be sent.
@@ -1083,6 +1200,30 @@ export async function applyPrivacyStage(call: PrivacyStageCall): Promise<Privacy
       );
     }
 
+    // A call the layer forwards untouched (mode `off`, or a local provider it
+    // skips) is not sent to an external classifier either: that would be the
+    // one place its text went beyond the provider the operator chose. One
+    // exception, below: a remote call a confidential-content policy could
+    // refuse.
+    const forwardedUntouched =
+      policy.mode === 'off' || (call.isLocal && !policy.protectLocalProviders);
+
+    // The guard for files (§129): under a mode that changes what is sent, an
+    // image or document the stage cannot mask goes only if attachment
+    // preparation checked it, or let it through unchecked on purpose. Any
+    // other path that builds such a part is refused here, before anything is
+    // classified or scanned.
+    if (
+      call.coverage === 'full' &&
+      !forwardedUntouched &&
+      protectsContent(policy.mode) &&
+      chatMessages(call).some(
+        (m) => typeof m.content !== 'string' && !m.content.every(mayGoUnderProtection)
+      )
+    ) {
+      throw refuse('media_unprepared', call, scope, mode);
+    }
+
     // Before the returns for `off` and a skipped local provider: classifying
     // changes nothing sent, and an install records what its agents meet in
     // every mode (owner ruling, 2026-11-17).
@@ -1101,13 +1242,6 @@ export async function applyPrivacyStage(call: PrivacyStageCall): Promise<Privacy
       throw refuse('embeddings_local_only', call, scope, mode);
     }
 
-    // A call the layer forwards untouched (mode `off`, or a local provider it
-    // skips) is not sent to an external classifier either: that would be the
-    // one place its text went beyond the provider the operator chose. One
-    // exception, below: a remote call a confidential-content policy could
-    // refuse.
-    const forwardedUntouched =
-      policy.mode === 'off' || (call.isLocal && !policy.protectLocalProviders);
     // What the operator sent itself (knowledge being ingested) is not
     // classified: the policies are about what users write (spec § What is
     // classified).
@@ -1159,30 +1293,8 @@ export async function applyPrivacyStage(call: PrivacyStageCall): Promise<Privacy
     }
 
     // Loaded before the deadline starts: a slow user lookup must not spend
-    // the detectors' time. The org's protected terms (t-1010) are known
-    // values too; read once per scope, with the modes the resolver read.
-    const [scopeValues, scopeSettings] = await Promise.all([
-      knownValuesOf(scope),
-      scopePrivacySettings(
-        {
-          ...(orgId !== undefined ? { orgId } : {}),
-          ...(scope.agentId !== undefined ? { agentId: scope.agentId } : {}),
-        },
-        scope
-      ),
-    ]);
-    const knownValues =
-      scopeSettings.protectedTerms.length === 0
-        ? scopeValues
-        : [...scopeValues, ...scopeSettings.protectedTerms];
-    // An org that names people or companies to protect is not ignoring that
-    // type: the install's ignored types would otherwise drop its own
-    // protected terms. Fewer ignored types is the stricter policy.
-    const protectedTypes = new Set(scopeSettings.protectedTerms.map((t) => t.type));
-    const ignoredEntityTypes =
-      protectedTypes.size === 0
-        ? policy.ignoredEntityTypes
-        : policy.ignoredEntityTypes.filter((type) => !protectedTypes.has(type));
+    // the detectors' time.
+    const { knownValues, ignoredEntityTypes } = await detectionInputs(scope, orgId, policy);
     const deadline = AbortSignal.timeout(PRIVACY_PASS_DEADLINE_MS);
     const pieces = call.coverage === 'full' ? messagePieces(chatMessages(call)) : null;
     const { spans, failures } = await runPrivacyDetectors(outboundText(call, pieces), {

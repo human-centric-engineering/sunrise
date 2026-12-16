@@ -1190,6 +1190,12 @@ export interface PrivacySummary {
   /** Placeholders a reply wrote that no call issued, left visible as written. */
   unresolved?: number;
   /**
+   * Attachments sent as they were uploaded although nothing could read them
+   * (§129): under `detect`, which changes nothing sent, so nothing in them
+   * was counted. Absent when none.
+   */
+  unreadableAttachments?: number;
+  /**
    * Confidential content found in what the calls sent, by group: category
    * names only, each list sorted (§130). Absent when none was found.
    */
