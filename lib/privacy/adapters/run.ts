@@ -667,14 +667,21 @@ function validateMediaResult(value: unknown, mediaType: string): MediaReadResult
  * org has not approved, which is never called. Nothing here logs the file or
  * its text: a failure is logged with the processor's id, the reason and the
  * error's class name.
+ *
+ * `inHouseOnly` leaves `external` processors out, as for classifiers: for a
+ * call the layer forwards untouched (mode `off`, or a local provider it
+ * skips), sending the file to another company would be the one place it went
+ * beyond the provider the operator chose.
  */
 export async function readMedia(
   input: MediaInput,
-  ctx: Omit<MediaReadContext, 'signal'> & { signal?: AbortSignal }
+  ctx: Omit<MediaReadContext, 'signal'> & { signal?: AbortSignal; inHouseOnly?: boolean }
 ): Promise<MediaReadOutcome> {
   const { mediaProcessors } = getPrivacyAdapters();
-  const { signal: outer, ...rest } = ctx;
-  const candidates = mediaProcessors.filter((p) => p.mediaTypes.includes(input.mediaType));
+  const { signal: outer, inHouseOnly = false, ...rest } = ctx;
+  const candidates = mediaProcessors.filter(
+    (p) => p.mediaTypes.includes(input.mediaType) && !(inHouseOnly && p.egress === 'external')
+  );
   const failures: AdapterFailure[] = [];
   let firstUnreadable: { result: MediaReadResult; processorId: string } | null = null;
   for (const { processor, id, egress, jurisdiction, timeoutMs } of candidates) {

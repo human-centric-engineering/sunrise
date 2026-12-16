@@ -32,6 +32,7 @@ import {
   decideUnreadable,
   documentText,
   MAX_DOCUMENT_TEXT_CHARS,
+  PREPARATION_DEADLINE_MS,
   prepareAttachments,
   unreadableMessage,
   ATTACHMENT_UNREADABLE,
@@ -45,6 +46,8 @@ import {
 } from '@/lib/orchestration/privacy/scope';
 import {
   __resetPrivacyAdaptersForTests,
+  DEFAULT_MEDIA_TIMEOUT_MS,
+  MAX_MEDIA_TIMEOUT_MS,
   registerMediaProcessor,
 } from '@/lib/privacy/adapters/registry';
 import type {
@@ -567,5 +570,74 @@ describe('unreadableMessage', () => {
 describe('constants', () => {
   it('uses the code the chat handler streams', () => {
     expect(ATTACHMENT_UNREADABLE).toBe('ATTACHMENT_UNREADABLE');
+  });
+});
+
+describe('review fixes (round 1)', () => {
+  it('asks no outside processor for a call the stage forwards untouched, and asks it otherwise', async () => {
+    const read = vi.fn<MediaProcessor['read']>(async () => ({
+      kind: 'document',
+      text: 'read outside',
+    }));
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor({
+        id: 'acme.outside',
+        egress: 'external',
+        jurisdiction: 'UK',
+        mediaTypes: ['text/plain'],
+        read,
+      })
+    );
+
+    const off = await prepareAttachments([txt], { policy: policyFor('off') });
+    const local = await prepareAttachments([txt], {
+      policy: policyFor('pseudonymise', true),
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(textOf(off.parts[0])).toContain('Plain notes about the order.');
+    expect(textOf(local.parts[0])).toContain('Plain notes about the order.');
+
+    const sent = await prepareAttachments([txt], { policy: policyFor('pseudonymise', false) });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(textOf(sent.parts[0])).toContain('read outside');
+  });
+
+  it("tells a processor the org the stage names: the scope's, else the install org at single", async () => {
+    const seen: (string | undefined)[] = [];
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.org-reader', ['text/plain'], async (_input, ctx) => {
+          seen.push(ctx.orgId);
+          return { kind: 'document', text: 'ok' };
+        })
+      )
+    );
+
+    await prepareAttachments([txt], { policy: policyFor('off') });
+    await runInPrivacyScope(createPrivacyScope({ scopeId: 's', orgId: 'org-a' }), () =>
+      prepareAttachments([txt], { policy: policyFor('off') })
+    );
+    expect(seen).toEqual(['install', 'org-a']);
+  });
+
+  it('cuts a long document at the last space before the limit, never inside an identifier', () => {
+    const lead = 'x'.repeat(MAX_DOCUMENT_TEXT_CHARS - 10);
+    const text = `${lead} jane.smith@example.com and more after it`;
+    const out = documentText('big.csv', { kind: 'document', text });
+    const body = out.split('\n')[1];
+    expect(body).toBe(lead);
+    expect(out).not.toContain('jane');
+  });
+
+  it('cuts at the limit when there is no space near it', () => {
+    const out = documentText('big.txt', {
+      kind: 'document',
+      text: `a ${'y'.repeat(MAX_DOCUMENT_TEXT_CHARS + 10)}`,
+    });
+    expect(out.split('\n')[1]).toHaveLength(MAX_DOCUMENT_TEXT_CHARS);
+  });
+
+  it("gives the turn time for an app processor's longest timeout and core's after it", () => {
+    expect(PREPARATION_DEADLINE_MS).toBe(MAX_MEDIA_TIMEOUT_MS + DEFAULT_MEDIA_TIMEOUT_MS);
   });
 });

@@ -365,6 +365,30 @@ describe('an outside media processor and the ids of other adapters', () => {
 });
 
 describe('readMedia: which processors are asked, and in what order', () => {
+  it('leaves external processors out when asked for in-house readers only, and asks them otherwise', async () => {
+    const calls: string[] = [];
+    core.adapters.mockReturnValue(
+      coreWith(answering('core.media', { kind: 'document', text: 'from core' }, calls))
+    );
+    appRegisters([
+      answering('acme.outside', { kind: 'document', text: 'from outside' }, calls, {
+        egress: 'external',
+        jurisdiction: 'UK',
+      }),
+    ]);
+
+    const inHouse = await readMedia(
+      { mediaType: PDF, bytes: bytes(1) },
+      { ...ctx, inHouseOnly: true }
+    );
+    expect(calls).toEqual(['core.media']);
+    expect(inHouse.processorId).toBe('core.media');
+
+    const any = await readMedia({ mediaType: PDF, bytes: bytes(1) }, ctx);
+    expect(calls).toEqual(['core.media', 'acme.outside']);
+    expect(any.processorId).toBe('acme.outside');
+  });
+
   it('asks only the processors that declare the media type', async () => {
     const calls: string[] = [];
     appRegisters(

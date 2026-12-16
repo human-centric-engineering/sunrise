@@ -36,7 +36,9 @@ import type { ChatAttachment } from '@/lib/orchestration/chat/types';
 import { markPrepared } from '@/lib/orchestration/privacy/media-mark';
 import { currentPrivacyScope, recordPrivacyAttachments } from '@/lib/orchestration/privacy/scope';
 import { protectsContent } from '@/lib/orchestration/privacy/settings-policy';
+import { DEFAULT_MEDIA_TIMEOUT_MS, MAX_MEDIA_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
 import { readMedia } from '@/lib/privacy/adapters/run';
+import { orgIdForCall } from '@/lib/tenancy/context';
 import type {
   EntityType,
   MediaReadResult,
@@ -54,12 +56,13 @@ import type {
 export const MAX_DOCUMENT_TEXT_CHARS = 100_000;
 
 /**
- * How long preparation may take for the whole turn. Files are read side by
- * side, each processor under its own timeout (15 s by default), so this
- * bounds an app's processor that gives up and core's that then reads the
- * same file. A file whose reading runs past it is unreadable.
+ * How long preparation may take for the whole turn: the longest timeout an
+ * app's processor may register, then core's default, so an app's processor
+ * can use all of its time and core's can still read the file after it. Files
+ * are read side by side, each processor under its own timeout (15 s by
+ * default). A file whose reading runs past it is unreadable.
  */
-export const PREPARATION_DEADLINE_MS = 30_000;
+export const PREPARATION_DEADLINE_MS = MAX_MEDIA_TIMEOUT_MS + DEFAULT_MEDIA_TIMEOUT_MS;
 
 /** Why a file could not be read: a processor's reason, or `failed` when every one failed or ran out of time. */
 export type UnreadableReason = MediaUnreadableReason | 'failed';
@@ -130,7 +133,11 @@ export function documentText(
     notes.push(
       `[Only the first ${MAX_DOCUMENT_TEXT_CHARS.toLocaleString('en-GB')} of ${body.length.toLocaleString('en-GB')} characters of this document were sent.]`
     );
-    body = body.slice(0, MAX_DOCUMENT_TEXT_CHARS);
+    // At the last whitespace before the limit, when there is one near it, so
+    // the cut never leaves part of an identifier the detectors cannot match.
+    const cut = body.slice(0, MAX_DOCUMENT_TEXT_CHARS);
+    const space = cut.search(/\s\S*$/);
+    body = space >= MAX_DOCUMENT_TEXT_CHARS - 1_000 ? cut.slice(0, space) : cut;
   }
   const pages = read.pagesWithoutText ?? [];
   if (pages.length > 0) {
@@ -205,14 +212,20 @@ export async function prepareAttachments(
     ...(sendUnchecked !== undefined ? { sendUnchecked } : {}),
   });
 
+  // The org the stage would name for the call: the scope's, else the tenant
+  // context's, or the install org at `single`.
+  const orgId = scope?.orgId ?? orgIdForCall() ?? undefined;
   const read = async (attachment: ChatAttachment) => {
     const outcome = await readMedia(
       { mediaType: attachment.mediaType, bytes: Buffer.from(attachment.data, 'base64') },
       {
         scopeId: scope?.scopeId ?? 'attachment-preparation',
-        ...(scope?.orgId !== undefined ? { orgId: scope.orgId } : {}),
+        ...(orgId !== undefined ? { orgId } : {}),
         ...(scope?.agentId !== undefined ? { agentId: scope.agentId } : {}),
         signal: readSignal,
+        // A call the stage forwards untouched sends nothing to another
+        // company, so neither does reading its files.
+        inHouseOnly: forwardedUntouched,
       }
     );
     const { result } = outcome;

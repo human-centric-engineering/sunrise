@@ -1843,7 +1843,13 @@ type MediaReadResult =
   for any other org the next processor reads the file. Its id must be unique
   across detectors, classifiers and processors, since an approval names it,
   and the staff route `…/orgs/[id]/privacy-services` accepts it like a
-  detector's. It is sent the file's bytes and media type and nothing else.
+  detector's. It is sent the file's bytes and media type and nothing else,
+  and **not for a call the layer forwards untouched** (mode `off`, or a local
+  provider it skips): there it would be the one place the file went beyond
+  the provider the operator chose, so only in-house processors read it
+  (`readMedia(…, { inHouseOnly })`), as for classifiers.
+- **The org** a processor is told is the one the stage names for the call:
+  the scope's, else the tenant context's, or the install org at `single`.
 - **Rolled back** with everything else when the app's init throws.
 - **The settings card** lists each processor ("reads attachments"); what its
   failure does reads "The next reader tries the file". The adapters route
@@ -1918,14 +1924,18 @@ reading a file takes seconds and the stage's pass deadline is five.
   second masking path. The file name is part of the text and is masked with
   it.
 - **At most 100,000 characters** of one document (`MAX_DOCUMENT_TEXT_CHARS`),
-  in every mode. Past it the text is cut and the part ends "[Only the first
+  in every mode. Past it the text is cut, at the last space before the
+  limit when there is one within 1,000 characters of it, so no identifier is
+  left half-sent where the detectors cannot match it, and the part ends "[Only the first
   100,000 of N characters of this document were sent.]". Ten documents at the
   limit are about 1 MB, which the detectors scan inside their one-second
   timeout (see Detection, Timing); more would make the stage refuse the call
   under a masking mode.
 - **Time.** Files are read side by side, each read under its processor's
-  timeout, and preparation as a whole stops at 30 s
-  (`PREPARATION_DEADLINE_MS`). A file whose reading runs out of time is one
+  timeout, and preparation as a whole stops at 75 s
+  (`PREPARATION_DEADLINE_MS`: the longest timeout an app's processor may ask
+  for, then core's default, so an app's processor can use all its time and
+  core's can still read the file after it). A file whose reading runs out of time is one
   nothing could read (`failed`).
 - **Read once a turn** (owner ruling 3). The parts are built once, in memory,
   and every request of the turn's tool loop sends the same parts. Nothing read
