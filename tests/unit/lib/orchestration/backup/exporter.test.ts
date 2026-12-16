@@ -94,6 +94,8 @@ const agentRow = {
   enableVoiceInput: true,
   enableImageInput: true,
   enableDocumentInput: true,
+  // Not the default, so an export that drops it shows (§129 t-1259).
+  sendUncheckedAttachments: true,
   runtimePromptManaged: true,
   runtimePromptNote: 'Prompt assembled in app code',
   // Include shape from the new exporter query — no grants for the default fixture.
@@ -255,6 +257,11 @@ describe('exportOrchestrationConfig', () => {
     expect(exported.enableVoiceInput).toBe(true);
     expect(exported.enableImageInput).toBe(true);
     expect(exported.enableDocumentInput).toBe(true);
+    expect(exported.sendUncheckedAttachments).toBe(true);
+    // The mock ignores `select`, so assert the column is asked for (t-1259).
+    expect(mockFindMany.mock.calls[0][0]).toMatchObject({
+      select: expect.objectContaining({ sendUncheckedAttachments: true }),
+    });
     expect(exported.runtimePromptManaged).toBe(true);
     expect(exported.runtimePromptNote).toBe('Prompt assembled in app code');
   });

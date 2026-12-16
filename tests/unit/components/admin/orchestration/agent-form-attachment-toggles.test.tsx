@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { AgentForm } from '@/components/admin/orchestration/agent-form';
@@ -319,5 +319,96 @@ describe('AgentForm — attachment toggle gating by current model', () => {
 
     expect(screen.getByText(/current model doesn't support image input/i)).toBeInTheDocument();
     expect(screen.getByText(/current model doesn't support PDF input/i)).toBeInTheDocument();
+  });
+});
+
+// §129 t-1259: "Send attachments that cannot be checked".
+describe('AgentForm — send attachments that cannot be checked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const unchecked = () =>
+    screen.queryByRole('switch', { name: /send attachments that cannot be checked/i });
+
+  it('is hidden while the agent takes no attachments, and shown once it takes images', async () => {
+    render(
+      <AgentForm
+        mode="edit"
+        agent={makeAgent('gpt-4o-mini')}
+        providers={PROVIDERS}
+        models={MODELS}
+      />
+    );
+    const user = await openModelTab();
+
+    expect(unchecked()).toBeNull();
+    await user.click(screen.getByRole('switch', { name: /enable image input/i }));
+    expect(unchecked()).not.toBeNull();
+    expect(unchecked()).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('is shown, off by default, when the agent takes documents only', async () => {
+    const agent = makeAgent('gpt-4o-mini');
+    agent!.enableDocumentInput = true;
+    render(<AgentForm mode="edit" agent={agent} providers={PROVIDERS} models={MODELS} />);
+    await openModelTab();
+
+    expect(unchecked()).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('says in its help that such files go to the provider unprotected', async () => {
+    const agent = makeAgent('gpt-4o-mini');
+    agent!.enableImageInput = true;
+    render(<AgentForm mode="edit" agent={agent} providers={PROVIDERS} models={MODELS} />);
+    const user = await openModelTab();
+
+    const label = document.querySelector('label[for="sendUncheckedAttachments"]') as HTMLElement;
+    await user.click(within(label).getByRole('button'));
+    expect(await screen.findByText(/nothing in it is masked or checked/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/under block a file that cannot be checked is always refused/i)
+    ).toBeInTheDocument();
+  });
+
+  it('saves the switch through the admin API', async () => {
+    const { apiClient } = await import('@/lib/api/client');
+    const agent = makeAgent('gpt-4o-mini');
+    agent!.enableImageInput = true;
+    vi.mocked(apiClient.patch).mockResolvedValue({ ...agent, sendUncheckedAttachments: true });
+    render(<AgentForm mode="edit" agent={agent} providers={PROVIDERS} models={MODELS} />);
+    const user = await openModelTab();
+
+    await user.click(unchecked()!);
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await vi.waitFor(() => {
+      expect(apiClient.patch).toHaveBeenCalledWith(
+        expect.stringContaining('agent-toggle-test'),
+        expect.objectContaining({
+          body: expect.objectContaining({ sendUncheckedAttachments: true }),
+        })
+      );
+    });
+  });
+
+  it('keeps a saved value while hidden, and sends it unchanged', async () => {
+    const { apiClient } = await import('@/lib/api/client');
+    const agent = makeAgent('gpt-4o-mini');
+    agent!.sendUncheckedAttachments = true;
+    vi.mocked(apiClient.patch).mockResolvedValue(agent);
+    render(<AgentForm mode="edit" agent={agent} providers={PROVIDERS} models={MODELS} />);
+    const user = await openModelTab();
+
+    expect(unchecked()).toBeNull();
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await vi.waitFor(() => {
+      expect(apiClient.patch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          body: expect.objectContaining({ sendUncheckedAttachments: true }),
+        })
+      );
+    });
   });
 });
