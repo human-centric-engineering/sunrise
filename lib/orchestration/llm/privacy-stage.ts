@@ -1210,15 +1210,17 @@ export async function applyPrivacyStage(call: PrivacyStageCall): Promise<Privacy
 
     // The guard for files (§129): under a mode that changes what is sent, an
     // image or document the stage cannot mask goes only if attachment
-    // preparation checked it, or let it through unchecked on purpose. Any
-    // other path that builds such a part is refused here, before anything is
-    // classified or scanned.
+    // preparation checked it, or let it through unchecked on purpose (not
+    // under `block`, t-1259). Any other path that builds such a part is
+    // refused here, before anything is classified or scanned.
     if (
       call.coverage === 'full' &&
       !forwardedUntouched &&
       protectsContent(policy.mode) &&
       chatMessages(call).some(
-        (m) => typeof m.content !== 'string' && !m.content.every(mayGoUnderProtection)
+        (m) =>
+          typeof m.content !== 'string' &&
+          !m.content.every((part) => mayGoUnderProtection(part, policy.mode))
       )
     ) {
       throw refuse('media_unprepared', call, scope, mode);

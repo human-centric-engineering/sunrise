@@ -80,7 +80,7 @@ describe('markPrepared and preparationOf', () => {
     const forged = { ...imagePart(), 'sunrise.privacy.media-prepared': 'checked' };
 
     expect(preparationOf(forged)).toBeUndefined();
-    expect(mayGoUnderProtection(forged)).toBe(false);
+    expect(mayGoUnderProtection(forged, 'pseudonymise')).toBe(false);
   });
 
   it('is not forged by a symbol-keyed value holding something that is not a preparation', () => {
@@ -91,7 +91,7 @@ describe('markPrepared and preparationOf', () => {
     });
 
     expect(preparationOf(part)).toBeUndefined();
-    expect(mayGoUnderProtection(part)).toBe(false);
+    expect(mayGoUnderProtection(part, 'pseudonymise')).toBe(false);
   });
 
   it('is read by a second copy of the module through Symbol.for', () => {
@@ -103,40 +103,58 @@ describe('markPrepared and preparationOf', () => {
 
 describe('mayGoUnderProtection', () => {
   it('lets a text part through', () => {
-    expect(mayGoUnderProtection({ type: 'text', text: 'hello' })).toBe(true);
+    expect(mayGoUnderProtection({ type: 'text', text: 'hello' }, 'pseudonymise')).toBe(true);
   });
 
   it.each([
     ['image', imagePart],
     ['document', documentPart],
   ])('refuses an unmarked %s part', (_type, make) => {
-    expect(mayGoUnderProtection(make())).toBe(false);
+    expect(mayGoUnderProtection(make(), 'pseudonymise')).toBe(false);
   });
 
   it.each([
     ['image', imagePart],
     ['document', documentPart],
   ])('refuses a %s part marked as_uploaded', (_type, make) => {
-    expect(mayGoUnderProtection(markPrepared(make(), 'as_uploaded'))).toBe(false);
+    expect(mayGoUnderProtection(markPrepared(make(), 'as_uploaded'), 'pseudonymise')).toBe(false);
   });
 
   it.each([
     ['image', imagePart],
     ['document', documentPart],
   ])('lets a %s part marked checked through', (_type, make) => {
-    expect(mayGoUnderProtection(markPrepared(make(), 'checked'))).toBe(true);
+    expect(mayGoUnderProtection(markPrepared(make(), 'checked'), 'pseudonymise')).toBe(true);
+  });
+
+  it.each([
+    ['image', 'pseudonymise', imagePart],
+    ['document', 'pseudonymise', documentPart],
+    ['image', 'redact', imagePart],
+    ['document', 'redact', documentPart],
+  ] as const)('lets a %s part marked unchecked through under %s', (_type, mode, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'unchecked'), mode)).toBe(true);
+  });
+
+  // t-1259: `block` promises nothing holding personal data is sent, and a
+  // file nobody could read cannot be shown to hold none.
+  it.each([
+    ['image', imagePart],
+    ['document', documentPart],
+  ])('refuses a %s part marked unchecked under block', (_type, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'unchecked'), 'block')).toBe(false);
   });
 
   it.each([
     ['image', imagePart],
     ['document', documentPart],
-  ])('lets a %s part marked unchecked through', (_type, make) => {
-    expect(mayGoUnderProtection(markPrepared(make(), 'unchecked'))).toBe(true);
+  ])('lets a %s part marked checked through under block', (_type, make) => {
+    expect(mayGoUnderProtection(markPrepared(make(), 'checked'), 'block')).toBe(true);
   });
 
   it('refuses a marked part once the mark is lost to a JSON round trip', () => {
     const revived = JSON.parse(JSON.stringify(markPrepared(imagePart(), 'checked'))) as ContentPart;
 
-    expect(mayGoUnderProtection(revived)).toBe(false);
+    expect(mayGoUnderProtection(revived, 'pseudonymise')).toBe(false);
   });
 });

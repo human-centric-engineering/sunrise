@@ -25,7 +25,9 @@
  *
  * A file nothing can read is decided in one place, {@link decideUnreadable}:
  * under `pseudonymise`, `redact` and `block` the turn ends with an error
- * naming it, before anything is saved or sent.
+ * naming it, before anything is saved or sent, unless the agent sends such
+ * files as they are (its `sendUncheckedAttachments` switch, t-1259), which
+ * never applies under `block`.
  *
  * **Nothing read from an attachment is stored** (owner ruling 3). The parts
  * are built once a turn, in memory, and reused by every request of its tool
@@ -38,7 +40,11 @@ import { detectInAttachmentText } from '@/lib/orchestration/llm/privacy-stage';
 import type { ContentPart } from '@/lib/orchestration/llm/types';
 import type { ChatAttachment } from '@/lib/orchestration/chat/types';
 import { markPrepared } from '@/lib/orchestration/privacy/media-mark';
-import { currentPrivacyScope, recordPrivacyAttachments } from '@/lib/orchestration/privacy/scope';
+import {
+  currentPrivacyScope,
+  recordPrivacyAttachments,
+  type UncheckedAttachment,
+} from '@/lib/orchestration/privacy/scope';
 import { protectsContent } from '@/lib/orchestration/privacy/settings-policy';
 import { DEFAULT_MEDIA_TIMEOUT_MS, MAX_MEDIA_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
 import { readMedia } from '@/lib/privacy/adapters/run';
@@ -98,10 +104,13 @@ export type UnreadableDecision =
  * The one place a file nothing could read is decided (§129, owner ruling 1).
  *
  * Under a mode that changes what is sent (`pseudonymise`, `redact`, `block`)
- * on a call the stage acts on, it is refused, unless `sendUnchecked` says the
- * agent sends such files as they are. Task 3 passes the agent's switch
- * there; nothing passes it yet. Under `off` and `detect`, or a local provider
- * the stage skips, it goes as uploaded.
+ * on a call the stage acts on, it is refused, unless `sendUnchecked` (the
+ * agent's `sendUncheckedAttachments` switch, t-1259) says the agent sends
+ * such files as they are. **Never under `block`**: it promises nothing
+ * holding personal data is sent, and a file nobody could read cannot be
+ * shown to hold none, so the switch does not apply there; the stage's guard
+ * holds the same line (`mayGoUnderProtection`). Under `off` and `detect`, or
+ * a local provider the stage skips, it goes as uploaded.
  */
 export function decideUnreadable(input: {
   mode: PrivacyMode;
@@ -109,7 +118,7 @@ export function decideUnreadable(input: {
   sendUnchecked?: boolean;
 }): UnreadableDecision {
   if (input.forwardedUntouched || !protectsContent(input.mode)) return 'send_as_uploaded';
-  return input.sendUnchecked === true ? 'send_unchecked' : 'refuse';
+  return input.sendUnchecked === true && input.mode !== 'block' ? 'send_unchecked' : 'refuse';
 }
 
 /** What a turn's attachments became. */
@@ -197,6 +206,11 @@ function addCounts(into: Record<EntityType, number>, spans: readonly { type: Ent
  * that goes unread is counted as such, on the turn's privacy record
  * (`recordPrivacyAttachments`). Text that goes as a `text` part is counted by
  * the stage on every call that carries it, as any text.
+ *
+ * `sendUnchecked` is the agent's switch (t-1259): with it on, a file nothing
+ * could read under `pseudonymise` or `redact` goes as uploaded, marked
+ * `unchecked`, and the turn's privacy record names it (its name and media
+ * type, in upload order). It changes nothing for a file that was read.
  */
 export async function prepareAttachments(
   attachments: readonly ChatAttachment[],
@@ -294,6 +308,7 @@ export async function prepareAttachments(
   const counts: Record<EntityType, number> = {};
   const failedAdapters = new Set<string>();
   let unreadSent = 0;
+  const unchecked: UncheckedAttachment[] = [];
   outcomes.forEach((outcome, i) => {
     const attachment = attachments[i];
     if (outcome.kind === 'unreadable') {
@@ -305,23 +320,32 @@ export async function prepareAttachments(
       return;
     }
     parts.push(outcome.part);
-    if (outcome.unread) unreadSent++;
+    if (outcome.unread && decision === 'send_unchecked') {
+      unchecked.push({ name: attachment.name, mediaType: attachment.mediaType });
+    } else if (outcome.unread) {
+      unreadSent++;
+    }
     for (const [type, n] of Object.entries(outcome.counts ?? {})) {
       counts[type] = (counts[type] ?? 0) + n;
     }
     for (const id of outcome.failed ?? []) failedAdapters.add(id);
   });
 
-  // Only under `detect`: elsewhere a file sent unread is one the mode does
-  // not look at (`off`), or one task 3's switch let through, which it records.
+  // Under `detect`, what was counted and what went unread; under a mode that
+  // protects, the files the agent's switch sent unchecked (t-1259), by name,
+  // since one went out unprotected. Under `off` a file sent unread is one the
+  // mode does not look at, and nothing is recorded. (A turn that ends here
+  // has none: the switch that sends files unchecked is the one that refuses.)
   const record =
-    counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0);
+    unchecked.length > 0 ||
+    (counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0));
   if (record && scope) {
     recordPrivacyAttachments(scope, {
       mode,
       counts,
       unreadable: unreadSent,
       failedAdapters: [...failedAdapters],
+      ...(unchecked.length > 0 ? { unchecked } : {}),
     });
   }
 
@@ -332,6 +356,8 @@ export async function prepareAttachments(
     asFile: parts.filter((p) => p.type !== 'text').length,
     unreadable: unreadable.length,
     unreadableReasons: unreadable.map((u) => u.reason),
+    // A count only: a file's name is never logged.
+    sentUnchecked: unchecked.length,
   });
 
   if (unreadable.length > 0) {

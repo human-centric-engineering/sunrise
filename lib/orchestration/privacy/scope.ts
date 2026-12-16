@@ -83,6 +83,13 @@ export interface PrivacyTally {
    */
   unreadableAttachments: number;
   /**
+   * Attachments the agent's switch sent as uploaded under a mode that
+   * protects, although nothing could read them (§129 t-1259), in upload
+   * order. Their names are the reader's own uploads: kept only in the turn's
+   * summary on its message, never logged.
+   */
+  uncheckedAttachments: UncheckedAttachment[];
+  /**
    * Confidential content the classifiers found in any call here, by category,
    * with the group of each (§130). Categories only: never text, never where.
    */
@@ -177,6 +184,7 @@ function emptyTally(): PrivacyTally {
     refusals: new Set(),
     unresolved: 0,
     unreadableAttachments: 0,
+    uncheckedAttachments: [],
     sensitivity: new Map(),
     confidential: new Map(),
   };
@@ -449,8 +457,8 @@ export function recordConfidentialDecision(
  * carries it, as any text.
  *
  * Records the mode, so a turn whose only finding was in an attachment still
- * has a privacy record. Task 3 of §129 adds the attachments an agent sent
- * unchecked here.
+ * has a privacy record. Also the attachments the agent's switch sent
+ * unchecked under a mode that protects (t-1259), by name and media type.
  */
 export interface PrivacyAttachmentRecord {
   mode: PrivacyMode;
@@ -458,6 +466,14 @@ export interface PrivacyAttachmentRecord {
   unreadable: number;
   /** Detectors that failed on an attachment's text. */
   failedAdapters: readonly string[];
+  /** Files sent as uploaded, unchecked, by the agent's switch (t-1259), in upload order. */
+  unchecked?: readonly UncheckedAttachment[];
+}
+
+/** A file sent unchecked (§129 t-1259): the reader's own file name, and its media type. */
+export interface UncheckedAttachment {
+  name: string;
+  mediaType: string;
 }
 
 export function recordPrivacyAttachments(
@@ -470,6 +486,7 @@ export function recordPrivacyAttachments(
       s.tally.counts[type] = (s.tally.counts[type] ?? 0) + n;
     }
     s.tally.unreadableAttachments += record.unreadable;
+    for (const file of record.unchecked ?? []) s.tally.uncheckedAttachments.push({ ...file });
     if (record.failedAdapters.length > 0) s.tally.degraded = true;
     for (const id of record.failedAdapters) s.tally.failedAdapters.add(id);
   }
@@ -514,6 +531,9 @@ export function privacySummary(scope: PrivacyScope): PrivacySummary | undefined 
     ...(t.refusals.size > 0 ? { refused: [...t.refusals].sort() } : {}),
     ...(t.unresolved > 0 ? { unresolved: t.unresolved } : {}),
     ...(t.unreadableAttachments > 0 ? { unreadableAttachments: t.unreadableAttachments } : {}),
+    ...(t.uncheckedAttachments.length > 0
+      ? { uncheckedAttachments: t.uncheckedAttachments.map((f) => ({ ...f })) }
+      : {}),
     ...(sensitivity ? { sensitivity } : {}),
     ...(t.confidential.size > 0
       ? {

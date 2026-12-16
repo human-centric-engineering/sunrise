@@ -157,6 +157,17 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
           {summary.unreadableAttachments === 1 ? '' : 's'} sent unread
         </span>
       )}
+      {summary.uncheckedAttachments && summary.uncheckedAttachments.length > 0 && (
+        <span className="text-amber-700 dark:text-amber-400" data-testid="privacy-unchecked">
+          ·{' '}
+          {t('unchecked', {
+            count: summary.uncheckedAttachments.length,
+            files: summary.uncheckedAttachments
+              .map((f) => `"${f.name}" (${f.mediaType})`)
+              .join(', '),
+          })}
+        </span>
+      )}
       {summary.unresolved !== undefined && summary.unresolved > 0 && (
         <span className="text-amber-700 dark:text-amber-400">
           · {summary.unresolved} placeholder{summary.unresolved === 1 ? '' : 's'} left unrestored
@@ -174,7 +185,8 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
         without it. {t('notApprovedHelp')} Refused means a call was stopped before it was sent, and
         why. A placeholder left unrestored is one the model wrote that no call had issued, shown as
         written. An attachment sent unread is a file the privacy layer could not read, sent as it
-        was because the mode does not change what is sent (detect): nothing in it was counted.
+        was because the mode does not change what is sent (detect): nothing in it was counted.{' '}
+        {t('uncheckedHelp')}
         Confidential lists the kinds of confidential content spotted in what users wrote, in every
         privacy mode, whether the call was then sent or refused: personal (health, an HR or legal
         matter, and the other special categories) and commercial (unannounced plans, deals,

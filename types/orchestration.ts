@@ -1196,6 +1196,14 @@ export interface PrivacySummary {
    */
   unreadableAttachments?: number;
   /**
+   * Attachments sent as they were uploaded, unchecked, under a mode that
+   * protects (`pseudonymise`, `redact`), because nothing could read them and
+   * the agent's "Send attachments that cannot be checked" switch is on
+   * (§129 t-1259): each file's name and media type, in upload order. Nothing
+   * in them was masked or counted. Absent when none.
+   */
+  uncheckedAttachments?: { name: string; mediaType: string }[];
+  /**
    * Confidential content found in what the calls sent, by group: category
    * names only, each list sorted (§130). Absent when none was found.
    */

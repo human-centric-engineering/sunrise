@@ -1747,6 +1747,26 @@ export async function GET(): Promise<Response> {
                   );
                   endStream();
                   return;
+                } else if (
+                  evt.data &&
+                  evt.data.code === 'ATTACHMENT_UNREADABLE' &&
+                  typeof evt.data.message === 'string'
+                ) {
+                  // A file could not be checked for personal details, so the
+                  // turn ended before anything was saved or sent (§129
+                  // t-1259). Show the server's sentence, which names the
+                  // visitor's own file, as text; and hand the turn back, text
+                  // and attachments, so the visitor can remove the file it
+                  // names and send the rest.
+                  assistantSpan.textContent = evt.data.message;
+                  if (!input.value && msg) {
+                    input.value = msg;
+                    if (input.__swResize) input.__swResize();
+                  }
+                  if (pendingAttachments.length === 0 && sentAttachments.length > 0) {
+                    pendingAttachments = sentAttachments;
+                    refreshAttachStrip();
+                  }
                 } else if (fullText) {
                   setAssistantText(assistantSpan, fullText);
                 } else {
