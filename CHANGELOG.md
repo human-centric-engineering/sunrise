@@ -301,7 +301,10 @@ release process.
   (t-1260). They no longer draw a heading or a breadcrumb of their own under
   the header strip; their lists sit in table cards and their forms, tabs and
   sections in cards. The header strip names every Sunrise admin segment (a
-  test fails on one it cannot name) and each record page's record. The
+  test fails on one it cannot name) and each record page's record, and
+  shows a folder with no page of its own as text rather than a link to a
+  404 (Sunrise's are listed in `PAGELESS_ROUTES` in
+  `components/admin/admin-header.tsx`; a fork's own still link). The
   price list's status badges and the draft's Save and Publish buttons move
   into the page header, and its two title strings
   (`englishOnly.staff.priceBook.editor.title` and `.published.title`) are
