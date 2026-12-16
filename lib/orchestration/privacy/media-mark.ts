@@ -25,7 +25,7 @@ const MARK = Symbol.for('sunrise.privacy.media-prepared');
  * What preparation did with a part it let through.
  *
  * - `checked` — read, and what was read was checked and dealt with (an image
- *   painted over, task 2). The stage lets it through.
+ *   painted over, t-1258). The stage lets it through.
  * - `unchecked` — could not be read, and the agent is set to send such files
  *   as they are (`sendUncheckedAttachments`, t-1259). The stage lets it
  *   through under `pseudonymise` and `redact`, never under `block`; the
