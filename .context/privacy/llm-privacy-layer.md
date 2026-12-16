@@ -1974,8 +1974,12 @@ sent.` (`unreadableMessage()`). The names are the reader's own uploads,
 
 _Task 3_ adds the agent's switch, "Send attachments that cannot be checked",
 passed as `sendUnchecked`: such a file then goes as uploaded, marked
-`unchecked`, and the turn's privacy record names it. It also maps
-`ATTACHMENT_UNREADABLE` to the words admin chat and the embed widget show.
+`unchecked`, and the turn's privacy record names it. It also shows the
+sentence naming the file where chat shows other attachment errors: until
+then admin chat shows its own generic words for the code ("An attached file
+could not be checked for personal details, so your message was not sent.",
+`chat/error-messages.ts`), and the embed widget its fixed words for every
+error.
 
 ### The stage's guard
 

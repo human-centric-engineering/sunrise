@@ -67,6 +67,7 @@ import { isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { writeOrgPrivacyServices } from '@/lib/tenancy/org-settings';
 import type { ChatEvent, PrivacySummary } from '@/types/orchestration';
+import { privacySummarySchema } from '@/lib/validations/orchestration';
 import {
   attachment,
   DOCX_MEDIA_TYPE,
@@ -267,8 +268,8 @@ async function turnSummary(conversationId: string | null): Promise<PrivacySummar
   });
   const metadata = row?.metadata;
   if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
-  const privacy = (metadata as Record<string, unknown>).privacy;
-  return privacy && typeof privacy === 'object' ? (privacy as PrivacySummary) : null;
+  const parsed = privacySummarySchema.safeParse(metadata.privacy);
+  return parsed.success ? parsed.data : null;
 }
 
 /** Counts how often an app processor reads, wrapping core's text decoding for markdown. */
