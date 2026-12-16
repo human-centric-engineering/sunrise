@@ -131,6 +131,32 @@ const segmentLabels: Record<string, string> = {
  * `app/admin` and fails on a segment the strip cannot name.
  */
 export const SUNRISE_SEGMENT_LABELS: Readonly<Record<string, string>> = segmentLabels;
+/**
+ * Sunrise admin folders with pages under them but no page of their own, under
+ * `app/admin`. The strip shows such a segment as text, not a link, since the
+ * link would 404. A `[param]` segment stands for any segment but the static
+ * folders beside it (`except`). The test that walks `app/admin` fails when
+ * this list and the folders disagree.
+ */
+export const PAGELESS_ROUTES: ReadonlyArray<{ path: string; except?: readonly string[] }> = [
+  { path: 'orchestration/experiments/[id]' },
+  { path: 'orchestration/knowledge/[id]', except: ['tags'] },
+  { path: 'orchestration/learn/patterns' },
+];
+
+/** Whether the crumb for these segments (after `admin`) names a folder with no page. */
+function hasNoPage(segments: readonly string[]): boolean {
+  return PAGELESS_ROUTES.some(({ path, except = [] }) => {
+    const parts = path.split('/');
+    return (
+      parts.length === segments.length &&
+      parts.every((part, i) =>
+        part.startsWith('[') ? !except.includes(segments[i]) : part === segments[i]
+      )
+    );
+  });
+}
+
 /** Segments the catalogue names, in the viewer's language. */
 export const CATALOGUE_SEGMENTS: readonly string[] = [
   'admin',
@@ -201,8 +227,9 @@ export function AdminHeader({
     const href = '/' + segments.slice(0, index + 1).join('/');
     const label = knownLabel(segment) ?? humanizeSegment(segment);
     const isLast = index === segments.length - 1;
+    const linked = !isLast && !(segments[0] === 'admin' && hasNoPage(segments.slice(1, index + 1)));
 
-    return { href, label, isLast };
+    return { href, label, linked };
   });
 
   // Use the last segment as the title if not provided. Only a known label: a
@@ -228,12 +255,18 @@ export function AdminHeader({
             {breadcrumbs.map((crumb) => (
               <span key={crumb.href} className="flex items-center gap-1">
                 <ChevronRight className="h-4 w-4" />
-                {crumb.isLast ? (
-                  <span className="text-foreground font-medium">{crumb.label}</span>
-                ) : (
+                {crumb.linked ? (
                   <Link href={crumb.href} className="hover:text-foreground transition-colors">
                     {crumb.label}
                   </Link>
+                ) : (
+                  <span
+                    className={
+                      crumb === breadcrumbs.at(-1) ? 'text-foreground font-medium' : undefined
+                    }
+                  >
+                    {crumb.label}
+                  </span>
                 )}
               </span>
             ))}

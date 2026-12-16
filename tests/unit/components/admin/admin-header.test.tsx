@@ -7,7 +7,7 @@
  */
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import {
   AdminHeader,
   CATALOGUE_SEGMENTS,
+  PAGELESS_ROUTES,
   SUNRISE_SEGMENT_LABELS,
 } from '@/components/admin/admin-header';
 import { ORG_TIER_ADMIN_PAGES } from '@/lib/auth/admin-tier';
@@ -111,6 +112,63 @@ describe('AdminHeader', () => {
     // The walk found the tree, so an empty list is not a pass.
     expect(statics).toEqual(expect.arrayContaining(['agents', 'knowledge', 'price-book']));
     expect(statics.filter((s) => !named.has(s))).toEqual([]);
+  });
+
+  // A folder with pages under it but none of its own would make its crumb a
+  // link to a 404, so the strip shows it as text; the list must match the tree.
+  it('lists exactly the Sunrise admin folders that have no page of their own', () => {
+    const found: Array<{ path: string; except?: string[] }> = [];
+    const walk = (dir: string, trail: string[]): boolean => {
+      const entries = readdirSync(dir);
+      const dirs = entries.filter((e) => statSync(join(dir, e)).isDirectory());
+      const below = dirs.map((d) => walk(join(dir, d), [...trail, d])).some(Boolean);
+      const own = entries.includes('page.tsx');
+      if (!own && below && trail.length > 0) {
+        const last = trail[trail.length - 1];
+        const siblings = readdirSync(join(dir, '..')).filter(
+          (e) => e !== last && !e.startsWith('[') && statSync(join(dir, '..', e)).isDirectory()
+        );
+        found.push(
+          last.startsWith('[') && siblings.length > 0
+            ? { path: trail.join('/'), except: siblings }
+            : { path: trail.join('/') }
+        );
+      }
+      return own || below;
+    };
+    walk(join(process.cwd(), 'app/admin'), []);
+
+    const sort = (list: ReadonlyArray<{ path: string }>) =>
+      [...list].sort((a, b) => a.path.localeCompare(b.path));
+    expect(found.length).toBeGreaterThan(0);
+    expect(sort(PAGELESS_ROUTES)).toEqual(sort(found));
+  });
+
+  it.each([
+    ['/admin/orchestration/knowledge/doc-1/cleanup', 'doc-1', 'Knowledge Base'],
+    ['/admin/orchestration/learn/patterns/3', 'Patterns', 'Learning'],
+    ['/admin/orchestration/experiments/exp-1/compare', 'exp-1', 'Experiments'],
+  ])('shows a folder with no page as text, not a link to a 404: %s', (pathname, text, parent) => {
+    nav.pathname = pathname;
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    const nav_ = screen.getByRole('navigation');
+    expect(
+      within(nav_)
+        .getByText(new RegExp(`^${text}$`, 'i'))
+        .closest('a')
+    ).toBeNull();
+    expect(within(nav_).getByRole('link', { name: parent })).toBeInTheDocument();
+  });
+
+  it('still links a static folder beside a pageless [id]', () => {
+    nav.pathname = '/admin/orchestration/knowledge/tags/x';
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+
+    expect(screen.getByRole('link', { name: /tags/i })).toHaveAttribute(
+      'href',
+      '/admin/orchestration/knowledge/tags'
+    );
   });
 
   it.each([
