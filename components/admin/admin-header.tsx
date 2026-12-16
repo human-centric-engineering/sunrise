@@ -50,10 +50,19 @@ interface AdminHeaderProps {
 const catalogueSegments: Readonly<
   Record<
     string,
-    'access' | 'members' | 'orgOptions' | 'providerKeys' | 'supportAccess' | 'waitlist'
+    | 'access'
+    | 'billing'
+    | 'domains'
+    | 'members'
+    | 'orgOptions'
+    | 'providerKeys'
+    | 'supportAccess'
+    | 'waitlist'
   >
 > = {
   access: 'access',
+  billing: 'billing',
+  domains: 'domains',
   members: 'members',
   'org-options': 'orgOptions',
   'provider-keys': 'providerKeys',
@@ -123,7 +132,7 @@ export function AdminHeader({
    */
   const catalogueLabel = (segment: string): string | undefined => {
     if (segment === 'admin') return t('admin');
-    if (segment === 'orgs') return tEnglish('orgs');
+    if (segment === 'orgs' || segment === 'subdomains') return tEnglish(segment);
     return Object.hasOwn(catalogueSegments, segment) ? tNav(catalogueSegments[segment]) : undefined;
   };
 
