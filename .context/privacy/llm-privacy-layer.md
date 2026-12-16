@@ -2124,7 +2124,7 @@ switch never applies to it.
 | Ten payslips in one message (two workers)    | 1.5 s                                           |
 | Memory per worker                            | about 90 MB                                     |
 | Added to `node_modules`                      | 63 MB (engine 43 MB, both English models 13 MB) |
-| Added to the standalone build                | 12.4 MB (engine 8.5 MB, model 2.9 MB)           |
+| Added to the standalone build                | 14.5 MB (engine 10.6 MB, model 2.9 MB)          |
 
 **What OCR misses.** It reads printed text; handwriting, text along a curve
 or at an angle, white on a busy picture, very small type and stylised fonts
@@ -2139,11 +2139,16 @@ typed text, no better: a name the detectors do not know is not painted.
 **The build.** `tesseract.js` is in `serverExternalPackages` (bundled, its
 worker script path and the engine's WebAssembly path would not exist), and
 `outputFileTracingIncludes` in `next.config.js` carries what no `import`
-reaches: the worker script and its dependencies, the three LSTM engines (the
-`.js` loader and its `.wasm`, plain, SIMD and relaxed SIMD; the worker picks
-one by what the CPU supports) and the LSTM-only English model. The Docker
-image's `runner` stage copies the standalone output, so it carries them with
-no Dockerfile change.
+reaches: the worker script and its dependencies, the engine (the `.js`
+loader and its `.wasm`, plain, SIMD and relaxed SIMD; the worker picks one by
+what the CPU supports) and the LSTM-only English model. The engine is the full
+build, not the `-lstm` one the library's names suggest: in Node, tesseract.js 7
+hands its `getCore` a boolean where it checks for an OEM, so the `-lstm`
+builds are never loaded. A run of the standalone output alone found that
+(inside the repository Node fell back to the repository's `node_modules`, and
+the build looked whole); `tests/unit/next-config-ocr-trace.test.ts` now checks
+every file the engine loads is matched. The Docker image's `runner` stage
+copies the standalone output, so it carries them with no Dockerfile change.
 
 ### What cannot be read
 

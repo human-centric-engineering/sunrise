@@ -113,10 +113,14 @@ const nextConfig = {
   ],
 
   // Files the OCR reads by path, which no `import` reaches, so the tracer
-  // never finds them: the worker script and what it requires, the LSTM
-  // engines (the `.js` loader and its `.wasm`, in plain, SIMD and relaxed
-  // SIMD builds; the worker picks one by what the CPU supports), and the
-  // English model, LSTM only. Without them `output: 'standalone'` and the
+  // never finds them: the worker script and what it requires, the engine
+  // (the `.js` loader and its `.wasm`, in plain, SIMD and relaxed SIMD builds;
+  // the worker picks one by what the CPU supports), and the English model,
+  // LSTM only. The engine is the full build, not the `-lstm` one: in Node,
+  // tesseract.js 7 hands `getCore` a boolean where it checks for an OEM, so
+  // the `-lstm` builds are never loaded (a run of the standalone output in
+  // node:24-alpine, with nothing else to fall back on, found it).
+  // `tests/unit/next-config-ocr-trace.test.ts` checks each file is matched. Without them `output: 'standalone'` and the
   // Docker image read no image (spec § Images, "The build"). Every route
   // under /api, since a chat turn can arrive on several; standalone output
   // copies each file once whatever the number of routes.
@@ -125,8 +129,7 @@ const nextConfig = {
       './node_modules/tesseract.js/package.json',
       './node_modules/tesseract.js/src/**/*.js',
       './node_modules/tesseract.js-core/package.json',
-      './node_modules/tesseract.js-core/tesseract-core*-lstm.js',
-      './node_modules/tesseract.js-core/tesseract-core*-lstm.wasm',
+      './node_modules/tesseract.js-core/tesseract-core{,-simd,-relaxedsimd}.{js,wasm}',
       './node_modules/@tesseract.js-data/eng/package.json',
       './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
       './node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect}/**/*',
