@@ -269,7 +269,25 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact', 'block'])('mode %s', (mode
     expect(prepared.sendsDocumentFile).toBe(false);
   });
 
-  it('with sendUnchecked sends the unreadable image marked unchecked instead', async () => {
+  it('does not record the unreadable files on the privacy record: the turn ends', async () => {
+    const scope = createPrivacyScope({ scopeId: 't' });
+    await runInPrivacyScope(scope, () => prepareAttachments([image], { policy: policyFor(mode) }));
+    expect(privacySummary(scope)).toBeUndefined();
+  });
+
+  it('with sendUnchecked off (false) still ends the turn', async () => {
+    const prepared = await prepareAttachments([scanPdf], {
+      policy: policyFor(mode),
+      sendUnchecked: false,
+    });
+    expect(prepared.unreadable.map((u) => u.name)).toEqual(['scan.pdf']);
+    expect(prepared.parts).toEqual([]);
+  });
+});
+
+// t-1259: the agent's "Send attachments that cannot be checked" switch.
+describe.each<PrivacyMode>(['pseudonymise', 'redact'])('mode %s, switch on', (mode) => {
+  it('sends the unreadable image and scan as uploaded, marked unchecked', async () => {
     const prepared = await prepareAttachments([image, scanPdf], {
       policy: policyFor(mode),
       sendUnchecked: true,
@@ -278,14 +296,75 @@ describe.each<PrivacyMode>(['pseudonymise', 'redact', 'block'])('mode %s', (mode
     expect(prepared.unreadable).toEqual([]);
     expect(prepared.parts.map((p) => p.type)).toEqual(['image', 'document']);
     expect(prepared.parts.map((p) => preparationOf(p))).toEqual(['unchecked', 'unchecked']);
+    const [, scan] = prepared.parts;
+    expect(scan.type === 'document' && scan.source.type === 'base64' && scan.source.data).toBe(
+      scanPdf.data
+    );
     expect(prepared.sendsImage).toBe(true);
     expect(prepared.sendsDocumentFile).toBe(true);
   });
 
-  it('does not record the unreadable files on the privacy record: the turn ends', async () => {
+  it('changes nothing for a file that was read: it still goes as a text part for the stage to mask', async () => {
+    const on = await prepareAttachments([textPdf, txt], {
+      policy: policyFor(mode),
+      sendUnchecked: true,
+    });
+    const off = await prepareAttachments([textPdf, txt], { policy: policyFor(mode) });
+
+    expect(on.parts.map((p) => p.type)).toEqual(['text', 'text']);
+    expect(on.parts).toEqual(off.parts);
+    expect(textOf(on.parts[0])).toContain(EMAIL);
+  });
+
+  it('names each file sent unchecked on the privacy record, with its media type, in upload order', async () => {
     const scope = createPrivacyScope({ scopeId: 't' });
-    await runInPrivacyScope(scope, () => prepareAttachments([image], { policy: policyFor(mode) }));
+    await runInPrivacyScope(scope, () =>
+      prepareAttachments([scanPdf, txt, image], { policy: policyFor(mode), sendUnchecked: true })
+    );
+
+    const summary = privacySummary(scope);
+    expect(summary?.mode).toBe(mode);
+    expect(summary?.uncheckedAttachments).toEqual([
+      { name: 'scan.pdf', mediaType: PDF },
+      { name: 'photo.png', mediaType: 'image/png' },
+    ]);
+    // Not counted as sent unread: that line is detect's.
+    expect(summary?.unreadableAttachments).toBeUndefined();
+  });
+
+  it('records nothing when every file was read', async () => {
+    const scope = createPrivacyScope({ scopeId: 't' });
+    await runInPrivacyScope(scope, () =>
+      prepareAttachments([txt], { policy: policyFor(mode), sendUnchecked: true })
+    );
     expect(privacySummary(scope)).toBeUndefined();
+  });
+});
+
+describe('mode block, switch on', () => {
+  it('still ends the turn on a file nothing could read, and records nothing', async () => {
+    const scope = createPrivacyScope({ scopeId: 't' });
+    const prepared = await runInPrivacyScope(scope, () =>
+      prepareAttachments([txt, scanPdf], { policy: policyFor('block'), sendUnchecked: true })
+    );
+
+    expect(prepared.unreadable).toEqual([
+      { name: 'scan.pdf', mediaType: PDF, reason: 'no_text_layer' },
+    ]);
+    expect(prepared.parts).toEqual([]);
+    expect(privacySummary(scope)).toBeUndefined();
+  });
+});
+
+describe.each<PrivacyMode>(['off', 'detect'])('mode %s, switch on', (mode) => {
+  it('sends a file nothing could read as uploaded, not unchecked, and names nothing', async () => {
+    const scope = createPrivacyScope({ scopeId: 't' });
+    const prepared = await runInPrivacyScope(scope, () =>
+      prepareAttachments([scanPdf], { policy: policyFor(mode), sendUnchecked: true })
+    );
+
+    expect(prepared.parts.map((p) => preparationOf(p))).toEqual(['as_uploaded']);
+    expect(privacySummary(scope)?.uncheckedAttachments).toBeUndefined();
   });
 });
 
@@ -454,7 +533,9 @@ describe('decideUnreadable', () => {
     ['pseudonymise', false, false, 'refuse'],
     ['pseudonymise', false, true, 'send_unchecked'],
     ['redact', false, true, 'send_unchecked'],
-    ['block', false, true, 'send_unchecked'],
+    // t-1259: the switch never applies under block.
+    ['block', false, true, 'refuse'],
+    ['block', false, false, 'refuse'],
     ['pseudonymise', true, undefined, 'send_as_uploaded'],
     ['block', true, true, 'send_as_uploaded'],
     ['off', true, true, 'send_as_uploaded'],

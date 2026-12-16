@@ -53,7 +53,7 @@ import {
 } from '@/lib/orchestration/llm/privacy-stage';
 import { PRIVACY_REFUSED } from '@/lib/orchestration/llm/provider';
 import type { ContentPart, LlmMessage } from '@/lib/orchestration/llm/types';
-import { markPrepared, type MediaPreparation } from '@/lib/orchestration/privacy/media-mark';
+import { markPrepared } from '@/lib/orchestration/privacy/media-mark';
 import {
   __resetPrivacyAdaptersForTests,
   registerPrivacyDetector,
@@ -145,13 +145,21 @@ describe('the guard for files (media_unprepared)', () => {
       expect(err.reason).toBe('media_unprepared');
     });
 
-    it.each<MediaPreparation>(['checked', 'unchecked'])(
-      'lets a part marked %s through',
-      async (how) => {
-        const call = chatCallWith(markPrepared(imagePart(), how));
+    it('lets a part marked checked through', async () => {
+      const call = chatCallWith(markPrepared(imagePart(), 'checked'));
+      await expect(applyPrivacyStage(call)).resolves.toMatchObject({ args: expect.any(Array) });
+    });
+
+    // t-1259: the agent's switch sends a file nobody could read marked
+    // unchecked; `block` promises nothing personal is sent, so it refuses one.
+    it(`${privacyMode === 'block' ? 'refuses' : 'lets through'} a part marked unchecked`, async () => {
+      const call = chatCallWith(markPrepared(imagePart(), 'unchecked'));
+      if (privacyMode === 'block') {
+        expect((await refusal(applyPrivacyStage(call))).reason).toBe('media_unprepared');
+      } else {
         await expect(applyPrivacyStage(call)).resolves.toMatchObject({ args: expect.any(Array) });
       }
-    );
+    });
 
     it('refuses before any detector runs', async () => {
       const { detector, detect } = spyDetector();
