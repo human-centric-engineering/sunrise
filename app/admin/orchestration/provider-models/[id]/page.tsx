@@ -47,7 +47,7 @@ export default async function EditProviderModelPage({ params, searchParams }: Pr
   return (
     <div className="space-y-6">
       {justCreated && (
-        <div className="rounded-md border border-emerald-500/50 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="border-tone-success-foreground/50 bg-tone-success text-tone-success-foreground rounded-md border p-3 text-sm">
           Model created successfully. You can now edit its details below.
         </div>
       )}
@@ -68,7 +68,7 @@ export default async function EditProviderModelPage({ params, searchParams }: Pr
         <p className="text-muted-foreground text-sm">
           Update this model&apos;s characteristics.{' '}
           {model.isDefault && (
-            <span className="text-amber-600 dark:text-amber-400">
+            <span className="text-tone-warning-foreground">
               This is a seed-managed model — editing it will make it admin-managed and future
               re-seeds will skip this row.
             </span>
