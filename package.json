@@ -61,6 +61,7 @@
     "secrets:reseal": "tsx --env-file=.env.local scripts/secrets/reseal.ts",
     "smoke:chat": "tsx --env-file=.env.local scripts/smoke/chat.ts",
     "smoke:privacy": "tsx --env-file=.env.local scripts/smoke/privacy-leak.ts",
+    "smoke:attachment-privacy": "TENANCY_MODE=multi tsx --env-file=.env.local scripts/smoke/attachment-privacy.ts",
     "smoke:orchestration": "tsx --env-file=.env.local scripts/smoke/orchestration.ts",
     "smoke:hybrid-search": "tsx --env-file=.env.local scripts/smoke/knowledge-hybrid-search.ts",
     "smoke:embedding-widths": "tsx --env-file=.env.local scripts/smoke/embedding-widths.ts",
