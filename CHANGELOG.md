@@ -24,10 +24,12 @@ release process.
   strip is the page's title), shows links to other pages as visible buttons,
   and uses a ⋯ menu only for two or more actions. Guide:
   `.context/ui/admin-page-parts.md`.
-- **Theme tokens for the admin canvas and notes**: `--color-canvas`,
-  `--color-note-info(-foreground)` and `--color-note-warning(-foreground)` in
-  `app/globals.css`. Set them per surface in `app/brand-theme.css` to restyle
-  every page built from the parts.
+- **Theme variables for the admin canvas and status tones**: `--color-canvas`
+  and `--color-tone-{info,success,warning,danger}` with their `-foreground` in
+  `app/globals.css`. Every colour in the page parts, and in the admin pages
+  moved onto them, comes from a theme variable, none written into a class, so
+  setting them per surface in `app/brand-theme.css` restyles every such page
+  without editing it. The guide lists which variable colours what.
 - **`StatusPage` takes `headingLevel`** (`'h1'` by default, or `'h2'`), for a
   page that shows the status as one section under a title of its own.
 - **§132 embedding switch admin screens** (t-1254): the "Active embedding model" picker on the orchestration settings page is replaced by the "Embedding model" card (`ActiveEmbeddingModelForm`, same props): choose a model and see what switching will do, watch the re-embedding per org, cancel or switch (asked once each), and see what is still catching up afterwards. It polls `GET .../embeddings/switch` every 5 seconds while a switch is embedding or switching. With nothing stored it still sets `activeEmbeddingModelId` directly; it no longer offers clearing back to the legacy fallback. New endpoint constants `API.ADMIN.ORCHESTRATION.EMBEDDING_SWITCH`, `EMBEDDING_SWITCH_ESTIMATE`, `EMBEDDING_SWITCH_CANCEL` and `EMBEDDING_SWITCH_CUTOVER`; new catalogue keys under `englishOnly.orchestration.embeddingSwitch`. See `.context/admin/orchestration-embedding-switch.md`.

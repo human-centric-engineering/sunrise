@@ -3,7 +3,7 @@
  * ⓘ on an admin page always means help that opens (`<FieldHelp>`); a warning
  * keeps its triangle.
  *
- * Drawn from the `note-info` and `note-warning` theme tokens. `role` passes
+ * Drawn from the `tone-info` and `tone-warning` theme tokens. `role` passes
  * through: `status` for news the page just learned (back from checkout),
  * `alert` for a failure, `note` (the default) for a standing remark.
  *
@@ -28,8 +28,8 @@ export function Note({ tone = 'info', role = 'note', className, children }: Note
       className={cn(
         'flex items-start gap-2 rounded-lg px-3 py-2 text-sm',
         tone === 'warning'
-          ? 'bg-note-warning text-note-warning-foreground'
-          : 'bg-note-info text-note-info-foreground',
+          ? 'bg-tone-warning text-tone-warning-foreground'
+          : 'bg-tone-info text-tone-info-foreground',
         className
       )}
       data-page-part="note"

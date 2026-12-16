@@ -806,7 +806,7 @@ export function WaitlistEntriesTable({
               <AlertDialogAction
                 {...eraseDialog.actionProps()}
                 onClick={(e) => eraseDialog.confirm(e, handleErase)}
-                className="bg-red-600 hover:bg-red-700"
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
                 {erasing ? t('erasing') : t('erase')}
               </AlertDialogAction>

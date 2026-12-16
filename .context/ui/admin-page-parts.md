@@ -53,17 +53,42 @@ shows Edit as a link button and Delete as a button rather than a menu.
 pass them plain props and elements from a server page. `SectionCard`,
 `TableCard` and `Note` render on the server.
 
-## The look is theme tokens
+## Every colour is a theme variable
 
-The parts draw only from theme tokens, so `app/brand-theme.css` restyles every
-page that uses them (see [surface-theming.md](./surface-theming.md)). Four
-tokens were added for them in `app/globals.css`, light and dark:
+The parts, and the admin pages built from them, draw every colour from a theme
+variable, so `app/brand-theme.css` restyles them all and a fork edits no
+Sunrise file (see [surface-theming.md](./surface-theming.md)). No colour is
+written into a class: never `bg-red-50`, `text-amber-600` or a hex value. A
+test (`tests/unit/components/admin/page-parts/colour-tokens.test.ts`) fails on
+one in a part.
 
-| Token                                                     | What it colours                                                                         |
+Added for the admin in `app/globals.css`, light and dark:
+
+| Variable                                                  | What it colours                                                                         |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `--color-canvas`                                          | The admin main area (`bg-canvas` in `app/admin/layout.tsx`), so cards stand out from it |
-| `--color-note-info`, `--color-note-info-foreground`       | An information note                                                                     |
-| `--color-note-warning`, `--color-note-warning-foreground` | A warning note                                                                          |
+| `--color-tone-info`, `--color-tone-info-foreground`       | An information note; the info log level                                                 |
+| `--color-tone-success`, `--color-tone-success-foreground` | A success message, a verified badge, a live dot, a healthy bar                          |
+| `--color-tone-warning`, `--color-tone-warning-foreground` | A warning note; an expiring invitation, a pending badge, a high reading                 |
+| `--color-tone-danger`, `--color-tone-danger-foreground`   | An error band or message; a danger reading                                              |
+
+A tone's plain variable is the band; its `-foreground` is the text or icon on
+the band or on a card, and the solid colour of a dot or bar
+(`bg-tone-success-foreground`). A border on a band is the foreground at low
+opacity (`border-tone-danger-foreground/20`).
+
+The rest come from the shared shadcn variables:
+
+| What                                       | Variable                                                 |
+| ------------------------------------------ | -------------------------------------------------------- |
+| A card and its edge                        | `--color-card`, `--color-border`                         |
+| A tab track; the chosen tab                | `--color-muted`; `--color-background`                    |
+| The sidebar's current page; a row on hover | `--color-primary`; `--color-accent`                      |
+| A tag (`Badge`)                            | `--color-secondary`, `--color-primary`, `--color-border` |
+| A delete button                            | `--color-destructive`, `--color-destructive-foreground`  |
+
+To change one only on the admin, set it under `[data-surface='admin']`, so the
+consumer pages keep theirs.
 
 Cards use `--color-card` and `--color-border`, as every shadcn card does. For
 example, a fork that wants a grey admin with white cards:

@@ -61,7 +61,7 @@ describe('Note', () => {
     const note = screen.getByRole('note');
     expect(note).toHaveTextContent('Roles here follow the platform role.');
     expect(note.querySelector('svg')).toBeNull();
-    expect(note).toHaveClass('bg-note-info', 'text-note-info-foreground');
+    expect(note).toHaveClass('bg-tone-info', 'text-tone-info-foreground');
   });
 
   it('draws a warning with its triangle, from the warning tokens', () => {
@@ -69,7 +69,7 @@ describe('Note', () => {
 
     const note = screen.getByRole('note');
     expect(note.querySelector('svg')).not.toBeNull();
-    expect(note).toHaveClass('bg-note-warning', 'text-note-warning-foreground');
+    expect(note).toHaveClass('bg-tone-warning', 'text-tone-warning-foreground');
   });
 
   it('takes the role it is given, so a failure is announced', () => {

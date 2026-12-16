@@ -96,7 +96,7 @@ export function OrgsTable({ orgs, installOrgId }: OrgsTableProps) {
               <TableCell className="text-right tabular-nums">{org.memberCount}</TableCell>
               <TableCell className="text-right tabular-nums">
                 {org.ownerCount === 0 ? (
-                  <span className="text-amber-700 dark:text-amber-400">0</span>
+                  <span className="text-tone-warning-foreground">0</span>
                 ) : (
                   org.ownerCount
                 )}

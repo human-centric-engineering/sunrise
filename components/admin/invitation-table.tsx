@@ -335,7 +335,7 @@ export function InvitationTable({
     <div className="space-y-4">
       {/* Success message */}
       {resendSuccess && (
-        <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-600">
+        <div className="border-tone-success-foreground/20 bg-tone-success text-tone-success-foreground rounded-md border p-3 text-sm">
           Invitation resent successfully to {resendSuccess}
         </div>
       )}
@@ -480,12 +480,15 @@ export function InvitationTable({
                         date={invitation.expiresAt}
                         className={
                           isExpiringSoon(invitation.expiresAt)
-                            ? 'text-orange-500'
+                            ? 'text-tone-warning-foreground'
                             : 'text-muted-foreground'
                         }
                       />
                       {isExpiringSoon(invitation.expiresAt) && (
-                        <Badge variant="outline" className="ml-1 border-orange-300 text-orange-500">
+                        <Badge
+                          variant="outline"
+                          className="border-tone-warning-foreground/40 text-tone-warning-foreground ml-1"
+                        >
                           <Clock className="mr-1 h-3 w-3" />
                           Soon
                         </Badge>
@@ -513,7 +516,7 @@ export function InvitationTable({
                           {resendingEmail === rowKey(invitation) ? 'Resending...' : 'Resend'}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          className="text-red-600"
+                          className="text-tone-danger-foreground"
                           onClick={() =>
                             setDeleteTarget({
                               email: invitation.email,
@@ -551,7 +554,7 @@ export function InvitationTable({
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>

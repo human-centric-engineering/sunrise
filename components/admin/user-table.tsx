@@ -395,7 +395,7 @@ export function UserTable({
                   </TableCell>
                   <TableCell className="text-center">
                     {user.emailVerified ? (
-                      <CheckCircle className="mx-auto h-4 w-4 text-green-500" />
+                      <CheckCircle className="text-tone-success-foreground mx-auto h-4 w-4" />
                     ) : (
                       <XCircle className="text-muted-foreground mx-auto h-4 w-4" />
                     )}
@@ -466,7 +466,7 @@ export function UserTable({
                 <AlertDialogAction
                   {...deleteDialog.actionProps()}
                   onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-                  className="bg-red-600 hover:bg-red-700"
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                 >
                   {isDeleting ? 'Deleting...' : 'Delete'}
                 </AlertDialogAction>

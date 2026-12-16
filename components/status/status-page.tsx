@@ -151,9 +151,9 @@ export function StatusPage({
 
       {/* Error state */}
       {error && (
-        <Card className="border-red-500/50 bg-red-50 dark:bg-red-950/20">
+        <Card className="border-tone-danger-foreground/50 bg-tone-danger">
           <CardContent className="pt-6">
-            <p className="text-red-600 dark:text-red-400">
+            <p className="text-tone-danger-foreground">
               {t('fetchFailed', { message: error.message })}
             </p>
           </CardContent>
@@ -266,8 +266,8 @@ export function StatusPage({
                     <p
                       className={cn(
                         'font-mono text-sm',
-                        data.memory.percentage > 80 && 'text-yellow-600 dark:text-yellow-400',
-                        data.memory.percentage > 90 && 'text-red-600 dark:text-red-400'
+                        data.memory.percentage > 80 && 'text-tone-warning-foreground',
+                        data.memory.percentage > 90 && 'text-tone-danger-foreground'
                       )}
                     >
                       {format.number(data.memory.percentage / 100, 'percent')}
@@ -280,11 +280,11 @@ export function StatusPage({
                     <div
                       className={cn(
                         'h-full transition-all duration-500',
-                        data.memory.percentage <= 70 && 'bg-green-500',
+                        data.memory.percentage <= 70 && 'bg-tone-success-foreground',
                         data.memory.percentage > 70 &&
                           data.memory.percentage <= 85 &&
-                          'bg-yellow-500',
-                        data.memory.percentage > 85 && 'bg-red-500'
+                          'bg-tone-warning-foreground',
+                        data.memory.percentage > 85 && 'bg-tone-danger-foreground'
                       )}
                       style={{ width: `${data.memory.percentage}%` }}
                     />
@@ -298,12 +298,12 @@ export function StatusPage({
           <div className="text-muted-foreground flex items-center justify-center gap-2 text-xs">
             {isPolling ? (
               <>
-                <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
+                <span className="bg-tone-success-foreground h-2 w-2 animate-pulse rounded-full" />
                 {t('autoRefreshing', { seconds: pollingInterval / 1000 })}
               </>
             ) : (
               <>
-                <span className="h-2 w-2 rounded-full bg-gray-400" />
+                <span className="bg-muted-foreground h-2 w-2 rounded-full" />
                 {t('autoRefreshPaused')}
                 <button onClick={startPolling} className="text-primary hover:underline">
                   {t('resume')}

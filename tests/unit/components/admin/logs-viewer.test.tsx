@@ -1153,7 +1153,7 @@ describe('components/admin/logs-viewer', () => {
 
       // Assert: Error badge should have red styling
       const errorBadge = screen.getByText('ERROR').closest('.items-center');
-      expect(errorBadge).toHaveClass('text-red-600');
+      expect(errorBadge).toHaveClass('text-tone-danger-foreground');
     });
 
     it('should apply warning badge styling', () => {
@@ -1162,7 +1162,7 @@ describe('components/admin/logs-viewer', () => {
 
       // Assert: Warning badge should have yellow styling
       const warnBadge = screen.getByText('WARN').closest('.items-center');
-      expect(warnBadge).toHaveClass('text-yellow-600');
+      expect(warnBadge).toHaveClass('text-tone-warning-foreground');
     });
 
     it('should apply info badge styling', () => {
@@ -1171,7 +1171,7 @@ describe('components/admin/logs-viewer', () => {
 
       // Assert: Info badge should have blue styling
       const infoBadge = screen.getByText('INFO').closest('.items-center');
-      expect(infoBadge).toHaveClass('text-blue-600');
+      expect(infoBadge).toHaveClass('text-tone-info-foreground');
     });
 
     it('should apply debug badge styling', () => {
@@ -1180,7 +1180,7 @@ describe('components/admin/logs-viewer', () => {
 
       // Assert: Debug badge should have gray styling
       const debugBadge = screen.getByText('DEBUG').closest('.items-center');
-      expect(debugBadge).toHaveClass('text-gray-600');
+      expect(debugBadge).toHaveClass('text-muted-foreground');
     });
   });
 });

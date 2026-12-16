@@ -195,7 +195,7 @@ describe('components/admin/user-table', () => {
       const { container } = render(<UserTable initialUsers={mockUsers} initialMeta={mockMeta} />);
 
       // Assert: Verified icons
-      const verifiedIcons = container.querySelectorAll('.text-green-500');
+      const verifiedIcons = container.querySelectorAll('.text-tone-success-foreground');
       expect(verifiedIcons.length).toBe(2); // Alice and Charlie are verified
 
       const unverifiedIcons = container.querySelectorAll('.text-muted-foreground');

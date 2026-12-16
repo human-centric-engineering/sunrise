@@ -1409,7 +1409,7 @@ export function CapabilityForm({
           </div>
 
           {visualDisabled && (
-            <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="border-tone-warning-foreground/40 bg-tone-warning flex items-start justify-between gap-3 rounded-md border p-3 text-sm">
               <span>
                 This schema has features the Builder can&apos;t represent (nested objects, enums,
                 etc.). Simplify the schema to switch back, or stay in JSON mode to edit.

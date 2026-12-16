@@ -107,11 +107,11 @@ export default async function AdminUserProfilePage({ params }: PageProps) {
               <div className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start">
                 <Badge variant="secondary">{user.role || DEFAULT_USER_ROLE}</Badge>
                 {user.emailVerified ? (
-                  <Badge variant="outline" className="text-green-600 dark:text-green-400">
+                  <Badge variant="outline" className="text-tone-success-foreground">
                     Verified
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="text-amber-600 dark:text-amber-400">
+                  <Badge variant="outline" className="text-tone-warning-foreground">
                     Unverified
                   </Badge>
                 )}

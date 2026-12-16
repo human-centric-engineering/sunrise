@@ -64,26 +64,26 @@ function getLevelConfig(level: string): {
       return {
         variant: 'destructive',
         icon: <AlertCircle className="h-3 w-3" />,
-        className: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20',
+        className: 'bg-tone-danger text-tone-danger-foreground border-tone-danger-foreground/20',
       };
     case 'warn':
       return {
         variant: 'secondary',
         icon: <AlertTriangle className="h-3 w-3" />,
-        className: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/20',
+        className: 'bg-tone-warning text-tone-warning-foreground border-tone-warning-foreground/20',
       };
     case 'info':
       return {
         variant: 'outline',
         icon: <CircleDot className="h-3 w-3" />,
-        className: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
+        className: 'bg-tone-info text-tone-info-foreground border-tone-info-foreground/20',
       };
     case 'debug':
     default:
       return {
         variant: 'outline',
         icon: <Bug className="h-3 w-3" />,
-        className: 'bg-gray-500/10 text-gray-600 dark:text-gray-400 border-gray-500/20',
+        className: 'bg-muted text-muted-foreground border-border',
       };
   }
 }
@@ -212,8 +212,8 @@ function LogEntryItem({ entry }: { entry: LogEntry }) {
           )}
           {hasError && (
             <div>
-              <p className="mb-1 text-xs font-medium text-red-600 dark:text-red-400">Error:</p>
-              <div className="rounded-md bg-red-50 p-2 text-xs dark:bg-red-950/20">
+              <p className="text-tone-danger-foreground mb-1 text-xs font-medium">Error:</p>
+              <div className="bg-tone-danger rounded-md p-2 text-xs">
                 <p className="font-medium">
                   {entry.error!.name}: {entry.error!.message}
                 </p>
@@ -221,7 +221,7 @@ function LogEntryItem({ entry }: { entry: LogEntry }) {
                   <p className="text-muted-foreground">Code: {entry.error!.code}</p>
                 )}
                 {entry.error!.stack && (
-                  <pre className="mt-2 overflow-x-auto text-red-600/80 dark:text-red-400/80">
+                  <pre className="text-tone-danger-foreground/80 mt-2 overflow-x-auto">
                     {entry.error!.stack}
                   </pre>
                 )}
@@ -463,7 +463,7 @@ export function LogsViewer({ initialLogs, initialMeta }: LogsViewerProps) {
       {/* Auto-refresh status */}
       {autoRefresh && (
         <div className="text-muted-foreground flex items-center justify-center gap-2 text-xs">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
+          <span className="bg-tone-success-foreground h-2 w-2 animate-pulse rounded-full" />
           Auto-refreshing every 5 seconds
         </div>
       )}
