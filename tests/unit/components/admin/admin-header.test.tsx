@@ -9,7 +9,14 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
-import { AdminHeader } from '@/components/admin/admin-header';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  AdminHeader,
+  CATALOGUE_SEGMENTS,
+  SUNRISE_SEGMENT_LABELS,
+} from '@/components/admin/admin-header';
 import { ORG_TIER_ADMIN_PAGES } from '@/lib/auth/admin-tier';
 
 const nav = vi.hoisted(() => ({ pathname: '/admin/members' }));
@@ -80,6 +87,38 @@ describe('AdminHeader', () => {
     ['/admin/domains', 'Domains'],
     ['/admin/subdomains', 'Subdomains'],
   ])('titles %s as %s', (pathname, title) => {
+    nav.pathname = pathname;
+    render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title);
+  });
+
+  // Every segment of every Sunrise admin page, read from the tree, so a page
+  // added without a name fails here rather than reading "Admin" (#1444).
+  // Dynamic segments (`[id]`) and route groups are a page's to name.
+  it('names every static segment of every Sunrise admin page', () => {
+    const segments = new Set<string>();
+    const walk = (dir: string, trail: string[]) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) walk(full, [...trail, entry]);
+        else if (entry === 'page.tsx') trail.forEach((s) => segments.add(s));
+      }
+    };
+    walk(join(process.cwd(), 'app/admin'), []);
+    const named = new Set([...CATALOGUE_SEGMENTS, ...Object.keys(SUNRISE_SEGMENT_LABELS)]);
+    const statics = [...segments].filter((s) => !s.startsWith('[') && !s.startsWith('('));
+
+    // The walk found the tree, so an empty list is not a pass.
+    expect(statics).toEqual(expect.arrayContaining(['agents', 'knowledge', 'price-book']));
+    expect(statics.filter((s) => !named.has(s))).toEqual([]);
+  });
+
+  it.each([
+    ['/admin/orchestration/agents', 'Agents'],
+    ['/admin/orchestration/knowledge', 'Knowledge Base'],
+    ['/admin/orchestration/evaluations', 'Testing'],
+    ['/admin/billing/price-book', 'Price list'],
+  ])('titles the orchestration and price list page %s as %s', (pathname, title) => {
     nav.pathname = pathname;
     render(<AdminHeader orgTierPages={ORG_TIER_ADMIN_PAGES} />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title);

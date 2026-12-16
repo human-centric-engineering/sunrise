@@ -82,10 +82,62 @@ const segmentLabels: Record<string, string> = {
   // Named as the sidebar names them, where title-casing would get them wrong.
   // `orgs` is named from the catalogue's English-only strings (#1450), below.
   'provider-keys': 'AI keys',
+  'price-book': 'Price list',
   orchestration: 'AI Orchestration',
   mcp: 'MCP Server',
   dlq: 'Dead Letter Queue',
+  // Orchestration's segments, as the sidebar names them (#1444). Their pages
+  // draw no title of their own, so an unnamed one would read "Admin".
+  agents: 'Agents',
+  'agent-profiles': 'Agent Profiles',
+  capabilities: 'Capabilities',
+  providers: 'Providers',
+  'provider-models': 'Provider Models',
+  workflows: 'Workflows',
+  knowledge: 'Knowledge Base',
+  executions: 'Executions',
+  live: 'Live Engine',
+  conversations: 'Conversations',
+  approvals: 'Approval Queue',
+  triggers: 'Inbound Triggers',
+  'event-subscriptions': 'Event Subscriptions',
+  evaluations: 'Testing',
+  datasets: 'Datasets',
+  runs: 'Batch Runs',
+  experiments: 'Experiments',
+  analytics: 'Analytics',
+  costs: 'Costs & Budget',
+  'audit-log': 'Audit Log',
+  audit: 'Audit Log',
+  learn: 'Learning',
+  patterns: 'Patterns',
+  settings: 'Settings',
+  tags: 'Tags',
+  cleanup: 'Clean Up',
+  keys: 'API Keys',
+  prompts: 'Prompts',
+  resources: 'Resources',
+  tools: 'Exposed Tools',
+  // Action segments. A page that knows what it makes or edits names it more
+  // closely with `<BreadcrumbLabel segment="new" label="New agent" />`.
+  new: 'New',
+  edit: 'Edit',
+  compare: 'Compare',
+  invite: 'Invite',
 };
+
+/**
+ * Every Sunrise admin segment with a name of its own, for the test that walks
+ * `app/admin` and fails on a segment the strip cannot name.
+ */
+export const SUNRISE_SEGMENT_LABELS: Readonly<Record<string, string>> = segmentLabels;
+/** Segments the catalogue names, in the viewer's language. */
+export const CATALOGUE_SEGMENTS: readonly string[] = [
+  'admin',
+  'orgs',
+  'subdomains',
+  ...Object.keys(catalogueSegments),
+];
 
 /**
  * The map's own entry for a segment. Own keys only: the segment comes from the
