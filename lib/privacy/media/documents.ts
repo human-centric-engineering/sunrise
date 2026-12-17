@@ -1,44 +1,49 @@
 /**
- * Where core's media processor opens a PDF or DOCX: worker threads of this
- * process, never the request thread (§129 t-1261).
+ * Where core's media processor opens a PDF or DOCX: a child process, never
+ * the web process's request thread (§129 t-1261).
  *
  * A chat attachment is chosen by whoever is chatting, an end user on the
  * consumer chat and the embed widget. Parsing it is CPU work an abort signal
  * cannot interrupt, so on the request thread a file built to parse slowly
  * would hold every other request for as long as it took, and a parser that
  * crashed or ran out of memory would take the server with it. Here the
- * parsing libraries run in a worker thread (`document-worker.mjs`), and:
+ * parsing libraries run in a separate Node process (`document-worker.mjs`,
+ * "the document worker"), and:
  *
  * - **Hard stop.** A read that runs past {@link DOCUMENT_PARSE_TIMEOUT_MS},
- *   or whose caller gives up, terminates its worker. It is never left
+ *   or whose caller gives up, kills its worker (`SIGKILL`). It is never left
  *   running; the next read starts a new one.
- * - **Memory.** Each worker's JavaScript heap is capped
- *   ({@link DOCUMENT_WORKER_RESOURCE_LIMITS}); a parse that passes it ends that
- *   worker, not the process. Native memory and `ArrayBuffer`s outside the heap
- *   are not capped (spec § Images and documents, *Where files are read*).
+ * - **Memory.** Each worker runs with its own heap limit
+ *   ({@link DOCUMENT_WORKER_HEAP_MB}), set on its own command line and
+ *   untouched by the web process's `NODE_OPTIONS`; a parse that passes it ends
+ *   that worker, not the server. Native memory and `ArrayBuffer`s outside the
+ *   heap are not capped (spec § Images and documents, *Where files are read*).
  * - **How many at once.** At most {@link MAX_DOCUMENT_WORKERS} workers, one
  *   file each. A read waits, first come first served, for a free one under the
  *   caller's signal: the processor's timeout and preparation's deadline count
  *   the wait. The parse's own limit starts once it has a worker.
  * - **Kept, not started per file.** Starting one and loading the PDF library
- *   takes a second or two, so a worker is kept and closed after
- *   {@link DOCUMENT_IDLE_MS} without work. A worker that crashes, is
- *   terminated or exits is dropped and replaced by the next read.
+ *   takes a fraction of a second, so a worker is kept and closed after
+ *   {@link DOCUMENT_IDLE_MS} without work. A worker that crashes, is killed or
+ *   exits is dropped and replaced by the next read.
+ * - **Nothing to read but the file.** A worker is started with an empty
+ *   environment, so a parser that misbehaves has no secret of the server's in
+ *   its environment to find. It still runs as the server's user, with its
+ *   filesystem.
  *
  * Nothing a worker read is kept: the text goes back to the caller and the
  * worker holds only the libraries. Text, CSV and markdown are decoded on the
  * request thread (`core-processor.ts`): decoding is not parsing.
  *
  * Beside core's OCR pool (`ocr.ts`), not merged with it: that one's threads
- * are made inside `tesseract.js`, which this file's hard stop and memory limit
- * need to own. *For whoever maintains this* in the task's PR says what a
- * merge would take.
+ * are made inside `tesseract.js`. *For whoever maintains this* in the task's
+ * PR says what a merge would take.
  *
  * @see .context/privacy/llm-privacy-layer.md — *Where files are read*
  */
+import { type ChildProcess, fork } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 
 import { z } from 'zod';
 
@@ -53,31 +58,30 @@ export const DOCUMENT_IDLE_MS = 60_000;
 /**
  * How long one file may parse once it has a worker. Inside core's media
  * timeout (15 s by default), which also bounds the wait for a worker, so the
- * worker is terminated before the runner stops waiting for the read.
+ * worker is killed before the runner stops waiting for the read.
  */
 export const DOCUMENT_PARSE_TIMEOUT_MS = 12_000;
 
 /**
- * Each worker's limits. The old generation is the JavaScript heap a parse
- * builds its strings and objects in: a real 5 MB PDF or DOCX, the most a chat
- * accepts, peaks well under it (the measurements are in the task's PR). It
- * bounds the heap only: `@napi-rs/canvas`'s native memory and `ArrayBuffer`s
- * (pdfjs's decoded streams, the file's bytes) live outside it.
+ * Each worker's JavaScript heap, in MB (`--max-old-space-size`): where a parse
+ * builds its strings and objects. Measured on dense real files near the 5 MB
+ * a chat accepts (an 857-page, 4.5 MB PDF and a 4.3 MB DOCX of 7.7 million
+ * characters, both written by LibreOffice), a parse peaks at 165 to 195 MB and
+ * fails at 128; 384 leaves room for a denser 5 MB file. It bounds the heap
+ * only: `@napi-rs/canvas`'s native memory and `ArrayBuffer`s (pdfjs's decoded
+ * streams, the file's bytes) live outside it.
  */
-export const DOCUMENT_WORKER_RESOURCE_LIMITS = {
-  maxOldGenerationSizeMb: 256,
-  maxYoungGenerationSizeMb: 32,
-  stackSizeMb: 4,
-} as const;
+export const DOCUMENT_WORKER_HEAP_MB = 384;
 
 /**
  * The most characters a file's text may come to. Past it the file is
- * `too_large`: the chat sends at most `MAX_DOCUMENT_TEXT_CHARS` (100,000) of
- * it anyway, and the text is shaped on the request thread
- * (`shapePdf`, `shapeDocx`), which takes time in proportion to its length. A
- * 1,000-page book is about three million.
+ * `too_large`, not handed back: the chat sends at most
+ * `MAX_DOCUMENT_TEXT_CHARS` (100,000) of it anyway, and the text is copied to
+ * the web process and shaped there (`shapePdf`, `shapeDocx`), in time
+ * proportional to its length (7.7 million characters shape in about 20 ms).
+ * The densest real 5 MB DOCX comes to about nine million.
  */
-export const MAX_WORKER_TEXT_CHARS = 10_000_000;
+export const MAX_WORKER_TEXT_CHARS = 16_000_000;
 
 /** The kinds of file a worker opens. */
 export type DocumentKind = 'pdf' | 'docx';
@@ -141,7 +145,7 @@ export type RawPdf = z.infer<typeof rawPdfSchema>;
 export type RawDocx = z.infer<typeof rawDocxSchema>;
 
 interface Slot {
-  worker: Worker;
+  child: ChildProcess;
   /** Rejects when the worker errors or exits, or is closed: a read on it then fails at once. */
   died: Promise<never>;
   busy: boolean;
@@ -176,15 +180,39 @@ export async function setDocumentWorkerEntryForTests(entry: string | null): Prom
   await closeDocumentWorkers();
 }
 
-function close(slot: Slot, why: string): void {
-  if (slot.closed) return;
+/** Kill the worker and resolve once it has gone (at once when it already has). */
+function kill(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  child.kill('SIGKILL');
+  return gone;
+}
+
+function close(slot: Slot, why: string): Promise<void> {
+  if (slot.closed) return Promise.resolve();
   slot.closed = true;
   const i = slots.indexOf(slot);
   if (i >= 0) slots.splice(i, 1);
   if (slot.idle) clearTimeout(slot.idle);
-  slot.worker.terminate().catch(() => undefined);
-  logger.info('core.media: document worker stopped', { why, workers: slots.length });
+  const gone = kill(slot.child);
+  logger.info('core.media: document worker stopped', {
+    why,
+    pid: slot.child.pid,
+    workers: slots.length,
+  });
   waiting.shift()?.();
+  return gone;
+}
+
+/** Whether the worker keeps the web process alive: only while it has a file. */
+function hold(child: ChildProcess, held: boolean): void {
+  if (held) {
+    child.ref();
+    child.channel?.ref();
+  } else {
+    child.unref();
+    child.channel?.unref();
+  }
 }
 
 function release(slot: Slot): void {
@@ -194,47 +222,67 @@ function release(slot: Slot): void {
     next();
     return;
   }
-  // An idle worker does not keep the process alive.
-  slot.worker.unref();
-  slot.idle = setTimeout(() => close(slot, 'idle'), DOCUMENT_IDLE_MS);
+  hold(slot.child, false);
+  slot.idle = setTimeout(() => void close(slot, 'idle'), DOCUMENT_IDLE_MS);
   slot.idle.unref();
 }
 
+/** How the V8 heap limit reads in a worker's last words on stderr. */
+const OUT_OF_MEMORY = /heap limit|out of memory/i;
+
 /**
- * Start a worker. Its `error` and `exit` listeners are attached in the same
- * turn as the constructor, before anything in the thread can run, so a
- * worker that throws while starting (its entry file or a library missing
- * from a build) fails its read instead of throwing in this thread.
+ * Start a worker. Its listeners are attached in the same turn as `fork`,
+ * before anything can be emitted, so a worker that cannot start (no `node`,
+ * an entry file or library missing from a build) fails its read instead of
+ * throwing in the web process.
  */
 function spawn(entry: string): Slot {
   const { promise: died, reject } = Promise.withResolvers<never>();
   died.catch(() => undefined);
-  let worker: Worker;
+  let child: ChildProcess;
   try {
-    worker = new Worker(entry, {
-      workerData: { maxTextChars: MAX_WORKER_TEXT_CHARS },
-      resourceLimits: DOCUMENT_WORKER_RESOURCE_LIMITS,
+    child = fork(entry, [String(MAX_WORKER_TEXT_CHARS)], {
+      // Its own heap limit and nothing of this process's: no `NODE_OPTIONS`
+      // (a heap flag there would replace the limit), no loader `tsx` or
+      // vitest put on this process's command line, no secret in its env.
+      execArgv: [`--max-old-space-size=${DOCUMENT_WORKER_HEAP_MB}`],
+      // Nothing of the server's but the libraries' production path.
+      env: { NODE_ENV: 'production' },
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
   } catch (err) {
     throw new DocumentReadFailedError('failed', err instanceof Error ? err.name : typeof err);
   }
-  worker.on('error', (err: unknown) => {
-    const outOfMemory =
-      err instanceof Error && Reflect.get(err, 'code') === 'ERR_WORKER_OUT_OF_MEMORY';
-    reject(
-      new DocumentReadFailedError(
-        outOfMemory ? 'out_of_memory' : 'failed',
-        err instanceof Error ? err.name : typeof err
+  let outOfMemory = false;
+  // Read, never kept: only whether V8 said the heap ran out. A pipe nobody
+  // reads would stall the worker once its buffer filled.
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (OUT_OF_MEMORY.test(chunk.toString('utf-8'))) outOfMemory = true;
+  });
+  child.on('error', (err: unknown) =>
+    reject(new DocumentReadFailedError('failed', err instanceof Error ? err.name : typeof err))
+  );
+  child.on('exit', (code, signal) => {
+    // stderr may still hold V8's last words: let it drain first.
+    setImmediate(() =>
+      reject(
+        new DocumentReadFailedError(
+          outOfMemory ? 'out_of_memory' : 'failed',
+          signal ? `exit ${signal}` : `exit ${String(code)}`
+        )
       )
     );
   });
-  worker.on('exit', () => reject(new DocumentReadFailedError('failed', 'exit')));
-  worker.on('messageerror', () => reject(new DocumentReadFailedError('failed', 'messageerror')));
-  const slot: Slot = { worker, died, busy: true, idle: null, closed: false };
-  died.catch((err: unknown) =>
-    close(slot, err instanceof DocumentReadFailedError ? err.reason : 'failed')
+  const slot: Slot = { child, died, busy: true, idle: null, closed: false };
+  died.catch(
+    (err: unknown) =>
+      void close(slot, err instanceof DocumentReadFailedError ? err.reason : 'failed')
   );
-  logger.info('core.media: document worker started', { workers: slots.length + 1 });
+  logger.info('core.media: document worker started', {
+    pid: child.pid,
+    workers: slots.length + 1,
+  });
   return slot;
 }
 
@@ -247,12 +295,12 @@ async function acquire(signal: AbortSignal): Promise<Slot> {
       free.busy = true;
       if (free.idle) clearTimeout(free.idle);
       free.idle = null;
-      free.worker.ref();
+      hold(free.child, true);
       return free;
     }
     if (slots.length < MAX_DOCUMENT_WORKERS) {
       const entry = documentWorkerEntry();
-      // A build that left the file out fails here, before a thread starts.
+      // A build that left the file out fails here, before a process starts.
       try {
         await access(entry);
       } catch {
@@ -283,12 +331,12 @@ function nameOf(err: unknown): string {
 }
 
 /**
- * Open `bytes` as a PDF or DOCX in a worker thread and return what the
- * library read, unshaped: waiting for a worker under `signal`, then parsing
- * under `timeoutMs` and `signal`. Throws {@link DocumentReadFailedError};
- * never returns a partial read. A read that timed out, was abandoned, or
- * whose worker failed terminates that worker; a file the library could not
- * open, or whose text was too large, leaves it for the next.
+ * Open `bytes` as a PDF or DOCX in a worker and return what the library read,
+ * unshaped: waiting for a worker under `signal`, then parsing under
+ * `timeoutMs` and `signal`. Throws {@link DocumentReadFailedError}; never
+ * returns a partial read. A read that timed out, was abandoned, or whose
+ * worker failed kills that worker; a file the library could not open, or
+ * whose text was too large, leaves it for the next.
  */
 export async function readDocumentInWorker(
   kind: DocumentKind,
@@ -312,12 +360,14 @@ export async function readDocumentInWorker(
       typeof message === 'object' && message ? Reflect.get(message, 'id') : null;
     if (withId === id) resolve(message);
   };
-  slot.worker.on('message', onMessage);
+  slot.child.on('message', onMessage);
   try {
-    // The worker's own copy, moved to it rather than cloned again.
-    const copy = new Uint8Array(bytes);
-    slot.worker.postMessage({ id, kind, bytes: copy.buffer }, [copy.buffer]);
-    const message = await Promise.race([replied, stopped, slot.died]);
+    const sent = new Promise<void>((done, fail) => {
+      // A worker that has already gone fails the send; its exit fails the read.
+      slot.child.send({ id, kind, bytes }, (err) => (err ? fail(err) : done()));
+    });
+    sent.catch(() => undefined);
+    const message = await Promise.race([replied, stopped, slot.died, sent.then(() => replied)]);
     const reply = replySchema.safeParse(message);
     if (!reply.success) throw new DocumentReadFailedError('failed', 'malformed reply');
     if (!reply.data.ok) {
@@ -338,10 +388,10 @@ export async function readDocumentInWorker(
         ? err
         : new DocumentReadFailedError('failed', nameOf(err));
     // The library's own failure leaves a working worker (released above).
-    // Anything else may leave it busy or broken: it is terminated, never
-    // left running, and the next read starts a new one.
+    // Anything else may leave it busy or broken: it is killed, never left
+    // running, and the next read starts a new one.
     if (failure.reason !== 'threw' && failure.reason !== 'too_large') {
-      close(slot, failure.reason);
+      void close(slot, failure.reason);
     }
     if (failure.reason !== 'aborted') {
       // The reason and the error's class only: never the file or its text.
@@ -353,16 +403,14 @@ export async function readDocumentInWorker(
     }
     throw failure;
   } finally {
-    slot.worker.off('message', onMessage);
+    slot.child.off('message', onMessage);
     signal.removeEventListener('abort', onAbort);
   }
 }
 
-/** Close every worker now (tests, and a smoke that wants to exit). */
+/** Close every worker now, resolving once each has exited (tests, and a smoke that wants to exit). */
 export async function closeDocumentWorkers(): Promise<void> {
-  const all = [...slots];
-  for (const slot of all) close(slot, 'closed');
-  await Promise.all(all.map((s) => s.worker.terminate().catch(() => undefined)));
+  await Promise.all([...slots].map((slot) => close(slot, 'closed')));
 }
 
 /** How many document workers are kept now (tests). */
@@ -370,7 +418,7 @@ export function documentWorkerCount(): number {
   return slots.length;
 }
 
-/** The thread ids of the workers kept now (tests: a terminated worker's thread is gone). */
-export function documentWorkerThreadIds(): number[] {
-  return slots.map((s) => s.worker.threadId);
+/** The process ids of the workers kept now (tests: a killed worker's process is gone). */
+export function documentWorkerPids(): number[] {
+  return slots.flatMap((s) => (s.child.pid === undefined ? [] : [s.child.pid]));
 }

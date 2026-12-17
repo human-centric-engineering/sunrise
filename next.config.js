@@ -133,6 +133,26 @@ const nextConfig = {
       './node_modules/@tesseract.js-data/eng/package.json',
       './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
       './node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect}/**/*',
+      // Core's document worker (§129 t-1261): a child process started from a
+      // plain-JavaScript entry by path, which no `import` reaches, so the
+      // tracer never sees it or what it loads. The entry, then the libraries
+      // it imports from `node_modules`: pdf-parse's ESM build (the one the
+      // in-process parser loads) over pdfjs-dist's legacy build and its
+      // worker, the canvas polyfill and whichever platform binary is
+      // installed, and mammoth with its dependencies. Without them the
+      // standalone output, the Docker image and a Vercel function read no
+      // PDF or DOCX (each is `unreadable`, and blocked where the mode
+      // protects). `tests/unit/next-config-document-worker-trace.test.ts`
+      // traces the entry and checks every file it loads is matched here.
+      './lib/privacy/media/document-worker.mjs',
+      './node_modules/pdf-parse/package.json',
+      './node_modules/pdf-parse/dist/pdf-parse/{esm/**/*.js,cjs/index.cjs}',
+      './node_modules/pdfjs-dist/package.json',
+      './node_modules/pdfjs-dist/build/pdf.worker.mjs',
+      './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+      './node_modules/@napi-rs/canvas/{package.json,*.js}',
+      './node_modules/@napi-rs/canvas-*/{package.json,*.node}',
+      './node_modules/{mammoth,@xmldom/xmldom,base64-js,dingbat-to-unicode,jszip,lop,option,underscore,xmlbuilder,lie,immediate,pako,readable-stream,core-util-is,inherits,process-nextick-args,safe-buffer,string_decoder,util-deprecate,setimmediate}/**/*.{js,cjs,json}',
     ],
   },
 
