@@ -16,8 +16,12 @@ vi.mock('@/lib/app/tool-narrowers', () => ({
 
 const { logger } = await import('@/lib/logging');
 const { initAppToolNarrowers } = await import('@/lib/app/tool-narrowers');
-const { registerToolNarrower, narrowOfferedTools, __resetToolNarrowersForTests } =
-  await import('@/lib/orchestration/chat/tool-narrowing');
+const {
+  registerToolNarrower,
+  narrowOfferedTools,
+  __resetToolNarrowersForTests,
+  TOOL_NARROWER_TIMEOUT_MS,
+} = await import('@/lib/orchestration/chat/tool-narrowing');
 
 const loggerError = logger.error as ReturnType<typeof vi.fn>;
 const initMock = initAppToolNarrowers as ReturnType<typeof vi.fn>;
@@ -88,7 +92,7 @@ describe('narrowOfferedTools', () => {
 
     expect(await narrowOfferedTools(defs, turn)).toEqual([]);
     expect(loggerError).toHaveBeenCalledWith(
-      'tool-narrowing: narrower threw — offering no tools',
+      'tool-narrowing: narrower failed or timed out — offering no tools',
       expect.objectContaining({ narrowerKey: 'broken', error: 'role lookup failed' })
     );
   });
@@ -97,6 +101,28 @@ describe('narrowOfferedTools', () => {
     registerToolNarrower('broken', () => Promise.reject(new Error('timeout')));
 
     expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+  });
+
+  it('offers no tools and logs when a narrower never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      registerToolNarrower('fine', () => ['search']);
+      registerToolNarrower('hung', () => new Promise<string[]>(() => {}));
+
+      const pending = narrowOfferedTools(defs, turn);
+      await vi.advanceTimersByTimeAsync(TOOL_NARROWER_TIMEOUT_MS);
+
+      expect(await pending).toEqual([]);
+      expect(loggerError).toHaveBeenCalledWith(
+        'tool-narrowing: narrower failed or timed out — offering no tools',
+        expect.objectContaining({
+          narrowerKey: 'hung',
+          error: `tool narrower 'hung' timed out after ${TOOL_NARROWER_TIMEOUT_MS} ms`,
+        })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers no tools when a narrower returns something other than a name list', async () => {

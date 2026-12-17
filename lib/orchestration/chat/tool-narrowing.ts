@@ -16,8 +16,9 @@
  * because some people must not be offered some tools. Falling back to the full
  * list when it cannot run would widen access under a log line, so:
  *
- *  - a narrower that throws, rejects or returns something that is not an array
- *    of strings leaves the turn with **no tools** (logged as an error);
+ *  - a narrower that throws, rejects, has not settled within
+ *    {@link TOOL_NARROWER_TIMEOUT_MS}, or returns something that is not an
+ *    array of strings leaves the turn with **no tools** (logged as an error);
  *  - a fork init that throws leaves **every** turn with no tools until it is
  *    fixed (the registry is rolled back as for every fork seam, and the failure
  *    is remembered — see `.context/architecture/fork-init-seams.md`).
@@ -35,6 +36,14 @@
 import { logger } from '@/lib/logging';
 import { createAppInitGate, restoreMap } from '@/lib/fork-init';
 import { initAppToolNarrowers } from '@/lib/app/tool-narrowers';
+import { withTimeout } from '@/lib/utils/with-timeout';
+
+/**
+ * How long a narrower may take before the turn gives up on it. It runs before
+ * the first token, so a hung role lookup would otherwise stall every turn for
+ * the agent with nothing logged. A timeout is treated like a throw: no tools.
+ */
+export const TOOL_NARROWER_TIMEOUT_MS = 5_000;
 
 /** The turn a narrower decides on. */
 export interface ToolNarrowingRequest {
@@ -143,7 +152,11 @@ export async function narrowOfferedTools<T extends { name: string }>(
   const kept = await Promise.all(
     Array.from(narrowers.entries()).map(async ([key, narrower]): Promise<Set<string> | null> => {
       try {
-        const names: unknown = await narrower(turn);
+        const names: unknown = await withTimeout(
+          TOOL_NARROWER_TIMEOUT_MS,
+          `tool narrower '${key}'`,
+          async () => narrower(turn)
+        );
         if (!isNameList(names)) {
           logger.error('tool-narrowing: narrower returned something other than a name list', {
             narrowerKey: key,
@@ -154,7 +167,7 @@ export async function narrowOfferedTools<T extends { name: string }>(
         }
         return new Set(names);
       } catch (err) {
-        logger.error('tool-narrowing: narrower threw — offering no tools', {
+        logger.error('tool-narrowing: narrower failed or timed out — offering no tools', {
           narrowerKey: key,
           agentId: request.agentId,
           conversationId: request.conversationId,
