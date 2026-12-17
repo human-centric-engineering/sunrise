@@ -2,7 +2,7 @@
  * `core.media` — Sunrise's own media processor (§129).
  *
  * Reads a chat attachment on this server and sends it nowhere: a PDF's text
- * layer and a DOCX with the knowledge parsers' libraries in a worker thread
+ * layer and a DOCX with the knowledge parsers' libraries in a worker process
  * (`documents.ts`: a hard time limit, a heap limit, two at once, t-1261),
  * shaped as `parseDocument` shapes them; plain text, CSV and markdown by
  * decoding them as UTF-8, exactly as the provider adapters used to send them.
@@ -86,7 +86,7 @@ function unreadableDocument(err: {
 }
 
 /**
- * Read a PDF or DOCX: the library runs in a worker thread
+ * Read a PDF or DOCX: the library runs in a worker process
  * (`lib/privacy/media/documents.ts`), never on the request thread, under a
  * hard time limit and a heap limit; what it read is shaped here by the
  * knowledge parsers' own `shapePdf` and `shapeDocx`, so the text is what

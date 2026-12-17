@@ -152,13 +152,13 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
         </span>
       )}
       {summary.unreadableAttachments !== undefined && summary.unreadableAttachments > 0 && (
-        <span className="text-amber-700 dark:text-amber-400">
+        <span className="text-tone-warning-foreground">
           · {summary.unreadableAttachments} attachment
           {summary.unreadableAttachments === 1 ? '' : 's'} sent unread
         </span>
       )}
       {summary.uncheckedAttachments && summary.uncheckedAttachments.length > 0 && (
-        <span className="text-amber-700 dark:text-amber-400" data-testid="privacy-unchecked">
+        <span className="text-tone-warning-foreground" data-testid="privacy-unchecked">
           ·{' '}
           {t('unchecked', {
             count: summary.uncheckedAttachments.length,
