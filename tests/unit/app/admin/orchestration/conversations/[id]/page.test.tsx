@@ -83,6 +83,7 @@ import { ServerLoadError } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import { notFound } from 'next/navigation';
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 const CONV_ID = 'cmjbv4i3x00003wsloputgwu3';
 
@@ -122,15 +123,15 @@ describe('ConversationDetailPage', () => {
     expect(metadata.title).toBe('Conversation · AI Orchestration');
   });
 
-  it('renders the title, tag chip, and trace viewer with messages on success', async () => {
+  it('names the conversation in the header strip and renders the tag chip and trace viewer', async () => {
     route(apiSuccess(conversationFixture), apiSuccess({ messages: messagesFixture }));
 
     const ui = await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) });
-    render(ui);
+    renderWithStrip(ui);
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: /Refund discussion/ })
-    ).toBeInTheDocument();
+    // No title of its own: the strip names the conversation (#1444).
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()[CONV_ID]).toBe(conversationFixture.title);
     const viewer = screen.getByTestId('trace-viewer');
     expect(viewer.getAttribute('data-message-count')).toBe('2');
     expect(viewer.getAttribute('data-conversation-id')).toBe(CONV_ID);
@@ -139,15 +140,13 @@ describe('ConversationDetailPage', () => {
     );
   });
 
-  it('renders "Untitled" placeholder when the conversation has no title', async () => {
+  it('names an untitled conversation "Untitled conversation" in the header strip', async () => {
     route(apiSuccess({ ...conversationFixture, title: null }));
 
     const ui = await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) });
-    render(ui);
+    renderWithStrip(ui);
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: /Untitled conversation/ })
-    ).toBeInTheDocument();
+    expect(stripLabels()[CONV_ID]).toBe('Untitled conversation');
   });
 
   it('calls notFound() when the conversation does not exist (404)', async () => {
@@ -219,6 +218,36 @@ describe('ConversationDetailPage', () => {
 
     expect(screen.getByText(/Opted out \(STOP\)/)).toBeInTheDocument();
     expect(screen.getByText(/Outbound dispatches refused/)).toBeInTheDocument();
+  });
+
+  it('shows a dash for each inbound detail the channel has not recorded', async () => {
+    route(
+      apiSuccess({
+        ...conversationFixture,
+        channel: 'email',
+        provider: null,
+        fromAddress: null,
+        lastInboundAt: null,
+        smsOptedOut: false,
+      })
+    );
+
+    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+
+    expect(screen.getByText('email')).toBeInTheDocument();
+    const dd = (term: string) => screen.getByText(term).nextElementSibling;
+    expect(dd('Provider')).toHaveTextContent('—');
+    expect(dd('From')).toHaveTextContent('—');
+    expect(dd('Last inbound')).toHaveTextContent('—');
+  });
+
+  it('counts the messages loaded when the conversation carries no count', async () => {
+    const { _count: _omitted, ...withoutCount } = conversationFixture;
+    route(apiSuccess(withoutCount), apiSuccess({ messages: messagesFixture }));
+
+    render(await ConversationDetailPage({ params: Promise.resolve({ id: CONV_ID }) }));
+
+    expect(screen.getByText('2 messages')).toBeInTheDocument();
   });
 
   it('does NOT render the Inbound channel card when channel is missing (web/admin chat)', async () => {

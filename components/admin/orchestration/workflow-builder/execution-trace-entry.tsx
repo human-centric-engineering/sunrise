@@ -41,7 +41,7 @@ import {
 import type { ExecutionTraceEntry } from '@/types/orchestration';
 
 const RETRY_PILL_CLASS =
-  'rounded-md border border-dashed border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200';
+  'rounded-md border border-dashed border-tone-warning-foreground/30 bg-tone-warning px-2 py-1 text-[11px] text-tone-warning-foreground';
 
 /**
  * Trim a retry reason for inline display in the amber pill.
@@ -319,12 +319,16 @@ export interface ExecutionTraceEntryRowProps {
 }
 
 const STATUS_STYLES: Record<Status, { icon: React.ElementType; colour: string; text: string }> = {
-  running: { icon: Loader2, colour: 'text-blue-500', text: 'Running' },
-  completed: { icon: CheckCircle2, colour: 'text-green-500', text: 'Completed' },
-  failed: { icon: XCircle, colour: 'text-red-500', text: 'Failed' },
+  running: { icon: Loader2, colour: 'text-tone-info-foreground', text: 'Running' },
+  completed: { icon: CheckCircle2, colour: 'text-tone-success-foreground', text: 'Completed' },
+  failed: { icon: XCircle, colour: 'text-tone-danger-foreground', text: 'Failed' },
   skipped: { icon: ChevronRight, colour: 'text-muted-foreground', text: 'Skipped' },
-  awaiting_approval: { icon: Clock, colour: 'text-amber-500', text: 'Awaiting approval' },
-  rejected: { icon: XCircle, colour: 'text-red-500', text: 'Rejected' },
+  awaiting_approval: {
+    icon: Clock,
+    colour: 'text-tone-warning-foreground',
+    text: 'Awaiting approval',
+  },
+  rejected: { icon: XCircle, colour: 'text-tone-danger-foreground', text: 'Rejected' },
 };
 
 export function ExecutionTraceEntryRow({
@@ -402,8 +406,7 @@ export function ExecutionTraceEntryRow({
         highlighted && 'bg-muted/40 ring-primary/40 ring-1',
         // Indigo, not purple — the orchestrator step type owns purple, so
         // structural fork/branch accents have to read distinctly.
-        parallelBranchOfNumber !== undefined &&
-          'border-l-4 border-l-indigo-400 dark:border-l-indigo-600'
+        parallelBranchOfNumber !== undefined && 'border-l-category-6/40 border-l-4'
       )}
     >
       <button
@@ -437,7 +440,7 @@ export function ExecutionTraceEntryRow({
                 onClick={(e) => e.stopPropagation()}
                 data-testid={`trace-entry-agent-${stepId}`}
                 title={`Agent slug: ${agent.slug}`}
-                className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800 hover:bg-blue-200 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                className="bg-tone-info text-tone-info-foreground rounded-full px-2 py-0.5 text-[10px] font-medium"
               >
                 Agent · {agent.name}
               </a>
@@ -445,7 +448,7 @@ export function ExecutionTraceEntryRow({
             {forkNumber !== undefined && (
               <span
                 data-testid={`trace-entry-fork-${stepId}`}
-                className="flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                className="bg-category-6/15 text-category-6 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
                 title="This step fans out concurrent branches"
               >
                 <GitBranch className="h-3 w-3" />
@@ -455,7 +458,7 @@ export function ExecutionTraceEntryRow({
             {parallelBranchOfNumber !== undefined && (
               <span
                 data-testid={`trace-entry-branch-${stepId}`}
-                className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                className="bg-category-6/15 text-category-6 rounded-full px-2 py-0.5 text-[10px] font-medium"
                 title={`Concurrent branch of parallel fork #${parallelBranchOfNumber}`}
               >
                 ∥ Branch of fork #{parallelBranchOfNumber}
@@ -706,11 +709,11 @@ export function ExecutionTraceEntryRow({
 // the neutral muted palette so a renamed/removed step type doesn't go
 // blank.
 const STEP_TYPE_CHIP_CLASSES: Record<StepCategory, string> = {
-  orchestration: 'bg-purple-100 text-purple-900 dark:bg-purple-900/60 dark:text-purple-100',
-  agent: 'bg-blue-100 text-blue-900 dark:bg-blue-900/60 dark:text-blue-100',
-  decision: 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100',
-  output: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-100',
-  input: 'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100',
+  orchestration: 'bg-category-2/15 text-category-2',
+  agent: 'bg-category-1/15 text-category-1',
+  decision: 'bg-category-7/15 text-category-7',
+  output: 'bg-category-8/15 text-category-8',
+  input: 'bg-muted text-foreground',
 };
 
 const STEP_TYPE_CHIP_FALLBACK = 'bg-muted text-muted-foreground';
@@ -948,10 +951,10 @@ function ErrorPane({
   // applies when the workflow author opted into expectedSkip — the text
   // still carries the diagnostic, but the colour is no longer alarmist.
   const heading = expected ? 'Skip reason' : 'Error';
-  const headingClass = expected ? 'text-muted-foreground' : 'text-red-700 dark:text-red-300';
+  const headingClass = expected ? 'text-muted-foreground' : 'text-tone-danger-foreground';
   const preClass = expected
     ? 'bg-muted/50 text-foreground/80'
-    : 'bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200';
+    : 'bg-tone-danger text-tone-danger-foreground';
 
   return (
     <div

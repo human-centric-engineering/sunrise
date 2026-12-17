@@ -5,11 +5,11 @@ import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
 import { EvaluationsTable } from '@/components/admin/orchestration/evaluations-table';
 import { ExperimentsList } from '@/components/admin/orchestration/experiments/experiments-list';
 import { TestingTabs } from '@/components/admin/orchestration/testing-tabs';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Testing · AI Orchestration',
@@ -63,36 +63,32 @@ export default async function TestingPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Testing</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Testing{' '}
-          <FieldHelp title="Agent testing" contentClassName="w-96">
-            <p>This page has two tools for measuring and improving your agents:</p>
-            <p className="mt-2">
-              <strong>Evaluations</strong> let you run a live chat session with a single agent. You
-              review and annotate responses to measure quality and generate improvement suggestions.
-            </p>
-            <p className="mt-2">
-              <strong>Experiments</strong> compare 2&ndash;5 variants of the same agent side by side
-              to find the best prompt strategy.
-            </p>
-            <p className="mt-2 text-xs">
-              Start with evaluations to establish a baseline, then use experiments to optimise.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Evaluate agent quality and run A/B experiments to find the best configurations.
-        </p>
-      </header>
+      <PageHeader
+        description={
+          <>Evaluate agent quality and run A/B experiments to find the best configurations.</>
+        }
+        help={{
+          title: 'Agent testing',
+          contentClassName: 'w-96',
+          body: (
+            <>
+              <p>This page has two tools for measuring and improving your agents:</p>
+              <p className="mt-2">
+                <strong>Evaluations</strong> let you run a live chat session with a single agent.
+                You review and annotate responses to measure quality and generate improvement
+                suggestions.
+              </p>
+              <p className="mt-2">
+                <strong>Experiments</strong> compare 2&ndash;5 variants of the same agent side by
+                side to find the best prompt strategy.
+              </p>
+              <p className="mt-2 text-xs">
+                Start with evaluations to establish a baseline, then use experiments to optimise.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <div className="bg-muted/30 flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
         <span className="text-muted-foreground">More:</span>

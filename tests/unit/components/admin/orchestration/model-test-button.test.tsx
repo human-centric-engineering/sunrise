@@ -76,8 +76,8 @@ describe('ModelTestButton', () => {
       render(<ModelTestButton providerId={PROVIDER_ID} model={MODEL} />);
 
       // Assert: no success or failure indicators present initially
-      expect(document.querySelector('.text-green-600')).toBeNull();
-      expect(document.querySelector('.text-red-600')).toBeNull();
+      expect(document.querySelector('.text-tone-success-foreground')).toBeNull();
+      expect(document.querySelector('.text-tone-danger-foreground')).toBeNull();
     });
   });
 
@@ -187,7 +187,7 @@ describe('ModelTestButton', () => {
 
       // Assert: latency text appears in a green element
       await waitFor(() => {
-        const greenEl = document.querySelector('.text-green-600');
+        const greenEl = document.querySelector('.text-tone-success-foreground');
         expect(greenEl).toBeTruthy();
         expect(greenEl?.textContent).toContain('246');
         expect(greenEl?.textContent).toContain('ms');
@@ -229,7 +229,7 @@ describe('ModelTestButton', () => {
 
       // Assert: red error text appears
       await waitFor(() => {
-        const redEl = document.querySelector('.text-red-600');
+        const redEl = document.querySelector('.text-tone-danger-foreground');
         expect(redEl).toBeTruthy();
       });
     });
@@ -287,7 +287,7 @@ describe('ModelTestButton', () => {
 
       // Assert: red error element appears
       await waitFor(() => {
-        const redEl = document.querySelector('.text-red-600');
+        const redEl = document.querySelector('.text-tone-danger-foreground');
         expect(redEl).toBeTruthy();
       });
     });

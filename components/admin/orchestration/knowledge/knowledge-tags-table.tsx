@@ -47,6 +47,7 @@ import { ClientDate } from '@/components/ui/client-date';
 import { createKnowledgeTagSchema } from '@/lib/validations/orchestration';
 import type { PaginationMeta } from '@/types/api';
 import type { KnowledgeTagListItem } from '@/types/orchestration';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 /**
  * Mirror of the slug regex from `createKnowledgeTagSchema`. Used to derive a
@@ -227,21 +228,24 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
 
   return (
     <>
-      {!readOnly && (
-        <div className="flex items-center justify-between gap-2">
-          <BulkDeleteUnusedButton
-            tags={tags}
-            onStart={listFailure.clear}
-            onFailure={(err) => listFailure.report(err, "Couldn't delete the unused tags")}
-            onRefresh={() => void refresh()}
-          />
-          <Button onClick={() => openForm({ kind: 'create' })}>New tag</Button>
-        </div>
-      )}
-
       <SaveError failure={listFailure.failure} />
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Knowledge tags"
+        toolbar={
+          !readOnly ? (
+            <div className="flex items-center justify-between gap-2">
+              <BulkDeleteUnusedButton
+                tags={tags}
+                onStart={listFailure.clear}
+                onFailure={(err) => listFailure.report(err, "Couldn't delete the unused tags")}
+                onRefresh={() => void refresh()}
+              />
+              <Button onClick={() => openForm({ kind: 'create' })}>New tag</Button>
+            </div>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -332,7 +336,7 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
                       )}
                     </TableRow>
                     {expanded ? (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                      <TableRow className="bg-muted/30">
                         <TableCell />
                         <TableCell colSpan={columnCount - 1} className="py-3">
                           <TagUsagePanel
@@ -349,7 +353,7 @@ export function KnowledgeTagsTable({ initialTags }: KnowledgeTagsTableProps): Re
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       <CreateOrEditDialog
         // Re-mount when transitioning between tags (or between create/edit/closed)
@@ -711,7 +715,7 @@ function DeleteDialog({
         ) : null}
 
         {(isAgentBlocked || isForceConfirm) && otherOrgCount > 0 ? (
-          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <p className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border p-3 text-sm">
             {isAgentBlocked
               ? tEn('otherOrgGrants', { count: otherOrgCount })
               : tEn('otherOrgDocuments', { count: otherOrgCount })}

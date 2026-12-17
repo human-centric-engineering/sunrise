@@ -65,11 +65,15 @@ import type { ExecutionTraceEntry } from '@/types/orchestration';
 // the index lookup tolerates both the persisted union and the synthesised
 // extension without needing a wider TS union on the trace entry itself.
 const STATUS_ICON: Record<string, { Icon: React.ElementType; className: string; label: string }> = {
-  completed: { Icon: CheckCircle2, className: 'text-green-500', label: 'Completed' },
-  failed: { Icon: XCircle, className: 'text-red-500', label: 'Failed' },
-  rejected: { Icon: XCircle, className: 'text-red-500', label: 'Rejected' },
+  completed: { Icon: CheckCircle2, className: 'text-tone-success-foreground', label: 'Completed' },
+  failed: { Icon: XCircle, className: 'text-tone-danger-foreground', label: 'Failed' },
+  rejected: { Icon: XCircle, className: 'text-tone-danger-foreground', label: 'Rejected' },
   skipped: { Icon: MinusCircle, className: 'text-muted-foreground', label: 'Skipped' },
-  awaiting_approval: { Icon: Clock, className: 'text-amber-500', label: 'Awaiting approval' },
+  awaiting_approval: {
+    Icon: Clock,
+    className: 'text-tone-warning-foreground',
+    label: 'Awaiting approval',
+  },
   running: { Icon: Loader2, className: 'text-primary animate-spin', label: 'Running' },
 };
 
@@ -87,19 +91,19 @@ export interface ExecutionTimelineStripProps {
 // skipped/awaiting — those are operational signals that out-rank the
 // authoring-time category colour.
 const CATEGORY_BAR_BG: Record<StepCategory, string> = {
-  orchestration: 'bg-purple-500 dark:bg-purple-600',
-  agent: 'bg-blue-500 dark:bg-blue-600',
-  decision: 'bg-amber-500 dark:bg-amber-600',
-  output: 'bg-emerald-500 dark:bg-emerald-600',
-  input: 'bg-slate-500 dark:bg-slate-500',
+  orchestration: 'bg-category-2',
+  agent: 'bg-category-1',
+  decision: 'bg-category-7',
+  output: 'bg-category-8',
+  input: 'bg-muted-foreground',
 };
 
 const UNKNOWN_CATEGORY_BG = 'bg-muted-foreground/60';
 
 const STRIPED_AMBER =
-  'bg-[image:repeating-linear-gradient(45deg,rgb(251,191,36)_0_4px,rgb(217,119,6)_4px_8px)]';
+  'bg-[image:repeating-linear-gradient(45deg,var(--color-tone-warning)_0_4px,var(--color-tone-warning-foreground)_4px_8px)]';
 const HASHED_COMPRESSED =
-  'bg-[image:repeating-linear-gradient(135deg,rgba(251,191,36,0.7)_0_3px,rgba(120,53,15,0.5)_3px_6px)]';
+  'bg-[image:repeating-linear-gradient(135deg,var(--color-tone-warning)_0_3px,var(--color-tone-warning-foreground)_3px_6px)]';
 
 // A subtle diagonal grey hatch for the "waited for siblings" portion of a
 // parallel branch. The processing segment keeps its category colour at full
@@ -108,7 +112,7 @@ const HASHED_COMPRESSED =
 // solid grey) signals "the engine wasn't doing useful work here" without
 // fighting the colour palette of the bar itself.
 const HASHED_PARALLEL_WAIT =
-  'bg-[image:repeating-linear-gradient(135deg,rgba(140,140,150,0.22)_0_4px,rgba(140,140,150,0.40)_4px_8px)]';
+  'bg-[image:repeating-linear-gradient(135deg,var(--color-muted)_0_4px,var(--color-border)_4px_8px)]';
 
 function barAppearance(entry: ExecutionTraceEntry): {
   className: string;
@@ -123,7 +127,7 @@ function barAppearance(entry: ExecutionTraceEntry): {
     return { className: 'bg-primary/70', striped: false, pulsing: true, category };
   }
   if (entry.status === 'failed' || entry.status === 'rejected') {
-    return { className: 'bg-red-500 dark:bg-red-600', striped: false, pulsing: false, category };
+    return { className: 'bg-destructive', striped: false, pulsing: false, category };
   }
   if (entry.status === 'awaiting_approval') {
     return { className: STRIPED_AMBER, striped: true, pulsing: false, category };
@@ -351,23 +355,23 @@ export function ExecutionTimelineStrip({
               <p>
                 Each bar takes the colour of its step type&apos;s category — matching the
                 workflow-builder palette:
-                <span className="text-purple-600 dark:text-purple-400"> purple</span> orchestration,
-                <span className="text-blue-600 dark:text-blue-400"> blue</span> agent,
-                <span className="text-amber-600 dark:text-amber-400"> amber</span> decision,
-                <span className="text-emerald-600 dark:text-emerald-400"> emerald</span> output,
-                <span className="text-slate-600 dark:text-slate-300"> slate</span> input. Status
-                overrides the category colour when it matters operationally:{' '}
-                <span className="text-red-600 dark:text-red-400">red</span> failed or rejected,
-                amber stripes awaiting approval, primary pulsing running, faded grey skipped.
+                <span className="text-category-2"> purple</span> orchestration,
+                <span className="text-tone-info-foreground"> blue</span> agent,
+                <span className="text-tone-warning-foreground"> amber</span> decision,
+                <span className="text-tone-success-foreground"> emerald</span> output,
+                <span className="text-muted-foreground"> slate</span> input. Status overrides the
+                category colour when it matters operationally:{' '}
+                <span className="text-tone-danger-foreground">red</span> failed or rejected, amber
+                stripes awaiting approval, primary pulsing running, faded grey skipped.
               </p>
               <p className="text-foreground mt-2 font-medium">Parallel steps</p>
               <p>
-                A <span className="text-indigo-600 dark:text-indigo-400">Fork #N</span> chip marks a
-                parallel step that fans out concurrent branches. Each immediate branch is indented
-                with an indigo bar on the left and tagged <span className="font-mono">∥N</span>,
-                indicating which fork it belongs to. Branch bars typically share a left edge with
-                the fork — that&apos;s the visual signal of concurrency. (Indigo is reserved for
-                this structural accent; purple bars are reserved for the orchestrator step type.)
+                A <span className="text-category-6">Fork #N</span> chip marks a parallel step that
+                fans out concurrent branches. Each immediate branch is indented with an indigo bar
+                on the left and tagged <span className="font-mono">∥N</span>, indicating which fork
+                it belongs to. Branch bars typically share a left edge with the fork — that&apos;s
+                the visual signal of concurrency. (Indigo is reserved for this structural accent;
+                purple bars are reserved for the orchestrator step type.)
               </p>
               <p className="text-foreground mt-2 font-medium">Parallel wait</p>
               <p>
@@ -414,13 +418,13 @@ export function ExecutionTimelineStrip({
                 className={cn(
                   'border-border inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors',
                   compressWaits
-                    ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                    ? 'bg-tone-warning text-tone-warning-foreground'
                     : 'text-muted-foreground hover:bg-muted/60'
                 )}
               >
                 {compressWaits ? 'Compressed waits' : 'Compress waits'}
                 {manualCompressWaits === null && shouldAutoCompress && (
-                  <span className="text-amber-700/70 dark:text-amber-300/70">· auto</span>
+                  <span className="text-tone-warning-foreground/70">· auto</span>
                 )}
               </button>
             )}
@@ -588,13 +592,12 @@ export function ExecutionTimelineStrip({
                             // Indigo, not purple — purple is reserved for the
                             // orchestrator step-type bar fill so the fork/branch
                             // accent has to read distinctly.
-                            parentForkNumber &&
-                              'border-l-2 border-indigo-400 pl-1.5 dark:border-indigo-600'
+                            parentForkNumber && 'border-category-6/40 border-l-2 pl-1.5'
                           )}
                         >
                           {isFork && (
                             <span
-                              className="flex items-center gap-0.5 bg-indigo-100 px-1 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                              className="bg-category-6/15 text-category-6 flex items-center gap-0.5 px-1 py-0.5 text-[10px] font-medium"
                               title={`Parallel fork #${forkNumber} — branches run concurrently`}
                             >
                               <GitBranch className="h-2.5 w-2.5" />
@@ -603,7 +606,7 @@ export function ExecutionTimelineStrip({
                           )}
                           {parentForkNumber !== undefined && (
                             <span
-                              className="text-[10px] text-indigo-700 dark:text-indigo-300"
+                              className="text-category-6 text-[10px]"
                               title={`Concurrent branch of parallel fork #${parentForkNumber}`}
                             >
                               ∥{parentForkNumber}
@@ -624,7 +627,7 @@ export function ExecutionTimelineStrip({
                               isCompressedAwait ? HASHED_COMPRESSED : colourClass,
                               !isCompressedAwait &&
                                 striped &&
-                                'bg-[image:repeating-linear-gradient(45deg,transparent,transparent_4px,rgba(0,0,0,0.15)_4px,rgba(0,0,0,0.15)_8px)]',
+                                'bg-[image:repeating-linear-gradient(45deg,transparent,transparent_4px,color-mix(in_srgb,var(--color-foreground)_15%,transparent)_4px,color-mix(in_srgb,var(--color-foreground)_15%,transparent)_8px)]',
                               pulsing && 'animate-pulse'
                             )}
                             style={{

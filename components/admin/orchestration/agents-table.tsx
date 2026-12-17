@@ -103,6 +103,7 @@ import type { PaginationMeta } from '@/types/api';
 import type { AiAgent } from '@/types/orchestration';
 import { DuplicateAgentDialog } from '@/components/admin/orchestration/duplicate-agent-dialog';
 import { ImportAgentsDialog } from '@/components/admin/orchestration/import-agents-dialog';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 const VISIBILITY_BADGE: Record<string, { label: string; icon: React.ReactNode } | null> = {
   internal: null,
@@ -606,7 +607,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
               <Tip label="Judge agent — driven by the evaluation worker (and the manual-session scorer) to score AI responses. Edit the system instructions to change its rubric.">
                 <Badge
                   variant="outline"
-                  className="gap-1 border-amber-300 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:border-amber-700 dark:text-amber-300"
+                  className="border-tone-warning-foreground/30 text-tone-warning-foreground gap-1 px-1.5 py-0 text-[10px] font-medium"
                 >
                   <Scale className="h-3 w-3" />
                   Judge
@@ -689,7 +690,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
             >
               <Badge
                 variant="outline"
-                className="ml-1.5 gap-1 border-amber-500/60 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+                className="border-tone-warning-foreground/60 text-tone-warning-foreground ml-1.5 gap-1 px-1.5 py-0 text-[10px] font-medium"
               >
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                 Not approved
@@ -774,7 +775,10 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
                 Duplicate
               </DropdownMenuItem>
               {!agent.isSystem && (
-                <DropdownMenuItem className="text-red-600" onClick={() => setDeleteTarget(agent)}>
+                <DropdownMenuItem
+                  className="text-tone-danger-foreground"
+                  onClick={() => setDeleteTarget(agent)}
+                >
                   <Trash2 className="mr-2 h-4 w-4" />
                   Delete
                 </DropdownMenuItem>
@@ -791,158 +795,8 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
       {/* Scope selector — All = both, System = platform-managed, App =
           bespoke. Matches the segmented-control pattern used by the
           knowledge base scope filter. */}
-      <div className="flex items-center gap-3">
-        <span className="text-muted-foreground text-xs font-medium">Scope</span>
-        <div className="bg-muted inline-flex items-center rounded-lg p-1">
-          {KIND_TAB_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => handleKindTabChange(opt.value)}
-              aria-pressed={kindTab === opt.value}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                kindTab === opt.value
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {/* Header / toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
-          <div className="relative max-w-sm flex-1">
-            <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-            <Input
-              placeholder="Search agents..."
-              value={search}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <Tip label="Filter by agent profile — the inheritable persona/voice/guardrails library each agent can link to">
-            <Select value={profileFilter} onValueChange={handleProfileFilterChange}>
-              <SelectTrigger className="h-9 w-[200px]" aria-label="Filter by profile">
-                <FolderTree className="text-muted-foreground mr-1 h-4 w-4" />
-                <SelectValue placeholder="All profiles" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={PROFILE_FILTER_ALL}>All profiles</SelectItem>
-                <SelectItem value={PROFILE_FILTER_UNASSIGNED}>Unassigned</SelectItem>
-                {profiles.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    <span className="flex items-center gap-1.5">
-                      {p.isSystem && (
-                        <Shield className="text-muted-foreground h-3 w-3" aria-hidden="true" />
-                      )}
-                      {p.name}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Tip>
-          <Tip label="Group rows by profile — collapsible sections, current page only">
-            <Button
-              variant={groupByProfile ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setGroupByProfile((v) => !v)}
-              aria-pressed={groupByProfile}
-              aria-label="Toggle group by profile"
-            >
-              <Layers className="mr-2 h-4 w-4" />
-              Group
-            </Button>
-          </Tip>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setImportOpen(true)}
-            title="Upload a JSON bundle to create agents from another Sunrise instance"
-          >
-            <FileUp className="mr-2 h-4 w-4" />
-            Import
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleExportSelected()}
-            disabled={selected.size === 0}
-            title="Download the selected agents as a portable JSON bundle — includes config, instructions, and capability links (no secrets)"
-          >
-            <Download className="mr-2 h-4 w-4" />
-            Export selected ({selected.size})
-          </Button>
-          {selected.size === 2 && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const ids = Array.from(selected);
-                router.push(`/admin/orchestration/agents/compare?a=${ids[0]}&b=${ids[1]}`);
-              }}
-            >
-              <ArrowLeftRight className="mr-2 h-4 w-4" />
-              Compare
-            </Button>
-          )}
-          {selected.size > 0 && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleBulkAction('activate')}
-                disabled={!!bulkAction}
-              >
-                {bulkAction === 'activate' ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Power className="mr-2 h-4 w-4" />
-                )}
-                Activate
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleBulkAction('deactivate')}
-                disabled={!!bulkAction}
-              >
-                {bulkAction === 'deactivate' ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <PowerOff className="mr-2 h-4 w-4" />
-                )}
-                Deactivate
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => setBulkDeleteOpen(true)}
-                disabled={!!bulkAction}
-              >
-                {bulkAction === 'delete' ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="mr-2 h-4 w-4" />
-                )}
-                Delete ({selected.size})
-              </Button>
-            </>
-          )}
-          <Button asChild size="sm">
-            <Link href="/admin/orchestration/agents/new">
-              <Plus className="mr-2 h-4 w-4" />
-              Create agent
-            </Link>
-          </Button>
-        </div>
-      </div>
 
       {listError && (
         <div className="border-destructive/50 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
@@ -962,207 +816,385 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
       <SaveError failure={listSave.failure} />
 
       {/* Table */}
-      <div className={`rounded-md border ${isLoading && agents.length > 0 ? 'opacity-60' : ''}`}>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-10">
-                <Checkbox
-                  checked={allSelected}
-                  onCheckedChange={() => toggleAll()}
-                  aria-label="Select all on this page"
-                  title="Select all on this page"
-                />
-              </TableHead>
-              <TableHead>
-                <Tip label="Sort this page by agent name">
-                  <Button variant="ghost" className="-ml-4 h-8" onClick={() => handleSort('name')}>
-                    Name
-                    {renderSortIcon('name')}
-                  </Button>
-                </Tip>
-              </TableHead>
-              <TableHead>
-                <Tip label="Profile this agent inherits persona / voice / guardrails from">
-                  <span>Profile</span>
-                </Tip>
-              </TableHead>
-              <TableHead className="text-right">
-                <Tip label="Number of tools (capabilities) attached to this agent">
-                  <span>Tools</span>
-                </Tip>
-              </TableHead>
-              <TableHead className="text-right">
-                <Tip label="Sort this page by chat count — total conversations this agent has participated in">
-                  <Button variant="ghost" className="-mr-4 h-8" onClick={() => handleSort('chats')}>
-                    Chats
-                    {renderSortIcon('chats')}
-                  </Button>
-                </Tip>
-              </TableHead>
-              <TableHead>
-                <Tip label="Provider and model powering this agent's responses">
-                  <span>Model</span>
-                </Tip>
-              </TableHead>
-              <TableHead className="text-right">
-                <Tip label="Monthly budget cap in USD — blank means no limit">
-                  <span>Budget</span>
-                </Tip>
-              </TableHead>
-              <TableHead className="text-right">
-                <Tip label="Sort this page by spend month-to-date (UTC). Rows with no spend data sort to the bottom on descending order.">
-                  <Button variant="ghost" className="-mr-4 h-8" onClick={() => handleSort('spend')}>
-                    Spend MTD
-                    {renderSortIcon('spend')}
-                  </Button>
-                </Tip>
-              </TableHead>
-              <TableHead>
-                <Tip label="Most recent activity — bumped on any new conversation, inbound message, or LLM call. Drives the default sort.">
-                  <Button
-                    variant="ghost"
-                    className="-ml-4 h-8"
-                    onClick={() => handleSort('lastActiveAt')}
+      <TableCard
+        label="Agents"
+        toolbar={
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <span className="text-muted-foreground text-xs font-medium">Scope</span>
+              <div className="bg-muted inline-flex items-center rounded-lg p-1">
+                {KIND_TAB_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleKindTabChange(opt.value)}
+                    aria-pressed={kindTab === opt.value}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                      kindTab === opt.value
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
                   >
-                    Last active
-                    {renderSortIcon('lastActiveAt')}
-                  </Button>
-                </Tip>
-              </TableHead>
-              <TableHead>
-                <Tip label="Sort this page by creation date">
-                  <Button
-                    variant="ghost"
-                    className="-ml-4 h-8"
-                    onClick={() => handleSort('createdAt')}
-                  >
-                    Created
-                    {renderSortIcon('createdAt')}
-                  </Button>
-                </Tip>
-              </TableHead>
-              <TableHead className="text-center">
-                <Tip label="Whether this agent is active and available for chat">
-                  <span>Status</span>
-                </Tip>
-              </TableHead>
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading && agents.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={12} className="h-24 text-center">
-                  Loading…
-                </TableCell>
-              </TableRow>
-            ) : agents.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={12} className="py-10">
-                  <div className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
-                    <div className="bg-muted/50 rounded-full p-3">
-                      <Plus className="text-muted-foreground h-6 w-6" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium">No agents yet</p>
-                      <p className="text-muted-foreground mt-1 text-sm">
-                        Agents are configured AI personas with a system prompt, a model, and
-                        capabilities they can call. Create your first one or run the setup wizard to
-                        get a guided walkthrough.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <Button asChild size="sm">
-                        <Link href="/admin/orchestration/agents/new">
-                          <Plus className="mr-2 h-4 w-4" />
-                          Create your first agent
-                        </Link>
-                      </Button>
-                      <Button asChild size="sm" variant="outline">
-                        <Link href="/admin/orchestration">Open setup wizard</Link>
-                      </Button>
-                    </div>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ) : buckets ? (
-              buckets.flatMap((bucket) => {
-                const isCollapsed = collapsedBuckets[bucket.id] === true;
-                const headerRow = (
-                  <TableRow key={`bucket-${bucket.id}`} className="bg-muted/40 hover:bg-muted/50">
-                    <TableCell colSpan={12} className="py-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleBucket(bucket.id)}
-                        className="flex w-full items-center gap-2 text-left text-sm font-medium"
-                        aria-expanded={!isCollapsed}
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="text-muted-foreground h-4 w-4" />
-                        ) : (
-                          <ChevronDown className="text-muted-foreground h-4 w-4" />
-                        )}
-                        {bucket.isUnassigned ? (
-                          <span className="text-muted-foreground">Unassigned</span>
-                        ) : (
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <div className="relative max-w-sm flex-1">
+                  <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                  <Input
+                    placeholder="Search agents..."
+                    value={search}
+                    onChange={(e) => handleSearch(e.target.value)}
+                    className="pl-9"
+                  />
+                </div>
+                <Tip label="Filter by agent profile — the inheritable persona/voice/guardrails library each agent can link to">
+                  <Select value={profileFilter} onValueChange={handleProfileFilterChange}>
+                    <SelectTrigger className="h-9 w-[200px]" aria-label="Filter by profile">
+                      <FolderTree className="text-muted-foreground mr-1 h-4 w-4" />
+                      <SelectValue placeholder="All profiles" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={PROFILE_FILTER_ALL}>All profiles</SelectItem>
+                      <SelectItem value={PROFILE_FILTER_UNASSIGNED}>Unassigned</SelectItem>
+                      {profiles.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
                           <span className="flex items-center gap-1.5">
-                            {bucket.isSystemProfile && (
+                            {p.isSystem && (
                               <Shield
                                 className="text-muted-foreground h-3 w-3"
                                 aria-hidden="true"
                               />
                             )}
-                            {bucket.label}
+                            {p.name}
                           </span>
-                        )}
-                        <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-medium">
-                          {bucket.agents.length}
-                        </Badge>
-                      </button>
-                    </TableCell>
-                  </TableRow>
-                );
-                if (isCollapsed) return [headerRow];
-                return [headerRow, ...bucket.agents.map((agent) => renderAgentRow(agent))];
-              })
-            ) : (
-              agents.map((agent) => renderAgentRow(agent))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Tip>
+                <Tip label="Group rows by profile — collapsible sections, current page only">
+                  <Button
+                    variant={groupByProfile ? 'default' : 'outline'}
+                    size="sm"
+                    onClick={() => setGroupByProfile((v) => !v)}
+                    aria-pressed={groupByProfile}
+                    aria-label="Toggle group by profile"
+                  >
+                    <Layers className="mr-2 h-4 w-4" />
+                    Group
+                  </Button>
+                </Tip>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setImportOpen(true)}
+                  title="Upload a JSON bundle to create agents from another Sunrise instance"
+                >
+                  <FileUp className="mr-2 h-4 w-4" />
+                  Import
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleExportSelected()}
+                  disabled={selected.size === 0}
+                  title="Download the selected agents as a portable JSON bundle — includes config, instructions, and capability links (no secrets)"
+                >
+                  <Download className="mr-2 h-4 w-4" />
+                  Export selected ({selected.size})
+                </Button>
+                {selected.size === 2 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const ids = Array.from(selected);
+                      router.push(`/admin/orchestration/agents/compare?a=${ids[0]}&b=${ids[1]}`);
+                    }}
+                  >
+                    <ArrowLeftRight className="mr-2 h-4 w-4" />
+                    Compare
+                  </Button>
+                )}
+                {selected.size > 0 && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleBulkAction('activate')}
+                      disabled={!!bulkAction}
+                    >
+                      {bulkAction === 'activate' ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Power className="mr-2 h-4 w-4" />
+                      )}
+                      Activate
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleBulkAction('deactivate')}
+                      disabled={!!bulkAction}
+                    >
+                      {bulkAction === 'deactivate' ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <PowerOff className="mr-2 h-4 w-4" />
+                      )}
+                      Deactivate
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => setBulkDeleteOpen(true)}
+                      disabled={!!bulkAction}
+                    >
+                      {bulkAction === 'delete' ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="mr-2 h-4 w-4" />
+                      )}
+                      Delete ({selected.size})
+                    </Button>
+                  </>
+                )}
+                <Button asChild size="sm">
+                  <Link href="/admin/orchestration/agents/new">
+                    <Plus className="mr-2 h-4 w-4" />
+                    Create agent
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              Showing {agents.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
+              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} agents
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page + 1)}
+                disabled={meta.page >= meta.totalPages || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
+        <div className={`${isLoading && agents.length > 0 ? 'opacity-60' : ''}`}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={allSelected}
+                    onCheckedChange={() => toggleAll()}
+                    aria-label="Select all on this page"
+                    title="Select all on this page"
+                  />
+                </TableHead>
+                <TableHead>
+                  <Tip label="Sort this page by agent name">
+                    <Button
+                      variant="ghost"
+                      className="-ml-4 h-8"
+                      onClick={() => handleSort('name')}
+                    >
+                      Name
+                      {renderSortIcon('name')}
+                    </Button>
+                  </Tip>
+                </TableHead>
+                <TableHead>
+                  <Tip label="Profile this agent inherits persona / voice / guardrails from">
+                    <span>Profile</span>
+                  </Tip>
+                </TableHead>
+                <TableHead className="text-right">
+                  <Tip label="Number of tools (capabilities) attached to this agent">
+                    <span>Tools</span>
+                  </Tip>
+                </TableHead>
+                <TableHead className="text-right">
+                  <Tip label="Sort this page by chat count — total conversations this agent has participated in">
+                    <Button
+                      variant="ghost"
+                      className="-mr-4 h-8"
+                      onClick={() => handleSort('chats')}
+                    >
+                      Chats
+                      {renderSortIcon('chats')}
+                    </Button>
+                  </Tip>
+                </TableHead>
+                <TableHead>
+                  <Tip label="Provider and model powering this agent's responses">
+                    <span>Model</span>
+                  </Tip>
+                </TableHead>
+                <TableHead className="text-right">
+                  <Tip label="Monthly budget cap in USD — blank means no limit">
+                    <span>Budget</span>
+                  </Tip>
+                </TableHead>
+                <TableHead className="text-right">
+                  <Tip label="Sort this page by spend month-to-date (UTC). Rows with no spend data sort to the bottom on descending order.">
+                    <Button
+                      variant="ghost"
+                      className="-mr-4 h-8"
+                      onClick={() => handleSort('spend')}
+                    >
+                      Spend MTD
+                      {renderSortIcon('spend')}
+                    </Button>
+                  </Tip>
+                </TableHead>
+                <TableHead>
+                  <Tip label="Most recent activity — bumped on any new conversation, inbound message, or LLM call. Drives the default sort.">
+                    <Button
+                      variant="ghost"
+                      className="-ml-4 h-8"
+                      onClick={() => handleSort('lastActiveAt')}
+                    >
+                      Last active
+                      {renderSortIcon('lastActiveAt')}
+                    </Button>
+                  </Tip>
+                </TableHead>
+                <TableHead>
+                  <Tip label="Sort this page by creation date">
+                    <Button
+                      variant="ghost"
+                      className="-ml-4 h-8"
+                      onClick={() => handleSort('createdAt')}
+                    >
+                      Created
+                      {renderSortIcon('createdAt')}
+                    </Button>
+                  </Tip>
+                </TableHead>
+                <TableHead className="text-center">
+                  <Tip label="Whether this agent is active and available for chat">
+                    <span>Status</span>
+                  </Tip>
+                </TableHead>
+                <TableHead className="w-10" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isLoading && agents.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={12} className="h-24 text-center">
+                    Loading…
+                  </TableCell>
+                </TableRow>
+              ) : agents.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={12} className="py-10">
+                    <div className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
+                      <div className="bg-muted/50 rounded-full p-3">
+                        <Plus className="text-muted-foreground h-6 w-6" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium">No agents yet</p>
+                        <p className="text-muted-foreground mt-1 text-sm">
+                          Agents are configured AI personas with a system prompt, a model, and
+                          capabilities they can call. Create your first one or run the setup wizard
+                          to get a guided walkthrough.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <Button asChild size="sm">
+                          <Link href="/admin/orchestration/agents/new">
+                            <Plus className="mr-2 h-4 w-4" />
+                            Create your first agent
+                          </Link>
+                        </Button>
+                        <Button asChild size="sm" variant="outline">
+                          <Link href="/admin/orchestration">Open setup wizard</Link>
+                        </Button>
+                      </div>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : buckets ? (
+                buckets.flatMap((bucket) => {
+                  const isCollapsed = collapsedBuckets[bucket.id] === true;
+                  const headerRow = (
+                    <TableRow key={`bucket-${bucket.id}`} className="bg-muted/40 hover:bg-muted/50">
+                      <TableCell colSpan={12} className="py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleBucket(bucket.id)}
+                          className="flex w-full items-center gap-2 text-left text-sm font-medium"
+                          aria-expanded={!isCollapsed}
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="text-muted-foreground h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="text-muted-foreground h-4 w-4" />
+                          )}
+                          {bucket.isUnassigned ? (
+                            <span className="text-muted-foreground">Unassigned</span>
+                          ) : (
+                            <span className="flex items-center gap-1.5">
+                              {bucket.isSystemProfile && (
+                                <Shield
+                                  className="text-muted-foreground h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {bucket.label}
+                            </span>
+                          )}
+                          <Badge
+                            variant="secondary"
+                            className="px-1.5 py-0 text-[10px] font-medium"
+                          >
+                            {bucket.agents.length}
+                          </Badge>
+                        </button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                  if (isCollapsed) return [headerRow];
+                  return [headerRow, ...bucket.agents.map((agent) => renderAgentRow(agent))];
+                })
+              ) : (
+                agents.map((agent) => renderAgentRow(agent))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </TableCard>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Showing {agents.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
-          {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} agents
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page + 1)}
-            disabled={meta.page >= meta.totalPages || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={deleteDialog.onOpenChange}>
@@ -1181,7 +1213,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
             <AlertDialogAction
               {...deleteDialog.actionProps()}
               onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {isDeleting ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>
@@ -1208,7 +1240,7 @@ export function AgentsTable({ initialAgents, initialMeta }: AgentsTableProps) {
               // Another bulk action in flight also holds it.
               {...bulkDeleteDialog.actionProps({ disabled: !!bulkAction })}
               onClick={(e) => bulkDeleteDialog.confirm(e, () => handleBulkAction('delete'))}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-destructive"
             >
               {bulkAction === 'delete' ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>

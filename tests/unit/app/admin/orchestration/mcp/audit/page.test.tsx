@@ -54,8 +54,7 @@ describe('McpAuditPage', () => {
     expect(metadata.description).toBe('View all MCP server operations.');
   });
 
-  // Test 2: Renders heading and breadcrumb nav
-  it('renders heading "Audit Log" and breadcrumb nav', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     // Arrange
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([], { total: 0 }));
 
@@ -63,36 +62,10 @@ describe('McpAuditPage', () => {
     render(await McpAuditPage());
 
     // Assert
-    expect(screen.getByRole('heading', { name: 'Audit Log' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
-  });
-
-  // Test 3: Breadcrumb link to /admin/orchestration
-  it('renders breadcrumb link to /admin/orchestration with text "AI Orchestration"', async () => {
-    // Arrange
-    vi.mocked(serverFetch).mockResolvedValue(apiSuccess([], { total: 0 }));
-
-    // Act
-    render(await McpAuditPage());
-
-    // Assert
-    const link = screen.getByRole('link', { name: /AI Orchestration/ });
-    expect(link).toBeInTheDocument();
-    expect(link).toHaveAttribute('href', '/admin/orchestration');
-  });
-
-  // Test 4: Breadcrumb link to /admin/orchestration/mcp
-  it('renders breadcrumb link to /admin/orchestration/mcp with text "MCP Server"', async () => {
-    // Arrange
-    vi.mocked(serverFetch).mockResolvedValue(apiSuccess([], { total: 0 }));
-
-    // Act
-    render(await McpAuditPage());
-
-    // Assert
-    const link = screen.getByRole('link', { name: /MCP Server/ });
-    expect(link).toBeInTheDocument();
-    expect(link).toHaveAttribute('href', '/admin/orchestration/mcp');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /AI Orchestration/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /MCP Server/ })).not.toBeInTheDocument();
   });
 
   // Test 5: serverFetch called with correct URL

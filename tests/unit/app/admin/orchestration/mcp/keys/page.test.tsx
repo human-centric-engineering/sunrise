@@ -126,43 +126,29 @@ describe('McpKeysPage', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.any(String), fetchError, expect.any(Object));
   });
 
-  // 7. Breadcrumb: AI Orchestration
-  it('renders breadcrumb link "AI Orchestration" with correct href', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpKeysPage());
 
-    const link = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(link).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /MCP Server/i })).not.toBeInTheDocument();
   });
 
-  // 8. Breadcrumb: MCP Server
-  it('renders breadcrumb link "MCP Server" with correct href', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpKeysPage());
 
-    const link = screen.getByRole('link', { name: /MCP Server/i });
-    expect(link).toHaveAttribute('href', '/admin/orchestration/mcp');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  // 9. h1 contains "API Keys"
-  it('renders h1 heading containing "API Keys"', async () => {
+  it('keeps the help behind the ⓘ in the header row (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpKeysPage());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('API Keys');
-  });
-
-  // 10. McpInfoModal rendered with correct title prop
-  it('renders McpInfoModal with title="MCP API Keys"', async () => {
-    vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
-
-    render(await McpKeysPage());
-
-    const modal = screen.getByTestId('mcp-info-modal');
-    expect(modal).toHaveAttribute('data-title', 'MCP API Keys');
+    expect(screen.getByRole('button', { name: /^About / })).toBeInTheDocument();
   });
 
   // 11. Subtitle paragraph rendered

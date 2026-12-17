@@ -195,9 +195,10 @@ describe('EvaluationTrendChart', () => {
       // Assert: check each expected colour appears in a line's stroke attribute
       const lines = screen.getAllByTestId('line');
       const strokes = lines.map((l) => l.getAttribute('data-stroke'));
-      expect(strokes).toContain('#10b981'); // faithfulness — emerald-500
-      expect(strokes).toContain('#3b82f6'); // groundedness — blue-500
-      expect(strokes).toContain('#a855f7'); // relevance — purple-500
+      // Theme variables (#1444), so a fork recolours the series.
+      expect(strokes).toContain('var(--color-category-8)'); // faithfulness
+      expect(strokes).toContain('var(--color-category-1)'); // groundedness
+      expect(strokes).toContain('var(--color-category-2)'); // relevance
     });
 
     it('Line names match Faithfulness, Groundedness and Relevance', () => {

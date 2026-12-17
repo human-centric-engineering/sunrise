@@ -58,6 +58,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { resourceRowSchema, type ResourceRow } from '@/lib/validations/mcp';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 const EMPTY_RESOURCE_FORM = {
   name: '',
@@ -536,7 +537,7 @@ export function McpResourcesList({ initialResources }: McpResourcesListProps) {
 
       {/* Table */}
       {!isEmpty && (
-        <div className="rounded-md border">
+        <TableCard label="Resources">
           <Table>
             <TableHeader>
               <TableRow>
@@ -651,7 +652,7 @@ export function McpResourcesList({ initialResources }: McpResourcesListProps) {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </TableCard>
       )}
     </div>
   );

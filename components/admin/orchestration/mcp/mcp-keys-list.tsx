@@ -51,6 +51,7 @@ import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { McpScope, ALL_MCP_SCOPES } from '@/types/mcp';
 import { apiKeyRowSchema, type ApiKeyRow } from '@/lib/validations/mcp';
 import { z } from 'zod';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface McpKeysListProps {
   initialKeys: ApiKeyRow[];
@@ -223,7 +224,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
             <DialogTitle>Key Rotated</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <p className="text-sm text-amber-600 dark:text-amber-400">
+            <p className="text-tone-warning-foreground text-sm">
               Copy this new key now — it will not be shown again. The previous key is immediately
               invalidated.
             </p>
@@ -253,7 +254,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
 
           {showPlaintext ? (
             <div className="space-y-4">
-              <p className="text-sm text-amber-600 dark:text-amber-400">
+              <p className="text-tone-warning-foreground text-sm">
                 Copy this key now — it will not be shown again.
               </p>
               <div className="bg-muted rounded-md p-3">
@@ -370,7 +371,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
       <SaveError failure={listFailure.failure} />
 
       {/* Keys Table */}
-      <div className="rounded-md border">
+      <TableCard label="API keys">
         <Table>
           <TableHeader>
             <TableRow>
@@ -529,7 +530,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
     </div>
   );
 }

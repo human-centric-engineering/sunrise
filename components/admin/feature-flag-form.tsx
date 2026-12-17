@@ -191,7 +191,7 @@ export function FeatureFlagForm({ open, onOpenChange, onSuccess, flag }: Feature
                 disabled={isEditMode}
               />
               {errors.name ? (
-                <p className="text-sm text-red-500">{errors.name.message}</p>
+                <p className="text-destructive text-sm">{errors.name.message}</p>
               ) : isEditMode ? (
                 <p className="text-muted-foreground text-xs">Flag names cannot be changed</p>
               ) : (
@@ -211,7 +211,7 @@ export function FeatureFlagForm({ open, onOpenChange, onSuccess, flag }: Feature
                 rows={3}
               />
               {errors.description && (
-                <p className="text-sm text-red-500">{errors.description.message}</p>
+                <p className="text-destructive text-sm">{errors.description.message}</p>
               )}
             </div>
 

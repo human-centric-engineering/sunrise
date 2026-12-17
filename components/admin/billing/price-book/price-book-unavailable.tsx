@@ -7,24 +7,28 @@
 
 import { useTranslations } from 'next-intl';
 
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 import type { LoadFailure } from '@/lib/api/server-load';
 
 export function PriceBookUnavailable({ failure }: { failure: LoadFailure }) {
   const t = useTranslations('englishOnly.staff.priceBook');
   const status = failure.kind === 'failed' ? failure.status : 404;
   return (
-    <div className="space-y-2" data-testid="price-book-unavailable">
-      <h1 className="text-2xl font-semibold">{t('title')}</h1>
-      {status === 409 ? (
-        <>
-          <p className="text-sm">{t('unavailable.chargingOff')}</p>
-          <p className="text-muted-foreground text-sm">{t('unavailable.chargingOffHow')}</p>
-        </>
-      ) : status === 403 ? (
-        <p className="text-muted-foreground text-sm">{t('unavailable.forbidden')}</p>
-      ) : (
-        <p className="text-destructive text-sm">{t('unavailable.failed')}</p>
-      )}
+    <div data-testid="price-book-unavailable">
+      <SectionCard as="div">
+        <div className="space-y-2">
+          {status === 409 ? (
+            <>
+              <p className="text-sm">{t('unavailable.chargingOff')}</p>
+              <p className="text-muted-foreground text-sm">{t('unavailable.chargingOffHow')}</p>
+            </>
+          ) : status === 403 ? (
+            <p className="text-muted-foreground text-sm">{t('unavailable.forbidden')}</p>
+          ) : (
+            <p className="text-destructive text-sm">{t('unavailable.failed')}</p>
+          )}
+        </div>
+      </SectionCard>
     </div>
   );
 }

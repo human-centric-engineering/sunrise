@@ -32,6 +32,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { useSaveFailure } from '@/lib/hooks/use-save-failure';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 // ─── Schema ─────────────────────────────────────────────────────────────────
 
@@ -109,74 +110,82 @@ export function EvaluationForm({ agents }: EvaluationFormProps) {
       onSubmit={save.submit(handleSubmit(onSubmit, save.invalid))}
       className="max-w-xl space-y-6"
     >
-      {/* Agent */}
-      <div className="space-y-2">
-        <Label htmlFor="agentId">
-          Agent{' '}
-          <FieldHelp title="Agent">
-            Select the AI agent you want to evaluate. The evaluation chat session will be connected
-            to this agent.
-          </FieldHelp>
-        </Label>
-        <Select value={agentId} onValueChange={(v) => setValue('agentId', v)}>
-          <SelectTrigger id="agentId">
-            <SelectValue placeholder="Select an agent…" />
-          </SelectTrigger>
-          <SelectContent>
-            {agents.map((a) => (
-              <SelectItem key={a.id} value={a.id}>
-                {a.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {errors.agentId && <p className="text-destructive text-sm">{errors.agentId.message}</p>}
-      </div>
+      <SectionCard as="div">
+        <div className="space-y-6">
+          {/* Agent */}
+          <div className="space-y-2">
+            <Label htmlFor="agentId">
+              Agent{' '}
+              <FieldHelp title="Agent">
+                Select the AI agent you want to evaluate. The evaluation chat session will be
+                connected to this agent.
+              </FieldHelp>
+            </Label>
+            <Select value={agentId} onValueChange={(v) => setValue('agentId', v)}>
+              <SelectTrigger id="agentId">
+                <SelectValue placeholder="Select an agent…" />
+              </SelectTrigger>
+              <SelectContent>
+                {agents.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {errors.agentId && <p className="text-destructive text-sm">{errors.agentId.message}</p>}
+          </div>
 
-      {/* Title */}
-      <div className="space-y-2">
-        <Label htmlFor="title">
-          Title{' '}
-          <FieldHelp title="Title">
-            A short name for this evaluation session. Helps you find it later in the list.
-          </FieldHelp>
-        </Label>
-        <Input id="title" placeholder="e.g. Customer support tone check" {...register('title')} />
-        {errors.title && <p className="text-destructive text-sm">{errors.title.message}</p>}
-      </div>
+          {/* Title */}
+          <div className="space-y-2">
+            <Label htmlFor="title">
+              Title{' '}
+              <FieldHelp title="Title">
+                A short name for this evaluation session. Helps you find it later in the list.
+              </FieldHelp>
+            </Label>
+            <Input
+              id="title"
+              placeholder="e.g. Customer support tone check"
+              {...register('title')}
+            />
+            {errors.title && <p className="text-destructive text-sm">{errors.title.message}</p>}
+          </div>
 
-      {/* Description */}
-      <div className="space-y-2">
-        <Label htmlFor="description">
-          Description{' '}
-          <FieldHelp title="Description">
-            Optional notes about what you&apos;re testing — focus areas, expected behaviour,
-            specific scenarios to cover.
-          </FieldHelp>
-        </Label>
-        <Textarea
-          id="description"
-          placeholder="What are you evaluating? (optional)"
-          rows={3}
-          {...register('description')}
-        />
-        {errors.description && (
-          <p className="text-destructive text-sm">{errors.description.message}</p>
-        )}
-      </div>
+          {/* Description */}
+          <div className="space-y-2">
+            <Label htmlFor="description">
+              Description{' '}
+              <FieldHelp title="Description">
+                Optional notes about what you&apos;re testing — focus areas, expected behaviour,
+                specific scenarios to cover.
+              </FieldHelp>
+            </Label>
+            <Textarea
+              id="description"
+              placeholder="What are you evaluating? (optional)"
+              rows={3}
+              {...register('description')}
+            />
+            {errors.description && (
+              <p className="text-destructive text-sm">{errors.description.message}</p>
+            )}
+          </div>
 
-      {/* Submit, with a failed save directly above it */}
-      <div className="space-y-2">
-        <SaveError failure={save.failure} />
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
-            <Plus className="mr-2 h-4 w-4" />
-          )}
-          Create Evaluation
-        </Button>
-      </div>
+          {/* Submit, with a failed save directly above it */}
+          <div className="space-y-2">
+            <SaveError failure={save.failure} />
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-2 h-4 w-4" />
+              )}
+              Create Evaluation
+            </Button>
+          </div>
+        </div>
+      </SectionCard>
     </form>
   );
 }

@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 
-import { AccessExplainerLink } from '@/components/admin/access-explainer/access-explainer-link';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
+import { Note } from '@/components/admin/page-parts/note';
+import { ACCESS_EXPLAINER_PAGE } from '@/lib/auth/admin-tier';
 import { MemberInviteForm } from '@/components/admin/members/member-invite-form';
 import { MembersTable, type OrgMember } from '@/components/admin/members/members-table';
 import type { GrantableTier } from '@/components/admin/members/tier-checklist';
@@ -45,24 +48,26 @@ async function getMembers(
 export default async function MembersPage() {
   const [org, entry] = await Promise.all([requestActingOrg(), requestPrincipal()]);
   const roster = org ? await getMembers(org.id) : null;
-  const t = await getTranslations('admin.members');
+  const [t, tAccess] = await Promise.all([
+    getTranslations('admin.members'),
+    getTranslations('admin.access.page'),
+  ]);
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {org ? t('titleOf', { org: org.name }) : t('title')}
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-        <AccessExplainerLink className="mt-1" />
-      </header>
+      <PageHeader
+        description={t('intro')}
+        links={[{ label: tAccess('linkAction'), href: ACCESS_EXPLAINER_PAGE }]}
+      />
 
       {!org ? (
-        <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        <SectionCard as="div">
+          <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        </SectionCard>
       ) : (
         <>
           {org.id === INSTALL_ORG_ID && (
-            <p className="text-muted-foreground text-sm">
+            <Note>
               {t.rich('installOrgNote', {
                 link: (chunks) => (
                   <Link href="/admin/users" className="underline">
@@ -70,7 +75,7 @@ export default async function MembersPage() {
                   </Link>
                 ),
               })}
-            </p>
+            </Note>
           )}
           <MemberInviteForm orgId={org.id} grantableTiers={roster?.grantableTiers ?? []} />
           {roster ? (
@@ -81,9 +86,9 @@ export default async function MembersPage() {
               grantableTiers={roster.grantableTiers}
             />
           ) : (
-            <p role="alert" className="text-destructive text-sm">
+            <Note tone="warning" role="alert">
               {t('loadFailed')}
-            </p>
+            </Note>
           )}
         </>
       )}

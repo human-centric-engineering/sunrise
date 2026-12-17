@@ -107,7 +107,7 @@ export function PrepaidBalanceCard({
         ) : low ? (
           <div
             role="status"
-            className="rounded-md border border-amber-500/50 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
+            className="border-tone-warning-foreground/40 bg-tone-warning text-tone-warning-foreground rounded-md border px-4 py-3 text-sm"
           >
             <p className="font-medium">
               {t('low.title', { amount: amount(balance.balanceMicros) })}

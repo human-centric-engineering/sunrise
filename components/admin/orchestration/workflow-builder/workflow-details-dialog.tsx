@@ -145,7 +145,7 @@ export function WorkflowDetailsDialog({
               aria-invalid={!slugValid}
             />
             {!slugValid && (
-              <p className="text-xs text-red-600">
+              <p className="text-tone-danger-foreground text-xs">
                 Must be lowercase alphanumeric with hyphens only.
               </p>
             )}
@@ -236,7 +236,7 @@ export function WorkflowDetailsDialog({
               aria-invalid={!capValid}
             />
             {!capValid && (
-              <p className="text-xs text-red-600">
+              <p className="text-tone-danger-foreground text-xs">
                 Must be a positive number between $0.01 and $10,000, or blank.
               </p>
             )}

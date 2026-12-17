@@ -1,4 +1,8 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
+import { UserPlus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
@@ -94,12 +98,17 @@ export default async function AdminUsersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">User Management</h2>
-        <p className="text-muted-foreground text-sm">
-          View, edit, and manage user accounts and invitations.
-        </p>
-      </div>
+      <PageHeader
+        description="View, edit, and manage user accounts and invitations."
+        action={
+          <Button asChild>
+            <Link href="/admin/users/invite">
+              <UserPlus className="mr-2 h-4 w-4" aria-hidden />
+              Invite User
+            </Link>
+          </Button>
+        }
+      />
 
       <UserManagementTabs
         users={users}

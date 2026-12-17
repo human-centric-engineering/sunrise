@@ -303,7 +303,7 @@ describe('PatternDetailPage', () => {
       render(await PatternDetailPage({ params }));
 
       // Assert: the pattern still renders; "no related patterns" is not implied
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PATTERN_NAME);
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent(/couldn.t load related patterns/i);
       expect(screen.queryByTestId('related-patterns')).not.toBeInTheDocument();
     });
@@ -320,21 +320,35 @@ describe('PatternDetailPage', () => {
       render(await PatternDetailPage({ params }));
 
       // Assert
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PATTERN_NAME);
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByRole('alert')).toBeInTheDocument();
       expect(screen.queryByTestId('related-patterns')).not.toBeInTheDocument();
     });
 
     it('renders related patterns and no notice when the name list loads', async () => {
       // Arrange
-      setupHappyPath();
+      wireFetches({
+        detail: ok(makePatternDetail()),
+        names: ok([{ patternNumber: 2, patternName: 'Routing' }]),
+      });
+      vi.mocked(extractRelatedPatterns).mockReturnValue([{ number: 2, name: 'Routing' }]);
       const params = Promise.resolve({ number: '1' });
 
       // Act
       render(await PatternDetailPage({ params }));
 
       // Assert
-      expect(screen.getByTestId('related-patterns')).toHaveAttribute('data-patterns-count', '0');
+      expect(screen.getByTestId('related-patterns')).toHaveAttribute('data-patterns-count', '1');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('draws no related-patterns card when the pattern names none', async () => {
+      setupHappyPath();
+      const params = Promise.resolve({ number: '1' });
+
+      render(await PatternDetailPage({ params }));
+
+      expect(screen.queryByTestId('related-patterns')).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
   });
@@ -342,7 +356,7 @@ describe('PatternDetailPage', () => {
   // ── Happy path rendering ──────────────────────────────────────────────────
 
   describe('happy path rendering', () => {
-    it('renders the pattern name as the page heading', async () => {
+    it('draws no title of its own: the header strip names the page (#1444)', async () => {
       // Arrange
       setupHappyPath();
       const params = Promise.resolve({ number: '1' });
@@ -351,7 +365,7 @@ describe('PatternDetailPage', () => {
       render(await PatternDetailPage({ params }));
 
       // Assert: pattern name appears in the heading
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(PATTERN_NAME);
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 
     it('renders the Discuss and Use buttons with the pattern number', async () => {
@@ -382,7 +396,7 @@ describe('PatternDetailPage', () => {
       );
     });
 
-    it('renders breadcrumb links to /admin/orchestration and /admin/orchestration/learn', async () => {
+    it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
       // Arrange
       setupHappyPath();
       const params = Promise.resolve({ number: '1' });
@@ -391,14 +405,8 @@ describe('PatternDetailPage', () => {
       render(await PatternDetailPage({ params }));
 
       // Assert: breadcrumb nav links
-      expect(screen.getByRole('link', { name: 'AI Orchestration' })).toHaveAttribute(
-        'href',
-        '/admin/orchestration'
-      );
-      expect(screen.getByRole('link', { name: 'Learning' })).toHaveAttribute(
-        'href',
-        '/admin/orchestration/learn'
-      );
+      expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Learning' })).not.toBeInTheDocument();
     });
   });
 

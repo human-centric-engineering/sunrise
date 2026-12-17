@@ -40,6 +40,7 @@ import type {
 } from '@/components/admin/billing/price-book/price-book-view';
 import { loadServerData, type LoadResult } from '@/lib/api/server-load';
 import { chargingView, fullContent } from '@/tests/helpers/price-book-fixtures';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 const LIST_PATH = '/api/v1/admin/billing/price-book';
 const path = (id: string) => `${LIST_PATH}/${id}`;
@@ -196,9 +197,10 @@ describe('PriceBookVersionPage: content that does not parse', () => {
       [LIST_PATH]: ok(list([V1])),
     });
 
-    render(await open('v-1'));
+    renderWithStrip(await open('v-1'));
 
-    expect(screen.getByRole('heading', { name: 'Version 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()['v-1']).toBe('Version 1');
     expect(screen.getByText(/content could not be read/)).toBeInTheDocument();
     expect(screen.queryByText('Read only')).not.toBeInTheDocument();
   });
@@ -209,9 +211,10 @@ describe('PriceBookVersionPage: content that does not parse', () => {
       [LIST_PATH]: ok(list([V1, DRAFT])),
     });
 
-    render(await open('d-1'));
+    renderWithStrip(await open('d-1'));
 
-    expect(screen.getByRole('heading', { name: 'Draft' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()['d-1']).toBe('Draft');
     expect(screen.getByText(/content could not be read/)).toBeInTheDocument();
     expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
   });
@@ -320,10 +323,11 @@ describe('PriceBookVersionPage: a published version is read only', () => {
       [LIST_PATH]: ok(list([V1, V2, DRAFT])),
     });
 
-    const { container } = render(await open('v-2'));
+    const { container } = renderWithStrip(await open('v-2'));
 
     expect(editorProps).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Price list, version 2');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()['v-2']).toBe('Version 2');
     expect(screen.getByText('Read only')).toBeInTheDocument();
     expect(screen.getByText('In force')).toBeInTheDocument();
     expect(screen.getByText(/Published by Ada Admin/)).toBeInTheDocument();

@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -106,23 +107,22 @@ describe('ExecutionDetailPage (server component)', () => {
     vi.clearAllMocks();
   });
 
-  it('renders execution heading with truncated ID', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ execution: MOCK_EXECUTION, trace: [] }));
 
     const { default: ExecutionDetailPage } =
       await import('@/app/admin/orchestration/executions/[id]/page');
 
-    render(await ExecutionDetailPage({ params: Promise.resolve({ id: EXEC_ID }) }));
+    renderWithStrip(await ExecutionDetailPage({ params: Promise.resolve({ id: EXEC_ID }) }));
 
-    // Page renders "Execution {id.slice(0,8)}…"
+    // The strip reads "Execution {id.slice(0,8)}…"
     const truncated = EXEC_ID.slice(0, 8);
-    expect(
-      screen.getByRole('heading', { name: new RegExp(`Execution ${truncated}`) })
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(stripLabels()[EXEC_ID]).toBe(`Execution ${truncated}…`);
   });
 
-  it('shows "AI Orchestration" breadcrumb link', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess({ execution: MOCK_EXECUTION, trace: [] }));
 
@@ -131,9 +131,7 @@ describe('ExecutionDetailPage (server component)', () => {
 
     render(await ExecutionDetailPage({ params: Promise.resolve({ id: EXEC_ID }) }));
 
-    const breadcrumbLink = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(breadcrumbLink).toBeInTheDocument();
-    expect(breadcrumbLink).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
   });
 
   it('renders the ExecutionDetailView', async () => {

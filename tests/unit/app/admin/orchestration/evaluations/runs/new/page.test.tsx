@@ -44,6 +44,7 @@ vi.mock('@/components/admin/orchestration/evaluations-foundations/run-create-for
       data-testid="run-create-form"
       data-agents={String(props.agents.length)}
       data-workflows={props.workflows.map((w) => `${w.id}:${w.steps.length}`).join(',')}
+      data-steps={JSON.stringify(props.workflows.map((w) => w.steps))}
       data-datasets={String(props.datasets.length)}
       data-heuristics={String(props.heuristicGraders.length)}
       data-judges={String(props.judgeAgents.length)}
@@ -160,5 +161,43 @@ describe('NewRunPage', () => {
     wireFetches({ datasets: () => Promise.reject(new Error('Network down')) });
 
     await expect(NewRunPage()).rejects.toBeInstanceOf(ServerLoadError);
+  });
+
+  it('keeps only the snapshot steps it can name, and names an unnamed one by its id', async () => {
+    const workflow = (id: string, snapshot: unknown) => ({
+      id,
+      name: id,
+      slug: id,
+      isActive: true,
+      publishedVersion: { id: `v-${id}`, version: 1, snapshot },
+    });
+    wireFetches({
+      workflows: ok([
+        workflow('w1', {
+          steps: [
+            null,
+            'not a step',
+            { id: '', name: 'No id' },
+            { id: 'bare' },
+            { id: 'full', name: 'Full step', type: 'llm_call' },
+          ],
+        }),
+        workflow('w2', null),
+        workflow('w3', { steps: 'not a list' }),
+      ]),
+    });
+
+    render(await NewRunPage());
+
+    const form = screen.getByTestId('run-create-form');
+    expect(form).toHaveAttribute('data-workflows', 'w1:2,w2:0,w3:0');
+    expect(JSON.parse(form.getAttribute('data-steps') ?? '[]')).toEqual([
+      [
+        { id: 'bare', name: 'bare', type: 'unknown' },
+        { id: 'full', name: 'Full step', type: 'llm_call' },
+      ],
+      [],
+      [],
+    ]);
   });
 });

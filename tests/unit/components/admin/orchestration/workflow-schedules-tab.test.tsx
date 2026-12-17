@@ -158,7 +158,7 @@ describe('WorkflowSchedulesTab', () => {
       expect(screen.getByText(/failed to load schedules/i)).toBeInTheDocument();
     });
     const banner = screen.getByText(/failed to load schedules/i).closest('div');
-    expect(banner?.className).toMatch(/bg-red/);
+    expect(banner?.className).toMatch(/bg-tone-danger/);
   });
 
   it('create schedule happy path — calls post with correct URL and body, then refetches', async () => {

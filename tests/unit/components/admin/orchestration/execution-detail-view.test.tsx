@@ -156,7 +156,9 @@ describe('ExecutionDetailView', () => {
       expect(screen.getByText('50.0% used')).toBeInTheDocument();
 
       // A filled bar should be present
-      const bars = container.querySelectorAll('.bg-green-500, .bg-amber-500, .bg-red-500');
+      const bars = container.querySelectorAll(
+        '.bg-tone-success-foreground, .bg-tone-warning-foreground, .bg-destructive'
+      );
       expect(bars.length).toBeGreaterThanOrEqual(1);
     });
 
@@ -168,7 +170,7 @@ describe('ExecutionDetailView', () => {
         />
       );
 
-      const redBar = container.querySelector('.bg-red-500');
+      const redBar = container.querySelector('.bg-destructive');
       expect(redBar).toBeTruthy();
     });
   });

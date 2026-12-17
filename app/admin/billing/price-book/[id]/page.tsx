@@ -15,6 +15,7 @@ import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings
 import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
 import { publishedVersionStatuses } from '@/lib/billing/price-book-diff';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('englishOnly.staff.priceBook');
@@ -79,8 +80,11 @@ export default async function PriceBookVersionPage({
       <>
         {crumbs}
         <BreadcrumbLabel segment={id} label={label} />
-        <h1 className="text-2xl font-semibold">{label}</h1>
-        <p className="text-destructive text-sm">{t('unavailable.unreadable')}</p>
+        <SectionCard as="div">
+          <p className="text-destructive text-sm" role="alert">
+            {t('unavailable.unreadable')}
+          </p>
+        </SectionCard>
       </>
     );
   }

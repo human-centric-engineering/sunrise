@@ -289,8 +289,8 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
           key={i}
           className={cn(
             'px-3 py-0.5',
-            row.type === 'add' && 'bg-green-500/10 text-green-800 dark:text-green-200',
-            row.type === 'del' && 'bg-red-500/10 text-red-800 dark:text-red-200'
+            row.type === 'add' && 'bg-tone-success text-tone-success-foreground',
+            row.type === 'del' && 'bg-tone-danger text-tone-danger-foreground'
           )}
         >
           <span className="text-muted-foreground mr-2">

@@ -73,6 +73,7 @@ import { formatStatus } from '@/lib/utils/format-status';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
 import type { ExecutionListItem } from '@/types/orchestration';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All statuses' },
@@ -310,33 +311,67 @@ export function ExecutionsTable({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Select value={statusFilter} onValueChange={handleStatusChange}>
-          <SelectTrigger className="w-48">
-            <SelectValue placeholder="Filter by status" />
-          </SelectTrigger>
-          <SelectContent>
-            {STATUS_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {workflowId && (
-          <Badge variant="secondary" className="text-xs">
-            Filtered by workflow
-          </Badge>
-        )}
-      </div>
-
       {error && (
         <div className="border-destructive/50 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
           {error}
         </div>
       )}
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Executions"
+        toolbar={
+          <div className="flex flex-wrap items-center gap-3">
+            <Select value={statusFilter} onValueChange={handleStatusChange}>
+              <SelectTrigger className="w-48">
+                <SelectValue placeholder="Filter by status" />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {workflowId && (
+              <Badge variant="secondary" className="text-xs">
+                Filtered by workflow
+              </Badge>
+            )}
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              Showing {executions.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
+              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} executions
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePage(meta.page + 1)}
+                disabled={meta.page >= meta.totalPages || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -396,10 +431,7 @@ export function ExecutionsTable({
                   ex.timeInCurrentStepMs !== null && ex.timeInCurrentStepMs >= stuckThresholdMs;
                 const canForceFail = FORCE_FAILABLE.has(ex.status);
                 return (
-                  <TableRow
-                    key={ex.id}
-                    className={isStuck ? 'bg-amber-50 dark:bg-amber-950/30' : undefined}
-                  >
+                  <TableRow key={ex.id} className={isStuck ? 'bg-tone-warning' : undefined}>
                     <TableCell className="font-mono text-xs">
                       <Link
                         href={`/admin/orchestration/executions/${ex.id}`}
@@ -437,7 +469,7 @@ export function ExecutionsTable({
                         <span
                           className={
                             isStuck
-                              ? 'inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300'
+                              ? 'text-tone-warning-foreground inline-flex items-center gap-1 font-medium'
                               : undefined
                           }
                           title={
@@ -484,7 +516,7 @@ export function ExecutionsTable({
                                   setForceFailTarget(ex);
                                   setForceFailReason('');
                                 }}
-                                className="text-red-600 focus:text-red-700"
+                                className="text-tone-danger-foreground"
                               >
                                 <StopCircle className="mr-2 h-4 w-4" />
                                 Force fail…
@@ -500,7 +532,7 @@ export function ExecutionsTable({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       <LeaseInspectorDialog
         executionId={leaseInspectorId}
@@ -544,36 +576,6 @@ export function ExecutionsTable({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Showing {executions.length === 0 ? 0 : (meta.page - 1) * meta.limit + 1} to{' '}
-          {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} executions
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePage(meta.page + 1)}
-            disabled={meta.page >= meta.totalPages || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }

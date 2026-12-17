@@ -102,14 +102,14 @@ describe('LearnPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "Learning" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await mockPatterns(() => Promise.resolve(apiSuccess(MOCK_PATTERNS)));
 
     const { default: LearnPage } = await import('@/app/admin/orchestration/learn/page');
 
     render(await LearnPage({ searchParams: Promise.resolve({}) }));
 
-    expect(screen.getByRole('heading', { name: /^learning$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders pattern cards with names', async () => {
@@ -130,7 +130,7 @@ describe('LearnPage (server component)', () => {
 
     render(await LearnPage({ searchParams: Promise.resolve({}) }));
 
-    expect(screen.getByRole('heading', { name: /^learning$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/no patterns found/i)).toBeInTheDocument();
   });
 

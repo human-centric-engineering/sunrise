@@ -1138,7 +1138,10 @@
       "unnamed": "Unnamed",
       "actions": "Actions",
       "cancel": "Cancel",
-      "close": "Close"
+      "close": "Close",
+      "moreActions": "More actions",
+      "aboutPage": "About this page: {title}",
+      "aboutSetting": "About {label}"
     },
     "nav": {
       "management": "Management",
@@ -2636,7 +2639,8 @@
         "orgsDescription": "Organisations and their approved providers"
       },
       "breadcrumbs": {
-        "orgs": "Organisations"
+        "orgs": "Organisations",
+        "subdomains": "Subdomains"
       },
       "supportBanner": {
         "ended": "Your support session in <strong>{org}</strong> has ended. Its grant expired or was revoked, or the organisation is no longer available, so this console can no longer act in it.",
@@ -2825,7 +2829,6 @@
           "duplicateModel": "This model already has a row in this currency."
         },
         "editor": {
-          "title": "Draft price list",
           "startedFrom": "Started from version {number}.",
           "startedEmpty": "Started as an empty price list.",
           "unitIntro": "Balances are in {unit}; organisations are billed in {currencies}.",
@@ -2892,7 +2895,6 @@
           "needsNote": "Enter a note: what changed and why."
         },
         "published": {
-          "title": "Price list, version {number}",
           "readOnly": "Read only",
           "by": "Published by {name}",
           "note": "Note: {note}",

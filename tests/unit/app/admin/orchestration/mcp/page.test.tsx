@@ -132,16 +132,13 @@ describe('McpDashboardPage', () => {
     expect(metadata.description).toMatch(/Model Context Protocol/i);
   });
 
-  // 2. Heading and breadcrumb
-  it('renders heading "MCP Server" and breadcrumb link to /admin/orchestration', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     setupServerFetch();
 
     render(await McpDashboardPage());
 
-    expect(screen.getByRole('heading', { name: /MCP Server/i })).toBeInTheDocument();
-    const breadcrumbLink = screen.getByRole('link', { name: 'AI Orchestration' });
-    expect(breadcrumbLink).toHaveAttribute('href', '/admin/orchestration');
-    expect(screen.getByText('MCP Server', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
   });
 
   // 3. Settings happy path
@@ -219,7 +216,7 @@ describe('McpDashboardPage', () => {
 
     render(await McpDashboardPage());
 
-    expect(screen.getByRole('heading', { name: /MCP Server/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     const dashboard = screen.getByTestId('mcp-dashboard');
     expect(dashboard).toHaveAttribute('data-tools', 'failed');
     expect(dashboard).toHaveAttribute('data-resources', '5');

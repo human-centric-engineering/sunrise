@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { EvaluationRunner } from '@/components/admin/orchestration/evaluation-runner';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Evaluation · AI Orchestration',
@@ -37,24 +38,9 @@ export default async function EvaluationDetailPage({
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/evaluations" className="hover:underline">
-          Evaluations
-        </Link>
-        {' / '}
-        <span>{evaluation.title}</span>
-      </nav>
+      <BreadcrumbLabel segment={id} label={evaluation.title} />
 
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">{evaluation.title}</h1>
-        {evaluation.description && (
-          <p className="text-muted-foreground text-sm">{evaluation.description}</p>
-        )}
-      </header>
+      <PageHeader description={evaluation.description ?? undefined} />
 
       <EvaluationRunner evaluation={evaluation} />
     </div>

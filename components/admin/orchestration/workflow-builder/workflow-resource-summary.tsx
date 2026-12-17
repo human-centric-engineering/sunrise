@@ -165,7 +165,7 @@ export function WorkflowResourceSummary({
   return (
     <div
       data-testid="resource-summary-panel"
-      className={cn('bg-background border-b border-blue-200 dark:border-blue-900')}
+      className={cn('bg-background border-tone-info-foreground/30 border-b')}
     >
       {(costEstimate || costLoading) && (
         <CostBanner estimate={costEstimate ?? null} loading={Boolean(costLoading)} />
@@ -257,7 +257,7 @@ function CostBanner({
       <div
         data-testid="cost-banner"
         data-cost-band="loading"
-        className="text-muted-foreground flex items-center gap-2 border-b border-blue-200 px-4 py-2 text-xs dark:border-blue-900"
+        className="text-muted-foreground border-tone-info-foreground/30 flex items-center gap-2 border-b px-4 py-2 text-xs"
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         <span>Estimating cost…</span>
@@ -278,9 +278,9 @@ function CostBanner({
           : 'ok';
 
   const bandStyles: Record<'ok' | 'warn' | 'over', string> = {
-    ok: 'border-blue-200 bg-background text-muted-foreground dark:border-blue-900',
-    warn: 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
-    over: 'border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200',
+    ok: 'border-tone-info-foreground/30 bg-background text-muted-foreground',
+    warn: 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground',
+    over: 'border-tone-danger-foreground/30 bg-tone-danger text-tone-danger-foreground',
   };
 
   const headline = (() => {

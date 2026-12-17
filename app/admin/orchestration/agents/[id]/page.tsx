@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { unstable_rethrow } from 'next/navigation';
 import { cache } from 'react';
 
@@ -26,6 +25,7 @@ import {
   getEffectiveAgentDefaults,
   getProviders,
 } from '@/lib/orchestration/prefetch-helpers';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 /**
  * Shared by `generateMetadata` and the page, so a view fetches the agent once
@@ -132,17 +132,7 @@ export default async function EditAgentPage({ params }: { params: Promise<{ id: 
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/agents" className="hover:underline">
-          Agents
-        </Link>
-        {' / '}
-        <span>{agent.name}</span>
-      </nav>
+      <BreadcrumbLabel segment={id} label={agent.name} />
 
       <UnapprovedProvidersBanner
         provider={agent.provider}

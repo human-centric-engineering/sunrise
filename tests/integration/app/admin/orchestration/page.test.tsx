@@ -227,12 +227,12 @@ describe('OrchestrationDashboardPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the AI Orchestration heading and subtitle', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await setupMocks({ hasProvider: true, hasAgent: true, hasDefaultChatModel: true });
 
     await renderPage();
 
-    expect(screen.getByRole('heading', { name: /^ai orchestration$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/operational overview/i)).toBeInTheDocument();
   });
 
@@ -303,7 +303,7 @@ describe('OrchestrationDashboardPage (server component)', () => {
 
     await renderPage();
 
-    expect(screen.getByRole('heading', { name: /^ai orchestration$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(failedNotices()).toHaveLength(5);
   });
 
@@ -313,7 +313,7 @@ describe('OrchestrationDashboardPage (server component)', () => {
 
       await renderPage();
 
-      expect(screen.getByRole('heading', { name: /^ai orchestration$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(screen.getByTestId('dashboard-stats-cards')).toBeInTheDocument();
       expect(screen.getByTestId('cost-trend-chart')).toBeInTheDocument();
       expect(screen.getByTestId('top-capabilities-panel')).toBeInTheDocument();

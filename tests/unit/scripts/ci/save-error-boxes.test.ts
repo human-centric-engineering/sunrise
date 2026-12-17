@@ -265,6 +265,12 @@ describe('scripts/ci/save-error-boxes', () => {
       );
     });
 
+    it("reports a box drawn in the admin's danger tone (#1444)", () => {
+      const jsx = '<div className="bg-tone-danger text-tone-danger-foreground">{error}</div>';
+
+      expect(scan(component(CATCH_SAVE, jsx))).toHaveLength(1);
+    });
+
     it('does not report the shared components, which draw the box themselves', () => {
       const jsx =
         '<div className="text-destructive"><SaveError failure={error} /><FormError message={error} /></div>';

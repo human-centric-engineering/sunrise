@@ -16,6 +16,9 @@ import { parseOverviewContent } from '@/lib/orchestration/utils/parse-overview-c
 import { stripEmbeddingPrefix } from '@/lib/orchestration/utils/strip-embedding-prefix';
 import { getPatternParamSchema } from '@/lib/validations/orchestration';
 import type { AiKnowledgeChunk, PatternSummary } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 interface PatternDetail {
   patternName: string | null;
@@ -135,58 +138,51 @@ export default async function PatternDetailPage({ params }: PageProps) {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/learn" className="hover:underline">
-          Learning
-        </Link>
-        {' / '}
-        <span>{detail.patternName}</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold">{detail.patternName}</h1>
+      <BreadcrumbLabel segment={rawNum} label={detail.patternName ?? `Pattern ${num}`} />
+      <PageHeader
+        description={
+          <>
+            {overview?.parallels && (
+              <>
+                <span className="font-medium">Software-engineering parallels:</span>{' '}
+                {overview.parallels}
+                {overview.example && <span className="mt-1 block italic">{overview.example}</span>}
+              </>
+            )}
+            <span className="mt-1 block text-xs">{PATTERN_ATTRIBUTION_LINE}</span>
+          </>
+        }
+        action={
           <div className="flex gap-2">
             <DiscussPatternButton patternNumber={num} />
             <UsePatternButton patternNumber={num} />
           </div>
-        </div>
-        {overview?.parallels && (
-          <div className="text-muted-foreground mt-2 text-sm">
-            <span className="font-medium">Software-engineering parallels:</span>{' '}
-            {overview.parallels}
-            {overview.example && <p className="mt-1 italic">{overview.example}</p>}
-          </div>
-        )}
-      </header>
+        }
+      />
 
       {/* Hero sections — always visible in cards */}
       {heroChunks.map((chunk) => (
-        <div key={chunk.id} className="bg-card rounded-lg border p-6">
-          {chunk.section && (
-            <h2 className="mb-3 text-lg font-medium">{chunk.section.replace(/_/g, ' ')}</h2>
-          )}
+        <SectionCard
+          key={chunk.id}
+          title={chunk.section ? chunk.section.replace(/_/g, ' ') : undefined}
+        >
           <PatternContent content={stripEmbeddingPrefix(chunk.content)} />
-        </div>
+        </SectionCard>
       ))}
 
       {/* Related patterns — extracted from cross-references in content */}
       {relatedPatterns ? (
-        <RelatedPatterns patterns={relatedPatterns} />
+        relatedPatterns.length > 0 && (
+          <SectionCard as="div">
+            <RelatedPatterns patterns={relatedPatterns} />
+          </SectionCard>
+        )
       ) : (
         <LoadFailedNotice what="related patterns" />
       )}
 
       {/* Remaining sections — collapsible accordions */}
       {restChunks.length > 0 && <PatternDetailSections chunks={restChunks} />}
-
-      <p className="text-muted-foreground border-border/50 mt-8 border-t pt-4 text-xs">
-        {PATTERN_ATTRIBUTION_LINE}
-      </p>
     </div>
   );
 }

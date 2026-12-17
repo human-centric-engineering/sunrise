@@ -255,7 +255,7 @@ function TokensCard({ agentId, appUrl }: EmbedConfigPanelProps): React.ReactElem
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error && <p className="text-tone-danger-foreground text-sm">{error}</p>}
 
         {/* Create form */}
         <div className="space-y-3 rounded-md border p-3">
@@ -354,7 +354,7 @@ function TokensCard({ agentId, appUrl }: EmbedConfigPanelProps): React.ReactElem
                         aria-label={`Copy embed snippet for ${t.label || 'token'}`}
                       >
                         {copied === t.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          <Check className="text-tone-success-foreground h-3.5 w-3.5" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
@@ -381,7 +381,7 @@ function TokensCard({ agentId, appUrl }: EmbedConfigPanelProps): React.ReactElem
                         title="Delete token"
                         aria-label={`Delete ${t.label || 'token'}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                        <Trash2 className="text-tone-danger-foreground h-3.5 w-3.5" />
                       </Button>
                     </div>
                   </div>

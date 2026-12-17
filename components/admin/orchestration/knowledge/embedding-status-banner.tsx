@@ -47,7 +47,7 @@ export function EmbeddingStatusBanner({
   if (total === 0 || (embedded >= total && !showSetup)) return null;
 
   return (
-    <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+    <div className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground flex items-start gap-3 rounded-lg border p-3 text-sm">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <div>
         <p>

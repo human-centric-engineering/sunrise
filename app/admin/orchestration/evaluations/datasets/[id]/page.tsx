@@ -6,11 +6,8 @@
  */
 
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { ChevronLeft } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHelp } from '@/components/ui/field-help';
 import { datasetHelp } from '@/components/admin/orchestration/evaluations-foundations/help-text';
@@ -20,6 +17,9 @@ import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export const metadata: Metadata = {
   title: 'Dataset · AI Orchestration',
@@ -81,37 +81,23 @@ export default async function DatasetDetailPage({
   }
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href="/admin/orchestration/evaluations/datasets">
-            <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />
-            Datasets
-          </Link>
-        </Button>
-      </div>
-
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{dataset.name}</h1>
-          {dataset.description ? (
-            <p className="text-muted-foreground mt-1 text-sm">{dataset.description}</p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {agentOptions ? (
+      <BreadcrumbLabel segment={dataset.id} label={dataset.name} />
+      <PageHeader
+        description={dataset.description ?? undefined}
+        links={[
+          {
+            label: 'Run against this dataset',
+            href: `/admin/orchestration/evaluations/runs/new?datasetId=${encodeURIComponent(dataset.id)}`,
+          },
+        ]}
+        action={
+          agentOptions ? (
             <GenerateCasesButton datasetId={dataset.id} agents={agentOptions} />
           ) : (
             <LoadFailedNotice what="chat agents for case generation" />
-          )}
-          <Button asChild>
-            <Link
-              href={`/admin/orchestration/evaluations/runs/new?datasetId=${encodeURIComponent(dataset.id)}`}
-            >
-              Run against this dataset
-            </Link>
-          </Button>
-        </div>
-      </div>
+          )
+        }
+      />
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
@@ -142,13 +128,16 @@ export default async function DatasetDetailPage({
       </div>
 
       {dataset.tags.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {dataset.tags.map((t) => (
-            <Badge key={t} variant="secondary">
-              {t}
-            </Badge>
-          ))}
-        </div>
+        <SectionCard as="div">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-muted-foreground mr-1 text-sm">Tags:</span>
+            {dataset.tags.map((t) => (
+              <Badge key={t} variant="secondary">
+                {t}
+              </Badge>
+            ))}
+          </div>
+        </SectionCard>
       ) : null}
 
       <Card>

@@ -341,14 +341,14 @@ describe('LiveEngineDashboard', () => {
 
       render(<LiveEngineDashboard initial={initial} pollIntervalMs={60_000} />);
 
-      // The orphaned DrillInCard wraps a Card with border-amber-300 when variant="warning".
+      // The orphaned DrillInCard wraps a Card with border-tone-warning-foreground/30 when variant="warning".
       // Walk from the link that contains "Orphaned" to find the amber-bordered Card child.
       const links = screen.getAllByRole('link');
       const orphanedLink = links.find((l) => l.textContent?.includes('Orphaned'));
       expect(orphanedLink).toBeDefined();
 
       // The amber border is on the Card element inside the Link
-      const amberCard = orphanedLink?.querySelector('[class*="border-amber-300"]');
+      const amberCard = orphanedLink?.querySelector('[class*="border-tone-warning-foreground/30"]');
       expect(amberCard).not.toBeNull();
     });
 
@@ -365,7 +365,7 @@ describe('LiveEngineDashboard', () => {
       const orphanedLink = links.find((l) => l.textContent?.includes('Orphaned'));
       expect(orphanedLink).toBeDefined();
 
-      const amberCard = orphanedLink?.querySelector('[class*="border-amber-300"]');
+      const amberCard = orphanedLink?.querySelector('[class*="border-tone-warning-foreground/30"]');
       expect(amberCard).toBeNull();
     });
   });

@@ -51,6 +51,7 @@ import { MemberTiersDialog } from '@/components/admin/members/member-tiers-dialo
 import type { GrantableTier } from '@/components/admin/members/tier-checklist';
 import { FieldHelp } from '@/components/ui/field-help';
 import { SaveError } from '@/components/forms/form-error';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
@@ -149,7 +150,7 @@ export function MembersTable({
     <div className="space-y-3">
       <SaveError failure={listSave.failure} />
 
-      <div className="rounded-md border">
+      <TableCard label={t('title')}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -252,7 +253,7 @@ export function MembersTable({
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       {showTiers && (
         <MemberTiersDialog

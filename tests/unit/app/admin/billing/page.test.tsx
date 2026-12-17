@@ -111,7 +111,7 @@ describe('BillingPage', () => {
     render(await page());
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/orgs/org-entered/billing');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Billing for Acme');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(summaryProps).toHaveBeenCalledWith({ billing: BILLING });
   });
 
@@ -137,7 +137,7 @@ describe('BillingPage', () => {
 
     render(await page());
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Billing');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/not acting in an organisation/)).toBeInTheDocument();
     expect(serverFetch).not.toHaveBeenCalled();
   });

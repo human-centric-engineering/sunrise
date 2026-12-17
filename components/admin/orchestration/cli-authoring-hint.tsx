@@ -38,10 +38,10 @@ export function CliAuthoringHint({ resource }: CliAuthoringHintProps) {
   if (isHidden) return null;
 
   return (
-    <div className="flex items-start gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-900/50 dark:bg-amber-900/10">
-      <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+    <div className="border-tone-warning-foreground/30 bg-tone-warning flex items-start gap-3 rounded-md border px-4 py-3 text-sm">
+      <Terminal className="text-tone-warning-foreground mt-0.5 h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">
-        <p className="text-amber-900 dark:text-amber-100">
+        <p className="text-tone-warning-foreground">
           While you can create and edit {resource} here, it is recommended that your engineering
           team authors them programmatically using an AI coding agent such as{' '}
           <span className="font-medium">Claude Code</span> via the CLI.
@@ -55,7 +55,7 @@ export function CliAuthoringHint({ resource }: CliAuthoringHintProps) {
         type="button"
         variant="ghost"
         size="sm"
-        className="mt-[-2px] h-6 w-6 shrink-0 p-0 text-amber-600 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/50 dark:hover:text-amber-200"
+        className="text-tone-warning-foreground hover:bg-tone-warning mt-[-2px] h-6 w-6 shrink-0 p-0"
         onClick={() => setDismissedAt(Date.now())}
       >
         <X className="h-3.5 w-3.5" />

@@ -247,7 +247,7 @@ export function OrgPlanForm({ orgId, plan: initial }: OrgPlanFormProps) {
             <Button onClick={() => void save()} disabled={saving || !canSave}>
               {saving ? 'Saving…' : 'Save plan'}
             </Button>
-            {done && <span className="text-sm text-green-600">{done}</span>}
+            {done && <span className="text-tone-success-foreground text-sm">{done}</span>}
           </div>
           <SaveError failure={saveFailure.failure} />
         </div>

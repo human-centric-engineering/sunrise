@@ -199,13 +199,13 @@ describe('CostsPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the Costs & Budget heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await answer();
     const { default: CostsPage } = await import('@/app/admin/orchestration/costs/page');
 
     render(await CostsPage());
 
-    expect(screen.getByRole('heading', { name: /costs & budget/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 

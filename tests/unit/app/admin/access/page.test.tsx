@@ -90,7 +90,7 @@ describe('AccessExplainerPage', () => {
     render(await AccessExplainerPage(pageProps()));
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/admin/access');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Roles and access');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Your access in Acme' })).toBeInTheDocument();
     expect(screen.getByText('Your role here: Admin')).toBeInTheDocument();
     // Only the sections the route returned.
@@ -170,8 +170,8 @@ describe('AccessExplainerPage', () => {
 
       expect(screen.getByText('App view for Acme')).toBeInTheDocument();
       expect(screen.queryByText('Your role here: Admin')).not.toBeInTheDocument();
-      // The page's own heading stays.
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Roles and access');
+      // The page's own line stays; the header strip is its title (#1444).
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
       expect(received).toEqual({
         explainer: expect.objectContaining({ audience: 'org', sections: ['your-access', 'roles'] }),
         orgName: 'Acme',

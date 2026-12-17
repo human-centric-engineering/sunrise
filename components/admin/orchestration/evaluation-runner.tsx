@@ -671,7 +671,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
     return (
       <div className="space-y-6">
         <div className="flex items-start gap-3">
-          <CheckCircle2 className="h-6 w-6 shrink-0 text-green-600" />
+          <CheckCircle2 className="text-tone-success-foreground h-6 w-6 shrink-0" />
           <div className="flex-1">
             <h2 className="text-lg font-semibold">Evaluation Complete</h2>
             <p className="text-muted-foreground text-sm">
@@ -893,7 +893,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Left: Chat */}
-        <div className="flex flex-col rounded-md border">
+        <div className="bg-card text-card-foreground flex flex-col rounded-xl border">
           <div className="border-b px-4 py-2">
             <h3 className="text-sm font-medium">Chat with {evaluation.agent?.name ?? 'Agent'}</h3>
             <Badge variant="secondary" className="mt-1 text-xs">
@@ -980,7 +980,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
         </div>
 
         {/* Right: Annotations */}
-        <div className="flex flex-col rounded-md border">
+        <div className="bg-card text-card-foreground flex flex-col rounded-xl border">
           <div className="flex items-center justify-between border-b px-4 py-2">
             <div>
               <h3 className="text-sm font-medium">Annotations</h3>
@@ -1006,7 +1006,7 @@ export function EvaluationRunner({ evaluation }: EvaluationRunnerProps) {
 
           {/* Annotation limit warning */}
           {showLimitWarning && (
-            <div className="bg-yellow-50 px-4 py-2 text-xs text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">
+            <div className="bg-tone-warning text-tone-warning-foreground px-4 py-2 text-xs">
               {remainingSlots} annotation slot{remainingSlots !== 1 ? 's' : ''} remaining (max{' '}
               {MAX_ANNOTATIONS}).
             </div>

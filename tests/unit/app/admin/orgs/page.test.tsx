@@ -57,7 +57,8 @@ describe('OrgsPage', () => {
     render(await OrgsPage());
 
     expect(vi.mocked(serverFetch).mock.calls[0][0]).toBe('/api/v1/admin/orgs');
-    expect(screen.getByRole('heading', { name: /Organisations/ })).toBeInTheDocument();
+    expect(screen.getByText(/Every organisation on this install/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Acme' })).toHaveAttribute(
       'href',
       `/admin/orgs/${ACME.id}`

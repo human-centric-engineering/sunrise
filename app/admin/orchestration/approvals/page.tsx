@@ -1,13 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { ApprovalsTabs } from '@/components/admin/orchestration/approvals-tabs';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
 import type { ExecutionListItem } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Approval Queue · AI Orchestration',
@@ -42,51 +41,41 @@ export default async function ApprovalQueuePage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Approval Queue</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Approval Queue{' '}
-          <FieldHelp
-            title="What is the approval queue?"
-            contentClassName="w-96 max-h-80 overflow-y-auto"
-          >
-            <p>
-              Workflows with a <strong>human_approval</strong> step pause execution and wait for an
-              admin to review and approve or reject before continuing.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              Lists all paused executions awaiting your decision. Expand a row to see context
-              (approval prompt, cost summary, previous steps, input data), then approve with
-              optional notes or reject with a required reason.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Approve vs Reject</p>
-            <p>
-              <strong>Approve</strong> resumes the workflow from the approval step. Add optional
-              notes for the audit trail.
-            </p>
-            <p className="mt-1">
-              <strong>Reject</strong> permanently cancels the execution with your reason recorded in
-              the error message. This cannot be undone.
-            </p>
-            <p className="text-foreground mt-2 font-medium">Sidebar badge</p>
-            <p>
-              The orange badge next to &quot;Approval Queue&quot; in the sidebar shows the number of
-              pending approvals. It refreshes on each page navigation.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Review and approve or reject paused workflow executions.
-        </p>
-      </header>
+      <PageHeader
+        description={<>Review and approve or reject paused workflow executions.</>}
+        help={{
+          title: 'What is the approval queue?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                Workflows with a <strong>human_approval</strong> step pause execution and wait for
+                an admin to review and approve or reject before continuing.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                Lists all paused executions awaiting your decision. Expand a row to see context
+                (approval prompt, cost summary, previous steps, input data), then approve with
+                optional notes or reject with a required reason.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Approve vs Reject</p>
+              <p>
+                <strong>Approve</strong> resumes the workflow from the approval step. Add optional
+                notes for the audit trail.
+              </p>
+              <p className="mt-1">
+                <strong>Reject</strong> permanently cancels the execution with your reason recorded
+                in the error message. This cannot be undone.
+              </p>
+              <p className="text-foreground mt-2 font-medium">Sidebar badge</p>
+              <p>
+                The orange badge next to &quot;Approval Queue&quot; in the sidebar shows the number
+                of pending approvals. It refreshes on each page navigation.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <ApprovalsTabs initialApprovals={approvals} initialMeta={meta} />
     </div>

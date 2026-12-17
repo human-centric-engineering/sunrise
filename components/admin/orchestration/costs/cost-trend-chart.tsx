@@ -66,10 +66,10 @@ interface PlotRow {
 }
 
 const TIER_COLOURS: Record<'budget' | 'mid' | 'frontier' | 'local', string> = {
-  budget: '#60a5fa', // blue-400
-  mid: '#34d399', // emerald-400
-  frontier: '#f472b6', // pink-400
-  local: '#a78bfa', // violet-400
+  budget: 'var(--color-category-1)',
+  mid: 'var(--color-category-8)',
+  frontier: 'var(--color-category-4)',
+  local: 'var(--color-category-2)',
 };
 
 /**

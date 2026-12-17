@@ -8,7 +8,6 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   Table,
   TableBody,
@@ -22,14 +21,6 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -41,13 +32,11 @@ import {
 } from '@/components/ui/alert-dialog';
 import {
   Search,
-  MoreHorizontal,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
   ChevronLeft,
   ChevronRight,
-  User,
   Edit,
   Trash2,
   UserPlus,
@@ -59,6 +48,7 @@ import type { PaginationMeta } from '@/types/api';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import { apiClient } from '@/lib/api/client';
 import { SaveError } from '@/components/forms/form-error';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { parseApiResponse } from '@/lib/api/parse-response';
@@ -85,7 +75,6 @@ export function UserTable({
   initialSortOrder = 'desc',
   hideInviteButton = false,
 }: UserTableProps) {
-  const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
   const [meta, setMeta] = useState(initialMeta);
   const [search, setSearch] = useState(initialSearch);
@@ -271,29 +260,61 @@ export function UserTable({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-          <Input
-            placeholder="Search users..."
-            value={search}
-            onChange={(e) => handleSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-        {!hideInviteButton && (
-          <Button asChild>
-            <Link href="/admin/users/invite">
-              <UserPlus className="mr-2 h-4 w-4" />
-              Invite User
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Users"
+        toolbar={
+          <div className="flex items-center justify-between gap-4">
+            <div className="relative max-w-sm flex-1">
+              <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+              <Input
+                placeholder="Search users..."
+                value={search}
+                onChange={(e) => handleSearch(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            {!hideInviteButton && (
+              <Button asChild>
+                <Link href="/admin/users/invite">
+                  <UserPlus className="mr-2 h-4 w-4" />
+                  Invite User
+                </Link>
+              </Button>
+            )}
+          </div>
+        }
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <p className="text-muted-foreground text-sm">
+              Showing {(meta.page - 1) * meta.limit + 1} to{' '}
+              {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} users
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(meta.page - 1)}
+                disabled={meta.page <= 1 || isLoading}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+              <span className="text-sm">
+                Page {meta.page} of {meta.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(meta.page + 1)}
+                disabled={meta.page >= meta.totalPages || isLoading}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        }
+      >
         <Table className="table-fixed">
           <TableHeader>
             <TableRow>
@@ -330,7 +351,7 @@ export function UserTable({
                   {renderSortIcon('createdAt')}
                 </Button>
               </TableHead>
-              <TableHead className="w-12 text-center">Actions</TableHead>
+              <TableHead className="w-24 text-center">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -374,7 +395,7 @@ export function UserTable({
                   </TableCell>
                   <TableCell className="text-center">
                     {user.emailVerified ? (
-                      <CheckCircle className="mx-auto h-4 w-4 text-green-500" />
+                      <CheckCircle className="text-tone-success-foreground mx-auto h-4 w-4" />
                     ) : (
                       <XCircle className="text-muted-foreground mx-auto h-4 w-4" />
                     )}
@@ -383,75 +404,37 @@ export function UserTable({
                     <ClientDate date={user.createdAt} />
                   </TableCell>
                   <TableCell className="text-center">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" className="h-8 w-8 p-0">
-                          <span className="sr-only">Open menu</span>
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => router.push(`/admin/users/${user.id}`)}>
-                          <User className="mr-2 h-4 w-4" />
-                          View Profile
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => router.push(`/admin/users/${user.id}/edit`)}
+                    {/* Visible buttons, not a ⋯ menu: editing is another page,
+                        and a link is never hidden behind an actions button
+                        (#1444). The name links to the profile. */}
+                    <div className="flex items-center justify-center gap-1">
+                      <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
+                        <Link
+                          href={`/admin/users/${user.id}/edit`}
+                          aria-label={`Edit ${user.name}`}
                         >
-                          <Edit className="mr-2 h-4 w-4" />
-                          Edit
-                        </DropdownMenuItem>
-                        {!user.erasureRequestedAt && (
-                          <DropdownMenuItem
-                            className="text-red-600"
-                            onClick={() => setDeleteUserId(user.id)}
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          <Edit className="h-4 w-4" aria-hidden />
+                        </Link>
+                      </Button>
+                      {!user.erasureRequestedAt && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-destructive h-8 w-8"
+                          aria-label={`Delete ${user.name}`}
+                          onClick={() => setDeleteUserId(user.id)}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
             )}
           </TableBody>
         </Table>
-      </div>
-
-      {/* Pagination */}
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          Showing {(meta.page - 1) * meta.limit + 1} to{' '}
-          {Math.min(meta.page * meta.limit, meta.total)} of {meta.total} users
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePageChange(meta.page - 1)}
-            disabled={meta.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {meta.page} of {meta.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => handlePageChange(meta.page + 1)}
-            disabled={meta.page >= meta.totalPages || isLoading}
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
+      </TableCard>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!deleteUserId} onOpenChange={deleteDialog.onOpenChange}>
@@ -483,7 +466,7 @@ export function UserTable({
                 <AlertDialogAction
                   {...deleteDialog.actionProps()}
                   onClick={(e) => deleteDialog.confirm(e, handleDelete)}
-                  className="bg-red-600 hover:bg-red-700"
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                 >
                   {isDeleting ? 'Deleting...' : 'Delete'}
                 </AlertDialogAction>

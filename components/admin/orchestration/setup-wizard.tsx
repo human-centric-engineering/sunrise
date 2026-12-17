@@ -689,9 +689,9 @@ function StepProvider({ draft, setDraft, onComplete }: StepProviderProps): React
   if (!anyKeyPresent) {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-3 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm dark:border-amber-900/50 dark:bg-amber-900/10">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning flex items-start gap-3 rounded-md border p-4 text-sm">
           <AlertTriangle
-            className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400"
+            className="text-tone-warning-foreground mt-0.5 h-5 w-5 shrink-0"
             aria-hidden="true"
           />
           <div className="space-y-2">
@@ -719,8 +719,8 @@ function StepProvider({ draft, setDraft, onComplete }: StepProviderProps): React
   if (hasExisting) {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-3 rounded-md border border-green-200 bg-green-50 p-4 text-sm dark:border-green-900/50 dark:bg-green-900/10">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700 dark:text-green-400" />
+        <div className="border-tone-success-foreground/30 bg-tone-success flex items-start gap-3 rounded-md border p-4 text-sm">
+          <CheckCircle2 className="text-tone-success-foreground mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <div className="font-medium">You already have a provider configured.</div>
             <p className="text-muted-foreground mt-1 text-xs">
@@ -759,7 +759,7 @@ function StepProvider({ draft, setDraft, onComplete }: StepProviderProps): React
                 className="hover:bg-muted/40 flex w-full items-start gap-3 rounded-md border p-3 text-left transition-colors disabled:opacity-50"
               >
                 <CheckCircle2
-                  className="mt-0.5 h-4 w-4 shrink-0 text-green-600 dark:text-green-400"
+                  className="text-tone-success-foreground mt-0.5 h-4 w-4 shrink-0"
                   aria-hidden="true"
                 />
                 <div className="flex-1 space-y-1.5">
@@ -971,7 +971,7 @@ function DetectionCardPreview({ row }: { row: DetectionRow }): React.ReactElemen
       )}
 
       {noEmbedding && (
-        <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+        <div className="text-tone-warning-foreground flex items-start gap-1.5">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {row.name} doesn&apos;t offer embeddings — knowledge-base search needs a separate
@@ -981,7 +981,7 @@ function DetectionCardPreview({ row }: { row: DetectionRow }): React.ReactElemen
       )}
 
       {noChat && (
-        <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+        <div className="text-tone-warning-foreground flex items-start gap-1.5">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {row.name} is embeddings-only — agent conversations need a separate chat provider.
@@ -1378,7 +1378,7 @@ function StepSmokeTest({ onNext }: StepSmokeTestProps): React.ReactElement {
   if (providers.length === 0) {
     return (
       <div className="space-y-4">
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/10 dark:text-amber-200">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border p-3 text-sm">
           <p className="font-medium">No active providers found.</p>
           <p className="mt-1 text-xs">
             Go back and configure a provider before running the smoke test.
@@ -1398,7 +1398,7 @@ function StepSmokeTest({ onNext }: StepSmokeTestProps): React.ReactElement {
       </p>
 
       {!chatModel && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/10 dark:text-amber-200">
+        <div className="border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground rounded-md border p-3 text-xs">
           No default chat model is set. Go back to step 2 and pick one before running the test.
         </div>
       )}
@@ -1421,7 +1421,7 @@ function StepSmokeTest({ onNext }: StepSmokeTestProps): React.ReactElement {
                     {result.status === 'ok' && typeof result.latencyMs === 'number' && (
                       <>
                         {' · '}
-                        <span className="text-green-700 dark:text-green-400">
+                        <span className="text-tone-success-foreground">
                           {result.latencyMs}ms round-trip
                         </span>
                       </>
@@ -1470,7 +1470,7 @@ function SmokeTestStatusIcon({ status }: { status: TestStatus }): React.ReactEle
   if (status === 'ok') {
     return (
       <CheckCircle2
-        className="mt-0.5 h-4 w-4 shrink-0 text-green-600 dark:text-green-400"
+        className="text-tone-success-foreground mt-0.5 h-4 w-4 shrink-0"
         aria-label="Test passed"
       />
     );
@@ -1506,8 +1506,8 @@ function SmokeTestStatusIcon({ status }: { status: TestStatus }): React.ReactEle
 export function StepDone() {
   return (
     <div className="space-y-4">
-      <div className="flex items-start gap-3 rounded-md border border-green-200 bg-green-50 p-4 text-sm dark:border-green-900/50 dark:bg-green-900/10">
-        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-700 dark:text-green-400" />
+      <div className="border-tone-success-foreground/30 bg-tone-success flex items-start gap-3 rounded-md border p-4 text-sm">
+        <CheckCircle2 className="text-tone-success-foreground mt-0.5 h-5 w-5 shrink-0" />
         <div>
           <div className="font-medium">You&apos;re set up.</div>
           <p className="text-muted-foreground mt-1 text-xs">

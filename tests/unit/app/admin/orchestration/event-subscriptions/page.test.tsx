@@ -84,7 +84,7 @@ describe('EventSubscriptionsPage (list)', () => {
     expect(metadata.title).toBe('Event Subscriptions · AI Orchestration');
   });
 
-  it('renders the header, breadcrumb, and WebhooksTable on a successful fetch', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     const webhooks = [
       {
         id: 'wh_1',
@@ -103,12 +103,9 @@ describe('EventSubscriptionsPage (list)', () => {
     const ui = await EventSubscriptionsPage();
     render(ui);
 
-    // "Event Subscriptions" appears in both the breadcrumb and the
-    // heading; assert on the h1 specifically.
-    expect(
-      screen.getByRole('heading', { level: 1, name: /Event Subscriptions/ })
-    ).toBeInTheDocument();
-    expect(screen.getByText('AI Orchestration')).toBeInTheDocument();
+    // The header strip names the page and holds the trail (#1444).
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByText('AI Orchestration')).not.toBeInTheDocument();
     const table = screen.getByTestId('webhooks-table');
     expect(table.getAttribute('data-webhooks')).toBe(JSON.stringify(webhooks));
   });

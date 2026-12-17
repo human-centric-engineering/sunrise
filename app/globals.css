@@ -32,6 +32,35 @@
   --color-card-foreground: #0a0a0a;
   --color-popover: #ffffff;
   --color-popover-foreground: #0a0a0a;
+  /* The admin page parts (components/admin/page-parts/, #1444): the tint the
+     admin pages sit on, so a card stands out from it, and the four status
+     tones. Each tone is a band (`bg-tone-*`) and the text, icon or dot drawn on
+     it or on a card (`text-tone-*-foreground`, `bg-tone-*-foreground`). A fork
+     restyles them per surface in app/brand-theme.css and edits no page. */
+  --color-canvas: #f8fafc;
+  --color-tone-info: #eff6ff;
+  --color-tone-info-foreground: #1e40af;
+  --color-tone-success: #f0fdf4;
+  --color-tone-success-foreground: #15803d;
+  --color-tone-warning: #fffbeb;
+  --color-tone-warning-foreground: #92400e;
+  --color-tone-danger: #fef2f2;
+  --color-tone-danger-foreground: #b91c1c;
+  /* Category colours (#1444): for things told apart by colour, not judged by
+     it: step types, model capabilities, chart series, document clusters. Each
+     is one colour, drawn solid (`bg-category-1`), as text (`text-category-1`)
+     or as a band (`bg-category-1/15`). A fork reorders or recolours them in
+     app/brand-theme.css. Their order is their default hue: blue, purple,
+     teal, rose, orange, indigo, amber, emerald, yellow. */
+  --color-category-1: #0369a1;
+  --color-category-2: #7e22ce;
+  --color-category-3: #0f766e;
+  --color-category-4: #be123c;
+  --color-category-5: #c2410c;
+  --color-category-6: #4338ca;
+  --color-category-7: #b45309;
+  --color-category-8: #047857;
+  --color-category-9: #a16207;
 }
 
 @layer base {
@@ -56,6 +85,24 @@
     --color-card-foreground: #f9fafb;
     --color-popover: #0a0a0a;
     --color-popover-foreground: #f9fafb;
+    --color-canvas: #000000;
+    --color-tone-info: #172554;
+    --color-tone-info-foreground: #bfdbfe;
+    --color-tone-success: #052e16;
+    --color-tone-success-foreground: #86efac;
+    --color-tone-warning: #451a03;
+    --color-tone-warning-foreground: #fde68a;
+    --color-tone-danger: #450a0a;
+    --color-tone-danger-foreground: #fca5a5;
+    --color-category-1: #38bdf8;
+    --color-category-2: #c084fc;
+    --color-category-3: #2dd4bf;
+    --color-category-4: #fb7185;
+    --color-category-5: #fb923c;
+    --color-category-6: #818cf8;
+    --color-category-7: #fbbf24;
+    --color-category-8: #34d399;
+    --color-category-9: #facc15;
   }
 }
 

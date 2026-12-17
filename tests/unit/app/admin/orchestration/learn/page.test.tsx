@@ -328,16 +328,13 @@ describe('LearnPage', () => {
   });
 
   describe('happy path (continued)', () => {
-    it('renders the heading and breadcrumb back to AI Orchestration', async () => {
+    it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
       wireFetches();
 
       render(await LearnPage({ searchParams: Promise.resolve({}) }));
 
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/learning/i);
-      expect(screen.getByRole('link', { name: 'AI Orchestration' })).toHaveAttribute(
-        'href',
-        '/admin/orchestration'
-      );
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
     });
 
     it('renders the Antonio Gullí attribution line', async () => {

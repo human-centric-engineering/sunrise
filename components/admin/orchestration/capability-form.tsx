@@ -32,7 +32,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { z } from 'zod';
-import { Check, Info, Loader2, Plus, Save, Shield, Trash2 } from 'lucide-react';
+import { Check, Loader2, Plus, Save, Shield, Trash2 } from 'lucide-react';
+import { Note } from '@/components/admin/page-parts/note';
 import type { FieldErrors } from 'react-hook-form';
 
 import { SaveError } from '@/components/forms/form-error';
@@ -70,6 +71,7 @@ import { useTimeout } from '@/lib/hooks/use-timeout';
 import type { AiCapability } from '@/types/prisma';
 import { agentCount, OtherOrgUsage } from '@/components/admin/orchestration/other-org-usage';
 import { LoadFailedNotice } from '@/components/admin/load-failed-notice';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 /**
  * Narrow an untrusted JSON blob (API response or Prisma JSON field) to a
@@ -1083,13 +1085,10 @@ export function CapabilityForm({
       className="space-y-6"
     >
       {/* Sticky action bar, with the save error under it so it stays in view */}
-      <div className="bg-background/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
+      <div className="bg-canvas/95 sticky top-0 z-10 -mx-2 space-y-2 border-b px-2 py-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-semibold">
-                {isEdit ? capability?.name : 'New capability'}
-              </h1>
               {isEdit && capability?.isSystem && (
                 <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[10px] font-medium">
                   <Shield className="h-3 w-3" />
@@ -1145,8 +1144,7 @@ export function CapabilityForm({
       {!isEdit && <CliAuthoringHint resource="capabilities" />}
 
       {isEdit && capability?.isSystem && (
-        <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700 dark:border-blue-800 dark:bg-blue-950/20 dark:text-blue-300">
-          <Info className="h-4 w-4 shrink-0" />
+        <Note>
           <span>
             This is a system capability, seeded from code. It cannot be deleted or deactivated, and
             changes to its <strong>slug</strong>, <strong>function definition</strong>,{' '}
@@ -1154,7 +1152,7 @@ export function CapabilityForm({
             re-seed would overwrite them. Name, description, category, rate limit, approval settings
             and execution config are yours to edit.
           </span>
-        </div>
+        </Note>
       )}
 
       <Tabs value={tab} onValueChange={setTab} className="w-full">
@@ -1181,638 +1179,666 @@ export function CapabilityForm({
         </TabsList>
 
         {/* ================= TAB 1 — BASIC ================= */}
-        <TabsContent value="basic" className="space-y-4 pt-4">
-          <div className="grid gap-2">
-            <Label htmlFor="name">
-              Name{' '}
-              <FieldHelp title="Capability name">
-                A human-readable label shown in the admin list and when attaching capabilities to
-                agents. For example, &quot;Search knowledge base&quot; or &quot;Create support
-                ticket&quot;.
-              </FieldHelp>
-            </Label>
-            <Input id="name" {...register('name')} placeholder="Search knowledge base" />
-            {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="slug">
-              Slug{' '}
-              <FieldHelp title="URL-safe identifier">
-                <p>
-                  A permanent ID for this capability, used in URLs, when attaching it to agents, and{' '}
-                  <strong>as the tool name the AI calls</strong> — the Function name on the Function
-                  tab mirrors it.
-                </p>
-                <p>
-                  Auto-generated from the name. Lowercase letters and numbers, separated by
-                  underscores or hyphens; underscores are conventional for tool names. Cannot be
-                  changed after creation.
-                </p>
-              </FieldHelp>
-            </Label>
-            <Input
-              id="slug"
-              {...register('slug')}
-              onChange={(e) => {
-                setSlugTouched(true);
-                setValue('slug', e.target.value, { shouldValidate: true });
-              }}
-              disabled={isEdit}
-              className="font-mono"
-              placeholder="search_knowledge_base"
-            />
-            {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
-            {isEdit && (
-              <p className="text-muted-foreground text-xs">
-                Slug cannot be changed after creation.
-              </p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="description">
-              Description{' '}
-              <FieldHelp title="What this capability does">
-                A short summary for other admins in this list. This is separate from the function
-                description on the next tab (which the AI reads) — but it helps to keep both
-                aligned.
-              </FieldHelp>
-            </Label>
-            <Textarea
-              id="description"
-              rows={5}
-              {...register('description')}
-              placeholder="Semantic search over the agentic patterns knowledge base."
-            />
-            {errors.description && (
-              <p className="text-destructive text-xs">{errors.description.message}</p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="category">
-              Category{' '}
-              <FieldHelp title="Grouping tag">
-                Free-text category used to group capabilities on the list page. Pick an existing
-                category or create a new one. Default: empty.
-              </FieldHelp>
-            </Label>
-            {categoryIsNew ? (
-              <div className="flex gap-2">
-                <Input
-                  id="category"
-                  value={currentCategory}
-                  onChange={(e) => setValue('category', e.target.value, { shouldValidate: true })}
-                  placeholder="knowledge"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setCategoryIsNew(false);
-                    setValue('category', '', { shouldValidate: true });
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Select
-                value={currentCategory || undefined}
-                onValueChange={(v) => {
-                  if (v === NEW_CATEGORY) {
-                    setCategoryIsNew(true);
-                    setValue('category', '', { shouldValidate: false });
-                  } else {
-                    setValue('category', v, { shouldValidate: true });
-                  }
-                }}
-              >
-                <SelectTrigger id="category">
-                  <SelectValue placeholder="Pick a category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableCategories.map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {c}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={NEW_CATEGORY}>+ New category…</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-            {errors.category && (
-              <p className="text-destructive text-xs">{errors.category.message}</p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="metadata">
-              Metadata (JSON, optional){' '}
-              <FieldHelp title="Custom key-value data" contentClassName="w-80">
-                Arbitrary key-value pairs for tagging or external system references (e.g. external
-                IDs, feature flags, notes). Values must be strings, numbers, booleans, or null.
-                Maximum 100 keys. Leave empty if not needed.
-              </FieldHelp>
-            </Label>
-            <Textarea
-              id="metadata"
-              className="font-mono text-sm"
-              rows={4}
-              placeholder='{ "team": "platform", "priority": "high" }'
-              value={metadataText}
-              onChange={(e) => handleMetadataChange(e.target.value)}
-            />
-            {metadataError && <p className="text-destructive text-xs">{metadataError}</p>}
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="isActive">
-                Active{' '}
-                <FieldHelp title="Is this capability available?">
-                  Inactive capabilities are not offered to agents on new chats. Execution history is
-                  preserved. Default: on.
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                Toggle off to retire without deleting.
-              </p>
-            </div>
-            <Switch
-              id="isActive"
-              checked={currentIsActive}
-              onCheckedChange={(v) => setValue('isActive', v)}
-              disabled={isEdit && capability?.isSystem}
-            />
-          </div>
-        </TabsContent>
-
-        {/* ================= TAB 2 — FUNCTION DEFINITION ================= */}
-        <TabsContent value="function" className="space-y-4 pt-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <Label>
-                Function definition{' '}
-                <FieldHelp title="What is this?" contentClassName="w-96 max-h-80 overflow-y-auto">
-                  <p>
-                    This tells the AI what your capability does and what information it needs. Think
-                    of it like a form: you give the capability a name, a description the AI reads to
-                    decide when to use it, and a list of parameters (the inputs it expects).
-                  </p>
-                  <p className="mt-2">
-                    For example, a &quot;search knowledge base&quot; capability might need a{' '}
-                    <code>query</code> parameter (the search text) and an optional{' '}
-                    <code>limit</code> parameter (how many results to return).
-                  </p>
-                  <p className="text-foreground mt-2 font-medium">Two editing modes</p>
-                  <p>
-                    <strong>Builder</strong> — a simple form where you add parameters one by one.
-                    Best for most capabilities.
-                    <br />
-                    <strong>JSON Editor</strong> — edit the raw schema directly. Use this only if
-                    you need advanced features like nested objects or enums.
-                  </p>
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-xs">
-                Describe what this capability does and what inputs it needs, so the AI knows when
-                and how to call it.
-              </p>
-            </div>
-            <div className="flex gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant={fnMode === 'visual' ? 'default' : 'outline'}
-                disabled={visualDisabled && fnMode === 'json'}
-                onClick={() => {
-                  if (fnMode === 'visual') return;
-                  switchToVisualMode();
-                }}
-              >
-                Builder
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={fnMode === 'json' ? 'default' : 'outline'}
-                onClick={() => {
-                  if (fnMode === 'json') return;
-                  switchToJsonMode();
-                }}
-              >
-                JSON Editor
-              </Button>
-            </div>
-          </div>
-
-          {visualDisabled && (
-            <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-              <span>
-                This schema has features the Builder can&apos;t represent (nested objects, enums,
-                etc.). Simplify the schema to switch back, or stay in JSON mode to edit.
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="shrink-0"
-                onClick={() => {
-                  // Land any pending JSON parse first — this is a mode switch
-                  // like the other two, and was the only one still leaving the
-                  // timer armed. It would fire after the reset had emptied the
-                  // table, restoring the discarded definition into `parsedFn`
-                  // and the merge baseline while Builder mode stayed on screen
-                  // showing no parameters.
-                  flushPendingJson();
-                  let parsed: Record<string, unknown> = {};
-                  try {
-                    parsed = JSON.parse(jsonText || '{}') as Record<string, unknown>;
-                  } catch {
-                    // Fall through with empty
-                  }
-                  // `fnName` keeps mirroring the slug — see switchToVisualMode.
-                  setFnDescription(
-                    typeof parsed.description === 'string' ? parsed.description : ''
-                  );
-                  setRows([]);
-                  setVisualDisabled(false);
-                  setFnMode('visual');
-                }}
-              >
-                Reset to Builder
-              </Button>
-            </div>
-          )}
-
-          {fnMode === 'visual' ? (
+        <TabsContent value="basic" className="pt-4">
+          <SectionCard as="div">
             <div className="space-y-4">
               <div className="grid gap-2">
-                <Label htmlFor="fnName">
-                  Function name{' '}
-                  <FieldHelp title="Function name">
+                <Label htmlFor="name">
+                  Name{' '}
+                  <FieldHelp title="Capability name">
+                    A human-readable label shown in the admin list and when attaching capabilities
+                    to agents. For example, &quot;Search knowledge base&quot; or &quot;Create
+                    support ticket&quot;.
+                  </FieldHelp>
+                </Label>
+                <Input id="name" {...register('name')} placeholder="Search knowledge base" />
+                {errors.name && <p className="text-destructive text-xs">{errors.name.message}</p>}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="slug">
+                  Slug{' '}
+                  <FieldHelp title="URL-safe identifier">
                     <p>
-                      The machine-readable identifier the AI uses to call this capability.{' '}
-                      <strong>Always the same as the slug</strong>, so edit it on the Basics tab.
+                      A permanent ID for this capability, used in URLs, when attaching it to agents,
+                      and <strong>as the tool name the AI calls</strong> — the Function name on the
+                      Function tab mirrors it.
                     </p>
                     <p>
-                      It has to match: when a model calls a tool, the platform looks the capability
-                      up by the name it emitted. If the two could differ, a capability would be
-                      permission-checked as one tool and executed as another.
+                      Auto-generated from the name. Lowercase letters and numbers, separated by
+                      underscores or hyphens; underscores are conventional for tool names. Cannot be
+                      changed after creation.
                     </p>
                   </FieldHelp>
                 </Label>
                 <Input
-                  id="fnName"
-                  value={fnName}
-                  readOnly
-                  aria-describedby="fnName-hint"
+                  id="slug"
+                  {...register('slug')}
+                  onChange={(e) => {
+                    setSlugTouched(true);
+                    setValue('slug', e.target.value, { shouldValidate: true });
+                  }}
+                  disabled={isEdit}
+                  className="font-mono"
                   placeholder="search_knowledge_base"
-                  className="bg-muted font-mono"
                 />
-                <p id="fnName-hint" className="text-muted-foreground text-xs">
-                  Mirrors the slug.
-                </p>
+                {errors.slug && <p className="text-destructive text-xs">{errors.slug.message}</p>}
+                {isEdit && (
+                  <p className="text-muted-foreground text-xs">
+                    Slug cannot be changed after creation.
+                  </p>
+                )}
               </div>
+
               <div className="grid gap-2">
-                <Label htmlFor="fnDesc">
-                  Function description{' '}
-                  <FieldHelp title="Function description">
-                    A plain-English sentence the AI reads to decide when this capability is
-                    relevant. Be specific — e.g. &quot;Search the help docs knowledge base and
-                    return matching articles&quot; rather than &quot;Search stuff&quot;.
+                <Label htmlFor="description">
+                  Description{' '}
+                  <FieldHelp title="What this capability does">
+                    A short summary for other admins in this list. This is separate from the
+                    function description on the next tab (which the AI reads) — but it helps to keep
+                    both aligned.
                   </FieldHelp>
                 </Label>
                 <Textarea
-                  id="fnDesc"
-                  rows={4}
-                  value={fnDescription}
-                  onChange={(e) => setFnDescription(e.target.value)}
-                  placeholder="Search the help docs knowledge base and return matching articles."
-                  className="min-h-20 resize-y"
+                  id="description"
+                  rows={5}
+                  {...register('description')}
+                  placeholder="Semantic search over the agentic patterns knowledge base."
                 />
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>
-                    Parameters{' '}
-                    <FieldHelp title="What are parameters?">
-                      Parameters are the inputs your capability needs when the AI calls it. For
-                      example, a search capability needs a <code>query</code> parameter. Mark a
-                      parameter as &quot;Required&quot; if the AI must always provide it.
-                    </FieldHelp>
-                  </Label>
-                  <Button type="button" size="sm" variant="outline" onClick={addRow}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    Add parameter
-                  </Button>
-                </div>
-                {rows.length === 0 ? (
-                  <p className="text-muted-foreground text-sm italic">
-                    No parameters defined yet. Click &quot;Add parameter&quot; to describe the
-                    inputs this capability needs.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="text-muted-foreground grid grid-cols-[1fr_120px_2fr_80px_40px] gap-2 px-2 text-[10px] font-medium tracking-wide uppercase">
-                      <span>Name</span>
-                      <span>Type</span>
-                      <span>Description</span>
-                      <span>Required</span>
-                      <span />
-                    </div>
-                    {rows.map((row, idx) => (
-                      <div
-                        key={idx}
-                        className="grid grid-cols-[1fr_120px_2fr_80px_40px] items-center gap-2 rounded-md border p-2"
-                      >
-                        <Input
-                          placeholder="name"
-                          value={row.name}
-                          onChange={(e) => updateRow(idx, { name: e.target.value })}
-                          className="font-mono"
-                        />
-                        <Select
-                          value={row.type}
-                          onValueChange={(v) => updateRow(idx, { type: v as ParameterRow['type'] })}
-                        >
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="string">string</SelectItem>
-                            <SelectItem value="number">number</SelectItem>
-                            <SelectItem value="boolean">boolean</SelectItem>
-                            <SelectItem value="object">object</SelectItem>
-                            <SelectItem value="array">array</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <Input
-                          placeholder="description"
-                          value={row.description}
-                          onChange={(e) => updateRow(idx, { description: e.target.value })}
-                        />
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            checked={row.required}
-                            onCheckedChange={(v) => updateRow(idx, { required: v })}
-                            aria-label="Required"
-                          />
-                          <span className="sr-only">Required</span>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeRow(idx)}
-                          aria-label="Remove parameter"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
+                {errors.description && (
+                  <p className="text-destructive text-xs">{errors.description.message}</p>
                 )}
               </div>
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              <Label htmlFor="fnJson">JSON editor</Label>
-              <Textarea
-                id="fnJson"
-                rows={20}
-                value={jsonText}
-                onChange={(e) => handleJsonChange(e.target.value)}
-                className="font-mono text-xs"
-              />
-              {jsonError && <p className="text-destructive text-xs">{jsonError}</p>}
-            </div>
-          )}
 
-          {/* Live preview — always visible */}
-          <div>
-            <Label>
-              Live preview{' '}
-              <FieldHelp title="What is this?">
-                This is the machine-readable version of your function definition — the exact data
-                the AI receives. You don&apos;t need to edit this directly; it updates automatically
-                as you fill in the fields above.
-              </FieldHelp>
-            </Label>
-            <pre className="bg-muted mt-1 max-h-64 overflow-auto rounded-md border p-3 text-xs">
-              {parsedFn ? JSON.stringify(parsedFn, null, 2) : '(empty)'}
-            </pre>
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="category">
+                  Category{' '}
+                  <FieldHelp title="Grouping tag">
+                    Free-text category used to group capabilities on the list page. Pick an existing
+                    category or create a new one. Default: empty.
+                  </FieldHelp>
+                </Label>
+                {categoryIsNew ? (
+                  <div className="flex gap-2">
+                    <Input
+                      id="category"
+                      value={currentCategory}
+                      onChange={(e) =>
+                        setValue('category', e.target.value, { shouldValidate: true })
+                      }
+                      placeholder="knowledge"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setCategoryIsNew(false);
+                        setValue('category', '', { shouldValidate: true });
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Select
+                    value={currentCategory || undefined}
+                    onValueChange={(v) => {
+                      if (v === NEW_CATEGORY) {
+                        setCategoryIsNew(true);
+                        setValue('category', '', { shouldValidate: false });
+                      } else {
+                        setValue('category', v, { shouldValidate: true });
+                      }
+                    }}
+                  >
+                    <SelectTrigger id="category">
+                      <SelectValue placeholder="Pick a category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableCategories.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={NEW_CATEGORY}>+ New category…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+                {errors.category && (
+                  <p className="text-destructive text-xs">{errors.category.message}</p>
+                )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="metadata">
+                  Metadata (JSON, optional){' '}
+                  <FieldHelp title="Custom key-value data" contentClassName="w-80">
+                    Arbitrary key-value pairs for tagging or external system references (e.g.
+                    external IDs, feature flags, notes). Values must be strings, numbers, booleans,
+                    or null. Maximum 100 keys. Leave empty if not needed.
+                  </FieldHelp>
+                </Label>
+                <Textarea
+                  id="metadata"
+                  className="font-mono text-sm"
+                  rows={4}
+                  placeholder='{ "team": "platform", "priority": "high" }'
+                  value={metadataText}
+                  onChange={(e) => handleMetadataChange(e.target.value)}
+                />
+                {metadataError && <p className="text-destructive text-xs">{metadataError}</p>}
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="isActive">
+                    Active{' '}
+                    <FieldHelp title="Is this capability available?">
+                      Inactive capabilities are not offered to agents on new chats. Execution
+                      history is preserved. Default: on.
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    Toggle off to retire without deleting.
+                  </p>
+                </div>
+                <Switch
+                  id="isActive"
+                  checked={currentIsActive}
+                  onCheckedChange={(v) => setValue('isActive', v)}
+                  disabled={isEdit && capability?.isSystem}
+                />
+              </div>
+            </div>
+          </SectionCard>
+        </TabsContent>
+
+        {/* ================= TAB 2 — FUNCTION DEFINITION ================= */}
+        <TabsContent value="function" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label>
+                    Function definition{' '}
+                    <FieldHelp
+                      title="What is this?"
+                      contentClassName="w-96 max-h-80 overflow-y-auto"
+                    >
+                      <p>
+                        This tells the AI what your capability does and what information it needs.
+                        Think of it like a form: you give the capability a name, a description the
+                        AI reads to decide when to use it, and a list of parameters (the inputs it
+                        expects).
+                      </p>
+                      <p className="mt-2">
+                        For example, a &quot;search knowledge base&quot; capability might need a{' '}
+                        <code>query</code> parameter (the search text) and an optional{' '}
+                        <code>limit</code> parameter (how many results to return).
+                      </p>
+                      <p className="text-foreground mt-2 font-medium">Two editing modes</p>
+                      <p>
+                        <strong>Builder</strong> — a simple form where you add parameters one by
+                        one. Best for most capabilities.
+                        <br />
+                        <strong>JSON Editor</strong> — edit the raw schema directly. Use this only
+                        if you need advanced features like nested objects or enums.
+                      </p>
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-xs">
+                    Describe what this capability does and what inputs it needs, so the AI knows
+                    when and how to call it.
+                  </p>
+                </div>
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={fnMode === 'visual' ? 'default' : 'outline'}
+                    disabled={visualDisabled && fnMode === 'json'}
+                    onClick={() => {
+                      if (fnMode === 'visual') return;
+                      switchToVisualMode();
+                    }}
+                  >
+                    Builder
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={fnMode === 'json' ? 'default' : 'outline'}
+                    onClick={() => {
+                      if (fnMode === 'json') return;
+                      switchToJsonMode();
+                    }}
+                  >
+                    JSON Editor
+                  </Button>
+                </div>
+              </div>
+
+              {visualDisabled && (
+                <div className="border-tone-warning-foreground/40 bg-tone-warning flex items-start justify-between gap-3 rounded-md border p-3 text-sm">
+                  <span>
+                    This schema has features the Builder can&apos;t represent (nested objects,
+                    enums, etc.). Simplify the schema to switch back, or stay in JSON mode to edit.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => {
+                      // Land any pending JSON parse first — this is a mode switch
+                      // like the other two, and was the only one still leaving the
+                      // timer armed. It would fire after the reset had emptied the
+                      // table, restoring the discarded definition into `parsedFn`
+                      // and the merge baseline while Builder mode stayed on screen
+                      // showing no parameters.
+                      flushPendingJson();
+                      let parsed: Record<string, unknown> = {};
+                      try {
+                        parsed = JSON.parse(jsonText || '{}') as Record<string, unknown>;
+                      } catch {
+                        // Fall through with empty
+                      }
+                      // `fnName` keeps mirroring the slug — see switchToVisualMode.
+                      setFnDescription(
+                        typeof parsed.description === 'string' ? parsed.description : ''
+                      );
+                      setRows([]);
+                      setVisualDisabled(false);
+                      setFnMode('visual');
+                    }}
+                  >
+                    Reset to Builder
+                  </Button>
+                </div>
+              )}
+
+              {fnMode === 'visual' ? (
+                <div className="space-y-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="fnName">
+                      Function name{' '}
+                      <FieldHelp title="Function name">
+                        <p>
+                          The machine-readable identifier the AI uses to call this capability.{' '}
+                          <strong>Always the same as the slug</strong>, so edit it on the Basics
+                          tab.
+                        </p>
+                        <p>
+                          It has to match: when a model calls a tool, the platform looks the
+                          capability up by the name it emitted. If the two could differ, a
+                          capability would be permission-checked as one tool and executed as
+                          another.
+                        </p>
+                      </FieldHelp>
+                    </Label>
+                    <Input
+                      id="fnName"
+                      value={fnName}
+                      readOnly
+                      aria-describedby="fnName-hint"
+                      placeholder="search_knowledge_base"
+                      className="bg-muted font-mono"
+                    />
+                    <p id="fnName-hint" className="text-muted-foreground text-xs">
+                      Mirrors the slug.
+                    </p>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="fnDesc">
+                      Function description{' '}
+                      <FieldHelp title="Function description">
+                        A plain-English sentence the AI reads to decide when this capability is
+                        relevant. Be specific — e.g. &quot;Search the help docs knowledge base and
+                        return matching articles&quot; rather than &quot;Search stuff&quot;.
+                      </FieldHelp>
+                    </Label>
+                    <Textarea
+                      id="fnDesc"
+                      rows={4}
+                      value={fnDescription}
+                      onChange={(e) => setFnDescription(e.target.value)}
+                      placeholder="Search the help docs knowledge base and return matching articles."
+                      className="min-h-20 resize-y"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label>
+                        Parameters{' '}
+                        <FieldHelp title="What are parameters?">
+                          Parameters are the inputs your capability needs when the AI calls it. For
+                          example, a search capability needs a <code>query</code> parameter. Mark a
+                          parameter as &quot;Required&quot; if the AI must always provide it.
+                        </FieldHelp>
+                      </Label>
+                      <Button type="button" size="sm" variant="outline" onClick={addRow}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Add parameter
+                      </Button>
+                    </div>
+                    {rows.length === 0 ? (
+                      <p className="text-muted-foreground text-sm italic">
+                        No parameters defined yet. Click &quot;Add parameter&quot; to describe the
+                        inputs this capability needs.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="text-muted-foreground grid grid-cols-[1fr_120px_2fr_80px_40px] gap-2 px-2 text-[10px] font-medium tracking-wide uppercase">
+                          <span>Name</span>
+                          <span>Type</span>
+                          <span>Description</span>
+                          <span>Required</span>
+                          <span />
+                        </div>
+                        {rows.map((row, idx) => (
+                          <div
+                            key={idx}
+                            className="grid grid-cols-[1fr_120px_2fr_80px_40px] items-center gap-2 rounded-md border p-2"
+                          >
+                            <Input
+                              placeholder="name"
+                              value={row.name}
+                              onChange={(e) => updateRow(idx, { name: e.target.value })}
+                              className="font-mono"
+                            />
+                            <Select
+                              value={row.type}
+                              onValueChange={(v) =>
+                                updateRow(idx, { type: v as ParameterRow['type'] })
+                              }
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="string">string</SelectItem>
+                                <SelectItem value="number">number</SelectItem>
+                                <SelectItem value="boolean">boolean</SelectItem>
+                                <SelectItem value="object">object</SelectItem>
+                                <SelectItem value="array">array</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <Input
+                              placeholder="description"
+                              value={row.description}
+                              onChange={(e) => updateRow(idx, { description: e.target.value })}
+                            />
+                            <div className="flex items-center gap-2">
+                              <Switch
+                                checked={row.required}
+                                onCheckedChange={(v) => updateRow(idx, { required: v })}
+                                aria-label="Required"
+                              />
+                              <span className="sr-only">Required</span>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => removeRow(idx)}
+                              aria-label="Remove parameter"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  <Label htmlFor="fnJson">JSON editor</Label>
+                  <Textarea
+                    id="fnJson"
+                    rows={20}
+                    value={jsonText}
+                    onChange={(e) => handleJsonChange(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                  {jsonError && <p className="text-destructive text-xs">{jsonError}</p>}
+                </div>
+              )}
+
+              {/* Live preview — always visible */}
+              <div>
+                <Label>
+                  Live preview{' '}
+                  <FieldHelp title="What is this?">
+                    This is the machine-readable version of your function definition — the exact
+                    data the AI receives. You don&apos;t need to edit this directly; it updates
+                    automatically as you fill in the fields above.
+                  </FieldHelp>
+                </Label>
+                <pre className="bg-muted mt-1 max-h-64 overflow-auto rounded-md border p-3 text-xs">
+                  {parsedFn ? JSON.stringify(parsedFn, null, 2) : '(empty)'}
+                </pre>
+              </div>
+            </div>
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 3 — EXECUTION ================= */}
-        <TabsContent value="execution" className="space-y-4 pt-4">
-          <div className="grid gap-2">
-            <Label htmlFor="executionType">
-              Execution type{' '}
-              <FieldHelp
-                title="How the capability runs"
-                contentClassName="w-96 max-h-80 overflow-y-auto"
-              >
-                <p>
-                  This controls where and how the capability&apos;s code actually runs when the AI
-                  triggers it.
-                </p>
-                <p className="mt-2">
-                  <strong>Internal</strong> — built-in code that runs inside this application.
-                  Choose this for capabilities backed by TypeScript classes in the codebase, like
-                  searching the knowledge base or estimating costs. You enter the name of the code
-                  class (e.g. <code>SearchKnowledgeCapability</code>).
-                </p>
-                <p className="mt-2">
-                  <strong>API</strong> — sends a request to an external web service and waits for
-                  the response. Choose this for synchronous calls where you need data back — for
-                  example, calling a CRM to look up a customer, or querying a weather service. You
-                  enter the full URL (e.g. <code>https://api.example.com/lookup</code>).
-                </p>
-                <p className="mt-2">
-                  <strong>Webhook</strong> — sends a request to an external URL but does{' '}
-                  <em>not</em> wait for a reply. Choose this for fire-and-forget notifications where
-                  you don&apos;t need a response — for example, posting a message to Slack or
-                  starting a background job. The AI continues the conversation immediately.
-                </p>
-              </FieldHelp>
-            </Label>
-            <Select
-              value={currentExecutionType}
-              onValueChange={(v) =>
-                setValue('executionType', v as 'internal' | 'api' | 'webhook', {
-                  shouldValidate: true,
-                })
-              }
-            >
-              <SelectTrigger id="executionType">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="internal">internal — TypeScript class</SelectItem>
-                <SelectItem value="api">api — HTTP endpoint</SelectItem>
-                <SelectItem value="webhook">webhook — fire-and-forget</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <TabsContent value="execution" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-4">
+              <div className="grid gap-2">
+                <Label htmlFor="executionType">
+                  Execution type{' '}
+                  <FieldHelp
+                    title="How the capability runs"
+                    contentClassName="w-96 max-h-80 overflow-y-auto"
+                  >
+                    <p>
+                      This controls where and how the capability&apos;s code actually runs when the
+                      AI triggers it.
+                    </p>
+                    <p className="mt-2">
+                      <strong>Internal</strong> — built-in code that runs inside this application.
+                      Choose this for capabilities backed by TypeScript classes in the codebase,
+                      like searching the knowledge base or estimating costs. You enter the name of
+                      the code class (e.g. <code>SearchKnowledgeCapability</code>).
+                    </p>
+                    <p className="mt-2">
+                      <strong>API</strong> — sends a request to an external web service and waits
+                      for the response. Choose this for synchronous calls where you need data back —
+                      for example, calling a CRM to look up a customer, or querying a weather
+                      service. You enter the full URL (e.g.{' '}
+                      <code>https://api.example.com/lookup</code>).
+                    </p>
+                    <p className="mt-2">
+                      <strong>Webhook</strong> — sends a request to an external URL but does{' '}
+                      <em>not</em> wait for a reply. Choose this for fire-and-forget notifications
+                      where you don&apos;t need a response — for example, posting a message to Slack
+                      or starting a background job. The AI continues the conversation immediately.
+                    </p>
+                  </FieldHelp>
+                </Label>
+                <Select
+                  value={currentExecutionType}
+                  onValueChange={(v) =>
+                    setValue('executionType', v as 'internal' | 'api' | 'webhook', {
+                      shouldValidate: true,
+                    })
+                  }
+                >
+                  <SelectTrigger id="executionType">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="internal">internal — TypeScript class</SelectItem>
+                    <SelectItem value="api">api — HTTP endpoint</SelectItem>
+                    <SelectItem value="webhook">webhook — fire-and-forget</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="executionHandler">
-              Execution handler <FieldHelp title="Where to run">{executionHandlerHelp}</FieldHelp>
-            </Label>
-            <Input
-              id="executionHandler"
-              {...register('executionHandler')}
-              className="font-mono"
-              placeholder={
-                currentExecutionType === 'internal'
-                  ? 'SearchKnowledgeCapability'
-                  : 'https://internal.example.com/tools/search'
-              }
-            />
-            {errors.executionHandler && (
-              <p className="text-destructive text-xs">{errors.executionHandler.message}</p>
-            )}
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="executionHandler">
+                  Execution handler{' '}
+                  <FieldHelp title="Where to run">{executionHandlerHelp}</FieldHelp>
+                </Label>
+                <Input
+                  id="executionHandler"
+                  {...register('executionHandler')}
+                  className="font-mono"
+                  placeholder={
+                    currentExecutionType === 'internal'
+                      ? 'SearchKnowledgeCapability'
+                      : 'https://internal.example.com/tools/search'
+                  }
+                />
+                {errors.executionHandler && (
+                  <p className="text-destructive text-xs">{errors.executionHandler.message}</p>
+                )}
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="execConfig">
-              Execution config (JSON, optional){' '}
-              <FieldHelp title="Extra settings for the handler" contentClassName="w-80">
-                Optional settings passed to the handler every time it runs. For example, you might
-                set a timeout, authentication headers, or a default result limit. The available keys
-                depend on the handler — leave empty if you don&apos;t need any.
-              </FieldHelp>
-            </Label>
-            <Textarea
-              id="execConfig"
-              rows={8}
-              value={execConfigText}
-              onChange={(e) => handleExecConfigChange(e.target.value)}
-              className="font-mono text-xs"
-              placeholder='{"timeout_ms": 5000}'
-            />
-            {execConfigError && <p className="text-destructive text-xs">{execConfigError}</p>}
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="execConfig">
+                  Execution config (JSON, optional){' '}
+                  <FieldHelp title="Extra settings for the handler" contentClassName="w-80">
+                    Optional settings passed to the handler every time it runs. For example, you
+                    might set a timeout, authentication headers, or a default result limit. The
+                    available keys depend on the handler — leave empty if you don&apos;t need any.
+                  </FieldHelp>
+                </Label>
+                <Textarea
+                  id="execConfig"
+                  rows={8}
+                  value={execConfigText}
+                  onChange={(e) => handleExecConfigChange(e.target.value)}
+                  className="font-mono text-xs"
+                  placeholder='{"timeout_ms": 5000}'
+                />
+                {execConfigError && <p className="text-destructive text-xs">{execConfigError}</p>}
+              </div>
+            </div>
+          </SectionCard>
         </TabsContent>
 
         {/* ================= TAB 4 — SAFETY ================= */}
-        <TabsContent value="safety" className="space-y-4 pt-4">
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="requiresApproval">
-                Requires approval{' '}
-                <FieldHelp title="Human-in-the-loop gate" contentClassName="w-80">
-                  When turned on, the AI will pause the conversation and wait for a human to approve
-                  before this capability actually runs. The workflow or chat enters a &quot;paused
-                  for approval&quot; state until someone clicks approve or reject.
-                  <br />
-                  <br />
-                  Turn this on for anything with real-world consequences you can&apos;t undo —
-                  sending emails, charging credit cards, deleting records, or writing to production
-                  systems.
-                </FieldHelp>
-              </Label>
-              <p className="text-muted-foreground text-sm">
-                Requires a human to approve each call before it executes.
-              </p>
-            </div>
-            <Switch
-              id="requiresApproval"
-              checked={currentRequiresApproval}
-              onCheckedChange={(v) => {
-                // The timeout is only drawn, checked and saved while approval
-                // is on (t-1031). Its value stays until a save, so turning
-                // approval back on restores it. Off, its error goes with it,
-                // and the summary by Save follows; back on after a Save, it
-                // is checked again, so a value Save refused says so.
-                setValue('requiresApproval', v);
-                if (!v) clearErrors('approvalTimeoutMs');
-                else if (isSubmitted) void trigger('approvalTimeoutMs');
-              }}
-            />
-          </div>
+        <TabsContent value="safety" className="pt-4">
+          <SectionCard as="div">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-lg border p-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="requiresApproval">
+                    Requires approval{' '}
+                    <FieldHelp title="Human-in-the-loop gate" contentClassName="w-80">
+                      When turned on, the AI will pause the conversation and wait for a human to
+                      approve before this capability actually runs. The workflow or chat enters a
+                      &quot;paused for approval&quot; state until someone clicks approve or reject.
+                      <br />
+                      <br />
+                      Turn this on for anything with real-world consequences you can&apos;t undo —
+                      sending emails, charging credit cards, deleting records, or writing to
+                      production systems.
+                    </FieldHelp>
+                  </Label>
+                  <p className="text-muted-foreground text-sm">
+                    Requires a human to approve each call before it executes.
+                  </p>
+                </div>
+                <Switch
+                  id="requiresApproval"
+                  checked={currentRequiresApproval}
+                  onCheckedChange={(v) => {
+                    // The timeout is only drawn, checked and saved while approval
+                    // is on (t-1031). Its value stays until a save, so turning
+                    // approval back on restores it. Off, its error goes with it,
+                    // and the summary by Save follows; back on after a Save, it
+                    // is checked again, so a value Save refused says so.
+                    setValue('requiresApproval', v);
+                    if (!v) clearErrors('approvalTimeoutMs');
+                    else if (isSubmitted) void trigger('approvalTimeoutMs');
+                  }}
+                />
+              </div>
 
-          {currentRequiresApproval && (
-            <div className="grid gap-2">
-              <Label htmlFor="approvalTimeoutMs">
-                Approval timeout (ms){' '}
-                <FieldHelp title="How long to wait for approval" contentClassName="w-80">
-                  How many milliseconds the system waits for a human to approve or reject this call
-                  before falling back to the global default action (deny or allow). Leave blank to
-                  use the global default timeout from orchestration settings. Maximum is 3,600,000
-                  ms (1 hour).
-                </FieldHelp>
-              </Label>
-              <Input
-                id="approvalTimeoutMs"
-                type="number"
-                {...register('approvalTimeoutMs', {
-                  setValueAs: (v: string | number) =>
-                    v === '' || v === null || v === undefined ? null : Number(v),
-                })}
-                placeholder="Use global default"
-              />
-              {errors.approvalTimeoutMs && (
-                <p className="text-destructive text-xs">{errors.approvalTimeoutMs.message}</p>
+              {currentRequiresApproval && (
+                <div className="grid gap-2">
+                  <Label htmlFor="approvalTimeoutMs">
+                    Approval timeout (ms){' '}
+                    <FieldHelp title="How long to wait for approval" contentClassName="w-80">
+                      How many milliseconds the system waits for a human to approve or reject this
+                      call before falling back to the global default action (deny or allow). Leave
+                      blank to use the global default timeout from orchestration settings. Maximum
+                      is 3,600,000 ms (1 hour).
+                    </FieldHelp>
+                  </Label>
+                  <Input
+                    id="approvalTimeoutMs"
+                    type="number"
+                    {...register('approvalTimeoutMs', {
+                      setValueAs: (v: string | number) =>
+                        v === '' || v === null || v === undefined ? null : Number(v),
+                    })}
+                    placeholder="Use global default"
+                  />
+                  {errors.approvalTimeoutMs && (
+                    <p className="text-destructive text-xs">{errors.approvalTimeoutMs.message}</p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid gap-2">
+                <Label htmlFor="rateLimit">
+                  Rate limit (calls per minute){' '}
+                  <FieldHelp title="Rate limit" contentClassName="w-80">
+                    The maximum number of times this capability can be called per minute per agent.
+                    This prevents runaway usage — for example, if an AI enters a loop calling the
+                    same tool repeatedly. Leave empty for no limit.
+                  </FieldHelp>
+                </Label>
+                <Input
+                  id="rateLimit"
+                  type="number"
+                  {...register('rateLimit', {
+                    setValueAs: (v: string | number) =>
+                      v === '' || v === null || v === undefined ? undefined : Number(v),
+                  })}
+                  placeholder="60"
+                />
+                {errors.rateLimit && (
+                  <p className="text-destructive text-xs">{errors.rateLimit.message}</p>
+                )}
+              </div>
+
+              {isEdit && usedBy === null && (
+                <LoadFailedNotice what="the agents using this capability" />
+              )}
+
+              {isEdit && usedBy !== null && usedBy.length + otherOrgUsedByCount > 0 && (
+                <div className="rounded-md border p-4">
+                  <p className="text-sm font-medium">
+                    Used by {agentCount(usedBy.length + otherOrgUsedByCount)}
+                  </p>
+                  <p className="text-muted-foreground mb-3 text-xs">
+                    Changes to this capability&apos;s safety settings apply to every agent that has
+                    it attached.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {usedBy.map((a) => (
+                      <Badge key={a.id} variant="secondary">
+                        {a.name}
+                      </Badge>
+                    ))}
+                  </div>
+                  <OtherOrgUsage
+                    count={otherOrgUsedByCount}
+                    afterList={usedBy.length > 0}
+                    className="mt-2"
+                  />
+                </div>
               )}
             </div>
-          )}
-
-          <div className="grid gap-2">
-            <Label htmlFor="rateLimit">
-              Rate limit (calls per minute){' '}
-              <FieldHelp title="Rate limit" contentClassName="w-80">
-                The maximum number of times this capability can be called per minute per agent. This
-                prevents runaway usage — for example, if an AI enters a loop calling the same tool
-                repeatedly. Leave empty for no limit.
-              </FieldHelp>
-            </Label>
-            <Input
-              id="rateLimit"
-              type="number"
-              {...register('rateLimit', {
-                setValueAs: (v: string | number) =>
-                  v === '' || v === null || v === undefined ? undefined : Number(v),
-              })}
-              placeholder="60"
-            />
-            {errors.rateLimit && (
-              <p className="text-destructive text-xs">{errors.rateLimit.message}</p>
-            )}
-          </div>
-
-          {isEdit && usedBy === null && (
-            <LoadFailedNotice what="the agents using this capability" />
-          )}
-
-          {isEdit && usedBy !== null && usedBy.length + otherOrgUsedByCount > 0 && (
-            <div className="rounded-md border p-4">
-              <p className="text-sm font-medium">
-                Used by {agentCount(usedBy.length + otherOrgUsedByCount)}
-              </p>
-              <p className="text-muted-foreground mb-3 text-xs">
-                Changes to this capability&apos;s safety settings apply to every agent that has it
-                attached.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {usedBy.map((a) => (
-                  <Badge key={a.id} variant="secondary">
-                    {a.name}
-                  </Badge>
-                ))}
-              </div>
-              <OtherOrgUsage
-                count={otherOrgUsedByCount}
-                afterList={usedBy.length > 0}
-                className="mt-2"
-              />
-            </div>
-          )}
+          </SectionCard>
         </TabsContent>
       </Tabs>
     </form>

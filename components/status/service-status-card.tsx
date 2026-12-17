@@ -75,8 +75,8 @@ export function ServiceStatusCard({
     <Card
       className={cn(
         'transition-colors',
-        health.status === 'outage' && 'border-red-500/50',
-        health.status === 'degraded' && 'border-yellow-500/50',
+        health.status === 'outage' && 'border-tone-danger-foreground/50',
+        health.status === 'degraded' && 'border-tone-warning-foreground/50',
         className
       )}
       {...props}
@@ -95,18 +95,14 @@ export function ServiceStatusCard({
             <span
               className={cn(
                 'font-mono',
-                health.latency > 500
-                  ? 'text-yellow-600 dark:text-yellow-400'
-                  : 'text-muted-foreground'
+                health.latency > 500 ? 'text-tone-warning-foreground' : 'text-muted-foreground'
               )}
             >
               {formatLatency(format, health.latency)}
             </span>
           )}
         </div>
-        {health.error && (
-          <p className="mt-2 text-sm text-red-600 dark:text-red-400">{health.error}</p>
-        )}
+        {health.error && <p className="text-tone-danger-foreground mt-2 text-sm">{health.error}</p>}
       </CardContent>
     </Card>
   );

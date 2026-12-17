@@ -20,6 +20,9 @@ import { aiCharging } from '@/lib/billing/plans';
 import { ORG_BILLING_PAGE_PATH, SIGNUP_PLAN_QUERY } from '@/lib/billing/routes';
 import { logger } from '@/lib/logging';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { Note } from '@/components/admin/page-parts/note';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 /** The activity's paging cursor in the URL: an entry id. */
 const ACTIVITY_QUERY = 'activity';
@@ -134,40 +137,27 @@ export default async function BillingPage({
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {org ? t('titleFor', { org: org.name }) : t('title')}
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
       {returned === 'success' && (
-        <p role="status" className="rounded-md border px-4 py-3 text-sm">
+        <Note role="status">
           {t('checkoutSuccess')}{' '}
           {/* Not a plain reload: that keeps `?checkout=success` and this note. */}
           <Link href={ORG_BILLING_PAGE_PATH} className="underline">
             {t('checkoutRefresh')}
           </Link>
-        </p>
+        </Note>
       )}
       {ai && pack === 'success' && (
-        <p role="status" className="rounded-md border px-4 py-3 text-sm">
+        <Note role="status">
           {tAi('returned')}{' '}
           <Link href={ORG_BILLING_PAGE_PATH} className="underline">
             {tAi('refresh')}
           </Link>
-        </p>
+        </Note>
       )}
-      {ai && pack === 'cancelled' && (
-        <p role="status" className="rounded-md border px-4 py-3 text-sm">
-          {tAi('cancelled')}
-        </p>
-      )}
-      {returned === 'cancelled' && (
-        <p role="status" className="rounded-md border px-4 py-3 text-sm">
-          {t('checkoutCancelled')}
-        </p>
-      )}
+      {ai && pack === 'cancelled' && <Note role="status">{tAi('cancelled')}</Note>}
+      {returned === 'cancelled' && <Note role="status">{t('checkoutCancelled')}</Note>}
 
       {/* The signup's continuation: start the paid plan's checkout at once. */}
       {signup === SIGNUP_PLAN_QUERY.value &&
@@ -190,22 +180,26 @@ export default async function BillingPage({
           />
         )}
       {(signup === 'applied' || signup === 'dropped' || signup === 'failed') && (
-        <p
+        <Note
+          tone={signup === 'failed' ? 'warning' : 'info'}
           role={signup === 'failed' ? 'alert' : 'status'}
-          className="rounded-md border px-4 py-3 text-sm"
         >
           {t(`signupPlan.${signup}`)}
-        </p>
+        </Note>
       )}
 
       {orgReadFailed ? (
-        <p role="alert" className="text-destructive text-sm">
+        <Note tone="warning" role="alert">
           {t('loadFailed')}
-        </p>
+        </Note>
       ) : !org ? (
-        <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        <SectionCard as="div">
+          <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        </SectionCard>
       ) : org.id === INSTALL_ORG_ID ? (
-        <p className="text-muted-foreground text-sm">{t('installOrg')}</p>
+        <SectionCard as="div">
+          <p className="text-muted-foreground text-sm">{t('installOrg')}</p>
+        </SectionCard>
       ) : result?.ok ? (
         <>
           <BillingSummary billing={result.data} />
@@ -226,11 +220,13 @@ export default async function BillingPage({
         </>
       ) : result && result.failure.kind === 'failed' && result.failure.status === 403 ? (
         // Refused, not failed: reloading would not help.
-        <p className="text-muted-foreground text-sm">{t('noAccess')}</p>
+        <SectionCard as="div">
+          <p className="text-muted-foreground text-sm">{t('noAccess')}</p>
+        </SectionCard>
       ) : (
-        <p role="alert" className="text-destructive text-sm">
+        <Note tone="warning" role="alert">
           {t('loadFailed')}
-        </p>
+        </Note>
       )}
     </div>
   );

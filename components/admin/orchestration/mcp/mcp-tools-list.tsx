@@ -59,6 +59,7 @@ import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
 import { exposedToolRowSchema, type ExposedToolRow } from '@/lib/validations/mcp';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface CapabilityRow {
   id: string;
@@ -447,34 +448,38 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
       </Dialog>
 
       {/* Add capability */}
-      {availableCapabilities.length > 0 && !readOnly && (
-        <div className="flex items-center gap-3">
-          <Select value={selectedCapabilityId} onValueChange={setSelectedCapabilityId}>
-            <SelectTrigger className="w-80">
-              <SelectValue placeholder="Select a capability to expose..." />
-            </SelectTrigger>
-            <SelectContent>
-              {availableCapabilities.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name} ({c.slug})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            onClick={() => void handleAdd()}
-            disabled={!selectedCapabilityId || adding}
-            size="sm"
-          >
-            Add Tool
-          </Button>
-        </div>
-      )}
 
       <SaveError failure={listFailure.failure} />
 
       {/* Table */}
-      <div className="rounded-md border">
+      <TableCard
+        label="Exposed tools"
+        toolbar={
+          availableCapabilities.length > 0 && !readOnly ? (
+            <div className="flex items-center gap-3">
+              <Select value={selectedCapabilityId} onValueChange={setSelectedCapabilityId}>
+                <SelectTrigger className="w-80">
+                  <SelectValue placeholder="Select a capability to expose..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableCapabilities.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name} ({c.slug})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                onClick={() => void handleAdd()}
+                disabled={!selectedCapabilityId || adding}
+                size="sm"
+              >
+                Add Tool
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -618,7 +623,7 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
     </div>
   );
 }

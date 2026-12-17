@@ -778,7 +778,7 @@ describe('PriceBookEditor', () => {
 
       renderEditor({ content });
 
-      expect(screen.getByTestId('pack-0').className).toContain('border-amber-500');
+      expect(screen.getByTestId('pack-0').className).toContain('border-tone-warning-foreground');
     });
   });
 });

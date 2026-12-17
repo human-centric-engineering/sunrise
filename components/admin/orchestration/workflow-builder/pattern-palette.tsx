@@ -148,6 +148,7 @@ export function PatternPalette({ typeCounts = {} }: PatternPaletteProps) {
           className="h-7 w-7"
           onClick={() => setCoverageOpen(true)}
           title="How patterns map to step types"
+          aria-label="How patterns map to step types"
         >
           <Info className="h-4 w-4" />
         </Button>

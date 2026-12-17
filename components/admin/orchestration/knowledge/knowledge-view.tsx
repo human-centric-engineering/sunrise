@@ -19,6 +19,7 @@ import { ExploreTab } from '@/components/admin/orchestration/knowledge/explore-t
 import { VisualizeTab } from '@/components/admin/orchestration/knowledge/visualize-tab';
 import { ErrorsTab } from '@/components/admin/orchestration/knowledge/errors-tab';
 import { KnowledgeTagsTable } from '@/components/admin/orchestration/knowledge/knowledge-tags-table';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export type KnowledgeScope = 'all' | 'system' | 'app';
 
@@ -87,8 +88,14 @@ export function KnowledgeView({ documents }: KnowledgeViewProps) {
 
         {showScopeSelector ? (
           <div className="flex items-center gap-3">
-            <span className="text-muted-foreground text-xs font-medium">Scope</span>
-            <div className="bg-muted inline-flex items-center rounded-lg p-1">
+            <div
+              role="group"
+              aria-label="Scope"
+              className="bg-muted inline-flex items-center rounded-lg p-1"
+            >
+              <span className="text-muted-foreground px-2 text-xs font-medium" aria-hidden>
+                Scope
+              </span>
               {SCOPE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
@@ -122,7 +129,9 @@ export function KnowledgeView({ documents }: KnowledgeViewProps) {
         </TabsContent>
 
         <TabsContent value="explore">
-          <ExploreTab scope={apiScope} />
+          <SectionCard as="div">
+            <ExploreTab scope={apiScope} />
+          </SectionCard>
         </TabsContent>
 
         <TabsContent value="visualize">
@@ -130,7 +139,9 @@ export function KnowledgeView({ documents }: KnowledgeViewProps) {
         </TabsContent>
 
         <TabsContent value="errors">
-          <ErrorsTab scope={apiScope} />
+          <SectionCard as="div">
+            <ErrorsTab scope={apiScope} />
+          </SectionCard>
         </TabsContent>
       </Tabs>
     </div>

@@ -10,6 +10,9 @@ import { API } from '@/lib/api/endpoints';
 import { loadServerData } from '@/lib/api/server-load';
 import { requestActingOrg, requestSupportSession } from '@/lib/auth/admin-page-viewer';
 import { localeOptions } from '@/lib/i18n/locale-options';
+import { Note } from '@/components/admin/page-parts/note';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.orgOptions');
@@ -60,43 +63,38 @@ export default async function OrgOptionsPage() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {org ? t('titleFor', { org: org.name }) : t('title')}
-        </h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
 
       {!org ? (
-        <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        <SectionCard as="div">
+          <p className="text-muted-foreground text-sm">{t('noOrg')}</p>
+        </SectionCard>
       ) : (
         <>
-          <section className="space-y-3" aria-labelledby="org-language-heading">
-            <div>
-              <h2 id="org-language-heading" className="text-lg font-semibold">
-                {t('language.title')}
-              </h2>
-              <p className="text-muted-foreground text-sm">{t('language.description')}</p>
-            </div>
+          <SectionCard
+            title={t('language.title')}
+            titleId="org-language-heading"
+            description={t('language.description')}
+          >
             {support ? (
-              <p role="note" className="rounded-md border p-3 text-sm">
-                {t('language.supportReadOnly')}
-              </p>
+              <Note>{t('language.supportReadOnly')}</Note>
             ) : orgLocale === undefined ? (
-              <p role="alert" className="text-destructive text-sm">
+              <Note tone="warning" role="alert">
                 {t('language.loadFailed')}
-              </p>
+              </Note>
             ) : (
               <OrgLanguageForm orgId={org.id} locale={orgLocale} options={localeOptions()} />
             )}
-          </section>
+          </SectionCard>
 
           {!options ? (
-            <p role="alert" className="text-destructive text-sm">
+            <Note tone="warning" role="alert">
               {t('loadFailed')}
-            </p>
+            </Note>
           ) : (
-            <OrgOptionsForm orgId={org.id} options={options} />
+            <SectionCard as="div">
+              <OrgOptionsForm orgId={org.id} options={options} />
+            </SectionCard>
           )}
         </>
       )}

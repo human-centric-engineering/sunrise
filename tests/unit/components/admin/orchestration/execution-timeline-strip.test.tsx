@@ -403,7 +403,7 @@ describe('ExecutionTimelineStrip', () => {
     const bar = screen.getByTestId('timeline-bar-a');
     expect(bar).toHaveAttribute('data-category', 'agent');
     const inner = screen.getByTestId('timeline-bar-fill-a');
-    expect(inner.className).toContain('bg-blue-500');
+    expect(inner.className).toContain('bg-category-1');
   });
 
   it('renders the decision category colour for route steps', () => {
@@ -417,7 +417,7 @@ describe('ExecutionTimelineStrip', () => {
     );
     const bar = screen.getByTestId('timeline-bar-r');
     expect(bar).toHaveAttribute('data-category', 'decision');
-    expect(screen.getByTestId('timeline-bar-fill-r').className).toContain('bg-amber-500');
+    expect(screen.getByTestId('timeline-bar-fill-r').className).toContain('bg-category-7');
   });
 
   it('renders the output category colour for send_notification steps', () => {
@@ -430,7 +430,7 @@ describe('ExecutionTimelineStrip', () => {
       />
     );
     expect(screen.getByTestId('timeline-bar-n')).toHaveAttribute('data-category', 'output');
-    expect(screen.getByTestId('timeline-bar-fill-n').className).toContain('bg-emerald-500');
+    expect(screen.getByTestId('timeline-bar-fill-n').className).toContain('bg-category-8');
   });
 
   it('lets red failed-status override the category colour', () => {
@@ -444,8 +444,8 @@ describe('ExecutionTimelineStrip', () => {
     );
     const inner = screen.getByTestId('timeline-bar-fill-b');
     // Failure dominates — bar is red, not the agent-category blue.
-    expect(inner.className).toContain('bg-red-500');
-    expect(inner.className).not.toContain('bg-blue-500');
+    expect(inner.className).toContain('bg-destructive');
+    expect(inner.className).not.toContain('bg-category-1');
   });
 
   // ─── No curves on bars ──────────────────────────────────────────────────

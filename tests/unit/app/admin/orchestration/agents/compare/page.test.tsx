@@ -134,31 +134,39 @@ describe('CompareAgentsPage', () => {
 
   // ── Breadcrumb nav ────────────────────────────────────────────────────────
 
-  it('renders the breadcrumb nav in the error state', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     render(await CompareAgentsPage({ searchParams: makeSearchParams({}) }));
 
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'AI Orchestration' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'AI Orchestration' })).not.toBeInTheDocument();
   });
 
-  it('renders the breadcrumb nav in the success state', async () => {
+  it('draws no breadcrumb in the success state either', async () => {
     render(
       await CompareAgentsPage({
         searchParams: makeSearchParams({ a: 'agent-aaa', b: 'agent-bbb' }),
       })
     );
 
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 
-  it('renders the Compare Agents heading in the success state', async () => {
+  it('links to the agents list when two agents are not chosen', async () => {
+    render(await CompareAgentsPage({ searchParams: makeSearchParams({}) }));
+
+    expect(screen.getByRole('link', { name: /Agents list/ })).toHaveAttribute(
+      'href',
+      '/admin/orchestration/agents'
+    );
+  });
+
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     render(
       await CompareAgentsPage({
         searchParams: makeSearchParams({ a: 'agent-aaa', b: 'agent-bbb' }),
       })
     );
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Compare Agents' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 });

@@ -84,6 +84,7 @@ import { ServerLoadError } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import { notFound } from 'next/navigation';
 import { API } from '@/lib/api/endpoints';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 // ─── Test data ──────────────────────────────────────────────────────────────
 
@@ -238,7 +239,7 @@ describe('ExperimentComparePage', () => {
   // ── Happy path ─────────────────────────────────────────────────────────────
 
   describe('happy path rendering', () => {
-    it('renders the experiment name and the compare table + verdict card with wired props', async () => {
+    it('names the experiment in the header strip and wires the compare table + verdict card', async () => {
       wireFetches({
         compareResult: { success: true, data: makeCompareData({ caseCount: 12 }) },
         gradersResult: {
@@ -248,9 +249,10 @@ describe('ExperimentComparePage', () => {
       });
       const params = Promise.resolve({ id: 'exp-1' });
 
-      render(await ExperimentComparePage({ params }));
+      renderWithStrip(await ExperimentComparePage({ params }));
 
-      expect(screen.getByRole('heading', { name: 'Prompt tweak A/B' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+      expect(stripLabels()['exp-1']).toBe('Prompt tweak A/B');
 
       const table = screen.getByTestId('variant-compare-table');
       expect(table).toHaveAttribute('data-variant-count', '2');

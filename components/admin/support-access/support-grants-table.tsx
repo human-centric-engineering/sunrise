@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { SupportLevelHelp } from '@/components/admin/support-access/support-level-help';
 import { SaveError } from '@/components/forms/form-error';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
@@ -114,7 +115,7 @@ export function SupportGrantsTable({ orgId, grants }: SupportGrantsTableProps) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-md border">
+      <TableCard label={t('title')}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -185,7 +186,7 @@ export function SupportGrantsTable({ orgId, grants }: SupportGrantsTableProps) {
             )}
           </TableBody>
         </Table>
-      </div>
+      </TableCard>
 
       <AlertDialog open={!!revoking} onOpenChange={revokeDialog.onOpenChange}>
         <AlertDialogContent>

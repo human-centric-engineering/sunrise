@@ -236,9 +236,9 @@ export function EditableSection({
   const sizeOverBudget = sizeRatio >= 1;
   const sizeNearBudget = !sizeOverBudget && sizeRatio >= SOFT_WARNING_RATIO;
   const sizeBadgeClass = sizeOverBudget
-    ? 'bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-200'
+    ? 'bg-tone-danger text-tone-danger-foreground'
     : sizeNearBudget
-      ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200'
+      ? 'bg-tone-warning text-tone-warning-foreground'
       : 'bg-muted text-muted-foreground';
   const refineDisabledReason = sizeOverBudget
     ? `Section is too large for this model's context window (${estimatedTokens.toLocaleString()} tokens + 4k response budget exceeds ${contextWindow.toLocaleString()}). Split it or switch model.`
@@ -293,7 +293,7 @@ export function EditableSection({
         </div>
       ) : null}
       {conflict ? (
-        <div className="border-t border-amber-300/40 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-200">
+        <div className="border-tone-warning-foreground/40 bg-tone-warning text-tone-warning-foreground border-t p-2 text-xs">
           <div className="font-medium">Section changed since you started editing.</div>
           <div className="mt-1">
             Choose: <strong>Keep mine</strong> overwrites the new server version with your edit;{' '}
@@ -363,8 +363,8 @@ export function EditableSection({
                 <span
                   className={
                     draftCharsDelta < 0
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-amber-700 dark:text-amber-300'
+                      ? 'text-tone-success-foreground'
+                      : 'text-tone-warning-foreground'
                   }
                 >
                   {draftCharsDelta > 0 ? '+' : ''}

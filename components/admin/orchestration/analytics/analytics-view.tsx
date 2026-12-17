@@ -276,7 +276,7 @@ export function AnalyticsView({
                   </span>
                 </div>
                 <div>
-                  <Badge variant="default" className="bg-green-600">
+                  <Badge variant="default" className="bg-tone-success-foreground">
                     {feedback.overall.thumbsUp} up
                   </Badge>
                 </div>

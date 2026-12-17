@@ -34,38 +34,32 @@ const SOURCE_STYLES: Record<
 > = {
   web_search: {
     label: 'web',
-    className:
-      'border-blue-300 bg-blue-50 text-blue-900 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200',
+    className: 'border-tone-info-foreground/30 bg-tone-info text-tone-info-foreground',
     description: 'Sourced from a web search result',
   },
   knowledge_base: {
     label: 'kb',
-    className:
-      'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200',
+    className: 'border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground',
     description: 'Sourced from the knowledge base',
   },
   prior_step: {
     label: 'step',
-    className:
-      'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-200',
+    className: 'border-category-2/40 bg-category-2/10 text-category-2',
     description: 'Derived from an upstream step output',
   },
   external_call: {
     label: 'api',
-    className:
-      'border-cyan-300 bg-cyan-50 text-cyan-900 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200',
+    className: 'border-category-3/40 bg-category-3/10 text-category-3',
     description: 'Sourced from an external HTTP call',
   },
   user_input: {
     label: 'input',
-    className:
-      'border-slate-300 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-200',
+    className: 'border-border bg-muted text-foreground',
     description: 'Sourced from workflow input data',
   },
   training_knowledge: {
     label: 'training',
-    className:
-      'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200',
+    className: 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground',
     description: "Sourced from the model's training knowledge — verify before acting",
   },
 };

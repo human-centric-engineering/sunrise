@@ -24,14 +24,20 @@ export function VersionStatusBadge({ status }: { status: PublishedVersionStatus 
   if (!status) return null;
   if (status.kind === 'starts') {
     return (
-      <Badge variant="outline" className="border-amber-500/60 text-amber-800 dark:text-amber-300">
+      <Badge
+        variant="outline"
+        className="border-tone-warning-foreground/40 text-tone-warning-foreground"
+      >
         {t('status.starts', { date: shortUtcDate(status.on) })}
       </Badge>
     );
   }
   if (status.kind === 'in_force') {
     return (
-      <Badge variant="outline" className="border-green-600/60 text-green-800 dark:text-green-300">
+      <Badge
+        variant="outline"
+        className="border-tone-success-foreground/40 text-tone-success-foreground"
+      >
         {t('status.inForce')}
       </Badge>
     );

@@ -137,8 +137,8 @@ export function DocumentChunksModal({
           <div
             className={`flex items-start gap-2 rounded-md border p-3 text-xs ${
               coverageHealthy
-                ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-200'
-                : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+                ? 'border-tone-success-foreground/30 bg-tone-success text-tone-success-foreground'
+                : 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground'
             }`}
           >
             {coverageHealthy ? (
@@ -178,12 +178,12 @@ export function DocumentChunksModal({
 
         {/* Document-level warnings (parser warnings + low-coverage notice). */}
         {warnings.length > 0 && (
-          <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+          <div className="border-tone-warning-foreground/30 bg-tone-warning space-y-1 rounded-md border p-3">
+            <div className="text-tone-warning-foreground flex items-center gap-1.5 text-xs font-medium">
               <AlertTriangle className="h-3.5 w-3.5" />
               Ingestion warnings
             </div>
-            <ul className="space-y-0.5 pl-5 text-xs text-amber-700 dark:text-amber-300">
+            <ul className="text-tone-warning-foreground space-y-0.5 pl-5 text-xs">
               {warnings.map((w, i) => (
                 <li key={i} className="list-disc">
                   {w}

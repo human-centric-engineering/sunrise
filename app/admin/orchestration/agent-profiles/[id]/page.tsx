@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import {
   AgentProfileForm,
@@ -8,6 +7,7 @@ import {
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { SharedSettingsReadOnlyNotice } from '@/components/admin/shared-settings-access';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'Edit agent profile · AI Orchestration',
@@ -28,17 +28,7 @@ export default async function EditAgentProfilePage({
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <Link href="/admin/orchestration/agent-profiles" className="hover:underline">
-          Agent Profiles
-        </Link>
-        {' / '}
-        <span>{profile.name}</span>
-      </nav>
+      <BreadcrumbLabel segment={id} label={profile.name} />
 
       <SharedSettingsReadOnlyNotice />
 

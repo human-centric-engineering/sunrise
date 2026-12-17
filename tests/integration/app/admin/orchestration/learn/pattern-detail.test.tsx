@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
+import { renderWithStrip, stripLabels } from '@/tests/helpers/strip-labels';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -130,7 +131,7 @@ describe('PatternDetailPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders pattern title', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await wireFetches();
 
     const { default: PatternDetailPage } =
@@ -138,18 +139,19 @@ describe('PatternDetailPage (server component)', () => {
 
     render(await PatternDetailPage({ params: Promise.resolve({ number: '1' }) }));
 
-    expect(screen.getByRole('heading', { name: /chain of thought/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  it('renders breadcrumb with Learning link', async () => {
+  it('names the pattern in the header strip instead of drawing a breadcrumb (#1444)', async () => {
     await wireFetches();
 
     const { default: PatternDetailPage } =
       await import('@/app/admin/orchestration/learn/patterns/[number]/page');
 
-    render(await PatternDetailPage({ params: Promise.resolve({ number: '1' }) }));
+    renderWithStrip(await PatternDetailPage({ params: Promise.resolve({ number: '1' }) }));
 
-    expect(screen.getByText('Learning')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Learning' })).not.toBeInTheDocument();
+    expect(stripLabels()['1']).toBe('Chain of Thought');
   });
 
   it('renders content sections', async () => {
@@ -200,7 +202,7 @@ describe('PatternDetailPage (server component)', () => {
 
     render(await PatternDetailPage({ params: Promise.resolve({ number: '1' }) }));
 
-    expect(screen.getByRole('heading', { name: /chain of thought/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/couldn.t load related patterns/i);
   });
 

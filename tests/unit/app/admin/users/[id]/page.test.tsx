@@ -27,9 +27,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import AdminUserProfilePage, { generateMetadata } from '@/app/admin/users/[id]/page';
+import { BreadcrumbProvider, useBreadcrumbLabels } from '@/components/admin/breadcrumb-context';
 import { createMockSession } from '@/tests/types/mocks';
 import { apiFailure, apiSuccess, apiIdRejected } from '@/tests/helpers/api';
 import type { AdminUser } from '@/types/admin';
+
+/** Reads what the page registered for the header strip, as the strip would. */
+function StripLabels() {
+  return <output data-testid="strip-labels">{JSON.stringify(useBreadcrumbLabels())}</output>;
+}
 
 /**
  * Mock dependencies
@@ -553,7 +559,7 @@ describe('AdminUserProfilePage', () => {
    * Navigation Tests
    */
   describe('navigation links', () => {
-    it('should render "Back to Users" link', async () => {
+    it('names the user in the header strip and draws no title of its own (#1444)', async () => {
       // Arrange
       const mockUser = createFullMockUser();
       mockUserApiResponse(mockUser);
@@ -561,12 +567,18 @@ describe('AdminUserProfilePage', () => {
 
       // Act
       const Component = await AdminUserProfilePage({ params });
-      render(Component);
+      render(
+        <BreadcrumbProvider>
+          {Component}
+          <StripLabels />
+        </BreadcrumbProvider>
+      );
 
-      // Assert
-      const backLink = screen.getByRole('link', { name: /back to users/i });
-      expect(backLink).toBeInTheDocument();
-      expect(backLink).toHaveAttribute('href', '/admin/users');
+      // Assert: the strip's label for the id segment is the user's name
+      expect(screen.getByTestId('strip-labels')).toHaveTextContent(
+        JSON.stringify({ 'user-123': mockUser.name })
+      );
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 
     it('should render "Edit User" link with correct href', async () => {

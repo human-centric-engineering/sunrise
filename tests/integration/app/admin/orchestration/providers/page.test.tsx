@@ -145,14 +145,14 @@ describe('ProvidersListPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "Providers" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     await mockApi({ providers: () => apiSuccess(MOCK_PROVIDERS), models: () => apiSuccess([]) });
 
     const { default: ProvidersListPage } = await import('@/app/admin/orchestration/providers/page');
 
     render(await ProvidersListPage());
 
-    expect(screen.getByRole('heading', { name: /providers/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders each provider name in a card', async () => {
@@ -188,7 +188,7 @@ describe('ProvidersListPage (server component)', () => {
 
     render(await ProvidersListPage());
 
-    expect(screen.getByRole('heading', { name: /^providers$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText(/no providers configured yet/i)).toBeInTheDocument();
   });
 

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 import { API } from '@/lib/api/endpoints';
 import { requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
@@ -46,13 +47,13 @@ export default async function AdminLogsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">Application Logs</h2>
-        <p className="text-muted-foreground text-sm">
-          View and filter recent application logs. Logs are stored in memory and reset on server
-          restart.
-        </p>
-      </div>
+      <PageHeader
+        description="View and filter recent application logs."
+        help={{
+          title: 'Where logs are kept',
+          body: 'Logs are stored in memory and reset when the server restarts.',
+        }}
+      />
 
       <LogsViewer initialLogs={logs} initialMeta={meta} />
     </div>

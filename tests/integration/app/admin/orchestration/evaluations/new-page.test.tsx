@@ -87,7 +87,7 @@ describe('NewEvaluationPage (server component)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders "New Evaluation" heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     // Arrange
     const { serverFetch } = await import('@/lib/api/server-fetch');
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess(MOCK_AGENTS));
@@ -99,9 +99,7 @@ describe('NewEvaluationPage (server component)', () => {
     render(await NewEvaluationPage());
 
     // Assert: heading in create mode
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /new evaluation/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('renders "Create Evaluation" button', async () => {

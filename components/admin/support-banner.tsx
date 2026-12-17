@@ -76,8 +76,8 @@ export function SupportBanner({ view }: { view: SupportSessionView }) {
       role="status"
       className={
         expired
-          ? 'flex flex-wrap items-center gap-3 border-b border-red-300 bg-red-50 px-6 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100'
-          : 'flex flex-wrap items-center gap-3 border-b border-amber-300 bg-amber-50 px-6 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100'
+          ? 'border-tone-danger-foreground/40 bg-tone-danger text-tone-danger-foreground flex flex-wrap items-center gap-3 border-b px-6 py-2 text-sm'
+          : 'border-tone-warning-foreground/40 bg-tone-warning text-tone-warning-foreground flex flex-wrap items-center gap-3 border-b px-6 py-2 text-sm'
       }
     >
       <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />

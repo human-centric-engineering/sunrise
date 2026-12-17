@@ -27,6 +27,8 @@ import {
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface AuditEntry {
   id: string;
@@ -192,96 +194,20 @@ export function AuditLogView() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Audit Log</h1>
-          <p className="text-muted-foreground text-sm">
-            Track admin configuration changes across all orchestration resources.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void fetchEntries()} disabled={loading}>
-          <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <Input
-          placeholder="Filter by action, name, or user..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="max-w-xs"
-        />
-        <Select
-          value={entityType}
-          onValueChange={(v) => {
-            setEntityType(v);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-[160px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {ENTITY_TYPES.map((t) => (
-              <SelectItem key={t.value} value={t.value}>
-                {t.label ?? tEn('orgsType')}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={support}
-          onValueChange={(v) => {
-            const next = SUPPORT_FILTERS.find((f) => f.value === v)?.value ?? 'all';
-            setSupport(next);
-            // A grant's actions are all support rows: 'none' and a grant match nothing.
-            if (next === 'none') setSupportGrant(null);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-[200px]" aria-label="Support sessions">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SUPPORT_FILTERS.map((f) => (
-              <SelectItem key={f.value} value={f.value}>
-                {f.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <div className="flex items-end gap-2">
-          <div>
-            <Label htmlFor="audit-date-from" className="text-muted-foreground text-xs">
-              From
-            </Label>
-            <DatePicker
-              id="audit-date-from"
-              value={dateFrom}
-              onChange={(v) => {
-                setDateFrom(v);
-                setPage(1);
-              }}
-              className="w-[160px]"
-            />
-          </div>
-          <div>
-            <Label htmlFor="audit-date-to" className="text-muted-foreground text-xs">
-              To
-            </Label>
-            <DatePicker
-              id="audit-date-to"
-              value={dateTo}
-              onChange={(v) => {
-                setDateTo(v);
-                setPage(1);
-              }}
-              className="w-[160px]"
-            />
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        description="Track admin configuration changes across all orchestration resources."
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void fetchEntries()}
+            disabled={loading}
+          >
+            <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+        }
+      />
 
       {supportGrant && (
         <div className="flex items-center gap-2 text-sm">
@@ -305,7 +231,118 @@ export function AuditLogView() {
 
       {error && <p className="text-destructive text-sm">{error}</p>}
 
-      <div className="rounded-md border">
+      <TableCard
+        label="Audit log"
+        toolbar={
+          <div className="flex flex-wrap items-end gap-3">
+            <Input
+              placeholder="Filter by action, name, or user..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="max-w-xs"
+            />
+            <Select
+              value={entityType}
+              onValueChange={(v) => {
+                setEntityType(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-[160px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ENTITY_TYPES.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>
+                    {t.label ?? tEn('orgsType')}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={support}
+              onValueChange={(v) => {
+                const next = SUPPORT_FILTERS.find((f) => f.value === v)?.value ?? 'all';
+                setSupport(next);
+                // A grant's actions are all support rows: 'none' and a grant match nothing.
+                if (next === 'none') setSupportGrant(null);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-[200px]" aria-label="Support sessions">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SUPPORT_FILTERS.map((f) => (
+                  <SelectItem key={f.value} value={f.value}>
+                    {f.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="flex items-end gap-2">
+              <div>
+                <Label htmlFor="audit-date-from" className="text-muted-foreground text-xs">
+                  From
+                </Label>
+                <DatePicker
+                  id="audit-date-from"
+                  value={dateFrom}
+                  onChange={(v) => {
+                    setDateFrom(v);
+                    setPage(1);
+                  }}
+                  className="w-[160px]"
+                />
+              </div>
+              <div>
+                <Label htmlFor="audit-date-to" className="text-muted-foreground text-xs">
+                  To
+                </Label>
+                <DatePicker
+                  id="audit-date-to"
+                  value={dateTo}
+                  onChange={(v) => {
+                    setDateTo(v);
+                    setPage(1);
+                  }}
+                  className="w-[160px]"
+                />
+              </div>
+            </div>
+          </div>
+        }
+        footer={
+          <>
+            <p className="text-muted-foreground text-sm">
+              {total} {total === 1 ? 'entry' : 'entries'}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="Previous page"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-sm">
+                {page} / {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="Next page"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -408,36 +445,7 @@ export function AuditLogView() {
             )}
           </TableBody>
         </Table>
-      </div>
-
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">
-          {total} {total === 1 ? 'entry' : 'entries'}
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label="Previous page"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span className="text-sm">
-            {page} / {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label="Next page"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
+      </TableCard>
     </div>
   );
 }

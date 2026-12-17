@@ -97,9 +97,16 @@ function mockProjectionResponse(
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe('EmbeddingProjectionView', () => {
+  // ECharts draws on a canvas, so the view reads the theme's category
+  // colours as values (#1444). The test sets them, as the stylesheet would.
+  const CATEGORY_VALUES = Array.from({ length: 9 }, (_, i) => `#00000${i + 1}`);
+
   beforeEach(() => {
     vi.clearAllMocks();
     lastChartOption.current = null;
+    CATEGORY_VALUES.forEach((v, i) =>
+      document.documentElement.style.setProperty(`--color-category-${i + 1}`, v)
+    );
   });
 
   afterEach(() => {
@@ -427,9 +434,11 @@ describe('EmbeddingProjectionView', () => {
 
     const option = lastChartOption.current as ChartOption;
     expect(option.series).toHaveLength(13);
-    // 13th document (index 12) should wrap to palette[0] — same as
-    // the 1st document — confirming the modulo wraps cleanly.
-    expect(option.series[12].itemStyle.color).toBe(option.series[0].itemStyle.color);
+    // The theme has nine category colours: the 10th document (index 9)
+    // wraps to the 1st one's, confirming the modulo wraps cleanly.
+    expect(option.series[0].itemStyle.color).toBe(CATEGORY_VALUES[0]);
+    expect(option.series[9].itemStyle.color).toBe(option.series[0].itemStyle.color);
+    expect(option.series[12].itemStyle.color).toBe(CATEGORY_VALUES[3]);
   });
 
   it('surfaces a malformed-vectors notice when droppedMalformed > 0', async () => {

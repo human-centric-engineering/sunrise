@@ -90,6 +90,6 @@ describe('BudgetAlertsBanner', () => {
     render(<BudgetAlertsBanner alerts={alerts} />);
 
     const badge = screen.getByText('85%');
-    expect(badge.className).toMatch(/amber/);
+    expect(badge.className).toMatch(/tone-warning/);
   });
 });

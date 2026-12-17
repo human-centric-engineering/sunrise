@@ -50,10 +50,19 @@ interface AdminHeaderProps {
 const catalogueSegments: Readonly<
   Record<
     string,
-    'access' | 'members' | 'orgOptions' | 'providerKeys' | 'supportAccess' | 'waitlist'
+    | 'access'
+    | 'billing'
+    | 'domains'
+    | 'members'
+    | 'orgOptions'
+    | 'providerKeys'
+    | 'supportAccess'
+    | 'waitlist'
   >
 > = {
   access: 'access',
+  billing: 'billing',
+  domains: 'domains',
   members: 'members',
   'org-options': 'orgOptions',
   'provider-keys': 'providerKeys',
@@ -73,10 +82,88 @@ const segmentLabels: Record<string, string> = {
   // Named as the sidebar names them, where title-casing would get them wrong.
   // `orgs` is named from the catalogue's English-only strings (#1450), below.
   'provider-keys': 'AI keys',
+  'price-book': 'Price list',
   orchestration: 'AI Orchestration',
   mcp: 'MCP Server',
   dlq: 'Dead Letter Queue',
+  // Orchestration's segments, as the sidebar names them (#1444). Their pages
+  // draw no title of their own, so an unnamed one would read "Admin".
+  agents: 'Agents',
+  'agent-profiles': 'Agent Profiles',
+  capabilities: 'Capabilities',
+  providers: 'Providers',
+  'provider-models': 'Provider Models',
+  workflows: 'Workflows',
+  knowledge: 'Knowledge Base',
+  executions: 'Executions',
+  live: 'Live Engine',
+  conversations: 'Conversations',
+  approvals: 'Approval Queue',
+  triggers: 'Inbound Triggers',
+  'event-subscriptions': 'Event Subscriptions',
+  evaluations: 'Testing',
+  datasets: 'Datasets',
+  runs: 'Batch Runs',
+  experiments: 'Experiments',
+  analytics: 'Analytics',
+  costs: 'Costs & Budget',
+  'audit-log': 'Audit Log',
+  audit: 'Audit Log',
+  learn: 'Learning',
+  patterns: 'Patterns',
+  settings: 'Settings',
+  tags: 'Tags',
+  cleanup: 'Clean Up',
+  keys: 'API Keys',
+  prompts: 'Prompts',
+  resources: 'Resources',
+  tools: 'Exposed Tools',
+  // Action segments. A page that knows what it makes or edits names it more
+  // closely with `<BreadcrumbLabel segment="new" label="New agent" />`.
+  new: 'New',
+  edit: 'Edit',
+  compare: 'Compare',
+  invite: 'Invite',
 };
+
+/**
+ * Every Sunrise admin segment with a name of its own, for the test that walks
+ * `app/admin` and fails on a segment the strip cannot name.
+ */
+export const SUNRISE_SEGMENT_LABELS: Readonly<Record<string, string>> = segmentLabels;
+/**
+ * Sunrise admin folders with pages under them but no page of their own, under
+ * `app/admin`. The strip shows such a segment as text, not a link, since the
+ * link would 404. A `[param]` segment stands for any segment but the static
+ * folders beside it (`except`). The test that walks `app/admin` fails when
+ * this list and the folders disagree.
+ */
+export const PAGELESS_ROUTES: ReadonlyArray<{ path: string; except?: readonly string[] }> = [
+  { path: 'orchestration/experiments/[id]' },
+  { path: 'orchestration/knowledge/[id]', except: ['tags'] },
+  { path: 'orchestration/learn/patterns' },
+];
+
+/** Whether the crumb for these segments (after `admin`) names a folder with no page. */
+function hasNoPage(segments: readonly string[]): boolean {
+  return PAGELESS_ROUTES.some(({ path, except = [] }) => {
+    const parts = path.split('/');
+    return (
+      parts.length === segments.length &&
+      parts.every((part, i) =>
+        part.startsWith('[') ? !except.includes(segments[i]) : part === segments[i]
+      )
+    );
+  });
+}
+
+/** Segments the catalogue names, in the viewer's language. */
+export const CATALOGUE_SEGMENTS: readonly string[] = [
+  'admin',
+  'orgs',
+  'subdomains',
+  ...Object.keys(catalogueSegments),
+];
 
 /**
  * The map's own entry for a segment. Own keys only: the segment comes from the
@@ -123,7 +210,7 @@ export function AdminHeader({
    */
   const catalogueLabel = (segment: string): string | undefined => {
     if (segment === 'admin') return t('admin');
-    if (segment === 'orgs') return tEnglish('orgs');
+    if (segment === 'orgs' || segment === 'subdomains') return tEnglish(segment);
     return Object.hasOwn(catalogueSegments, segment) ? tNav(catalogueSegments[segment]) : undefined;
   };
 
@@ -140,8 +227,9 @@ export function AdminHeader({
     const href = '/' + segments.slice(0, index + 1).join('/');
     const label = knownLabel(segment) ?? humanizeSegment(segment);
     const isLast = index === segments.length - 1;
+    const linked = !isLast && !(segments[0] === 'admin' && hasNoPage(segments.slice(1, index + 1)));
 
-    return { href, label, isLast };
+    return { href, label, linked };
   });
 
   // Use the last segment as the title if not provided. Only a known label: a
@@ -167,12 +255,18 @@ export function AdminHeader({
             {breadcrumbs.map((crumb) => (
               <span key={crumb.href} className="flex items-center gap-1">
                 <ChevronRight className="h-4 w-4" />
-                {crumb.isLast ? (
-                  <span className="text-foreground font-medium">{crumb.label}</span>
-                ) : (
+                {crumb.linked ? (
                   <Link href={crumb.href} className="hover:text-foreground transition-colors">
                     {crumb.label}
                   </Link>
+                ) : (
+                  <span
+                    className={
+                      crumb === breadcrumbs.at(-1) ? 'text-foreground font-medium' : undefined
+                    }
+                  >
+                    {crumb.label}
+                  </span>
                 )}
               </span>
             ))}

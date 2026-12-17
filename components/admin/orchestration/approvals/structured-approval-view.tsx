@@ -97,7 +97,7 @@ export function StructuredApprovalView({
             size="sm"
             variant="outline"
             disabled={submitting}
-            className="h-8 gap-1 text-red-700 hover:bg-red-50 hover:text-red-800 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
+            className="text-tone-danger-foreground hover:bg-tone-danger h-8 gap-1"
             onClick={onRequestReject}
           >
             <XCircle className="h-3.5 w-3.5" />
@@ -106,7 +106,7 @@ export function StructuredApprovalView({
           <Button
             size="sm"
             disabled={submitting || summary.acceptedTotal === 0}
-            className="h-8 gap-1 bg-green-600 hover:bg-green-700"
+            className="bg-tone-success-foreground h-8 gap-1"
             onClick={handleSubmit}
           >
             {submitting ? (
@@ -171,7 +171,7 @@ function SectionFallback({
     <section className="bg-background rounded-md border p-4">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold">{title}</h3>
-        <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
+        <Badge variant="outline" className="text-tone-warning-foreground">
           fallback view
         </Badge>
       </div>

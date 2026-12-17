@@ -152,10 +152,12 @@ function StepRow({ label, state }: { label: string; state: StepState }) {
   return (
     <div className="flex items-center gap-2 text-sm">
       <StatusIcon status={state.status} />
-      <span className={state.status === 'fail' ? 'text-red-600' : undefined}>{label}</span>
+      <span className={state.status === 'fail' ? 'text-tone-danger-foreground' : undefined}>
+        {label}
+      </span>
       {state.detail && (
         <span
-          className={`text-xs ${state.status === 'pass' ? 'text-green-600' : state.status === 'fail' ? 'text-red-600' : 'text-muted-foreground'}`}
+          className={`text-xs ${state.status === 'pass' ? 'text-tone-success-foreground' : state.status === 'fail' ? 'text-tone-danger-foreground' : 'text-muted-foreground'}`}
         >
           — {state.detail}
         </span>
@@ -169,9 +171,9 @@ function StatusIcon({ status }: { status: StepStatus }) {
     case 'running':
       return <Loader2 className="text-muted-foreground h-4 w-4 animate-spin" />;
     case 'pass':
-      return <Check className="h-4 w-4 text-green-600" />;
+      return <Check className="text-tone-success-foreground h-4 w-4" />;
     case 'fail':
-      return <X className="h-4 w-4 text-red-600" />;
+      return <X className="text-tone-danger-foreground h-4 w-4" />;
     default:
       return <div className="bg-muted h-4 w-4 rounded-full" />;
   }

@@ -15,6 +15,8 @@ import {
   accessExplainerResponseSchema,
   type AccessExplainerResponse,
 } from '@/lib/validations/access-explainer';
+import { Note } from '@/components/admin/page-parts/note';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('admin.access.page');
@@ -72,10 +74,7 @@ export default async function AccessExplainerPage({ searchParams }: AccessExplai
 
   return (
     <div className="max-w-5xl space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">{t('title')}</h1>
-        <p className="text-muted-foreground text-sm">{t('intro')}</p>
-      </header>
+      <PageHeader description={t('intro')} />
       {explainer ? (
         <View
           explainer={explainer}
@@ -83,9 +82,9 @@ export default async function AccessExplainerPage({ searchParams }: AccessExplai
           searchParams={query}
         />
       ) : (
-        <p role="alert" className="text-destructive text-sm">
+        <Note tone="warning" role="alert">
           {t('loadFailed')}
-        </p>
+        </Note>
       )}
     </div>
   );

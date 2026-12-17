@@ -62,14 +62,15 @@ export function ObservabilityStatsCards({
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">Error Rate (24h)</CardTitle>
           <AlertTriangle
-            className={cn('h-4 w-4', errorRateHigh ? 'text-red-500' : 'text-muted-foreground')}
+            className={cn(
+              'h-4 w-4',
+              errorRateHigh ? 'text-tone-danger-foreground' : 'text-muted-foreground'
+            )}
             aria-hidden="true"
           />
         </CardHeader>
         <CardContent>
-          <div
-            className={cn('text-2xl font-bold', errorRateHigh && 'text-red-600 dark:text-red-400')}
-          >
+          <div className={cn('text-2xl font-bold', errorRateHigh && 'text-tone-danger-foreground')}>
             {formatPercent(errorRate)}
           </div>
           <p className="text-muted-foreground text-xs">Failed / total executions</p>

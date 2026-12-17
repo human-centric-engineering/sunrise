@@ -35,17 +35,17 @@ export function QuarantinedCapabilitiesBanner({
 
   return (
     <div
-      className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-900/60 dark:bg-amber-950/30"
+      className="border-tone-warning-foreground/30 bg-tone-warning rounded-md border p-4 text-sm"
       role="alert"
       aria-live="polite"
     >
       <div className="flex items-start gap-3">
         <AlertTriangle
-          className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400"
+          className="text-tone-warning-foreground mt-0.5 h-5 w-5 shrink-0"
           aria-hidden
         />
         <div className="min-w-0 flex-1 space-y-2">
-          <p className="font-medium text-amber-900 dark:text-amber-100">
+          <p className="text-tone-warning-foreground font-medium">
             {items.length} tool{items.length === 1 ? '' : 's'} unavailable —{' '}
             {items.length === 1
               ? 'a capability this agent uses is'

@@ -188,7 +188,7 @@ export function CompareProvidersModal({ open, onOpenChange }: CompareProvidersMo
                     </td>
                     <td className="px-2 py-2 text-center">
                       {m.hasFreeTier ? (
-                        <Check className="mx-auto h-3.5 w-3.5 text-green-600" />
+                        <Check className="text-tone-success-foreground mx-auto h-3.5 w-3.5" />
                       ) : (
                         <X className="text-muted-foreground/40 mx-auto h-3.5 w-3.5" />
                       )}

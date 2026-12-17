@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 
 import { EventSubscriptionsTabs } from '@/components/admin/orchestration/event-subscriptions-tabs';
 import { type WebhookListItem } from '@/components/admin/orchestration/webhooks-table';
 import type { DlqDelivery } from '@/components/admin/orchestration/webhook-dlq-table';
-import { FieldHelp } from '@/components/ui/field-help';
 import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { parsePaginationMeta } from '@/lib/validations/common';
 import type { PaginationMeta } from '@/types/api';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
 
 export const metadata: Metadata = {
   title: 'Event Subscriptions · AI Orchestration',
@@ -66,41 +65,34 @@ export default async function EventSubscriptionsPage() {
 
   return (
     <div className="space-y-6">
-      <nav className="text-muted-foreground -mb-5 text-xs">
-        <Link href="/admin/orchestration" className="hover:underline">
-          AI Orchestration
-        </Link>
-        {' / '}
-        <span>Event Subscriptions</span>
-      </nav>
-
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
-        <h1 className="text-2xl font-semibold">
-          Event Subscriptions{' '}
-          <FieldHelp title="What are webhooks?" contentClassName="w-96 max-h-80 overflow-y-auto">
-            <p>
-              Webhooks let you receive real-time notifications when events happen in the
-              orchestration system — budget exceeded, workflow failed, conversation started, etc.
-            </p>
-            <p className="text-foreground mt-2 font-medium">How it works</p>
-            <p>
-              When an event fires, Sunrise sends a signed POST request to your endpoint with the
-              event type and payload. The signature (HMAC-SHA256 — a tamper-proof hash using your
-              secret key) lets you verify the request genuinely came from Sunrise. Failed deliveries
-              are retried with exponential backoff; deliveries that exhaust their configured
-              attempts land in the Dead Letter Queue tab.
-            </p>
-            <p className="text-foreground mt-2 font-medium">This page</p>
-            <p>
-              Create and monitor webhook subscriptions, and review or replay deliveries that have
-              been parked in the dead-letter queue.
-            </p>
-          </FieldHelp>
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Subscribe to orchestration events and monitor delivery status.
-        </p>
-      </header>
+      <PageHeader
+        description={<>Subscribe to orchestration events and monitor delivery status.</>}
+        help={{
+          title: 'What are webhooks?',
+          contentClassName: 'w-96 max-h-80 overflow-y-auto',
+          body: (
+            <>
+              <p>
+                Webhooks let you receive real-time notifications when events happen in the
+                orchestration system — budget exceeded, workflow failed, conversation started, etc.
+              </p>
+              <p className="text-foreground mt-2 font-medium">How it works</p>
+              <p>
+                When an event fires, Sunrise sends a signed POST request to your endpoint with the
+                event type and payload. The signature (HMAC-SHA256 — a tamper-proof hash using your
+                secret key) lets you verify the request genuinely came from Sunrise. Failed
+                deliveries are retried with exponential backoff; deliveries that exhaust their
+                configured attempts land in the Dead Letter Queue tab.
+              </p>
+              <p className="text-foreground mt-2 font-medium">This page</p>
+              <p>
+                Create and monitor webhook subscriptions, and review or replay deliveries that have
+                been parked in the dead-letter queue.
+              </p>
+            </>
+          ),
+        }}
+      />
 
       <EventSubscriptionsTabs
         webhooks={webhooks}

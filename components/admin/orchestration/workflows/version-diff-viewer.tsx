@@ -75,22 +75,22 @@ export function VersionDiffViewer({ before, after }: VersionDiffViewerProps): Re
       {entries.map((entry) => (
         <div key={entry.path} className="rounded px-2 py-0.5">
           {entry.type === 'added' && (
-            <span className="text-emerald-600 dark:text-emerald-400">
+            <span className="text-tone-success-foreground">
               + {entry.path}: {formatValue(entry.newValue)}
             </span>
           )}
           {entry.type === 'removed' && (
-            <span className="text-red-600 dark:text-red-400">
+            <span className="text-tone-danger-foreground">
               - {entry.path}: {formatValue(entry.oldValue)}
             </span>
           )}
           {entry.type === 'changed' && (
             <div>
-              <span className="text-red-600 dark:text-red-400">
+              <span className="text-tone-danger-foreground">
                 - {entry.path}: {formatValue(entry.oldValue)}
               </span>
               <br />
-              <span className="text-emerald-600 dark:text-emerald-400">
+              <span className="text-tone-success-foreground">
                 + {entry.path}: {formatValue(entry.newValue)}
               </span>
             </div>

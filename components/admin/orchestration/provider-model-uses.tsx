@@ -28,6 +28,7 @@ import type {
   SettingsPinSlot,
 } from '@/lib/orchestration/model-lifecycle/settings-pins';
 import type { ModelLifecycleState } from '@/lib/orchestration/model-lifecycle/state';
+import { SectionCard } from '@/components/admin/page-parts/section-card';
 
 export interface ProviderModelLifecycleData {
   state: ModelLifecycleState;
@@ -196,170 +197,175 @@ export function ProviderModelUses({ retiresAt, lifecycle, uses, action }: Provid
   const { state, replacement } = lifecycle;
 
   return (
-    <section aria-labelledby="model-uses-heading" className="space-y-4 rounded-md border p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="model-uses-heading" className="text-sm font-medium">
-          Retirement and uses
-        </h2>
-        {state === 'retiring' && retiresAt && (
-          <Badge
-            variant="outline"
-            className="border-amber-500/60 text-amber-700 dark:text-amber-300"
-          >
-            Retiring on {formatDay(retiresAt)}
-          </Badge>
-        )}
-        {state === 'retired' && retiresAt && (
-          <Badge variant="destructive">Retired on {formatDay(retiresAt)}</Badge>
-        )}
-        {/* Always rendered: an open move dialog must outlive the refresh that
-            follows a move, after which nothing may use the model. The dialog
-            hides its own trigger then. */}
-        {action && <div className="ml-auto">{action}</div>}
-      </div>
-
-      {state !== 'current' && (
-        <p className="text-sm">
-          {replacement ? (
-            <>
-              Replacement:{' '}
-              <Link
-                href={`/admin/orchestration/provider-models/${replacement.id}`}
-                className="font-medium hover:underline"
+    <SectionCard
+      titleId="model-uses-heading"
+      title="Retirement and uses"
+      description={
+        state !== 'current' && retiresAt ? (
+          <>
+            {state === 'retiring' && retiresAt && (
+              <Badge
+                variant="outline"
+                className="border-tone-warning-foreground/60 text-tone-warning-foreground"
               >
-                {replacement.name}
-              </Link>{' '}
-              <span className="text-muted-foreground">({replacement.modelId})</span>
-              {replacementProblem(replacement) && (
-                <span className="text-destructive block text-xs">
-                  {replacementProblem(replacement)}: choose another before moving anything to it.
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="text-muted-foreground">No replacement named yet.</span>
-          )}
-        </p>
-      )}
-
-      {nothing || !platform ? (
-        nothing && (
-          <p className="text-muted-foreground text-sm">
-            {uses.appPinsUnavailable || uses.appPinsUncounted
-              ? 'Nothing Sunrise can see uses this model.'
-              : 'Nothing uses this model.'}
-          </p>
-        )
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-1">
-            <h3 className="text-muted-foreground text-xs font-medium uppercase">Agents</h3>
-            {uses.agents.length === 0 && uses.otherOrgAgents === 0 && (
-              <p className="text-muted-foreground text-sm">None</p>
+                Retiring on {formatDay(retiresAt)}
+              </Badge>
             )}
-            <ul className="space-y-1 text-sm">
-              {uses.agents.map((agent) => (
-                <li key={agent.id} className="flex flex-wrap items-center gap-1">
-                  <Link
-                    href={`/admin/orchestration/agents/${agent.id}`}
-                    className="hover:underline"
-                  >
-                    {agent.name}
-                  </Link>
-                  {agent.followsPlatform && (
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] font-normal"
-                      title="Sunrise picks this agent's model, and moves it off a retiring model on its own when another one it can use is available."
-                    >
-                      follows the platform
-                    </Badge>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {uses.otherOrgAgents > 0 && (
-              <p className="text-muted-foreground text-xs">
-                {tEn('agentsElsewhere', {
-                  agents: agentCount(uses.otherOrgAgents),
-                  following: uses.otherOrgAgentsFollowingPlatform,
-                })}
-              </p>
+            {state === 'retired' && retiresAt && (
+              <Badge variant="destructive">Retired on {formatDay(retiresAt)}</Badge>
             )}
-          </div>
-
-          <div className="space-y-1">
-            <h3 className="text-muted-foreground text-xs font-medium uppercase">Workflows</h3>
-            {uses.workflows.length === 0 && uses.otherOrgWorkflows === 0 && (
-              <p className="text-muted-foreground text-sm">None</p>
+          </>
+        ) : undefined
+      }
+      /* Always rendered: an open move dialog must outlive the refresh that
+         follows a move, after which nothing may use the model. The dialog
+         hides its own trigger then. */
+      action={action ?? undefined}
+    >
+      <div className="space-y-4">
+        {state !== 'current' && (
+          <p className="text-sm">
+            {replacement ? (
+              <>
+                Replacement:{' '}
+                <Link
+                  href={`/admin/orchestration/provider-models/${replacement.id}`}
+                  className="font-medium hover:underline"
+                >
+                  {replacement.name}
+                </Link>{' '}
+                <span className="text-muted-foreground">({replacement.modelId})</span>
+                {replacementProblem(replacement) && (
+                  <span className="text-destructive block text-xs">
+                    {replacementProblem(replacement)}: choose another before moving anything to it.
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-muted-foreground">No replacement named yet.</span>
             )}
-            <ul className="space-y-1 text-sm">
-              {uses.workflows.map((workflow) => (
-                <li key={workflow.id}>
-                  <Link
-                    href={`/admin/orchestration/workflows/${workflow.id}`}
-                    className="hover:underline"
-                  >
-                    {workflow.name}
-                  </Link>
-                  {workflow.byIdOnly && uses.sharedWith.length > 0 && (
-                    <span title="Named by model id alone">*</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {uses.otherOrgWorkflows > 0 && (
-              <p className="text-muted-foreground text-xs">
-                {tEn('workflowsElsewhere', {
-                  workflows: workflowCount(uses.otherOrgWorkflows),
-                  byIdOnly:
-                    uses.sharedWith.length > 0 && uses.otherOrgWorkflowsByIdOnly > 0
-                      ? uses.otherOrgWorkflowsByIdOnly
-                      : 0,
-                })}
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-1">
-            <h3 className="text-muted-foreground text-xs font-medium uppercase">Settings</h3>
-            {uses.settings.length === 0 && <p className="text-muted-foreground text-sm">None</p>}
-            <ul className="space-y-1 text-sm">
-              {uses.settings.map((pin) => (
-                <li key={pin.slot}>
-                  {SLOT_LABEL[pin.slot]}
-                  {pin.byIdOnly && uses.sharedWith.length > 0 && (
-                    <span title="Named by model id alone">*</span>
-                  )}
-                  {pin.source === 'suggested' && (
-                    <span className="text-muted-foreground"> (the system&apos;s suggestion)</span>
-                  )}
-                  {pin.movedBy === 'embedding_switch' && (
-                    <p className="text-muted-foreground text-xs">
-                      Not moved with the others: changing the embedding model means re-embedding
-                      every document.
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      <AppUses uses={uses} />
-
-      {platform &&
-        uses.sharedWith.length > 0 &&
-        (uses.workflows.some((workflow) => workflow.byIdOnly) ||
-          uses.otherOrgWorkflowsByIdOnly > 0 ||
-          uses.settings.some((pin) => pin.byIdOnly)) && (
-          <p className="text-muted-foreground text-xs">
-            The uses marked * name this model by its id alone, with no provider, which{' '}
-            {uses.sharedWith.join(', ')} also {uses.sharedWith.length === 1 ? 'offers' : 'offer'}.
-            They may run on that provider&apos;s model instead, so they are listed here too.
           </p>
         )}
-    </section>
+
+        {nothing || !platform ? (
+          nothing && (
+            <p className="text-muted-foreground text-sm">
+              {uses.appPinsUnavailable || uses.appPinsUncounted
+                ? 'Nothing Sunrise can see uses this model.'
+                : 'Nothing uses this model.'}
+            </p>
+          )
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-1">
+              <h3 className="text-muted-foreground text-xs font-medium uppercase">Agents</h3>
+              {uses.agents.length === 0 && uses.otherOrgAgents === 0 && (
+                <p className="text-muted-foreground text-sm">None</p>
+              )}
+              <ul className="space-y-1 text-sm">
+                {uses.agents.map((agent) => (
+                  <li key={agent.id} className="flex flex-wrap items-center gap-1">
+                    <Link
+                      href={`/admin/orchestration/agents/${agent.id}`}
+                      className="hover:underline"
+                    >
+                      {agent.name}
+                    </Link>
+                    {agent.followsPlatform && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] font-normal"
+                        title="Sunrise picks this agent's model, and moves it off a retiring model on its own when another one it can use is available."
+                      >
+                        follows the platform
+                      </Badge>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {uses.otherOrgAgents > 0 && (
+                <p className="text-muted-foreground text-xs">
+                  {tEn('agentsElsewhere', {
+                    agents: agentCount(uses.otherOrgAgents),
+                    following: uses.otherOrgAgentsFollowingPlatform,
+                  })}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-muted-foreground text-xs font-medium uppercase">Workflows</h3>
+              {uses.workflows.length === 0 && uses.otherOrgWorkflows === 0 && (
+                <p className="text-muted-foreground text-sm">None</p>
+              )}
+              <ul className="space-y-1 text-sm">
+                {uses.workflows.map((workflow) => (
+                  <li key={workflow.id}>
+                    <Link
+                      href={`/admin/orchestration/workflows/${workflow.id}`}
+                      className="hover:underline"
+                    >
+                      {workflow.name}
+                    </Link>
+                    {workflow.byIdOnly && uses.sharedWith.length > 0 && (
+                      <span title="Named by model id alone">*</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {uses.otherOrgWorkflows > 0 && (
+                <p className="text-muted-foreground text-xs">
+                  {tEn('workflowsElsewhere', {
+                    workflows: workflowCount(uses.otherOrgWorkflows),
+                    byIdOnly:
+                      uses.sharedWith.length > 0 && uses.otherOrgWorkflowsByIdOnly > 0
+                        ? uses.otherOrgWorkflowsByIdOnly
+                        : 0,
+                  })}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-muted-foreground text-xs font-medium uppercase">Settings</h3>
+              {uses.settings.length === 0 && <p className="text-muted-foreground text-sm">None</p>}
+              <ul className="space-y-1 text-sm">
+                {uses.settings.map((pin) => (
+                  <li key={pin.slot}>
+                    {SLOT_LABEL[pin.slot]}
+                    {pin.byIdOnly && uses.sharedWith.length > 0 && (
+                      <span title="Named by model id alone">*</span>
+                    )}
+                    {pin.source === 'suggested' && (
+                      <span className="text-muted-foreground"> (the system&apos;s suggestion)</span>
+                    )}
+                    {pin.movedBy === 'embedding_switch' && (
+                      <p className="text-muted-foreground text-xs">
+                        Not moved with the others: changing the embedding model means re-embedding
+                        every document.
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        <AppUses uses={uses} />
+
+        {platform &&
+          uses.sharedWith.length > 0 &&
+          (uses.workflows.some((workflow) => workflow.byIdOnly) ||
+            uses.otherOrgWorkflowsByIdOnly > 0 ||
+            uses.settings.some((pin) => pin.byIdOnly)) && (
+            <p className="text-muted-foreground text-xs">
+              The uses marked * name this model by its id alone, with no provider, which{' '}
+              {uses.sharedWith.join(', ')} also {uses.sharedWith.length === 1 ? 'offers' : 'offer'}.
+              They may run on that provider&apos;s model instead, so they are listed here too.
+            </p>
+          )}
+      </div>
+    </SectionCard>
   );
 }

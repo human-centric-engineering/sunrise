@@ -89,7 +89,7 @@ describe('EditAgentProfilePage (server component)', () => {
 
     render(await Page({ params: Promise.resolve({ id: 'p1' }) }));
 
-    expect(screen.getByRole('heading', { name: /support family/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
     // Pre-filled fields.
     expect(screen.getByRole('textbox', { name: /^name/i })).toHaveValue('Support Family');

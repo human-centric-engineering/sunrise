@@ -183,8 +183,8 @@ describe('PatternNode', () => {
 
       // Assert: the data attribute is absent and neither cost ring colour is applied
       expect(node).not.toHaveAttribute('data-cost-band');
-      expect(node).not.toHaveClass('ring-amber-500');
-      expect(node).not.toHaveClass('ring-red-500');
+      expect(node).not.toHaveClass('ring-tone-warning-foreground');
+      expect(node).not.toHaveClass('ring-tone-danger-foreground');
     });
 
     it('renders amber ring + sr-only label when costBand="warn"', () => {
@@ -194,7 +194,7 @@ describe('PatternNode', () => {
 
       // Assert: the component applies the warn band attribute and amber ring classes
       expect(node).toHaveAttribute('data-cost-band', 'warn');
-      expect(node).toHaveClass('ring-amber-500');
+      expect(node).toHaveClass('ring-tone-warning-foreground');
       // The accessible sr-only label must convey the warn message
       expect(
         screen.getByText('Step projected to consume a large share of the cost cap')
@@ -208,7 +208,7 @@ describe('PatternNode', () => {
 
       // Assert: the component applies the over band attribute and red ring classes
       expect(node).toHaveAttribute('data-cost-band', 'over');
-      expect(node).toHaveClass('ring-red-500');
+      expect(node).toHaveClass('ring-tone-danger-foreground');
       // The accessible sr-only label must convey the over-cap message
       expect(
         screen.getByText('Step alone projected to exceed the per-execution cost cap')
@@ -230,7 +230,7 @@ describe('PatternNode', () => {
       // Assert: data-cost-band is absent (costBand was suppressed)
       expect(node).not.toHaveAttribute('data-cost-band');
       // Assert: no amber ring — the validation (red) ring wins
-      expect(node).not.toHaveClass('ring-amber-500');
+      expect(node).not.toHaveClass('ring-tone-warning-foreground');
       // Assert: the error sr-only label is present
       expect(screen.getByText('Step has validation errors')).toBeInTheDocument();
       // Assert: neither cost-band sr-only label was rendered
@@ -249,7 +249,7 @@ describe('PatternNode', () => {
       const node = screen.getByTestId('pattern-node-llm_call');
 
       // Assert: amber ring is applied (the cost band wins)
-      expect(node).toHaveClass('ring-amber-500');
+      expect(node).toHaveClass('ring-tone-warning-foreground');
       // Assert: the selection ring-primary class is NOT present
       expect(node).not.toHaveClass('ring-primary');
     });

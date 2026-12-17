@@ -13,6 +13,8 @@ import { getPublicUrl } from '@/lib/api/server-fetch';
 import { requireAllServerData, requireServerData } from '@/lib/api/server-load';
 import { INBOUND_TRIGGER_STARTER_HREF } from '@/lib/orchestration/admin/inbound-trigger-starter';
 import { parseEnabledChannelsFromMeta } from '@/lib/orchestration/admin/trigger-meta';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'New Inbound Trigger · AI Orchestration',
@@ -51,18 +53,8 @@ export default async function NewTriggerPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href="/admin/orchestration/triggers"
-          className="text-muted-foreground text-sm hover:underline"
-        >
-          ← Triggers
-        </Link>
-        <h2 className="mt-2 text-2xl font-semibold tracking-tight">New trigger</h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Configure how an external system fires a workflow.
-        </p>
-      </div>
+      <BreadcrumbLabel segment="new" label="New trigger" />
+      <PageHeader description="Configure how an external system fires a workflow." />
 
       <WhatsAppWorkedExample />
 

@@ -282,9 +282,9 @@ describe('PrepaidActivitySection', () => {
       );
 
       const added = screen.getByText('+500 credits');
-      expect(added).toHaveClass('text-green-700');
+      expect(added).toHaveClass('text-tone-success-foreground');
       const deducted = screen.getByText('−3.25 credits');
-      expect(deducted).not.toHaveClass('text-green-700');
+      expect(deducted).not.toHaveClass('text-tone-success-foreground');
     });
   });
 

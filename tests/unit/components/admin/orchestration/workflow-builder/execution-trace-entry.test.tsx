@@ -1170,11 +1170,11 @@ describe('ExecutionTraceEntryRow', () => {
     // (and the Gantt timeline strip) so a step's identity reads the same
     // across all three surfaces.
     const cases: Array<{ stepType: string; category: string; bgFragment: string }> = [
-      { stepType: 'llm_call', category: 'agent', bgFragment: 'bg-blue-100' },
-      { stepType: 'route', category: 'decision', bgFragment: 'bg-amber-100' },
-      { stepType: 'send_notification', category: 'output', bgFragment: 'bg-emerald-100' },
-      { stepType: 'orchestrator', category: 'orchestration', bgFragment: 'bg-purple-100' },
-      { stepType: 'tool_call', category: 'input', bgFragment: 'bg-slate-200' },
+      { stepType: 'llm_call', category: 'agent', bgFragment: 'bg-category-1/15' },
+      { stepType: 'route', category: 'decision', bgFragment: 'bg-category-7/15' },
+      { stepType: 'send_notification', category: 'output', bgFragment: 'bg-category-8/15' },
+      { stepType: 'orchestrator', category: 'orchestration', bgFragment: 'bg-category-2/15' },
+      { stepType: 'tool_call', category: 'input', bgFragment: 'bg-muted' },
     ];
 
     for (const { stepType, category, bgFragment } of cases) {

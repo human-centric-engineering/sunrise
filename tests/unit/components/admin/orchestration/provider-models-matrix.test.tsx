@@ -564,7 +564,7 @@ describe('ProviderModelsMatrix', () => {
       />
     );
 
-    const dot = document.querySelector('span.bg-green-500');
+    const dot = document.querySelector('span.bg-tone-success-foreground[title]');
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toMatch(/configured and active/i);
   });
@@ -576,7 +576,7 @@ describe('ProviderModelsMatrix', () => {
       />
     );
 
-    const dot = document.querySelector('span.bg-yellow-500');
+    const dot = document.querySelector('span.bg-tone-warning-foreground');
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toMatch(/configured but inactive/i);
   });
@@ -588,7 +588,7 @@ describe('ProviderModelsMatrix', () => {
       />
     );
 
-    const dot = document.querySelector('span.bg-gray-300');
+    const dot = document.querySelector('span.bg-muted-foreground');
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toMatch(/not configured/i);
   });
@@ -683,9 +683,9 @@ describe('ProviderModelsMatrix', () => {
         .getByRole('button', { name: /filter to together models/i })
         .querySelector('span.rounded-full');
 
-      expect(anthropicDot?.className).toContain('bg-green-500');
-      expect(openaiDot?.className).toContain('bg-yellow-500');
-      expect(togetherDot?.className).toContain('bg-gray-300');
+      expect(anthropicDot?.className).toContain('bg-tone-success-foreground');
+      expect(openaiDot?.className).toContain('bg-tone-warning-foreground');
+      expect(togetherDot?.className).toContain('bg-muted-foreground');
     });
 
     it('clicking a provider chip filters the matrix to that provider', async () => {

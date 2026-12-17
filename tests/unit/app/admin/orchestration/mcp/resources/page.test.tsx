@@ -109,35 +109,29 @@ describe('McpResourcesPage', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.any(String), fetchError, expect.any(Object));
   });
 
-  // 7. Renders heading "Resources"
-  it('renders the Resources heading', async () => {
+  it('draws no title of its own: the header strip names the page (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpResourcesPage());
 
-    expect(screen.getByRole('heading', { name: /Resources/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  // 8. Renders breadcrumb links with correct hrefs
-  it('renders breadcrumb links with correct hrefs', async () => {
+  it('draws no breadcrumb of its own: the header strip holds the trail (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpResourcesPage());
 
-    const orchestrationLink = screen.getByRole('link', { name: /AI Orchestration/i });
-    expect(orchestrationLink).toHaveAttribute('href', '/admin/orchestration');
+    expect(screen.queryByRole('link', { name: /AI Orchestration/i })).not.toBeInTheDocument();
 
-    const mcpLink = screen.getByRole('link', { name: /MCP Server/i });
-    expect(mcpLink).toHaveAttribute('href', '/admin/orchestration/mcp');
+    expect(screen.queryByRole('link', { name: /MCP Server/i })).not.toBeInTheDocument();
   });
 
-  // 9. Renders McpInfoModal with title="MCP Resources"
-  it('renders McpInfoModal with title "MCP Resources"', async () => {
+  it('keeps the help behind the ⓘ in the header row (#1444)', async () => {
     vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
 
     render(await McpResourcesPage());
 
-    const modal = screen.getByTestId('mcp-info-modal');
-    expect(modal).toHaveAttribute('data-title', 'MCP Resources');
+    expect(screen.getByRole('button', { name: /^About / })).toBeInTheDocument();
   });
 });

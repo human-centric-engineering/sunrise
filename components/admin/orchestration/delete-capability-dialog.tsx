@@ -82,7 +82,7 @@ export function DeleteCapabilityDialog({
         </AlertDialogHeader>
 
         {usedBy.length + otherOrgAgentCount > 0 && (
-          <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          <div className="border-tone-warning-foreground/50 bg-tone-warning rounded-md border p-3 text-sm">
             <p className="font-medium">
               {agentCount(usedBy.length + otherOrgAgentCount)} currently using this capability
               {usedBy.length > 0 ? ':' : '.'}
@@ -114,7 +114,7 @@ export function DeleteCapabilityDialog({
           <AlertDialogAction
             {...dialog.actionProps()}
             onClick={(e) => dialog.confirm(e, onConfirm)}
-            className="bg-red-600 hover:bg-red-700"
+            className="bg-destructive"
           >
             {isDeleting ? 'Deleting…' : 'Delete'}
           </AlertDialogAction>

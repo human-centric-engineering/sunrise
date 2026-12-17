@@ -85,7 +85,7 @@ export function CapabilityStatsPanel({ capabilityId }: CapabilityStatsPanelProps
           <CardTitle className="text-base">Execution Metrics</CardTitle>
         </CardHeader>
         <CardContent className="flex items-center gap-2 py-8">
-          <AlertCircle className="h-4 w-4 text-red-500" />
+          <AlertCircle className="text-tone-danger-foreground h-4 w-4" />
           <span className="text-muted-foreground text-sm">{error}</span>
         </CardContent>
       </Card>
@@ -99,7 +99,7 @@ export function CapabilityStatsPanel({ capabilityId }: CapabilityStatsPanelProps
       label: 'Invocations',
       value: stats.invocations.toLocaleString(),
       icon: Activity,
-      color: 'text-blue-600 dark:text-blue-400',
+      color: 'text-tone-info-foreground',
     },
     {
       label: 'Success Rate',
@@ -107,23 +107,23 @@ export function CapabilityStatsPanel({ capabilityId }: CapabilityStatsPanelProps
       icon: TrendingUp,
       color:
         stats.successRate >= 95
-          ? 'text-green-600 dark:text-green-400'
+          ? 'text-tone-success-foreground'
           : stats.successRate >= 80
-            ? 'text-yellow-600 dark:text-yellow-400'
-            : 'text-red-600 dark:text-red-400',
+            ? 'text-tone-warning-foreground'
+            : 'text-tone-danger-foreground',
     },
     {
       label: 'Avg Latency',
       value: `${stats.avgLatencyMs}ms`,
       sub: `p50: ${stats.p50LatencyMs}ms · p95: ${stats.p95LatencyMs}ms`,
       icon: Clock,
-      color: 'text-purple-600 dark:text-purple-400',
+      color: 'text-category-2',
     },
     {
       label: 'Total Cost',
       value: `$${stats.totalCostUsd.toFixed(4)}`,
       icon: DollarSign,
-      color: 'text-emerald-600 dark:text-emerald-400',
+      color: 'text-tone-success-foreground',
     },
   ];
 

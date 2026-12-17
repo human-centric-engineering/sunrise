@@ -12,10 +12,7 @@
  */
 
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { ChevronLeft } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   PairwiseVerdictCard,
@@ -27,6 +24,8 @@ import { API } from '@/lib/api/endpoints';
 import { loadServerData, requireServerData } from '@/lib/api/server-load';
 import { logger } from '@/lib/logging';
 import type { PairwiseVerdictSummary } from '@/types/orchestration';
+import { PageHeader } from '@/components/admin/page-parts/page-header';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 export const metadata: Metadata = {
   title: 'Compare variants · AI Orchestration',
@@ -108,23 +107,20 @@ export default async function ExperimentComparePage({
   );
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <Button asChild variant="ghost" size="sm" className="mb-2 -ml-2">
-            <Link href="/admin/orchestration/evaluations?tab=experiments">
-              <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />
-              Back to experiments
-            </Link>
-          </Button>
-          <h1 className="text-2xl font-semibold tracking-tight">{data.experimentName}</h1>
-          <p className="text-muted-foreground text-sm">
+    <div className="space-y-6">
+      <BreadcrumbLabel segment={id} label={data.experimentName} />
+      <PageHeader
+        description={
+          <>
             Side-by-side comparison of {data.variants.length} variant
             {data.variants.length === 1 ? '' : 's'} · {data.metricSlugs.length} metric
             {data.metricSlugs.length === 1 ? '' : 's'}
-          </p>
-        </div>
-      </div>
+          </>
+        }
+        links={[
+          { label: 'All experiments', href: '/admin/orchestration/evaluations?tab=experiments' },
+        ]}
+      />
 
       {noRunsYet ? (
         <Card>

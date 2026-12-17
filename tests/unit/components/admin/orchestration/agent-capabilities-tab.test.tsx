@@ -703,7 +703,7 @@ describe('AgentCapabilitiesTab', () => {
 
       // Badge element has red color class
       const badge = screen.getByText('10 / 10 /min');
-      expect(badge.className).toContain('text-red-600');
+      expect(badge.className).toContain('text-tone-danger-foreground');
     });
 
     it('shows amber badge text when usage is between 80% and 100% of rate limit', async () => {
@@ -727,7 +727,7 @@ describe('AgentCapabilitiesTab', () => {
       await waitFor(() => expect(screen.getByText('8 / 10 /min')).toBeInTheDocument());
 
       const badge = screen.getByText('8 / 10 /min');
-      expect(badge.className).toContain('text-amber-600');
+      expect(badge.className).toContain('text-tone-warning-foreground');
     });
 
     it('customRateLimit overrides capability rateLimit in usageBadge', async () => {
@@ -755,7 +755,7 @@ describe('AgentCapabilitiesTab', () => {
       await waitFor(() => expect(screen.getByText('5 / 5 /min')).toBeInTheDocument());
 
       const badge = screen.getByText('5 / 5 /min');
-      expect(badge.className).toContain('text-red-600');
+      expect(badge.className).toContain('text-tone-danger-foreground');
     });
   });
 

@@ -286,7 +286,7 @@ export function ExecutionInputDialog({
           )}
 
           {error && (
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            <p role="alert" className="text-tone-danger-foreground text-sm">
               {error}
             </p>
           )}
@@ -295,32 +295,32 @@ export function ExecutionInputDialog({
             <div
               className={`rounded-md border px-3 py-2 text-sm ${
                 dryRunResult.ok
-                  ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950'
-                  : 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950'
+                  ? 'border-tone-success-foreground/30 bg-tone-success'
+                  : 'border-tone-danger-foreground/30 bg-tone-danger'
               }`}
             >
               <div className="flex items-center gap-2 font-medium">
                 {dryRunResult.ok ? (
                   <>
-                    <CheckCircle2 className="h-4 w-4 text-green-600" />
-                    <span className="text-green-700 dark:text-green-300">Dry run passed</span>
+                    <CheckCircle2 className="text-tone-success-foreground h-4 w-4" />
+                    <span className="text-tone-success-foreground">Dry run passed</span>
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="h-4 w-4 text-red-600" />
-                    <span className="text-red-700 dark:text-red-300">Dry run failed</span>
+                    <AlertTriangle className="text-tone-danger-foreground h-4 w-4" />
+                    <span className="text-tone-danger-foreground">Dry run failed</span>
                   </>
                 )}
               </div>
               {dryRunResult.errors.length > 0 && (
-                <ul className="mt-1 list-inside list-disc text-xs text-red-600 dark:text-red-400">
+                <ul className="text-tone-danger-foreground mt-1 list-inside list-disc text-xs">
                   {dryRunResult.errors.map((e, i) => (
                     <li key={i}>{e.message}</li>
                   ))}
                 </ul>
               )}
               {dryRunResult.warnings.length > 0 && (
-                <ul className="mt-1 list-inside list-disc text-xs text-yellow-700 dark:text-yellow-400">
+                <ul className="text-tone-warning-foreground mt-1 list-inside list-disc text-xs">
                   {dryRunResult.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
                   ))}

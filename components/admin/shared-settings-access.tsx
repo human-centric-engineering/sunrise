@@ -142,11 +142,11 @@ export function SharedSettingsReadOnlyNotice({
       role="status"
       data-testid="shared-settings-read-only"
       className={cn(
-        'flex flex-wrap items-start gap-3 rounded-md border border-amber-500/40 bg-amber-50 p-3 text-sm dark:bg-amber-950/30',
+        'border-tone-warning-foreground/40 bg-tone-warning flex flex-wrap items-start gap-3 rounded-md border p-3 text-sm',
         className
       )}
     >
-      <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+      <Lock className="text-tone-warning-foreground mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium">{t('title')}</p>
         <p className="text-muted-foreground">

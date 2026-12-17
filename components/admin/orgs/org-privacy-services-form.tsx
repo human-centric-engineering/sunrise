@@ -71,11 +71,11 @@ export function OrgPrivacyServicesForm({ orgId, view: initial }: OrgPrivacyServi
   if (view.unrestricted) return sentence(t('installOrg'));
   if (!view.enforced) return sentence(t('notEnforced'));
   if (view.appInitFailed) {
-    return <p className="text-sm text-amber-700 dark:text-amber-400">{t('appInitFailed')}</p>;
+    return <p className="text-tone-warning-foreground text-sm">{t('appInitFailed')}</p>;
   }
   if (view.services.length === 0) return sentence(t('nothingToApprove'));
   if (view.unreadable) {
-    return <p className="text-sm text-amber-700 dark:text-amber-400">{t('unreadable')}</p>;
+    return <p className="text-tone-warning-foreground text-sm">{t('unreadable')}</p>;
   }
 
   const toggle = (id: string, on: boolean) => {
@@ -132,7 +132,7 @@ export function OrgPrivacyServicesForm({ orgId, view: initial }: OrgPrivacyServi
                 <input
                   id={inputId}
                   type="checkbox"
-                  className="mt-1 h-4 w-4 rounded border-gray-300"
+                  className="border-input mt-1 h-4 w-4 rounded"
                   checked={on}
                   // Locked while a save runs: its answer replaces the ticks.
                   disabled={saving}
@@ -144,7 +144,7 @@ export function OrgPrivacyServicesForm({ orgId, view: initial }: OrgPrivacyServi
                     · {t('anotherCompany')} · {service.jurisdiction ?? t('noCountry')}
                   </span>
                   {outside && (
-                    <span className="mt-0.5 block text-xs text-amber-700 dark:text-amber-400">
+                    <span className="text-tone-warning-foreground mt-0.5 block text-xs">
                       {t('outsideCountries', { countries: (view.jurisdictions ?? []).join(', ') })}
                     </span>
                   )}
@@ -158,7 +158,7 @@ export function OrgPrivacyServicesForm({ orgId, view: initial }: OrgPrivacyServi
 
       <div className="space-y-2">
         <div className="flex items-center justify-end gap-3">
-          {saved && <span className="text-sm text-green-600">{t('saved')}</span>}
+          {saved && <span className="text-tone-success-foreground text-sm">{t('saved')}</span>}
           <Button onClick={() => void save()} disabled={saving}>
             {saving ? t('saving') : t('save')}
           </Button>

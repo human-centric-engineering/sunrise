@@ -35,10 +35,10 @@ export function ActiveQuarantinesPanel({
   if (rows.length === 0) return null;
 
   return (
-    <Card className="border-amber-300 bg-amber-50/40 dark:border-amber-900/60 dark:bg-amber-950/10">
+    <Card className="border-tone-warning-foreground/30 bg-tone-warning/40">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden />
+          <AlertTriangle className="text-tone-warning-foreground h-4 w-4" aria-hidden />
           Active quarantines
           <Badge variant="secondary">{rows.length}</Badge>
         </CardTitle>

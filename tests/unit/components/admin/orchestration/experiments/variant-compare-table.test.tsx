@@ -104,6 +104,41 @@ describe('VariantCompareTable', () => {
     expect(screen.getByText(/Alpha is the control/)).toBeInTheDocument();
   });
 
+  it('names the control as winner when it beats the challenger', () => {
+    const control = variant('Original', {
+      m: Array.from({ length: 20 }, (_, i) => 0.7 + 0.01 * i),
+    });
+    const worse = variant('Worse', {
+      m: Array.from({ length: 20 }, (_, i) => 0.2 + 0.01 * i),
+    });
+    render(<VariantCompareTable variants={[control, worse]} metricSlugs={['m']} />);
+    // Once in the header, once in the winner column.
+    expect(screen.getAllByText('Original (control)')).toHaveLength(2);
+    expect(screen.getByText('p = <0.001')).toBeInTheDocument();
+  });
+
+  it('names the challenger with the largest gain when two beat the control', () => {
+    const base = [0.5, 0.52, 0.48, 0.51, 0.49, 0.5, 0.53, 0.47];
+    const control = variant('Original', { m: base });
+    const small = variant('Small gain', { m: base.map((x) => x + 0.03) });
+    const large = variant('Large gain', { m: base.map((x) => x + 0.04) });
+    render(<VariantCompareTable variants={[control, small, large]} metricSlugs={['m']} />);
+    expect(screen.getAllByText('Large gain')).toHaveLength(2);
+    expect(screen.getAllByText('Small gain')).toHaveLength(1);
+    // p of 0.0096 shows three places; 0.0013 also three.
+    expect(screen.getByText('p = 0.010')).toBeInTheDocument();
+    expect(screen.getByText('p = 0.001')).toBeInTheDocument();
+  });
+
+  it('shows a dash and n = 0 for a variant with no scores on a metric', () => {
+    const control = variant('Original', { m: [0.5, 0.6, 0.7] });
+    // No scores recorded for the metric, so its mean is null.
+    const partial = { ...variant('Partial', {}), meanByMetric: { m: null } };
+    render(<VariantCompareTable variants={[control, partial]} metricSlugs={['m']} />);
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('n = 0')).toBeInTheDocument();
+  });
+
   it('shows a fallback when fewer than 2 variants are provided', () => {
     render(<VariantCompareTable variants={[variant('Solo', { m: [0.5] })]} metricSlugs={['m']} />);
     expect(screen.getByText(/At least 2 variants are required/i)).toBeInTheDocument();

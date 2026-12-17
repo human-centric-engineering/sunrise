@@ -36,6 +36,7 @@ import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { detectSections } from '@/lib/orchestration/knowledge/section-detection';
 import { useCleanupEditLock } from '@/lib/hooks/use-cleanup-edit-lock';
+import { BreadcrumbLabel } from '@/components/admin/breadcrumb-context';
 
 interface CleanupViewProps {
   documentId: string;
@@ -72,10 +73,10 @@ const SIZE_CLASS_LABEL: Record<CleanupViewProps['sizeClass'], string> = {
 };
 
 const SIZE_CLASS_TONE: Record<CleanupViewProps['sizeClass'], string> = {
-  small: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-200',
-  medium: 'bg-blue-100 text-blue-900 dark:bg-blue-900/30 dark:text-blue-200',
-  large: 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200',
-  'too-large': 'bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-200',
+  small: 'bg-tone-success text-tone-success-foreground',
+  medium: 'bg-tone-info text-tone-info-foreground',
+  large: 'bg-tone-warning text-tone-warning-foreground',
+  'too-large': 'bg-tone-danger text-tone-danger-foreground',
 };
 
 export function CleanupView({
@@ -215,14 +216,13 @@ export function CleanupView({
 
   return (
     <div className="space-y-4">
-      <header className="bg-background sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
+      {/* The header strip names the document; this page draws no title (#1444). */}
+      <BreadcrumbLabel segment={documentId} label={documentName} />
+      <div className="bg-canvas sticky top-0 z-30 -mx-6 border-b px-6 pt-3 pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Sparkles className="text-muted-foreground h-5 w-5" />
-              <h1 className="truncate text-xl font-semibold" title={documentName}>
-                {documentName}
-              </h1>
               <span
                 className={`rounded-full px-2 py-0.5 text-xs font-medium ${sizeTone}`}
                 title={`~${sizeTokens.toLocaleString()} tokens`}
@@ -265,7 +265,7 @@ export function CleanupView({
               size="sm"
               onClick={() => void finalise('delete')}
               disabled={finaliseDisabled}
-              className="text-destructive hover:text-destructive"
+              className="text-destructive"
             >
               {pendingAction === 'delete' ? (
                 <Loader2 className="mr-1 h-3 w-3 animate-spin" />
@@ -302,7 +302,7 @@ export function CleanupView({
           </div>
         ) : null}
         {!llmRewriteAllowed ? (
-          <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-300/40 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-200">
+          <div className="border-tone-warning-foreground/40 bg-tone-warning text-tone-warning-foreground mt-3 flex items-start gap-2 rounded-md border p-2 text-xs">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               This document is too large for a whole-document LLM rewrite. Deterministic strips and
@@ -312,7 +312,7 @@ export function CleanupView({
           </div>
         ) : null}
         {lock.heldByOther ? (
-          <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-300/40 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-200">
+          <div className="border-tone-warning-foreground/40 bg-tone-warning text-tone-warning-foreground mt-3 flex items-start gap-2 rounded-md border p-2 text-xs">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               This document is being edited by{' '}
@@ -322,7 +322,7 @@ export function CleanupView({
             </span>
           </div>
         ) : null}
-      </header>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className={`rounded-lg border ${previewExpanded ? 'lg:col-span-2' : ''}`}>
@@ -332,7 +332,7 @@ export function CleanupView({
                 <FileText className="text-muted-foreground h-4 w-4" />
                 <span className="text-sm font-medium">Document preview</span>
                 {lock.heldByMe ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+                  <span className="text-tone-warning-foreground inline-flex items-center gap-1 text-xs">
                     <Lock className="h-3 w-3" /> editing
                   </span>
                 ) : null}
