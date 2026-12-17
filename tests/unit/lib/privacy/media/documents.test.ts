@@ -12,6 +12,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  DOCUMENT_WORKER_RECYCLE_MB,
   DocumentReadFailedError,
   MAX_DOCUMENT_WORKERS,
   closeDocumentWorkers,
@@ -254,6 +255,28 @@ describe('documents: a worker that fails', () => {
       expect(failure.reason).toBe('failed');
       expect(failure.errorName).toBe('exit 1');
       expect(documentWorkerCount()).toBe(0);
+    },
+    SLOW
+  );
+});
+
+describe('documents: a worker left big', () => {
+  it(
+    `is closed after its read, not kept, when it holds more than ${DOCUMENT_WORKER_RECYCLE_MB} MB`,
+    async () => {
+      await setDocumentWorkerEntryForTests(standIn('bloated.mjs'));
+      const read = readDocumentInWorker('pdf', makePdf([LINES]), {
+        signal: never(),
+        timeoutMs: 20_000,
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      const [pid] = documentWorkerPids();
+
+      const raw = await read;
+
+      expect(raw.kind === 'pdf' && raw.text).toBe('read');
+      expect(documentWorkerCount()).toBe(0);
+      expect(await goneWithin(pid, 5_000)).toBe(true);
     },
     SLOW
   );

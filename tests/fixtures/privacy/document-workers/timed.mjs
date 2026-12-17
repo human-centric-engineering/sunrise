@@ -8,6 +8,7 @@ process.on('message', (job) => {
   setTimeout(() => {
     process.send({
       id: job.id,
+      rssMb: 50,
       ok: true,
       result: { kind: job.kind, info: { Title: `${start}-${Date.now()}` }, text: '', pages: [] },
     });

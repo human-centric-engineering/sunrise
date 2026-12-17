@@ -83,6 +83,15 @@ export const DOCUMENT_WORKER_HEAP_MB = 384;
  */
 export const MAX_WORKER_TEXT_CHARS = 16_000_000;
 
+/**
+ * A worker whose resident memory is past this after a read is closed, not
+ * kept. V8 keeps the heap a large file grew to: measured, a worker holds
+ * about 130 MB with the libraries loaded and 340 to 520 MB after the dense
+ * 5 MB files above, which two kept workers would hold for a minute. The next
+ * read starts a fresh one (a few hundred milliseconds).
+ */
+export const DOCUMENT_WORKER_RECYCLE_MB = 256;
+
 /** The kinds of file a worker opens. */
 export type DocumentKind = 'pdf' | 'docx';
 
@@ -130,11 +139,13 @@ const rawDocxSchema = z.object({
 const replySchema = z.union([
   z.object({
     id: z.number(),
+    rssMb: z.number(),
     ok: z.literal(true),
     result: z.union([rawPdfSchema, rawDocxSchema]),
   }),
   z.object({
     id: z.number(),
+    rssMb: z.number(),
     ok: z.literal(false),
     tooLarge: z.boolean(),
     errorName: z.string(),
@@ -215,7 +226,11 @@ function hold(child: ChildProcess, held: boolean): void {
   }
 }
 
-function release(slot: Slot): void {
+function release(slot: Slot, rssMb: number): void {
+  if (rssMb > DOCUMENT_WORKER_RECYCLE_MB) {
+    void close(slot, 'recycled');
+    return;
+  }
   slot.busy = false;
   const next = waiting.shift();
   if (next) {
@@ -371,7 +386,7 @@ export async function readDocumentInWorker(
     const reply = replySchema.safeParse(message);
     if (!reply.success) throw new DocumentReadFailedError('failed', 'malformed reply');
     if (!reply.data.ok) {
-      release(slot);
+      release(slot, reply.data.rssMb);
       throw new DocumentReadFailedError(
         reply.data.tooLarge ? 'too_large' : 'threw',
         reply.data.errorName
@@ -380,14 +395,15 @@ export async function readDocumentInWorker(
     if (reply.data.result.kind !== kind) {
       throw new DocumentReadFailedError('failed', 'wrong kind');
     }
-    release(slot);
+    release(slot, reply.data.rssMb);
     return reply.data.result;
   } catch (err) {
     const failure =
       err instanceof DocumentReadFailedError
         ? err
         : new DocumentReadFailedError('failed', nameOf(err));
-    // The library's own failure leaves a working worker (released above).
+    // The library's own failure leaves a working worker (released, or
+    // recycled, above).
     // Anything else may leave it busy or broken: it is killed, never left
     // running, and the next read starts a new one.
     if (failure.reason !== 'threw' && failure.reason !== 'too_large') {
