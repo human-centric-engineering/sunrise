@@ -30,6 +30,10 @@
  * model and the set dispatch accepts, so a narrowed-out name the model emits
  * anyway is refused. Each capability's own access check still runs at dispatch.
  *
+ * Only chat turns are narrowed. A workflow the chat starts with `run_workflow`
+ * runs its `agent_call` steps with the full bound list, so a narrower that
+ * withholds a tool should also withhold `run_workflow` (see chat.md).
+ *
  * Platform-agnostic: no Next.js imports.
  */
 

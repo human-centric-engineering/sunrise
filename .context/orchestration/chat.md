@@ -616,7 +616,7 @@ export function initAppToolNarrowers(): void {
 }
 ```
 
-Only the chat handler applies narrowers. An agent another workflow step calls (`agent_call`) is offered its full bound list.
+Only the chat handler applies narrowers. An agent that a workflow step calls (`agent_call`) is offered its full bound list, and that includes a workflow the chat starts with `run_workflow`. So a person who keeps `run_workflow` can reach, through a workflow's `agent_call` step, a tool you narrowed away from them in chat. If a narrower keeps a tool from some people, also take `run_workflow` away from them, unless none of the workflows they can start calls an agent bound to that tool. Better still, put the rule in the capability's own access check too, which runs on every path.
 
 ## Guard-events seam
 
