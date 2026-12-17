@@ -123,7 +123,8 @@ export class DocumentReadFailedError extends Error {
 /** What a worker hands back for a PDF: what `pdf-parse` read, before it is shaped. */
 const rawPdfSchema = z.object({
   kind: z.literal('pdf'),
-  info: z.object({ Title: z.string().optional(), Author: z.string().optional() }),
+  // Whatever the PDF's info dictionary held: `shapePdf` reads them only as strings.
+  info: z.object({ Title: z.unknown().optional(), Author: z.unknown().optional() }),
   total: z.number().optional(),
   text: z.string(),
   pages: z.array(z.object({ num: z.number(), text: z.string() })),

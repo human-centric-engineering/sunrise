@@ -233,6 +233,21 @@ describe('documents: a worker that fails', () => {
     SLOW
   );
 
+  it('fails the read when no worker can be spawned at all (no node to run it with)', async () => {
+    const execPath = process.execPath;
+    Object.defineProperty(process, 'execPath', { value: '/nonexistent/node', configurable: true });
+    try {
+      const failure = await failureOf(
+        readDocumentInWorker('pdf', makePdf([LINES]), { signal: never(), timeoutMs: 20_000 })
+      );
+
+      expect(failure.reason).toBe('failed');
+      expect(documentWorkerCount()).toBe(0);
+    } finally {
+      Object.defineProperty(process, 'execPath', { value: execPath, configurable: true });
+    }
+  });
+
   it('fails the read, without a process, when the entry file is missing', async () => {
     await setDocumentWorkerEntryForTests(path.join(FIXTURES, 'no-such-worker.mjs'));
     const failure = await failureOf(
@@ -260,6 +275,58 @@ describe('documents: a worker that fails', () => {
   );
 });
 
+describe('documents: a worker that answers wrongly', () => {
+  it(
+    'fails a read whose worker answers something that is not a reply, and kills it',
+    async () => {
+      await setDocumentWorkerEntryForTests(standIn('malformed.mjs'));
+      const read = readDocumentInWorker('pdf', makePdf([LINES]), {
+        signal: never(),
+        timeoutMs: 20_000,
+      });
+      // Rejects before it is awaited below: handled now, not reported as unhandled.
+      read.catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 50));
+      const [pid] = documentWorkerPids();
+      const failure = await failureOf(read);
+
+      expect(failure.reason).toBe('failed');
+      expect(failure.errorName).toBe('malformed reply');
+      expect(await goneWithin(pid, 5_000)).toBe(true);
+    },
+    SLOW
+  );
+
+  it(
+    'fails a read answered with another kind of file',
+    async () => {
+      await setDocumentWorkerEntryForTests(standIn('wrong-kind.mjs'));
+      const failure = await failureOf(
+        readDocumentInWorker('pdf', makePdf([LINES]), { signal: never(), timeoutMs: 20_000 })
+      );
+
+      expect(failure.reason).toBe('failed');
+      expect(failure.errorName).toBe('wrong kind');
+      expect(documentWorkerCount()).toBe(0);
+    },
+    SLOW
+  );
+
+  it('starts no worker for a read whose caller has already given up', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const failure = await failureOf(
+      readDocumentInWorker('pdf', makePdf([LINES]), {
+        signal: controller.signal,
+        timeoutMs: 20_000,
+      })
+    );
+
+    expect(failure.reason).toBe('aborted');
+    expect(documentWorkerCount()).toBe(0);
+  });
+});
+
 describe('documents: a worker left big', () => {
   it(
     `is closed after its read, not kept, when it holds more than ${DOCUMENT_WORKER_RECYCLE_MB} MB`,
@@ -269,6 +336,8 @@ describe('documents: a worker left big', () => {
         signal: never(),
         timeoutMs: 20_000,
       });
+      // Rejects before it is awaited below: handled now, not reported as unhandled.
+      read.catch(() => undefined);
       await new Promise((r) => setTimeout(r, 50));
       const [pid] = documentWorkerPids();
 
@@ -298,7 +367,11 @@ describe('documents: how many at once', () => {
       clearInterval(sampler);
 
       const spans = results.map((r) => {
-        const [start, end] = (r.kind === 'pdf' ? (r.info.Title ?? '') : '').split('-').map(Number);
+        const [start, end] = (
+          r.kind === 'pdf' && typeof r.info.Title === 'string' ? r.info.Title : ''
+        )
+          .split('-')
+          .map(Number);
         return { start, end };
       });
       // At any parse's start, how many parses were running (itself included).
