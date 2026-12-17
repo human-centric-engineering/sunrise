@@ -314,6 +314,8 @@ const { registerGuardFloorContributor, __resetGuardFloorContributorsForTests } =
   await import('@/lib/orchestration/chat/guard-floor');
 const { registerGuardEventContributor, __resetGuardEventContributorsForTests } =
   await import('@/lib/orchestration/chat/guard-events');
+const { registerToolNarrower, __resetToolNarrowersForTests } =
+  await import('@/lib/orchestration/chat/tool-narrowing');
 const { scanOutput, scanCitations } = await import('@/lib/orchestration/chat/output-guard');
 const { getOrchestrationSettings } = await import('@/lib/orchestration/settings');
 const { summarizeMessages } = await import('@/lib/orchestration/chat/summarizer');
@@ -9089,6 +9091,197 @@ describe('StreamingChatHandler — unadvertised tool refusal', () => {
       'capability.refused_not_advertised',
       expect.objectContaining({ toolName: 'run_workflow' })
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tool-narrowing seam (#1507) — a fork takes tools away per person per turn
+// ---------------------------------------------------------------------------
+
+describe('tool-narrowing seam (#1507)', () => {
+  const TOOL = (name: string) => ({
+    name,
+    description: `The ${name} tool`,
+    parameters: { type: 'object', properties: {} },
+  });
+
+  beforeEach(() => {
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([
+      TOOL('search_knowledge_base'),
+      TOOL('issue_refund'),
+    ]);
+  });
+
+  afterEach(() => {
+    __resetToolNarrowersForTests();
+  });
+
+  function providerEmitting(toolName: string) {
+    return mockProvider([
+      [
+        { type: 'tool_call', toolCall: { id: 'tc1', name: toolName, arguments: {} } },
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 2 }, finishReason: 'tool_use' },
+      ],
+      [
+        { type: 'text', content: 'Understood.' },
+        { type: 'done', usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop' },
+      ],
+    ]);
+  }
+
+  function offeredTools(provider: ReturnType<typeof mockProvider>): string[] | undefined {
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { tools?: Array<{ name: string }> } | undefined;
+    return options?.tools?.map((t) => t.name);
+  }
+
+  it('offers the model only the tools the narrower kept, and hands it the turn', async () => {
+    const narrower = vi.fn(() => ['search_knowledge_base']);
+    registerToolNarrower('roles', narrower);
+    const provider = providerEmitting('search_knowledge_base');
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: { results: [] },
+    });
+
+    await collect(
+      streamChat({
+        ...baseRequest,
+        contextType: 'module',
+        contextId: 'm1',
+        scope: { module: 'billing' },
+      })
+    );
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base']);
+    expect(narrower).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'agent-1',
+        agentSlug: 'helper',
+        userId: 'u1',
+        contextType: 'module',
+        contextId: 'm1',
+        scope: { module: 'billing' },
+        offered: ['search_knowledge_base', 'issue_refund'],
+      })
+    );
+  });
+
+  it('refuses at dispatch a tool the narrower took away, even when the model names it', async () => {
+    registerToolNarrower('roles', () => ['search_knowledge_base']);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerEmitting('issue_refund'),
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<Record<string, unknown>>;
+
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(events.some((e) => e.type === 'warning' && e.code === 'tool_not_advertised')).toBe(true);
+  });
+
+  it('cannot add a tool the agent does not bind', async () => {
+    registerToolNarrower('greedy', () => ['search_knowledge_base', 'run_workflow']);
+    const provider = providerEmitting('run_workflow');
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base']);
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('offers every bound tool when no narrower is registered', async () => {
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base', 'issue_refund']);
+  });
+
+  it('offers no tools when a narrower throws, and the turn still answers', async () => {
+    registerToolNarrower('broken', () => {
+      throw new Error('role lookup failed');
+    });
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<Record<string, unknown>>;
+
+    expect(offeredTools(provider)).toBeUndefined();
+    expect(events.some((e) => e.type === 'done')).toBe(true);
+  });
+
+  it('does not switch an agent with tools to structured output when a narrower leaves none', async () => {
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { tools?: unknown; responseFormat?: unknown } | undefined;
+    expect(options?.tools).toBeUndefined();
+    expect(options?.responseFormat).toBeUndefined();
+  });
+
+  it('still sends structured output for an agent with no bound tools', async () => {
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([]);
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: '{}' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { responseFormat?: unknown } | undefined;
+    expect(options?.responseFormat).toEqual({ type: 'json_object' });
   });
 });
 

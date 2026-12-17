@@ -18,6 +18,19 @@ release process.
 
 ### Added
 
+- **Tool-narrowing seam for chat** (sunrise#1507, t-1264): a fork can choose
+  which of an agent's tools each person is offered in chat, without one agent
+  per role. Register with `registerToolNarrower(key, narrower)` from
+  `@/lib/orchestration/chat` in the new scaffold `lib/app/tool-narrowers.ts`
+  (`initAppToolNarrowers()`); types `ToolNarrower` and `ToolNarrowingRequest`.
+  A narrower is handed the turn (agent, person, context, scope hint, the bound
+  tool names) and returns the names to keep. It can only take tools away, and
+  the narrowed list is also what dispatch accepts. It fails closed: a narrower
+  that throws or takes over 5 seconds leaves that turn with no tools, and an
+  init that throws leaves every turn with no tools until fixed. With nothing
+  registered, nothing changes. Only chat is narrowed: a workflow started with
+  `run_workflow` offers its agents their full bound list, so withhold
+  `run_workflow` too. Guide: `.context/orchestration/chat.md`.
 - **Admin page parts** (sunrise#1444): `PageHeader`, `SectionCard`, `TableCard`,
   `SettingsRow` and `Note` in `components/admin/page-parts/`, for a fork's admin
   pages as well as Sunrise's. A page header has no title of its own (the header

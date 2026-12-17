@@ -686,6 +686,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: 'Guard-floor contributors a fork registers from code.',
   },
   {
+    file: 'lib/orchestration/chat/tool-narrowing.ts',
+    holders: ['narrowers', 'appInitFailed', 'appInit'],
+    posture: 'no-tenant-data',
+    why: "Tool narrowers a fork registers from code, and whether the fork init threw; what a narrower decides is worked out per turn, inside the caller's scope.",
+  },
+  {
     file: 'lib/orchestration/engine/executor-registry.ts',
     holders: ['registry'],
     posture: 'no-tenant-data',

@@ -134,6 +134,7 @@ covered by the version contract.
   - `lib/app/footer.ts` → `footerCopyright` — footer copyright line: text, or text and links (types `FooterCopyright`, `FooterCopyrightPart` and `FooterLinkPart` in `lib/footer/copyright.ts`)
   - `lib/app/guard-event-contributors.ts` → `initAppGuardEventContributors()` — output-guard event contributors
   - `lib/app/guard-floor-contributors.ts` → `initAppGuardFloorContributors()` — output-guard floor contributors
+  - `lib/app/tool-narrowers.ts` → `initAppToolNarrowers()` — which of an agent's tools each person is offered in chat (primitives: `registerToolNarrower()`, `ToolNarrower` and `ToolNarrowingRequest` in `lib/orchestration/chat/tool-narrowing.ts`, exported from `@/lib/orchestration/chat`; narrow-only, and a throwing narrower or init offers no tools)
   - `lib/app/jobs.ts` → `initAppJobs()` — maintenance-tick job registry
   - `lib/app/knowledge-access-contributors.ts` → `initAppKnowledgeAccessContributors()` — knowledge document access
   - `lib/app/llm-providers.ts` → `registerAppProviderEligibility()` — provider-eligibility seam (primitive: `registerProviderEligibility()`, resolved through `lib/orchestration/llm/provider-eligibility.ts`)
