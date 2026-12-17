@@ -158,6 +158,14 @@ describe('BaseCapability.processesPii and redactProvenance defaults', () => {
   });
 });
 
+describe('BaseCapability.storedResult default (t-1265)', () => {
+  it('returns the result itself, so the stored copy is unchanged', () => {
+    const cap = new WithSchema();
+    const result: CapabilityResult<Data> = { success: true, data: { doubled: 14 } };
+    expect(cap.storedResult({ n: 7 }, result)).toBe(result);
+  });
+});
+
 describe('CapabilityValidationError instanceof', () => {
   it('rejects an ordinary error that carries an issues array', () => {
     const lookalike = Object.assign(new Error('Capability argument validation failed'), {

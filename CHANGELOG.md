@@ -18,6 +18,13 @@ release process.
 
 ### Added
 
+- **`BaseCapability.storedResult(args, result)`** (sunrise#1540, t-1265): a
+  capability can choose the copy of its result that a chat conversation keeps.
+  The chat handler stores what it returns on the tool message
+  (`AiMessage.content`, `metadata.result`) and in the evaluation log, on every
+  path; the model, the `capability_result` event and the trace still get the
+  full result within the turn, and later turns see the stored form. Default:
+  the result unchanged. Guide: `.context/security/pii-redaction.md`.
 - **Tool-narrowing seam for chat** (sunrise#1507, t-1264): a fork can choose
   which of an agent's tools each person is offered in chat, without one agent
   per role. Register with `registerToolNarrower(key, narrower)` from

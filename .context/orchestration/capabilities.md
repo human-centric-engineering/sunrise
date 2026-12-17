@@ -433,6 +433,8 @@ If your capability handles emails, phone numbers, customer records, free-text us
 1. Set `readonly processesPii = true` on the class.
 2. Override `redactProvenance(args, result)`. The default implementation persists args verbatim and a 480-char JSON-truncated result preview — safe for non-PII capabilities, a PII leak for everything else.
 
+`redactProvenance()` shapes only the audit row. To keep personal data out of the saved conversation and the evaluation log too, override `storedResult(args, result)`: the chat handler stores what it returns on the tool message and the evaluation log, while the model still gets the full result within the turn. Default: the result unchanged.
+
 The registry refuses to register a capability that declares `processesPii = true` without an override — startup fails fast. Six built-ins ship with overrides today: `call_external_api`, `escalate_to_human`, `run_workflow`, `read_user_memory`, `write_user_memory`, `upload_to_storage`. See [`.context/security/pii-redaction.md`](../security/pii-redaction.md) for the full contract, a worked example, and the masking primitives in `lib/security/redact.ts`.
 
 ### Shared-settings obligation
