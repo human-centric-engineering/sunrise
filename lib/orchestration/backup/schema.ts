@@ -101,6 +101,8 @@ export const agentBackupSchema = z.object({
   enableVoiceInput: z.boolean().optional().default(false),
   enableImageInput: z.boolean().optional().default(false),
   enableDocumentInput: z.boolean().optional().default(false),
+  // Absent on a backup from before t-1259, and then off: the stricter value.
+  sendUncheckedAttachments: z.boolean().optional().default(false),
   runtimePromptManaged: z.boolean().optional().default(false),
   runtimePromptNote: z.string().nullable().optional().default(null),
   rateLimitRpm: z.number().nullable().optional().default(null),

@@ -1190,6 +1190,20 @@ export interface PrivacySummary {
   /** Placeholders a reply wrote that no call issued, left visible as written. */
   unresolved?: number;
   /**
+   * Attachments sent as they were uploaded although nothing could read them
+   * (§129): under `detect`, which changes nothing sent, so nothing in them
+   * was counted. Absent when none.
+   */
+  unreadableAttachments?: number;
+  /**
+   * Attachments sent as they were uploaded, unchecked, under a mode that
+   * protects (`pseudonymise`, `redact`), because nothing could read them and
+   * the agent's "Send attachments that cannot be checked" switch is on
+   * (§129 t-1259): each file's name and media type, in upload order. Nothing
+   * in them was masked or counted. Absent when none.
+   */
+  uncheckedAttachments?: { name: string; mediaType: string }[];
+  /**
    * Confidential content found in what the calls sent, by group: category
    * names only, each list sorted (§130). Absent when none was found.
    */

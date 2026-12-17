@@ -496,6 +496,7 @@ async function importParsed(
               enableVoiceInput: agent.enableVoiceInput,
               enableImageInput: agent.enableImageInput,
               enableDocumentInput: agent.enableDocumentInput,
+              sendUncheckedAttachments: agent.sendUncheckedAttachments,
               runtimePromptManaged: agent.runtimePromptManaged,
               runtimePromptNote: agent.runtimePromptNote,
             },

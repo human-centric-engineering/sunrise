@@ -845,6 +845,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'observers',
       'classifiers',
       'replacedCoreClassifiers',
+      'mediaProcessors',
       'tokenStrategySlot',
       'coreInstalled',
       'coreFailure',
@@ -853,7 +854,19 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
       'appInit',
     ],
     posture: 'no-tenant-data',
-    why: "Privacy adapters registered from code, core's and the fork's (sensitivity classifiers included), plus the install latch, whether the init is on the stack, and the core and init failure messages. Per-call state (a token session's placeholder map, the privacy scope) is created per call and never held here; a persistent token strategy keeps its map in its own tables.",
+    why: "Privacy adapters registered from code, core's and the fork's (sensitivity classifiers and media processors included), plus the install latch, whether the init is on the stack, and the core and init failure messages. Per-call state (a token session's placeholder map, the privacy scope) is created per call and never held here; a persistent token strategy keeps its map in its own tables.",
+  },
+  {
+    file: 'lib/privacy/media/documents.ts',
+    holders: ['slots', 'waiting', 'lastJobId', 'entryOverride'],
+    posture: 'no-tenant-data',
+    why: "Core's document workers (§129 t-1261): up to two child processes holding only the parsing libraries, the reads waiting for one, a job counter, and the entry file tests may swap. A file's bytes go to a worker and its raw text comes back to the caller; the worker keeps nothing between files, so one org's document cannot reach another's read.",
+  },
+  {
+    file: 'lib/privacy/media/ocr.ts',
+    holders: ['slots', 'waiting', 'stuckStarts'],
+    posture: 'no-tenant-data',
+    why: "Core's OCR workers (§129 t-1258): up to two worker threads holding only the English model, the reads waiting for one, and a count of workers that never finished starting. An image is passed to a worker, its words returned to the caller and nothing kept: the engine runs LSTM only, which adapts nothing from one image to the next, so one org's image cannot shape another's read.",
   },
   {
     file: 'lib/privacy/sensitivity/classifier.ts',

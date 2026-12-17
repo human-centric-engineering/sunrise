@@ -2,7 +2,8 @@
  * The privacy adapters this install runs (§128 t-1248)
  *
  * GET /api/v1/admin/orchestration/privacy/adapters — every registered
- *     detector and sensitivity classifier, Sunrise's and the app's: where
+ *     detector, sensitivity classifier and media processor (§129), Sunrise's
+ *     and the app's: where
  *     each sends the text it reads, its country, whether it is required and
  *     its timeout, what it replaces, and its health; each core adapter the
  *     app replaced; the app-init or core failure, if there is one; and, for
@@ -73,12 +74,18 @@ type Health =
 
 interface AdapterRow {
   id: string;
-  kind: 'detector' | 'classifier';
+  kind: 'detector' | 'classifier' | 'processor';
   source: 'sunrise' | 'app';
   egress: AdapterEgress;
   jurisdiction: string | null;
-  /** A classifier has no flag: what its failure does is the confidential policy's. */
+  /**
+   * A classifier has no flag: what its failure does is the confidential
+   * policy's. Nor has a media processor: a file it fails on goes to the next,
+   * and one nothing reads is decided by the mode.
+   */
   required: boolean | null;
+  /** The media types a processor reads; `null` for the other kinds. */
+  mediaTypes: string[] | null;
   timeoutMs: number;
   /** The core adapter this one runs in place of. */
   replaces: string | null;
@@ -159,6 +166,7 @@ export const GET = withAdminAuth(async (request) => {
       required: d.required,
       timeoutMs: d.timeoutMs,
       replaces: d.replacesCore ?? null,
+      mediaTypes: null,
       // Bound to its adapter, so a check that reads `this` still works.
       health: d.detector.health?.bind(d.detector),
     })),
@@ -171,7 +179,20 @@ export const GET = withAdminAuth(async (request) => {
       required: null,
       timeoutMs: c.timeoutMs,
       replaces: c.replacesCore ?? null,
+      mediaTypes: null,
       health: c.classifier.health?.bind(c.classifier),
+    })),
+    ...adapters.mediaProcessors.map((p) => ({
+      id: p.id,
+      kind: 'processor' as const,
+      core: p.core,
+      egress: p.egress,
+      jurisdiction: p.jurisdiction ?? null,
+      required: null,
+      timeoutMs: p.timeoutMs,
+      replaces: null,
+      mediaTypes: [...p.mediaTypes],
+      health: p.processor.health?.bind(p.processor),
     })),
   ];
   const outside = registered.filter((a) => a.egress === 'external');
@@ -214,6 +235,7 @@ export const GET = withAdminAuth(async (request) => {
     required: a.required,
     timeoutMs: a.timeoutMs,
     replaces: a.replaces,
+    mediaTypes: a.mediaTypes,
     health: healths[i],
     approvals:
       approvals && a.egress === 'external'
@@ -221,7 +243,7 @@ export const GET = withAdminAuth(async (request) => {
         : null,
   }));
 
-  const replacedBy = (replaced: string, kind: 'detector' | 'classifier') =>
+  const replacedBy = (replaced: string, kind: AdapterRow['kind']) =>
     registered.find((a) => a.kind === kind && a.replaces === replaced)?.id ?? null;
   const replaced: ReplacedRow[] = [
     ...adapters.replacedCoreDetectors.map((id) => ({ id, kind: 'detector' as const })),

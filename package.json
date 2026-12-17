@@ -61,6 +61,7 @@
     "secrets:reseal": "tsx --env-file=.env.local scripts/secrets/reseal.ts",
     "smoke:chat": "tsx --env-file=.env.local scripts/smoke/chat.ts",
     "smoke:privacy": "tsx --env-file=.env.local scripts/smoke/privacy-leak.ts",
+    "smoke:attachment-privacy": "TENANCY_MODE=multi tsx --env-file=.env.local scripts/smoke/attachment-privacy.ts",
     "smoke:orchestration": "tsx --env-file=.env.local scripts/smoke/orchestration.ts",
     "smoke:hybrid-search": "tsx --env-file=.env.local scripts/smoke/knowledge-hybrid-search.ts",
     "smoke:embedding-widths": "tsx --env-file=.env.local scripts/smoke/embedding-widths.ts",
@@ -152,6 +153,7 @@
     "@react-email/render": "^2.3.1",
     "@sentry/nextjs": "^11.13.0",
     "@tailwindcss/typography": "^0.5.20",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@vercel/blob": "^2.9.0",
     "@xyflow/react": "^13.0.3",
     "better-auth": "1.7.27",
@@ -192,6 +194,7 @@
     "sharp": "^0.35.5",
     "stripe": "23.1.0",
     "tailwind-merge": "^3.7.1",
+    "tesseract.js": "^7.0.0",
     "umap-js": "^1.4.0",
     "undici": "^7.30.2",
     "zod": "^4.6.7"

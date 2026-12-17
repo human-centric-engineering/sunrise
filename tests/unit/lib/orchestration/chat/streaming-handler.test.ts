@@ -10,6 +10,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { Prisma as PrismaValues } from '@prisma/client';
 import { assertNoAttachmentPersistence } from '@/tests/helpers/no-attachment-persistence';
+import {
+  attachment as makeAttachment,
+  DOCX_MEDIA_TYPE,
+  makeDocx,
+  makePdf,
+  TINY_PNG,
+} from '@/tests/helpers/attachment-files';
 
 // ---------------------------------------------------------------------------
 // Module mocks — hoisted before dynamic imports
@@ -11699,5 +11706,325 @@ describe('a block caused by something earlier, the setup or a memory (t-1017, t-
         )
       );
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Attachment preparation (§129)
+// ---------------------------------------------------------------------------
+
+describe('attachment preparation (§129)', () => {
+  const DEFAULT_SETTINGS = {
+    inputGuardMode: 'log_only',
+    outputGuardMode: 'log_only',
+    citationGuardMode: 'log_only',
+  };
+  const EMAIL = 'priya.sharma@example.com';
+
+  const photo = makeAttachment('photo.png', 'image/png', TINY_PNG);
+  const scan = makeAttachment('scan.pdf', 'application/pdf', makePdf([null]));
+  const invoice = makeAttachment(
+    'invoice.pdf',
+    'application/pdf',
+    makePdf([[`Please contact ${EMAIL} about the invoice raised last week for the order.`]])
+  );
+  const letter = makeAttachment(
+    'letter.docx',
+    DOCX_MEDIA_TYPE,
+    makeDocx(['Dear customer thanks for your order'])
+  );
+  const notes = makeAttachment('notes.txt', 'text/plain', Buffer.from('Plain notes.'));
+
+  /** The install's privacy mode, read by the real stage the handler asks. */
+  function privacyMode(mode: string): void {
+    vi.mocked(getOrchestrationSettings).mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      privacyMode: mode,
+      privacyIgnoredEntityTypes: ['DATE', 'LOCATION'],
+      privacyProtectLocalProviders: false,
+      privacyEmbeddingsPolicy: 'allow',
+      privacyConfidentialPersonal: 'allow',
+      privacyConfidentialCommercial: 'allow',
+    } as never);
+  }
+
+  function arrange() {
+    vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+      makeAgent({ enableImageInput: true, enableDocumentInput: true }) as never
+    );
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue({
+      imageInputGloballyEnabled: true,
+      documentInputGloballyEnabled: true,
+    } as never);
+    vi.mocked(assertModelSupportsAttachments).mockResolvedValue(undefined);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Read them.' },
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 5 }, finishReason: 'stop' },
+      ],
+    ]);
+    vi.mocked(getProviderWithFallbacks).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    } as never);
+    return provider;
+  }
+
+  const errors = (events: unknown[]) =>
+    events.filter((e) => (e as { type: string }).type === 'error') as Array<{
+      type: 'error';
+      code: string;
+      message: string;
+    }>;
+
+  /** The messages the provider was sent on its first call. */
+  const sentMessages = (provider: ReturnType<typeof mockProvider>) =>
+    (provider.chatStream.mock.calls[0] as unknown as unknown[][])[0] as Array<{
+      role: string;
+      content: string | Array<{ type: string; text?: string }>;
+    }>;
+
+  afterEach(() => {
+    vi.mocked(getOrchestrationSettings).mockImplementation(async () => DEFAULT_SETTINGS as never);
+    vi.mocked(assertModelSupportsAttachments).mockReset();
+    vi.mocked(isLocalProvider).mockImplementation(async () => false);
+  });
+
+  describe.each(['pseudonymise', 'redact', 'block'])('under %s', (mode) => {
+    it('ends a turn carrying a file nothing can read with one error naming it, before anything is saved or sent', async () => {
+      privacyMode(mode);
+      const provider = arrange();
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [notes, photo] }));
+
+      expect(events).toEqual([
+        {
+          type: 'error',
+          code: 'ATTACHMENT_UNREADABLE',
+          message:
+            '"photo.png" could not be checked for personal details, so your message was not sent.',
+        },
+      ]);
+      expect(prisma.aiConversation.create).not.toHaveBeenCalled();
+      expect(prisma.aiMessage.create).not.toHaveBeenCalled();
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+      expect(provider.chatStream).not.toHaveBeenCalled();
+      expect(assertModelSupportsAttachments).not.toHaveBeenCalled();
+      expect(logCost).not.toHaveBeenCalled();
+    });
+
+    it('names every unreadable file, in upload order, and saves nothing on an existing conversation either', async () => {
+      privacyMode(mode);
+      const provider = arrange();
+      vi.mocked(prisma.aiConversation.findFirst).mockResolvedValue(makeConversation() as never);
+
+      const events = await collect(
+        streamChat({
+          ...baseRequest,
+          conversationId: 'conv-1',
+          attachments: [photo, invoice, scan],
+        })
+      );
+
+      expect(errors(events)).toEqual([
+        {
+          type: 'error',
+          code: 'ATTACHMENT_UNREADABLE',
+          message:
+            '"photo.png" and "scan.pdf" could not be checked for personal details, so your message was not sent.',
+        },
+      ]);
+      expect(events).toHaveLength(1);
+      expect(prisma.aiMessage.create).not.toHaveBeenCalled();
+      expect(prisma.aiConversation.update).not.toHaveBeenCalled();
+      expect(provider.chatStream).not.toHaveBeenCalled();
+    });
+
+    it('sends a PDF with a text layer as text, so the model is not asked for the documents capability', async () => {
+      privacyMode(mode);
+      const provider = arrange();
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [invoice, letter] }));
+
+      expect(errors(events)).toEqual([]);
+      expect(assertModelSupportsAttachments).not.toHaveBeenCalled();
+      // No file went, so no vision cost row either.
+      expect(logCost).not.toHaveBeenCalledWith(
+        expect.objectContaining({ operation: CostOperation.VISION })
+      );
+      const user = sentMessages(provider).at(-1);
+      expect(user?.role).toBe('user');
+      const parts = user?.content as Array<{ type: string; text?: string }>;
+      expect(parts.map((p) => p.type)).toEqual(['text', 'text', 'text']);
+      expect(parts[0].text).toBe('Hello there');
+      expect(parts[1].text).toContain('[Document: invoice.pdf]');
+      expect(parts[1].text).toContain(EMAIL);
+      expect(parts[2].text).toContain('[Document: letter.docx]');
+      expect(parts[2].text).toContain('Dear customer thanks for your order');
+    });
+
+    it('saves the typed message only: nothing read from a file is stored', async () => {
+      privacyMode(mode);
+      arrange();
+
+      await collect(streamChat({ ...baseRequest, attachments: [invoice] }));
+
+      const userRows = vi
+        .mocked(prisma.aiMessage.create)
+        .mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data)
+        .filter((d) => d.role === 'user');
+      expect(userRows).toHaveLength(1);
+      expect(userRows[0].content).toBe('Hello there');
+      expect(JSON.stringify(vi.mocked(prisma.aiMessage.create).mock.calls)).not.toContain(EMAIL);
+    });
+  });
+
+  describe("the agent's sendUncheckedAttachments switch (t-1259)", () => {
+    it('sends a file nothing can read as uploaded under pseudonymise when the agent has it on', async () => {
+      privacyMode('pseudonymise');
+      const provider = arrange();
+      vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+        makeAgent({
+          enableImageInput: true,
+          enableDocumentInput: true,
+          sendUncheckedAttachments: true,
+        }) as never
+      );
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [scan] }));
+
+      expect(errors(events)).toEqual([]);
+      const parts = sentMessages(provider).at(-1)?.content as Array<{ type: string }>;
+      expect(parts.map((p) => p.type)).toEqual(['text', 'document']);
+    });
+
+    it('still ends the turn naming the file when the agent has it off', async () => {
+      privacyMode('pseudonymise');
+      const provider = arrange();
+      vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+        makeAgent({
+          enableImageInput: true,
+          enableDocumentInput: true,
+          sendUncheckedAttachments: false,
+        }) as never
+      );
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [scan] }));
+
+      expect(errors(events)).toEqual([
+        {
+          type: 'error',
+          code: 'ATTACHMENT_UNREADABLE',
+          message:
+            '"scan.pdf" could not be checked for personal details, so your message was not sent.',
+        },
+      ]);
+      expect(provider.chatStream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a provider the stage skips', () => {
+    it('sends an image as uploaded under pseudonymise and asks the model for vision', async () => {
+      privacyMode('pseudonymise');
+      const provider = arrange();
+      vi.mocked(isLocalProvider).mockImplementation(async () => true);
+
+      const events = await collect(streamChat({ ...baseRequest, attachments: [photo] }));
+
+      expect(errors(events)).toEqual([]);
+      expect(assertModelSupportsAttachments).toHaveBeenCalledWith('anthropic', expect.any(String), [
+        'vision',
+      ]);
+      const parts = sentMessages(provider).at(-1)?.content as Array<{ type: string }>;
+      expect(parts.map((p) => p.type)).toEqual(['text', 'image']);
+    });
+  });
+
+  describe.each(['off', 'detect'])('under %s', (mode) => {
+    it('sends images and PDFs as files, asking the model for exactly what the files need', async () => {
+      privacyMode(mode);
+      const provider = arrange();
+
+      const events = await collect(
+        streamChat({ ...baseRequest, attachments: [photo, invoice, notes] })
+      );
+
+      expect(errors(events)).toEqual([]);
+      expect(assertModelSupportsAttachments).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(assertModelSupportsAttachments).mock.calls[0][2]).toEqual([
+        'vision',
+        'documents',
+      ]);
+      const parts = sentMessages(provider).at(-1)?.content as Array<{
+        type: string;
+        text?: string;
+      }>;
+      expect(parts.map((p) => p.type)).toEqual(['text', 'image', 'document', 'text']);
+      expect(parts[3].text).toBe('[Document: notes.txt]\nPlain notes.');
+    });
+
+    it('does not ask for vision or documents for a turn whose files all go as text', async () => {
+      privacyMode(mode);
+      arrange();
+
+      await collect(streamChat({ ...baseRequest, attachments: [notes, letter] }));
+
+      expect(assertModelSupportsAttachments).not.toHaveBeenCalled();
+    });
+
+    it('counts only what is sent as a file in the vision cost row', async () => {
+      privacyMode(mode);
+      arrange();
+      const secondPhoto = makeAttachment('second.png', 'image/png', TINY_PNG);
+
+      await collect(
+        streamChat({
+          ...baseRequest,
+          attachments: [photo, secondPhoto, invoice, letter, notes],
+        })
+      );
+
+      const visionRows = vi
+        .mocked(logCost)
+        .mock.calls.filter(([row]) => row.operation === CostOperation.VISION);
+      expect(visionRows).toHaveLength(1);
+      // The DOCX and the text file went as text: not counted.
+      expect(visionRows[0][0]).toMatchObject({ imageCount: 2, pdfCount: 1 });
+    });
+
+    it('logs no vision cost row for a turn whose files all go as text', async () => {
+      privacyMode(mode);
+      arrange();
+
+      await collect(streamChat({ ...baseRequest, attachments: [letter, notes] }));
+
+      expect(logCost).not.toHaveBeenCalledWith(
+        expect.objectContaining({ operation: CostOperation.VISION })
+      );
+    });
+  });
+
+  it('reads attachments with the policy of the provider the agent uses', async () => {
+    privacyMode('block');
+    arrange();
+    vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue(
+      makeAgent({ enableImageInput: true, provider: 'ollama-local' }) as never
+    );
+    vi.mocked(isLocalProvider).mockImplementation(async (slug) => slug === 'ollama-local');
+
+    const events = await collect(streamChat({ ...baseRequest, attachments: [photo] }));
+
+    // A local provider the layer skips: the image is not refused.
+    expect(errors(events)).toEqual([]);
+  });
+
+  it('does not prepare attachments for a turn with none', async () => {
+    privacyMode('block');
+    const provider = arrange();
+
+    const events = await collect(streamChat(baseRequest));
+
+    expect(errors(events)).toEqual([]);
+    expect(sentMessages(provider).at(-1)).toEqual({ role: 'user', content: 'Hello there' });
   });
 });

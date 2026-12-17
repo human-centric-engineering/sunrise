@@ -7,11 +7,10 @@
  * (`lib/privacy/adapters/registry.ts`). If an app cannot do something through
  * an adapter, neither can core.
  *
- * Five slots: the four §127 consumes, and `SensitivityClassifier`, which
- * arrived with the sensitive-content routing feature that consumes it (§130).
- * The proposal's sixth, `MediaProcessor`, arrives with attachments: an
- * interface forks build on is public surface, and one defined before anything
- * consumes it is the one that turns out wrong.
+ * Six slots: the four §127 consumes, `SensitivityClassifier`, which arrived
+ * with the sensitive-content routing feature that consumes it (§130), and
+ * `MediaProcessor`, which arrived with attachments (§129): it reads a chat
+ * attachment so core can check it like typed text.
  *
  * Type-only module: no runtime imports, so a fork's `lib/app/` scaffold can
  * import from here without pulling the registry's module graph in.
@@ -472,5 +471,127 @@ export interface SensitivityClassifier {
    */
   categories: Readonly<Record<SensitivityCategory, SensitivityGroup>>;
   classify(input: SensitivityInput, ctx: ClassifyContext): Promise<readonly SensitivityFinding[]>;
+  health?(): Promise<AdapterHealth>;
+}
+
+// ---------------------------------------------------------------------------
+// Media processor (§129)
+// ---------------------------------------------------------------------------
+
+/**
+ * Why a processor could not read a file. A reason, never the file's text.
+ *
+ * - `no_text_layer` — a PDF whose pages carry no text (a scan), or an
+ *   image in which no text was found.
+ * - `unsupported` — the processor does not read this kind of file (core's
+ *   reads no animated image).
+ * - `corrupt` — the file could not be opened as what it says it is.
+ * - `too_large` — past what the processor will read.
+ * - `low_confidence` — read, but not well enough to trust what was read.
+ *   Core also decides this itself from an image's words, whichever
+ *   processor read them.
+ * - `other` — anything else; say more in `detail`.
+ */
+export const MEDIA_UNREADABLE_REASONS = [
+  'no_text_layer',
+  'unsupported',
+  'corrupt',
+  'too_large',
+  'low_confidence',
+  'other',
+] as const;
+
+export type MediaUnreadableReason = (typeof MEDIA_UNREADABLE_REASONS)[number];
+
+/** What a processor is given: the file's bytes and its media type, never its name. */
+export interface MediaInput {
+  /** The media type the upload declared, lower case, e.g. `application/pdf`. */
+  mediaType: string;
+  /** The file. A copy: a processor may not change what is sent. */
+  bytes: Uint8Array;
+}
+
+/** What a processor is told about the call it reads for. */
+export interface MediaReadContext {
+  /** Aborted at the processor's timeout or when the turn is abandoned. A processor that does I/O must honour it. */
+  signal: AbortSignal;
+  /** The privacy scope this read belongs to (a conversation). */
+  scopeId: string;
+  orgId?: string;
+  agentId?: string;
+}
+
+/**
+ * A rectangle on an image, in **pixels of the image as stored** (before any
+ * EXIF rotation is applied), with the origin at its **top-left corner**, `x`
+ * growing to the right and `y` downwards. Whole or fractional pixels.
+ */
+export interface MediaBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** One word read from an image, where it is, and how sure the reader is. */
+export interface MediaWord {
+  text: string;
+  box: MediaBox;
+  /** 0–1. */
+  confidence: number;
+}
+
+/** A document read to text. */
+export interface MediaDocumentText {
+  kind: 'document';
+  /** The document's text, in reading order. May be empty: a blank file. */
+  text: string;
+  /**
+   * Pages left out because they carried no text (a scanned page in a PDF
+   * that otherwise has a text layer), 1-indexed. Omitted when none.
+   */
+  pagesWithoutText?: readonly number[];
+}
+
+/** An image read to words. */
+export interface MediaImageText {
+  kind: 'image';
+  /** The image's size, in the units of every box. */
+  width: number;
+  height: number;
+  /** Every word read, in reading order. Empty: an image with no text. */
+  words: readonly MediaWord[];
+}
+
+/** The processor could not read the file. */
+export interface MediaUnreadable {
+  kind: 'unreadable';
+  reason: MediaUnreadableReason;
+  /** For the log. Never the file's text. */
+  detail?: string;
+}
+
+/** What a read returns. */
+export type MediaReadResult = MediaDocumentText | MediaImageText | MediaUnreadable;
+
+/**
+ * Reads an attachment so core can check it (§129). A processor **only
+ * reads**: it returns a document's text, an image's words with their boxes,
+ * or says it could not. Core does the detecting, the masking, the painting
+ * and the policy.
+ *
+ * For a media type, an app's processor that declares it is asked before
+ * core's (`core.media`). The first that reads the file wins; one that says it
+ * could not, fails or is not approved for the org passes the file to the next.
+ */
+export interface MediaProcessor {
+  /** Unique across the registry. Core's are `core.*`; use your own prefix. */
+  id: string;
+  egress: AdapterEgress;
+  /** Where an `external` service processes files, e.g. `'UK'`, `'EU'`, `'US'`. */
+  jurisdiction?: string;
+  /** Every media type it reads, lower case, e.g. `['application/pdf']`. */
+  mediaTypes: readonly string[];
+  read(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult>;
   health?(): Promise<AdapterHealth>;
 }

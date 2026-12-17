@@ -6,8 +6,9 @@ tool-call arguments. It also spots confidential content (a health disclosure,
 an unannounced launch) and records it, so policy can decide which provider may
 see it. It runs locally, with no external service and no per-use
 cost. Every stage is an adapter an app can add to or replace. This is the
-binding spec for §127 (`f-llm-privacy-layer`) and §130
-(`f-sensitive-content-routing`); tasks point here.
+binding spec for §127 (`f-llm-privacy-layer`), §130
+(`f-sensitive-content-routing`) and §129 (`f-attachment-privacy`); tasks
+point here.
 
 **It lowers exposure. It is not anonymisation.** Pseudonymised data is still
 personal data under UK GDPR, so provider data processing agreements are still
@@ -34,6 +35,9 @@ has merged; this table says what exists.
 | Confidential content: the classifier slot, core's phrase list, recorded on the trace   | t-1036 | **Built** |
 | Confidential content: per-group policy, trusted providers, warn, block, the backstop   | t-1037 | **Built** |
 | Confidential content: answering a flagged conversation on the confidential model       | t-1038 | **Built** |
+| Attachments: the media processor slot, documents as masked text, the stage's guard     | t-1257 | **Built** |
+| Attachments: images read and painted over                                              | t-1258 | **Built** |
+| Attachments: the agent's switch for files that cannot be read, and what people see     | t-1259 | **Built** |
 
 ## Quick Reference
 
@@ -65,6 +69,10 @@ has merged; this table says what exists.
 | Add a sensitivity classifier   | `registerSensitivityClassifier(classifier, { timeoutMs?, replace? })`               |
 | Classify a call's parts        | `runSensitivityClassifiers({ parts }, ctx)` — `lib/privacy/adapters/run.ts`         |
 | Core's phrase list             | `lib/privacy/sensitivity/phrases.ts` (`classifier.ts` matches it)                   |
+| Add a media processor          | `registerMediaProcessor(processor, { timeoutMs? })`                                 |
+| Read one attachment            | `readMedia(input, ctx)` — `lib/privacy/adapters/run.ts`                             |
+| Prepare a turn's attachments   | `prepareAttachments()` — `lib/orchestration/privacy/attachments.ts`                 |
+| Mark a part prepared           | `markPrepared()`, `preparationOf()` — `lib/orchestration/privacy/media-mark.ts`     |
 
 ## What it protects
 
@@ -74,7 +82,7 @@ A turn can carry three kinds of risk, and they need different treatment:
 | -------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- | ---------------------------------------------------- |
 | Identifiers          | names, emails, phones, addresses, NI and NHS numbers, bank details, keys | Replaced with placeholders                                     | **This feature**                                     |
 | Confidential content | "signed off with depression", "30 redundancies in March"                 | Detected and routed to a local provider, or warned, or blocked | [Confidential content](#confidential-content) (§130) |
-| Media                | screenshots, scanned letters, PDFs                                       | Read locally, then masked or refused                           | Attachments feature                                  |
+| Media                | screenshots, scanned letters, PDFs                                       | Read locally, then masked or refused                           | [Images and documents](#images-and-documents) (§129) |
 
 Replacing identifiers already helps with confidential content: "PERSON_1 has
 been signed off" tells a provider much less than the original.
@@ -97,6 +105,23 @@ State these plainly in the admin UI and in `llm-providers.md`:
 - **Names without a cue, a list entry or a suffix are missed** by tiers A–C
   ("we're switching from Acme to Globex"). The optional local model is a
   separate feature.
+- **Images are read with OCR, English only, printed text only** (§129
+  t-1258). What OCR misses is not painted: handwriting, stylised or tiny
+  type, an identifier misread on a page that otherwise reads well, and
+  anything that is not text (faces, signatures). An image read with low
+  confidence, or with no text, is not sent under `pseudonymise`, `redact` and
+  `block` unless the agent's switch sends it unchecked. A PDF goes as the file under
+  `off` and `detect`, unmasked. A PDF with no text layer (a scan) is never
+  read, and pages of a PDF that carry no text are left out of what is sent.
+  See [Images and documents](#images-and-documents).
+- **An app's own media processor runs in the web process as written** (§129
+  t-1261). Core parses PDFs and DOCX files in a worker process with a time
+  limit, a heap limit and a bound on how many at once; an app's processor gets
+  none of that. The runner's timeout stops the wait, not the work, so a slow
+  or crashing reader of untrusted files holds or takes down the server. Core's
+  document worker bounds the heap only, not native memory or buffers, and OCR
+  runs in threads of the web process. See
+  [Where files are read](#where-files-are-read).
 
 ## How a call flows
 
@@ -580,12 +605,12 @@ something through an adapter, neither can core.
 | `PrivacyPolicyResolver` | tightens the policy for a call                     | many; strictest wins | `core.scope-settings`: agent mode, org floor (t-1010)        |
 | `PrivacyObserver`       | receives counts and ids per call                   | many                 | none: core's counts reach metadata through the scope (t-991) |
 | `SensitivityClassifier` | says what kinds of confidential content a call has | many; unioned        | `core.sensitivity-phrases` (§130, t-1036)                    |
+| `MediaProcessor`        | reads a chat attachment to text or words           | many; first to read  | `core.media`: PDF text layer, DOCX, text (§129, t-1257)      |
 
 A fifth slot, `SensitivityClassifier`, arrived with the feature that consumes
-it (§130): see [Confidential content](#confidential-content). One more,
-`MediaProcessor`, arrives with attachments. It is not defined yet on purpose:
-an interface forks build on is public surface, and one defined before anything
-consumes it is the one that turns out wrong.
+it (§130): see [Confidential content](#confidential-content). The sixth,
+`MediaProcessor`, arrived with attachments (§129): see [Images and
+documents](#images-and-documents).
 
 ### Loading
 
@@ -885,6 +910,7 @@ when it fires are reported `aborted`.
 | Confidential content, and the group's policy does not permit the provider                                    | `confidential_not_permitted`           | Refuses with code `privacy_confidential`; placed as above                                                                                                                                                                                                                                                         |
 | A sensitivity classifier fails under a strict group policy                                                   | `confidential_unchecked`               | Counts as flagged in every group whose policy is `approved_only`, `local_only` or `block` and refuses where that policy would; nothing was found, so it carries `privacy_refused`, the reader is not told their message held anything, and nothing is placed or left out. Under `allow` and `warn`, degraded only |
 | An agent's mode or an org's privacy settings cannot be read                                                  | `policy_resolver_failed`               | Refuses every call for it; the log names the agent or org, not the value                                                                                                                                                                                                                                          |
+| An `image` or `document` part preparation did not mark, under `pseudonymise`, `redact` or `block` (§129)     | `media_unprepared`                     | Refuses before anything is scanned; code `privacy_refused`, the generic reader message. See [Images and documents](#images-and-documents)                                                                                                                                                                         |
 | A bug throws inside the stage, or settings cannot be read                                                    | `stage_error`                          | Refuses. Never sends unmasked. The opposite of guard-floor, on purpose                                                                                                                                                                                                                                            |
 | The model mangles a placeholder                                                                              | —                                      | Lenient restore; anything unresolved is left visible and counted                                                                                                                                                                                                                                                  |
 
@@ -1759,6 +1785,681 @@ guarantee. An agent whose whole job is health, HR or a client's unannounced
 plans belongs on a local or trusted provider from the start, where it costs
 nothing to flag it. The optional local model (§131) can score more subtly.
 
+## Images and documents
+
+The binding spec for §129 (`f-attachment-privacy`), built in four tasks:
+t-1257 (the slot, documents as text, the stage's guard), t-1258 (images read
+and painted over), t-1259 (the agent's switch for files that cannot be
+read, and what people see) and t-1261 (documents parsed in a worker process,
+with hard limits: [Where files are read](#where-files-are-read)). The owner's
+rulings of 16 Dec 2026 are marked as such; the Hub document
+`attachment-privacy-design` holds the agreed design.
+
+**The problem.** The stage masks and classifies `text` parts only. Before
+§129 a chat attachment went out as an `image` or `document` part in every
+mode, `block` included, and the provider adapters decoded text, CSV and
+markdown files to text after the stage had run, so that text was never
+masked. A DOCX reached the provider as bytes it could not read.
+
+**What is core and what an app adds.** Core owns the slot, its default
+processor `core.media`, preparation, the policy by mode, the one decision on
+files nothing can read, and the stage's guard. An app adds only processors,
+through `registerMediaProcessor()` from `initAppPrivacyAdapters()` in
+`lib/app/privacy-adapters.ts`; it changes no Sunrise file. An app that reads
+scanned PDFs, or images in another language, registers a processor for those
+media types and core then uses what it reads.
+
+### The slot
+
+`MediaProcessor` (`lib/privacy/adapters/types.ts`), registered with
+`registerMediaProcessor(processor, { timeoutMs? })`:
+
+```typescript
+interface MediaProcessor {
+  id: string; // unique; core's are `core.*`
+  egress: AdapterEgress; // in_process | self_hosted | external
+  jurisdiction?: string; // for `external`, as for detectors
+  mediaTypes: readonly string[]; // lower case `type/subtype`, e.g. 'application/pdf'
+  read(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult>;
+  health?(): Promise<AdapterHealth>;
+}
+// input: { mediaType, bytes } (a copy; never the file's name)
+// ctx: { signal, scopeId, orgId?, agentId? }
+type MediaReadResult =
+  | { kind: 'document'; text: string; pagesWithoutText?: readonly number[] }
+  | { kind: 'image'; width: number; height: number; words: readonly MediaWord[] }
+  | { kind: 'unreadable'; reason: MediaUnreadableReason; detail?: string };
+// MediaWord: { text, box: { x, y, width, height }, confidence 0–1 }
+// reasons: no_text_layer | unsupported | corrupt | too_large | low_confidence | other
+```
+
+- **A processor only reads.** It returns a document's text, an image's words
+  with their boxes, or that it could not read the file and why. Core does the
+  detecting, masking, painting and policy, so an app's processor stays small.
+- **Boxes** are in pixels of the image as stored (before any EXIF rotation),
+  from its top-left corner, `x` to the right and `y` down, and must lie inside
+  `width` × `height`. An image is read to words, never to plain text, and any
+  other file to text; anything else is a malformed answer.
+- **Order.** For a media type, the app's processors that declare it are asked
+  first, in registration order, then core's (`getPrivacyAdapters().mediaProcessors`
+  lists them in that order). The first that reads the file wins. One that
+  says it could not, fails, times out, answers something malformed, or is
+  `external` and not approved for the org (never called) hands the file to
+  the next. When none reads it, the first "could not" answer stands, or
+  `other` when every one failed. There is no `replace`: an app's processor
+  is already asked first for its types.
+- **Timeouts.** Each read has its own, default 15 s
+  (`DEFAULT_MEDIA_TIMEOUT_MS`), at most 60 s (`MAX_MEDIA_TIMEOUT_MS`), much
+  longer than a detector's: reading a 5 MB PDF takes seconds.
+- **Egress** as for detectors: an `external` processor is asked only for an
+  org that approved it (`isPrivacyServiceApproved()`, see [Egress](#egress));
+  for any other org the next processor reads the file. Its id must be unique
+  across detectors, classifiers and processors, since an approval names it,
+  and the staff route `…/orgs/[id]/privacy-services` accepts it like a
+  detector's. It is sent the file's bytes and media type and nothing else,
+  and **not for a call the layer forwards untouched** (mode `off`, or a local
+  provider it skips): there it would be the one place the file went beyond
+  the provider the operator chose, so only in-house processors read it
+  (`readMedia(…, { inHouseOnly })`), as for classifiers.
+- **The org** a processor is told is the one the stage names for the call:
+  the scope's, else the tenant context's, or the install org at `single`.
+- **Rolled back** with everything else when the app's init throws.
+- **The settings card** lists each processor ("reads attachments"); what its
+  failure does reads "The next reader tries the file". The adapters route
+  returns its `mediaTypes`.
+- **The runner** is `readMedia(input, ctx)` (`lib/privacy/adapters/run.ts`).
+  Nothing in it logs the file or its text.
+
+```typescript
+// lib/app/privacy-adapters.ts — an app that reads scanned PDFs with its own service
+registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
+```
+
+### Core's processor
+
+`core.media` (`lib/privacy/media/core-processor.ts`), on this server, no network:
+
+| Media type                                           | Read by                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| `application/pdf`                                    | `pdf-parse`'s text layer, in a worker process; shaped by `shapePdf` |
+| DOCX                                                 | `mammoth`, as plain text (`extractRawText`), in a worker process    |
+| `text/plain`, `text/csv`, `text/markdown`            | UTF-8, or UTF-16 by its byte-order mark                             |
+| `image/jpeg`, `image/png`, `image/gif`, `image/webp` | OCR, English (`readImage()`, `tesseract.js`; see [Images](#images)) |
+
+- **A DOCX is read as plain text, not markdown.** `mammoth`'s markdown
+  escapes punctuation (`jane\\.doe@example\\.com`, `12\\-34\\-56`), and no
+  detector matches an escaped address, sort code or card number, so it would
+  go on unmasked; the knowledge parsers' shaping also drops heading lines from
+  it. Plain text has every paragraph as written, headings included, with no
+  heading marks or list numbers.
+- **A picture inside a DOCX is not sent, and nothing says so.** Plain text
+  holds no pictures (markdown wrote each one in as a base64 data URI, bytes no
+  detector reads). A picture that holds what matters (a photographed letter
+  pasted into a document) is therefore not read at all, as a PDF's pictures
+  are not; attach it as an image to have it read.
+- **A text file that is not UTF-8 or marked UTF-16 is unreadable**
+  (`unsupported`), as is one holding a NUL. UTF-16 decoded as UTF-8 puts a NUL
+  after every character, which no detector matches. Excel's "Unicode Text" and
+  Notepad's "Unicode" write UTF-16 with a byte-order mark, which is decoded.
+- **The count of entries a DOCX declares is not trusted either**: an archive
+  holding more directory records than it declares, or pointing a reader to
+  ZIP64 records, is `corrupt`, since the parser's ZIP reader would inflate
+  entries the measure below never saw.
+- **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
+  before it is parsed by inflating each entry with zlib's `maxOutputLength`
+  (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can
+  lie; one whose ZIP directory cannot be followed is `corrupt`. The parser
+  inflates the whole archive, and a chat file is untrusted.
+- **A PDF with no text layer is unreadable** (`no_text_layer`; owner ruling 2:
+  a scanned PDF counts as unreadable, and its pages are not turned into images
+  and read). The test is the knowledge parser's own: no page with 50
+  characters of text and under 50 in all.
+- **A PDF with a text layer where some pages carry none** is read; those
+  pages are listed in `pagesWithoutText`, and the text part says they were not
+  sent.
+- Text, CSV and markdown are decoded as they are, not through the knowledge
+  parsers, which restructure text for chunking: the model reads what was
+  uploaded.
+- **A PDF is read exactly as the knowledge parsers read it.** The worker runs
+  only the libraries and hands back what they read; the knowledge parsers' own
+  shaping (`shapePdf` in `lib/orchestration/knowledge/parsers/`, which
+  `parsePdf` calls too) turns a PDF's pages into text in the web process,
+  given a name made from the media type, never the upload's. A DOCX is not
+  shaped: its plain text goes on as it is (above).
+- **A page is named as having no text only when it has none.** A page with a
+  few words (a title, a signature line) has them in the text.
+- The worker pool and the shaping are imported on the first read, not with
+  the registry, which every provider call imports.
+
+### Where files are read
+
+t-1261. Where each kind of file is opened, and what bounds it. A chat file is
+chosen by whoever is chatting, an end user on the consumer chat and the embed
+widget, so opening it is treated as running untrusted input.
+
+| File                | Where it is opened                                                 | Time                                                 | Memory                                          | At once                   |
+| ------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| PDF, DOCX           | a **child process** (`document-worker.mjs`, `documents.ts`)        | 12 s once it has a worker, then killed (`SIGKILL`)   | 384 MB heap per worker (`--max-old-space-size`) | 2 workers, one file each  |
+| Image               | a **worker thread** of the web process (`ocr.ts`, `tesseract.js`)  | 12 s once it has a worker, then the worker is closed | not bounded (about 90 MB a worker)              | 2 workers, one image each |
+| Text, CSV, markdown | the request thread: decoded as UTF-8, not parsed                   | none needed                                          | the file, 5 MB at most                          | any                       |
+| An app's processor  | wherever the app runs it: **the web process, as the app wrote it** | the runner's timeout stops the wait, not the work    | not bounded                                     | not bounded               |
+
+So the web process holds at most two OCR worker threads and two document
+worker processes at once: four, besides itself.
+
+**Documents, in a child process.** The parsing libraries (`pdf-parse` over
+`pdfjs-dist` with the `@napi-rs/canvas` globals, and `mammoth`) run in a
+separate Node process started from a plain-JavaScript entry,
+`lib/privacy/media/document-worker.mjs`, and driven by
+`readDocumentInWorker()` in `lib/privacy/media/documents.ts`:
+
+- **The hard stop.** A parse gets 12 s once it has a worker
+  (`DOCUMENT_PARSE_TIMEOUT_MS`). At 12 s, or when its read is given up (core's
+  15 s media timeout, preparation's 75 s deadline, the turn abandoned), its
+  worker is killed with `SIGKILL`, never left running, and the file is
+  `unreadable` (`other`, "document timeout" or "aborted"), so under
+  `pseudonymise`, `redact` and `block` the turn ends naming the file unless
+  the agent's switch sends it unchecked. The 12 s sits inside the 15 s, which
+  also bounds the wait for a worker, so a kill comes no later than the runner
+  stops waiting; a kill is not refused by a parse stuck in native code, as
+  terminating a thread can be.
+- **Memory.** Each worker runs with its own `--max-old-space-size=384`, set on
+  its command line; the web process's `NODE_OPTIONS` is not passed on, so a
+  heap flag there does not replace it (it would for a worker thread: V8's
+  flags are per process). A parse that passes it ends that worker, not the
+  server, and the file is `too_large` ("memory limit"). **It bounds the
+  JavaScript heap only**: native memory (`@napi-rs/canvas`) and
+  `ArrayBuffer`s (pdfjs's decoded streams, the file's bytes) are outside it.
+  A worker holding more than 256 MB after a read is closed rather than kept
+  (`DOCUMENT_WORKER_RECYCLE_MB`): V8 keeps the heap a large file grew to.
+- **How many at once.** At most two workers across the process
+  (`MAX_DOCUMENT_WORKERS`), one file each. A further file waits, first come
+  first served, under its read's signal: the wait counts against core's 15 s
+  and preparation's 75 s, and a file still waiting at 15 s is `unreadable`.
+  Ten documents on each of several turns start at most two parses; real
+  files parse in well under a second, the densest 5 MB in about two.
+- **Kept, not started per file.** A worker starts on the first document and is
+  closed after 60 s without work (`DOCUMENT_IDLE_MS`). One that crashes, is
+  killed or exits is dropped and replaced by the next read. A file the
+  library cannot open (`corrupt`) leaves its worker running. The worker keeps
+  nothing between files.
+- **No orphans.** A parse that spins holds the worker's own thread, so it
+  could not hear the web process go. Each worker runs a watchdog thread
+  (`document-worker-watchdog.mjs`) that kills its own process once its parent
+  is no longer the process that started it, or once a file has parsed for 60 s
+  (`MAX_JOB_MS`, a backstop well past the 12 s): a web process killed mid-parse
+  leaves no worker spinning. An idle worker leaves when the web process does
+  (`disconnect`).
+- **What it can reach.** It is started with an empty environment (only
+  `NODE_ENV`), so a misbehaving parser finds none of the server's secrets in
+  its environment. It runs as the server's user, with the server's
+  filesystem and network: it is a crash and time boundary, not a sandbox.
+- **Text past 16 million characters** is `too_large`
+  (`MAX_WORKER_TEXT_CHARS`): the chat sends at most 100,000 of it, and the
+  text is copied to the web process to be shaped.
+- **A worker that cannot start** (its entry file or a library missing from a
+  build) fails its read, and the file is `unreadable`; the server keeps
+  answering. Its listeners are attached before it can emit anything, and a
+  missing entry file is found before a process starts. A library that will
+  not load (a build that left it out of the trace) is reported by the worker
+  as such: the read fails (`other`, "document failed") and the worker is
+  closed, and the log says `library did not load`, never that the user's
+  file was `corrupt`.
+- **Logged** by reason and error class only, with the worker's pid on start
+  and stop (`core.media: document worker started` / `stopped`, `why`:
+  `idle`, `recycled`, `timeout`, `aborted`, `out_of_memory`, `failed`).
+  Never the file or its text.
+
+Measured (Linux, Node 24, real files written by LibreOffice: an 857-page
+4.5 MB PDF and a 4.3 MB DOCX of 7.7 million characters; small files generated
+in code):
+
+| Measure                                             | In a worker process                                       | In the web process (before)                       |
+| --------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------- |
+| First PDF or DOCX, worker started                   | 0.3–0.4 s                                                 | about 1 s for the first PDF (loading `pdf-parse`) |
+| Small PDF or DOCX, warm                             | 5–13 ms                                                   | 3–12 ms                                           |
+| Dense 4.5 MB PDF                                    | 1.6–2.3 s                                                 | 1.4–2.2 s                                         |
+| Dense 4.3 MB DOCX                                   | 0.85–1.8 s                                                | 0.7–0.85 s                                        |
+| Worker heap, peak, dense files                      | 165–195 MB (fails at 128)                                 | —                                                 |
+| Worker resident memory                              | 130 MB idle; 340–520 MB after a dense file, then recycled | —                                                 |
+| Web process resident growth, both dense files twice | 159 → 287 MB                                              | 649 → 1,340 MB                                    |
+
+**Images, in a worker thread.** OCR stays as t-1258 built it ([Images](#images)):
+`tesseract.js` makes its own worker threads inside the library, so neither a
+heap limit nor a process boundary can be set on them without replacing how the
+library starts its worker. A runaway read is closed at 12 s; a crash in a
+thread that is native, or an engine that grows past the host's memory, can
+take the server. Merging the two pools is left for when the OCR worker is
+started by core itself.
+
+**An app's own processor is not isolated.** A processor an app registers with
+`registerMediaProcessor()` runs in the web process, on the request thread
+unless the app moves its own work elsewhere. The runner's timeout
+(`readMedia`, 15 s by default) stops _waiting_ for it and hands the file to
+the next processor; it does not stop the work. A synchronous parse holds every
+other request until it ends, and a crash or a memory blow-up in it takes the
+server. **An app that opens untrusted files should parse them off the request
+thread itself**: in a child process as core does (`documents.ts` is the
+pattern: a plain-JavaScript entry carried into the build with
+`outputFileTracingIncludes`, a heap flag, a kill at a time limit, and a bound
+on how many run at once), or in a service it calls, honouring `ctx.signal`.
+A processor that only calls a service and awaits it needs none of this.
+
+**The build.** The worker's entry is started by path, which no `import`
+reaches, so `outputFileTracingIncludes` in `next.config.js` (every route
+under `/api`) carries it and what it imports from `node_modules`:
+`pdf-parse`'s ESM build, `pdfjs-dist`'s legacy build and its worker, the
+canvas polyfill with whichever platform binary is installed, and `mammoth`
+with its dependencies. `tests/unit/next-config-document-worker-trace.test.ts`
+traces the entry with Next's own tracer and fails on any file not included.
+The entry is found from the working directory: the repository under
+`next dev`, `tsx` and vitest, the folder `server.js` runs from in the
+standalone output and the Docker image, the function's root on Vercel. **On
+Vercel** each function instance holds its own workers, their memory counts
+against the function's, and spawning `node` (`process.execPath`) must be
+allowed there; check one PDF and one DOCX on a preview.
+
+### Preparation
+
+`prepareAttachments()` (`lib/orchestration/privacy/attachments.ts`), called
+by the chat handler **before the message is built, and before the user's
+message or a new conversation is saved**: after the agent's and the
+platform's image and PDF switches, before the model capability check,
+confidential routing and the conversation. It is outside the stage because
+reading a file takes seconds and the stage's pass deadline is five.
+
+- **Under what policy.** `attachmentPolicyFor(provider)` (`privacy-stage.ts`)
+  resolves the policy exactly as the stage will for the turn's first call to
+  the agent's provider: the settings' base, every resolver, in the turn's
+  scope (agent mode, org floor, app resolvers). It also says whether the
+  stage would forward the call untouched (`off`, or a local provider it
+  skips). `null` when the stage would refuse every call whatever it carried;
+  preparation then acts as under `off` and the stage refuses with its own
+  reason.
+- **By mode** (the design's table):
+
+  | Mode                     | Documents                                                                                 | Images                       |
+  | ------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------- |
+  | `off`                    | Text, CSV, markdown and DOCX as text parts. A PDF as the file, unread.                    | As uploaded, unread          |
+  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted (below) |
+  | `pseudonymise`, `redact` | As text parts, masked by the stage. A PDF with a text layer goes as text, not the file.   | Read and painted over        |
+  | `block`                  | As text; the stage refuses the call if it holds personal data                             | Refused if anything is found |
+
+  A local provider the stage skips counts as `off` here.
+
+- **A document read to text** becomes one `text` part, after the user's
+  text, in upload order: `[Document: <name>]`, the text, then any note. The
+  stage then masks and classifies it exactly as typed text: the placeholders
+  agree between the message and the document, the reply's are put back, and
+  `block` refuses a call whose document holds personal data. There is no
+  second masking path. The file name is part of the text and is masked with
+  it.
+- **At most 100,000 characters** of one document (`MAX_DOCUMENT_TEXT_CHARS`),
+  in every mode. Past it the text is cut, at the last space before the
+  limit when there is one within 1,000 characters of it, so no identifier is
+  left half-sent where the detectors cannot match it, and the part ends "[Only the first
+  100,000 of N characters of this document were sent.]". Ten documents at the
+  limit are about 1 MB, which the detectors scan inside their one-second
+  timeout (see Detection, Timing); more would make the stage refuse the call
+  under a masking mode.
+- **Time.** Files are read side by side, each read under its processor's
+  timeout, and preparation as a whole stops at 75 s
+  (`PREPARATION_DEADLINE_MS`: the longest timeout an app's processor may ask
+  for, then core's default, so an app's processor can use all its time and
+  core's can still read the file after it). A file whose reading runs out of time is one
+  nothing could read (`failed`).
+- **Read once a turn** (owner ruling 3). The parts are built once, in memory,
+  and every request of the turn's tool loop sends the same parts. Nothing read
+  from a file is stored: the user's message is saved with what they typed,
+  and the breakdown records the parts' estimated tokens only.
+- **Routing sees it.** Confidential routing (§130 t-1038) classifies the
+  document text with the message, so a disclosure in a document moves the
+  turn as one in the message would.
+- **The capability check** runs after preparation, on what is sent:
+  `vision` for an image sent as a file, `documents` for a PDF sent as a file.
+  A PDF sent as text needs neither, and the vision cost row counts only files
+  sent as files.
+- **Counted under `detect`.** What the detectors find in text read from a
+  file that still goes as the file (a PDF, or an image read by core's OCR or
+  an app's processor, an approved outside one included, as outside
+  detectors run under `detect`) is counted once a turn with what the calls find in text
+  (`recordPrivacyAttachments()`), with the detectors the stage runs and its
+  inputs (`detectInAttachmentText()`). A file that goes unread is counted in
+  `PrivacySummary.unreadableAttachments` ("N attachments sent unread" on the
+  trace). Text sent as a `text` part is counted by the stage on every call
+  that carries it, as any text.
+- **The log** has one line a turn: the mode, how many files went as text, as
+  files and unread, and the reasons. Never a file's name or text.
+
+### Images
+
+t-1258. An image is read to words with their boxes, the words are checked by
+the detectors the stage uses, and every word a finding touches is painted
+over in the image that is sent. A painted value cannot be put back in the
+reply: an image carries no placeholders.
+
+**Core and app.** Core's reader is OCR in `core.media` (`readImage()`,
+`lib/privacy/media/core-processor.ts`): `tesseract.js` with its English data,
+in worker threads of this process (`lib/privacy/media/ocr.ts`). **Core reads
+English only.** An app replaces or precedes it by registering its own
+processor for image types (`registerMediaProcessor()` in
+`lib/app/privacy-adapters.ts`), for another language's data, a better reader,
+or a service; its answer is asked for before core's and painted the same way.
+Under `detect` an app's approved outside reader may read an image only for
+its findings to be counted, as t-1257 built. What an app cannot change: the
+readability rule below, the detection, the painting, the policy by mode, and
+that **an image nothing could read reliably is never passed as checked**.
+Those run in core over every processor's answer (`attachments.ts`,
+`lib/privacy/media/image-text.ts`, `lib/privacy/media/paint.ts`).
+
+**Nothing leaves the server.** Without a `langPath` the library downloads its
+language data from a CDN. Core passes local paths for all three of its
+inputs, resolved from the working directory as Node resolves packages
+(`ocrPaths()`): the English model from `@tesseract.js-data/eng` (its
+LSTM-only `4.0.0_best_int`, 2.9 MB), the worker script from `tesseract.js`
+and the engine from `tesseract.js-core`, with `cacheMethod: 'none'`, so
+nothing is read from or written to a cache. In Node the engine is
+`require`d from its package whatever `corePath` says. A missing model or
+worker file fails the read before a thread starts.
+`tests/unit/lib/privacy/media/ocr-network.test.ts` reads an image from a
+cold start in a child process with every outbound call made to throw
+(`fetch`, `http`, `https`, `net`, `tls`, DNS), preloaded with `--require`,
+which Node runs in worker threads too; the test checks the thread that read
+the model ran it. Remove `langPath` and the test fails on the CDN fetch.
+
+**Reading** (`readImage()`):
+
+- Decoded with `sharp` and **turned upright as its EXIF orientation says**
+  (a phone photo is often stored on its side), so the engine reads it the
+  right way up; each box is then turned back to **stored pixels**, as the slot
+  requires (`unorientRect()`). Flattened on white (transparent text would
+  read as black on black).
+- **Limits.** Past 40 megapixels (`MAX_IMAGE_PIXELS`) the image is
+  `too_large`, checked before decoding it; a 5 MB upload can hold far more of
+  a flat colour. An image whose longest side is past 4096 px
+  (`MAX_OCR_SIDE`) is shrunk to it for the engine only, and the boxes are
+  scaled back, outward, to stored pixels; the image painted and sent keeps its
+  size.
+- **Animated images** (a GIF or WebP of more than one frame) are
+  `unsupported`, in every mode: a word painted on one frame may show on the
+  next, and reading every frame is not worth its time for a rare case. A
+  single-frame GIF is read, painted and sent back as a GIF.
+- **Time.** 12 s for one image once it has a worker (`OCR_TIMEOUT_MS`),
+  inside the media processor's 15 s, which also bounds the wait for a
+  worker, so the worker is closed before the runner gives up. A read that fails, times out or is
+  abandoned is `other`: unreadable, never words.
+- **Workers.** At most two (`MAX_OCR_WORKERS`), started when an image is
+  first read, each closed after 60 s idle. A read waits for a free one. A
+  read that times out or is abandoned closes its worker (a running read
+  cannot be stopped otherwise); a worker thread that crashes fails its read
+  at once (it has an `error` listener, so a crash never reaches the server
+  process); the next read starts a new one. A worker that never finishes
+  starting cannot be stopped (the library gives no handle until it has
+  started): it is counted, stopped if it ever starts, and while two are
+  outstanding no more are started.
+
+**Readable or not** (`assessReadability()`, core's, over any processor's
+words). An image is read reliably only when its words' confidence, weighted
+by length, is at least **0.85**, and at most **5%** of its characters are in
+words below **0.60**. An image with no words is unreadable too
+(`no_text_layer`): a reader that finds none cannot tell an image without text
+from one whose text it could not see. Otherwise `low_confidence`. Either is a
+file nothing could read (below).
+
+How the bar was set: generated 1200×800 pages of the payslip in printed type
+(`tests/helpers/attachment-images.ts`), read with core's OCR:
+
+| Page                               | Mean confidence | Characters in words < 0.60 | What OCR got wrong                   |
+| ---------------------------------- | --------------- | -------------------------- | ------------------------------------ |
+| Sharp 26 px type                   | 0.91            | 1%                         | nothing that matters                 |
+| JPEG at quality 10, or heavy noise | 0.93            | 0%                         | nothing that matters                 |
+| A screenshot-like inbox, 16–18 px  | 0.95            | 0%                         | nothing                              |
+| Blurred, σ 2                       | 0.93            | 1%                         | "NI number" joined                   |
+| 12 px type                         | 0.84            | 1%                         | the NI number's letters read as "T)" |
+| Blurred, σ 2.5                     | 0.85            | 12%                        | the email split and misread          |
+| Blurred, σ 3                       | 0.71–0.75       | 18–24%                     | the surname and the email misread    |
+| Shrunk to 400 px wide; 9 px type   | 0.62–0.68       | 21–38%                     | most identifiers                     |
+| Blurred, σ 4 or more; no text      | 0.00–0.36       | 73–100%                    | everything                           |
+
+Every page at or below the bar misread an identifier the detectors would then
+miss; every page above it read each identifier whole. The bar refuses more
+real photographs than a looser one would; that is the owner's ruling 1
+working, and the agent's switch is the way out for an agent whose job is
+reading photos.
+
+**Checking and painting** (`prepareImage` in `attachments.ts`):
+
+- The words are joined with single spaces in reading order, with each word's
+  offsets kept, and checked by `detectInAttachmentText()`: the detectors the
+  stage uses, with its inputs and the org's approvals. **`incomplete`** (a
+  required detector did not finish) makes the image a file nothing could
+  read (`failed`). No text is cut from an image: past 100,000 characters it
+  is `too_large`.
+- Each finding is mapped to **every whole word it touches**, even by one
+  character; the words of one finding on one line become one box, so the
+  gaps do not show how long each word was (`boxesForSpans()`). **A finding
+  that touches no word** cannot be placed and makes the image unreadable
+  (`other`): never sent with what could be painted.
+- **Shown to hold personal details but not painted.** A finding that cannot
+  be placed, painting that fails after something was found, or detectors that
+  did not finish after one of them found something, ends the turn
+  **whatever the agent's switch says**: the switch is for files nothing could
+  read, and this one was read.
+- **Painting** (`paintImage()`, `lib/privacy/media/paint.ts`, `sharp`): each
+  box is padded by a fifth of its height, at least 3 px (the engine's box is
+  tight to the ink it recognised; anti-aliasing and descenders reach past
+  it), clamped to the image, and filled with **one flat colour, black**. Blur
+  or pixelation can be undone; a flat fill cannot. Painting that fails makes
+  the image unreadable (`failed`). The painted image is **flattened on white**,
+  as it was read, so text drawn only in the transparent part (unseen on white,
+  plain on a dark background) is never sent.
+- **EXIF orientation.** The image is turned upright as its orientation says,
+  the stored-pixel boxes turned with it, so it looks right in every viewer;
+  proved for all eight orientations.
+- **Metadata is stripped.** `sharp` writes no metadata unless asked, and core
+  never asks: EXIF (a phone's GPS position, camera, time), XMP, IPTC and ICC
+  profiles are dropped, and with them the orientation tag, which is why the
+  pixels are turned first. Every image sent as `checked` is re-encoded this
+  way, in the format it arrived in (JPEG and WebP at quality 90; a palette
+  PNG stays a palette PNG), **even one
+  where nothing was found**. Under `off` and `detect` an image goes byte for
+  byte as uploaded.
+- The painted image is sent marked `checked`; the stage's guard lets it
+  through, and an object spread of the part keeps the mark, so every request
+  of the turn's tool loop carries it (the smoke proves both requests).
+- What was painted is **counted on the turn's privacy record** under
+  `pseudonymise` and `redact` (`recordPrivacyAttachments()`): no text part
+  carries it, so the stage never counts it. Nothing is recorded for a turn
+  that ends on a file nothing could read.
+- **Confidential content (§130).** The text an image was read to is noted on
+  its part under a symbol (`noteReadText()`, `media-mark.ts`; JSON never
+  carries it, so it reaches no provider and no stored row), and the stage's
+  sensitivity classifiers read it with the message's text
+  (`sensitivityParts()`), under `detect` too. A screenshot of a medical letter
+  is held to the Personal group's policy as the same text typed would be.
+  Confidential routing before the turn reads it too (`routingParts()`), so a
+  confidential screenshot moves the turn to the confidential model as the
+  same text typed would.
+
+**By mode**:
+
+| Mode                     | Read reliably, nothing found       | Read reliably, something found                                 | Not read reliably                           |
+| ------------------------ | ---------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| `off`                    | As uploaded, not read              | As uploaded, not read                                          | As uploaded, not read                       |
+| `detect`                 | As uploaded                        | As uploaded; what was found is counted                         | As uploaded; counted as unread              |
+| `pseudonymise`, `redact` | Re-encoded, no metadata, `checked` | Painted, `checked`; counted                                    | [What cannot be read](#what-cannot-be-read) |
+| `block`                  | Re-encoded, no metadata, `checked` | **The turn ends**, naming the file as holding personal details | [What cannot be read](#what-cannot-be-read) |
+
+Under `block` an image holding personal details ends the turn the way an
+unreadable file does (`ATTACHMENT_UNREADABLE`, nothing saved or sent, the
+turn handed back), with reason `personal_data` and its own sentence:
+`"payslip.png" contains personal details that this deployment does not send
+to an AI provider, so your message was not sent.` It was read, so the agent's
+switch never applies to it.
+
+**Measured** on this container (4 cores, Node 24), the payslip:
+
+| What                                         | Time or size                                    |
+| -------------------------------------------- | ----------------------------------------------- |
+| Cold read: first image, worker started       | 0.74 s                                          |
+| Warm read, 1200×800                          | 0.30 s                                          |
+| Warm read, 4000×3000 with two payslips on it | 1.1 s                                           |
+| Ten payslips in one message (two workers)    | 1.5 s                                           |
+| Memory per worker                            | about 90 MB                                     |
+| Added to `node_modules`                      | 63 MB (engine 43 MB, both English models 13 MB) |
+| Added to the standalone build                | 14.5 MB (engine 10.6 MB, model 2.9 MB)          |
+
+**What OCR misses.** It reads printed text; handwriting, text along a curve
+or at an angle, white on a busy picture, very small type and stylised fonts
+read poorly or not at all. A sideways photo with no EXIF orientation to say
+so is read sideways, which reads as nothing. Most of these fall under the bar and are
+refused; the risk that remains is a page that reads well overall with one
+identifier misread (a letter read as a symbol) so the detectors do not match
+it. Faces, signatures, logos, QR codes and anything else that is not text are
+not looked at (not built). Detection on OCR text is as good as detection on
+typed text, no better: a name the detectors do not know is not painted.
+
+**The build.** `tesseract.js` is in `serverExternalPackages` (bundled, its
+worker script path and the engine's WebAssembly path would not exist), and
+`outputFileTracingIncludes` in `next.config.js` carries what no `import`
+reaches: the worker script and its dependencies, the engine (the `.js`
+loader and its `.wasm`, plain, SIMD and relaxed SIMD; the worker picks one by
+what the CPU supports) and the LSTM-only English model. The engine is the full
+build, not the `-lstm` one the library's names suggest: in Node, tesseract.js 7
+hands its `getCore` a boolean where it checks for an OEM, so the `-lstm`
+builds are never loaded. A run of the standalone output alone found that
+(inside the repository Node fell back to the repository's `node_modules`, and
+the build looked whole); `tests/unit/next-config-ocr-trace.test.ts` now checks
+every file the engine loads is matched. The Docker image's `runner` stage
+copies the standalone output, so it carries them with no Dockerfile change.
+
+### What cannot be read
+
+A file nothing could read is decided in one place, `decideUnreadable({ mode,
+forwardedUntouched, sendUnchecked? })` (`attachments.ts`). What makes a file
+unreadable is whatever no processor could read: a PDF with no text layer
+(owner ruling 2), a DOCX past the inflation limit or broken, a media type no
+processor declares, a processor that failed or ran out of time, and, under
+`pseudonymise`, `redact` and `block`, an image no processor reads reliably:
+one with no words or read with low confidence (see [Images](#images)), an
+animated one, or one whose detectors did not finish, whose finding cannot be
+placed, or that could not be painted. The rule does not change with what reads a file; only how
+many files reach it does.
+
+| Mode                     | Agent's switch off (the default) | Agent's switch on                                                                                         |
+| ------------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `off`, `detect`          | Sent as uploaded (`as_uploaded`) | The same: the switch changes nothing                                                                      |
+| `pseudonymise`, `redact` | The turn ends, naming the file   | An image or PDF: sent as uploaded, marked `unchecked`; the record names it. Any other file: the turn ends |
+| `block`                  | The turn ends, naming the file   | The turn ends, naming the file: the switch does not apply                                                 |
+
+A local provider the stage skips counts as `off`.
+
+**Only an image or a PDF can go unchecked** (`decideUnreadable`'s `mediaType`). A provider takes those as files; any other document a provider adapter turns into text by decoding its bytes, so a DOCX nothing could read (too large inflated, broken, or its read timed out) would reach the model as its zip bytes, not as uploaded. It ends the turn whatever the switch says, and with it the files beside it, which are then not recorded either.
+
+- **The turn ends before anything is saved or sent** (owner ruling 1): no
+  conversation is created, no message saved, no provider called, and no
+  error marker written, since nothing was saved for it to answer. The reader
+  gets an SSE `error` with code `ATTACHMENT_UNREADABLE` and one sentence
+  naming the files: `"scanned form.pdf" could not be checked for personal
+details, so your message was not sent.` (`unreadableMessage()`). The names
+  are the reader's own uploads, shown back to them only.
+- **The agent's switch** is `AiAgent.sendUncheckedAttachments`, "Send
+  attachments that cannot be checked" on the agent form, off by default
+  (owner ruling 1). With it on, under `pseudonymise` and `redact`, such a
+  file goes to the provider exactly as uploaded, marked `unchecked`, and the
+  stage's guard lets it through: nothing in it is masked, painted or
+  counted. It is the agent's choice for an agent whose job is reading such
+  files (photos, scans), accepting that they go out unprotected. Nothing is
+  routed to a local model instead (not built).
+- **It changes nothing for a file that was read.** A document read to text
+  still goes as a `text` part the stage masks, and a read image is still
+  painted (t-1258); only the files nothing could read are sent as they are.
+  In one message a scan can go unchecked while the letter beside it is
+  masked.
+- **Never under `block`.** `block` promises that nothing holding personal
+  data is sent, and a file nobody could read cannot be shown to hold none.
+  The mode is the strictest of the install's, the agent's and the org's
+  floor, so an org that set `block` keeps that promise whatever an agent's
+  switch says. The stage's guard holds the same line: under `block` it
+  refuses a part marked `unchecked` (`mayGoUnderProtection(part, mode)`), so
+  a failover to a provider whose policy is `block` cannot carry one either.
+- **The record.** The turn's privacy summary names each file sent this way,
+  in upload order, as `uncheckedAttachments: [{ name, mediaType }]`, on the
+  assistant message that ends the turn. Preparation notes the file on its
+  part (`noteUncheckedFile()`, under a symbol like the mark), and the stage
+  names it when it lets a call carrying it through (`uncheckedFileOf()`,
+  `PrivacyCallRecord.unchecked`), once however many calls of the tool loop or
+  a failover resend it; a turn refused or failed before any call went names
+  nothing, and the conversation trace says "N attachments sent unchecked:
+  "scan.pdf" (application/pdf)". Like a classifier skipped as not approved
+  (`notApprovedAdapters`, see [Egress](#egress)), it is said in plain words
+  and is not `degraded`: nothing failed, the agent chose it. The name is
+  personal data (people name files after themselves and others); it is kept
+  only in that summary, on the same `AiMessage` row family as the message it
+  came with, so the conversation's erasure deletes it and its export carries
+  it. It is never logged: the log line counts files sent unchecked.
+- **Who sets it.** On a platform agent the switch is the org's
+  (`platformAgent: 'org'`, like `privacyMode`): set when the org's instance
+  is created, from the definition's `defaults` if it gives one, and never
+  touched by a reconcile. Core's platform agents take no attachments, so for
+  them it changes nothing.
+- **Where the reader sees a refusal.** The admin chat shows the sentence
+  (`getUserFacingError(code, words, streamMessage)`: for this code the
+  stream's message is the reader's), takes the unsent turn off the
+  transcript and puts the typed text back in the input; the files are not
+  put back. The embed widget shows the sentence in the reply and hands back
+  the text and the files, so the visitor removes the named one and sends the
+  rest. Sunrise has no consumer chat screen: the consumer stream's `error`
+  carries the sentence in `message`, which is what an app's screen shows.
+
+**What an app can change, and what it cannot.** An app makes more files
+readable by registering its own processor (`registerMediaProcessor()` in
+`lib/app/privacy-adapters.ts`): one that reads scanned PDFs, or images in
+another language, means fewer files reach this rule at all, and those it
+reads are masked or painted as any read file. It cannot change the rule: the
+refusal by default, the agent's switch, that the switch never applies under
+`block`, the mark the stage checks and what the record keeps are core, and
+no seam loosens them.
+
+### The stage's guard
+
+Under a mode that changes what is sent (`pseudonymise`, `redact`, `block`),
+on a chat call the stage acts on, an `image` or `document` part is refused
+(`media_unprepared`) unless preparation marked it `checked` (a painted
+image, t-1258) or `unchecked` (the agent's switch, t-1259; never under `block`). It runs right after the policy is
+resolved, before anything is classified or scanned. It is the guard for any
+path that builds such a part without preparation, and for a failover: a file
+sent under `off` or `detect` is marked `as_uploaded`, which a protecting
+policy at another provider refuses.
+
+- **The mark** is a property under `Symbol.for('sunrise.privacy.media-prepared')`
+  (`markPrepared()`, `preparationOf()`, `media-mark.ts`). JSON never carries a
+  symbol, so no request body, stored row or tool result can arrive marked, and
+  no provider adapter sends it on; an object spread keeps it.
+- **Producers.** The chat message builder is the only code that builds
+  `image` or `document` parts for a provider. MCP tool results
+  (`lib/orchestration/mcp/tool-registry.ts`) are Sunrise's MCP server
+  answering an outside MCP client and never reach a provider; inside chat and
+  workflows every tool result goes as a JSON string, scanned as text. A
+  producer added later is refused under the protecting modes until it
+  prepares its parts.
+- **The adapters' decode** of text, CSV and markdown documents after the
+  stage is left in place and unreachable for chat: preparation sends every
+  such file as a `text` part in every mode.
+
+### Where to extend
+
+| Need                                            | Where                                                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Read images another way, or in another language | An app's processor: `registerMediaProcessor()` in `lib/app/privacy-adapters.ts`                                                 |
+| Core's OCR                                      | `readImage()` in `lib/privacy/media/core-processor.ts`; workers in `lib/privacy/media/ocr.ts`                                   |
+| Core's document reading                         | `readWithParser()` in `core-processor.ts`; the worker pool in `lib/privacy/media/documents.ts`, its entry `document-worker.mjs` |
+| Paint an image and send it                      | `prepareImage` in `attachments.ts`; `paintImage()` in `lib/privacy/media/paint.ts`; mark it `checked`                           |
+| Run the detectors over text from a file         | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                                                             |
+| Decide a file nothing could read                | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`                                              |
+| Let a part through the guard                    | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                                                                |
+| Add to the turn's privacy record                | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`                                          |
+
 ## Testing
 
 - Detection and mask/restore are pure: unit and property tests
@@ -1788,15 +2489,49 @@ nothing to flag it. The optional local model (§131) can score more subtly.
   (global, agent, org) mode combination through the real stage and expects
   the strictest, by `PRIVACY_MODES_BY_STRICTNESS`, the one ordering; it fails
   if the floor replaces the mode instead of raising it.
+- `npm run smoke:attachment-privacy` (`scripts/smoke/attachment-privacy.ts`)
+  runs chat turns carrying generated files (a PDF with and without a text
+  layer, a DOCX, a CSV, a text and a markdown file, a PNG;
+  `tests/helpers/attachment-files.ts`) against the dev DB through a recording
+  fake provider: under `pseudonymise` none of the seeded values is anywhere
+  in the whole of what the provider received, across a tool loop, and the
+  reply is restored; `off` sends a DOCX as text and a PDF as the file;
+  `block` refuses a document holding personal data; `detect` sends what `off`
+  sends and counts the documents; a scan and an image end the turn naming
+  the file with nothing saved; an app's processor is asked first; an
+  `external` one an org has not approved is not called; and the agent's
+  switch (t-1259): off, a scan beside a readable document ends the turn
+  naming the scan; on, under `pseudonymise`, the scan reaches the provider
+  byte for byte, the summary names it as sent unchecked, and no seeded value
+  from the documents beside it is anywhere in the whole request; on, under
+  `block`, the scan is still refused. Case 9 (t-1261): a PDF and a DOCX are
+  read by a worker process that is not the smoke's, and masked; a stand-in
+  worker whose parse never returns ends the turn naming the file at 12 s, the
+  worker process is gone, the smoke's own timer kept ticking, and the next
+  turn's documents are read. It runs at `TENANCY_MODE=multi` for case 6.
+- The document worker pool (`tests/unit/lib/privacy/media/documents.test.ts`,
+  `documents-survives.test.ts`, `core-processor-documents.test.ts`) runs real
+  child processes: stand-ins from `tests/fixtures/privacy/document-workers/`
+  that never return, throw, run out of heap, crash, cannot start or report
+  themselves left big, and the real worker. A harness killed mid-parse proves
+  the watchdog ends its spinning worker. A killed worker is checked gone
+  by its pid; the knowledge parsers' in-process entry points are made to
+  throw, so parsing in the web process again fails; a crash, a heap
+  overflow, a start failure and a spawn failure each run in a child harness
+  that must still answer afterwards.
 - The registry and runner tests (`tests/unit/lib/privacy/adapters/`) mock both
   the app seam and core's defaults: their subject is the registry and the
   runner, not core's detectors, which have their own tests.
 
 ## Not in this feature
 
-Each is its own feature, depending on this one: attachments; the optional local NER model;
+Each is its own feature, depending on this one: the optional local NER model;
 a persistent pseudonym vault, the only way to mask embedding inputs and still
 search by name.
+
+Not in §129 (attachments): routing an unreadable image to a local vision
+model; reading scanned PDFs page by page; any stored cache of what was read;
+faces, signatures and anything else in an image that is not text.
 
 ## Related Documentation
 

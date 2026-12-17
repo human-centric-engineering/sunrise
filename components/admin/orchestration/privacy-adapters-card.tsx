@@ -44,13 +44,15 @@ export type PrivacyAdapterHealthView =
 
 export interface PrivacyAdapterRowView {
   id: string;
-  kind: 'detector' | 'classifier';
+  kind: 'detector' | 'classifier' | 'processor';
   source: 'sunrise' | 'app';
   egress: 'in_process' | 'self_hosted' | 'external';
   jurisdiction: string | null;
   required: boolean | null;
   timeoutMs: number;
   replaces: string | null;
+  /** The media types a processor reads; `null` for the other kinds. */
+  mediaTypes: string[] | null;
   health: PrivacyAdapterHealthView;
   approvals: { approved: number; of: number } | null;
 }
@@ -119,6 +121,10 @@ export function PrivacyAdaptersCard() {
     ms < 1000 ? t('withTimeoutMs', { state, ms }) : t('withTimeoutS', { state, s: ms / 1000 });
 
   const ifItFails = (row: PrivacyAdapterRowView) => {
+    if (row.kind === 'processor') {
+      // A file it fails on goes to the next processor; the timeout is the app's to set.
+      return row.source === 'app' ? timeout(t('nextReads'), row.timeoutMs) : t('nextReads');
+    }
     if (row.required === null) return t('byPolicy');
     const state = row.required ? t('required') : t('optional');
     // The timeout is shown for the app's adapters: core's are Sunrise's to tune.
@@ -286,6 +292,9 @@ export function PrivacyAdaptersCard() {
                           <code className="font-mono text-xs">{row.id}</code>
                           {row.kind === 'classifier' && (
                             <div className="text-muted-foreground text-xs">{t('classifier')}</div>
+                          )}
+                          {row.kind === 'processor' && (
+                            <div className="text-muted-foreground text-xs">{t('processor')}</div>
                           )}
                         </td>
                         <td className="px-2 py-2 whitespace-nowrap">

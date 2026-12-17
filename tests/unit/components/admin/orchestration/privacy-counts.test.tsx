@@ -250,6 +250,42 @@ describe('PrivacyCounts confidential content', () => {
     expect(line).toHaveTextContent('degraded (app.cloud not approved for this organisation)');
   });
 
+  it('names each attachment sent unchecked, with its type, and does not call it degraded (§129 t-1259)', () => {
+    render(
+      <PrivacyCounts
+        summary={{
+          ...SUMMARY,
+          mode: 'pseudonymise',
+          uncheckedAttachments: [
+            { name: 'scan.pdf', mediaType: 'application/pdf' },
+            { name: 'photo.png', mediaType: 'image/png' },
+          ],
+        }}
+      />
+    );
+    expect(screen.getByTestId('privacy-unchecked')).toHaveTextContent(
+      '2 attachments sent unchecked: "scan.pdf" (application/pdf), "photo.png" (image/png)'
+    );
+    expect(screen.getByTestId('privacy-counts')).not.toHaveTextContent('degraded');
+  });
+
+  it('says one attachment in the singular, and nothing when none was sent unchecked', () => {
+    const { unmount } = render(
+      <PrivacyCounts
+        summary={{
+          ...SUMMARY,
+          uncheckedAttachments: [{ name: 'scan.pdf', mediaType: 'application/pdf' }],
+        }}
+      />
+    );
+    expect(screen.getByTestId('privacy-unchecked')).toHaveTextContent(
+      '1 attachment sent unchecked: "scan.pdf" (application/pdf)'
+    );
+    unmount();
+    render(<PrivacyCounts summary={{ ...SUMMARY, uncheckedAttachments: [] }} />);
+    expect(screen.queryByTestId('privacy-unchecked')).toBeNull();
+  });
+
   it('lists failed adapters first, then those not approved, when both degraded the calls', () => {
     render(
       <PrivacyCounts

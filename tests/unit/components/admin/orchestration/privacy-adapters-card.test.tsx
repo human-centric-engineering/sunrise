@@ -39,6 +39,7 @@ function core(id: string, kind: 'detector' | 'classifier' = 'detector'): Privacy
     required: kind === 'detector' ? true : null,
     timeoutMs: 1000,
     replaces: null,
+    mediaTypes: null,
     health: { status: 'no_check' },
     approvals: null,
   };

@@ -16,6 +16,7 @@ const { buildMessages, buildMessagesAndBreakdown, isLeftOutOfHistory } =
   await import('@/lib/orchestration/chat/message-builder');
 const { MAX_HISTORY_MESSAGES } = await import('@/lib/orchestration/chat/types');
 const { getTextContent } = await import('@/lib/orchestration/llm/types');
+const { estimateTokens } = await import('@/lib/orchestration/chat/token-estimator');
 
 const loggerWarn = logger.warn as ReturnType<typeof vi.fn>;
 
@@ -1183,5 +1184,142 @@ describe('buildMessages', () => {
       (m) => m.role === 'assistant' && m.content === 'Kicking off refund.'
     );
     expect(assistantTextRow).toBeDefined();
+  });
+});
+
+describe('attachmentParts (§129)', () => {
+  const base = {
+    systemInstructions: 'sys',
+    contextBlock: null,
+    history: [] as never[],
+  };
+
+  const docText = {
+    type: 'text' as const,
+    text: '[Document: notes.txt]\nPlain notes about the order.',
+  };
+  const pdf = {
+    type: 'document' as const,
+    name: 'a.pdf',
+    source: { type: 'base64' as const, mediaType: 'application/pdf', data: 'pdfdata' },
+  };
+  const img = {
+    type: 'image' as const,
+    source: { type: 'base64' as const, mediaType: 'image/png', data: 'imgdata' },
+  };
+
+  it('puts the parts after the user text in one user message, in the order given', () => {
+    const { messages, sources } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'Please read these',
+      attachmentParts: [img, docText, pdf],
+    });
+
+    const userMessages = messages.filter((m) => m.role === 'user');
+    expect(userMessages).toHaveLength(1);
+    expect(messages[messages.length - 1]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'Please read these' }, img, docText, pdf],
+    });
+    expect(sources[sources.length - 1]).toEqual({ kind: 'user_message' });
+  });
+
+  it('ignores `attachments` when `attachmentParts` is given', () => {
+    const { messages, breakdown } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'hello',
+      attachments: [
+        { name: 'ignored.png', mediaType: 'image/png', data: 'RAW-UPLOAD' },
+        { name: 'ignored.pdf', mediaType: 'application/pdf', data: 'RAW-UPLOAD' },
+      ],
+      attachmentParts: [docText],
+    });
+
+    const content = messages[messages.length - 1].content;
+    expect(content).toEqual([{ type: 'text', text: 'hello' }, docText]);
+    expect(JSON.stringify(messages)).not.toContain('RAW-UPLOAD');
+    // Counted from the parts, not from the two uploads.
+    expect(breakdown.attachments?.count).toBe(1);
+  });
+
+  it("counts the parts, not the uploads, in the breakdown's attachment count", () => {
+    const { breakdown } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachments: [{ name: 'a.png', mediaType: 'image/png', data: 'd' }],
+      attachmentParts: [docText, img, pdf],
+    });
+    expect(breakdown.attachments?.count).toBe(3);
+  });
+
+  it('estimates a text part from its length and each file part at 1600 tokens', () => {
+    const { breakdown } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachmentParts: [docText, img, pdf],
+    });
+
+    expect(breakdown.attachments?.tokens).toBe(estimateTokens(docText.text) + 2 * 1600);
+  });
+
+  it('charges nothing flat for a turn whose only parts are text', () => {
+    const { breakdown } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachmentParts: [docText],
+    });
+    expect(breakdown.attachments?.tokens).toBe(estimateTokens(docText.text));
+    expect(breakdown.attachments?.tokens).toBeLessThan(1600);
+  });
+
+  it('charges a longer text part more than a shorter one', () => {
+    const long = { type: 'text' as const, text: 'word '.repeat(2000) };
+    const short = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachmentParts: [docText],
+    });
+    const longer = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachmentParts: [long],
+    });
+    expect(longer.breakdown.attachments!.tokens).toBeGreaterThan(
+      short.breakdown.attachments!.tokens * 10
+    );
+  });
+
+  it('adds the attachment tokens into the breakdown total', () => {
+    const without = buildMessagesAndBreakdown({ ...base, newUserMessage: 'x' });
+    const withParts = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'x',
+      attachmentParts: [img],
+    });
+    expect(withParts.breakdown.totalEstimated - without.breakdown.totalEstimated).toBe(1600);
+  });
+
+  it('sends a plain string user message for an empty attachmentParts array', () => {
+    const { messages, breakdown, sources } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'Just text',
+      attachmentParts: [],
+    });
+
+    expect(messages[messages.length - 1]).toEqual({ role: 'user', content: 'Just text' });
+    expect(breakdown.attachments).toBeUndefined();
+    expect(sources[sources.length - 1]).toEqual({ kind: 'user_message' });
+  });
+
+  it('sends a plain string for an empty attachmentParts array even when `attachments` is given', () => {
+    // The turn's files were all dealt with by preparation: the raw uploads
+    // must not come back through the old path.
+    const { messages } = buildMessagesAndBreakdown({
+      ...base,
+      newUserMessage: 'Just text',
+      attachments: [{ name: 'a.png', mediaType: 'image/png', data: 'RAW-UPLOAD' }],
+      attachmentParts: [],
+    });
+    expect(messages[messages.length - 1]).toEqual({ role: 'user', content: 'Just text' });
   });
 });

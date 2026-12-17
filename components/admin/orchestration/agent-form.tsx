@@ -170,6 +170,7 @@ const agentFormSchema = z
     enableVoiceInput: z.boolean(),
     enableImageInput: z.boolean(),
     enableDocumentInput: z.boolean(),
+    sendUncheckedAttachments: z.boolean(),
     runtimePromptManaged: z.boolean(),
     runtimePromptNote: z.string().max(2000).nullable().optional(),
     fallbackProviders: z.array(z.string()),
@@ -542,6 +543,7 @@ export function AgentForm({
       enableVoiceInput: agent?.enableVoiceInput ?? false,
       enableImageInput: agent?.enableImageInput ?? false,
       enableDocumentInput: agent?.enableDocumentInput ?? false,
+      sendUncheckedAttachments: agent?.sendUncheckedAttachments ?? false,
       runtimePromptManaged: agent?.runtimePromptManaged ?? false,
       runtimePromptNote: agent?.runtimePromptNote ?? null,
       fallbackProviders: agent?.fallbackProviders ?? [],
@@ -646,6 +648,7 @@ export function AgentForm({
   const currentVoiceInput = watch('enableVoiceInput');
   const currentImageInput = watch('enableImageInput');
   const currentDocumentInput = watch('enableDocumentInput');
+  const currentSendUnchecked = watch('sendUncheckedAttachments');
   const currentInputGuard = watch('inputGuardMode');
   const currentOutputGuard = watch('outputGuardMode');
   const currentCitationGuard = watch('citationGuardMode');
@@ -1874,6 +1877,38 @@ export function AgentForm({
                 />
               </div>
 
+              {/* Only where it can matter: an agent that takes no attachments sends
+                  none unchecked. Hidden, its value is kept (§129 t-1259). */}
+              {(currentImageInput || currentDocumentInput) && (
+                <div className="flex items-center justify-between rounded-lg border p-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="sendUncheckedAttachments">
+                      {tEn('sendUncheckedLabel')}{' '}
+                      <FieldHelp title={tEn('sendUncheckedHelpTitle')} contentClassName="sm:w-96">
+                        {tEn('sendUncheckedHelpOff')}
+                        <br />
+                        <br />
+                        {tEn('sendUncheckedHelpOn')}
+                        <br />
+                        <br />
+                        {tEn('sendUncheckedHelpModes')}
+                      </FieldHelp>
+                    </Label>
+                    <p className="text-muted-foreground text-sm">
+                      {tEn('sendUncheckedDescription')}
+                    </p>
+                  </div>
+                  <Switch
+                    id="sendUncheckedAttachments"
+                    checked={currentSendUnchecked}
+                    disabled={locked('sendUncheckedAttachments')}
+                    onCheckedChange={(v) =>
+                      setValue('sendUncheckedAttachments', v, { shouldDirty: true })
+                    }
+                  />
+                </div>
+              )}
+
               <div className="grid gap-2">
                 <Label htmlFor="maxHistoryTokens">
                   Max history tokens{' '}
@@ -2699,6 +2734,7 @@ export function AgentForm({
                         enableVoiceInput: fresh.enableVoiceInput ?? false,
                         enableImageInput: fresh.enableImageInput ?? false,
                         enableDocumentInput: fresh.enableDocumentInput ?? false,
+                        sendUncheckedAttachments: fresh.sendUncheckedAttachments ?? false,
                       });
                       // The restored row's privacy mode is the stored one now.
                       setStoredPrivacyMode(fresh.privacyMode ?? null);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { getUserFacingError } from '@/lib/orchestration/chat/error-messages';
+import { getUserFacingError, keepsTypedMessage } from '@/lib/orchestration/chat/error-messages';
 
 describe('getUserFacingError', () => {
   const KNOWN_CODES = [
@@ -131,6 +131,46 @@ describe('getUserFacingError', () => {
     expect(memory.action).toMatch(/^Ask again/);
     // Nobody can delete a memory by hand, so an administrator is no remedy.
     expect(memory.action).not.toMatch(/administrator|new conversation/i);
+  });
+
+  it('tells the reader a file could not be checked and the message was not sent (§129)', () => {
+    const result = getUserFacingError('ATTACHMENT_UNREADABLE');
+    expect(result.message).toBe(
+      'An attached file could not be checked for personal details, so your message was not sent.'
+    );
+    expect(result).not.toEqual(getUserFacingError('internal_error'));
+  });
+
+  it("shows the stream's own sentence naming the file for ATTACHMENT_UNREADABLE when given (t-1259)", () => {
+    const sentence =
+      '"scan.pdf" could not be checked for personal details, so your message was not sent.';
+    const result = getUserFacingError('ATTACHMENT_UNREADABLE', undefined, sentence);
+    expect(result.message).toBe(sentence);
+    expect(result.title).toBe('File Not Sent');
+  });
+
+  it.each([undefined, '', '   ', 42])(
+    'keeps the generic ATTACHMENT_UNREADABLE sentence for a stream message of %j',
+    (streamMessage) => {
+      expect(getUserFacingError('ATTACHMENT_UNREADABLE', undefined, streamMessage).message).toBe(
+        'An attached file could not be checked for personal details, so your message was not sent.'
+      );
+    }
+  );
+
+  it("never shows another code's stream message, which is for operators", () => {
+    expect(
+      getUserFacingError('internal_error', undefined, 'stack trace at db.ts:12').message
+    ).not.toContain('db.ts');
+    expect(
+      getUserFacingError('IMAGE_NOT_SUPPORTED', undefined, 'secret detail').message
+    ).not.toContain('secret');
+  });
+
+  it('keeps the typed message only for a refusal that sent and saved nothing', () => {
+    expect(keepsTypedMessage('ATTACHMENT_UNREADABLE')).toBe(true);
+    expect(keepsTypedMessage('internal_error')).toBe(false);
+    expect(keepsTypedMessage('privacy_blocked')).toBe(false);
   });
 
   it('returns distinct messages for input_blocked vs output_blocked', () => {
