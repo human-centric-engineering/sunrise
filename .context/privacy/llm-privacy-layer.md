@@ -36,8 +36,8 @@ has merged; this table says what exists.
 | Confidential content: per-group policy, trusted providers, warn, block, the backstop   | t-1037 | **Built** |
 | Confidential content: answering a flagged conversation on the confidential model       | t-1038 | **Built** |
 | Attachments: the media processor slot, documents as masked text, the stage's guard     | t-1257 | **Built** |
-| Attachments: images read and painted over                                              | task 2 | Not built |
-| Attachments: the agent's switch for files that cannot be read, and what people see     | task 3 | Not built |
+| Attachments: images read and painted over                                              | t-1258 | **Built** |
+| Attachments: the agent's switch for files that cannot be read, and what people see     | t-1259 | **Built** |
 
 ## Quick Reference
 
@@ -105,9 +105,12 @@ State these plainly in the admin UI and in `llm-providers.md`:
 - **Names without a cue, a list entry or a suffix are missed** by tiers A–C
   ("we're switching from Acme to Globex"). The optional local model is a
   separate feature.
-- **Images are not read yet** (§129 task 2). Under `off` and `detect` an
-  image goes as uploaded; under `pseudonymise`, `redact` and `block` a turn
-  carrying one ends before anything is sent. A PDF goes as the file under
+- **Images are read with OCR, English only, printed text only** (§129
+  t-1258). What OCR misses is not painted: handwriting, stylised or tiny
+  type, an identifier misread on a page that otherwise reads well, and
+  anything that is not text (faces, signatures). An image read with low
+  confidence, or with no text, is not sent under `pseudonymise`, `redact` and
+  `block` unless the agent's switch sends it unchecked. A PDF goes as the file under
   `off` and `detect`, unmasked. A PDF with no text layer (a scan) is never
   read, and pages of a PDF that carry no text are left out of what is sent.
   See [Images and documents](#images-and-documents).
@@ -1777,8 +1780,8 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 ## Images and documents
 
 The binding spec for §129 (`f-attachment-privacy`), built in three tasks:
-t-1257 (the slot, documents as text, the stage's guard), task 2 (images read
-and painted over) and task 3 (the agent's switch for files that cannot be
+t-1257 (the slot, documents as text, the stage's guard), t-1258 (images read
+and painted over) and t-1259 (the agent's switch for files that cannot be
 read, and what people see). The owner's rulings of 16 Dec 2026 are marked as
 such; the Hub document `attachment-privacy-design` holds the agreed design.
 
@@ -1866,12 +1869,12 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 
 `core.media` (`lib/privacy/media/core-processor.ts`), in process, no network:
 
-| Media type                                | Read by                                                 |
-| ----------------------------------------- | ------------------------------------------------------- |
-| `application/pdf`                         | the knowledge parser's text layer (`parseDocument`)     |
-| DOCX                                      | the knowledge parser (`mammoth`, to markdown)           |
-| `text/plain`, `text/csv`, `text/markdown` | UTF-8, as uploaded                                      |
-| `image/*`                                 | not yet: `unsupported` until task 2 fills `readImage()` |
+| Media type                                           | Read by                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| `application/pdf`                                    | the knowledge parser's text layer (`parseDocument`)                 |
+| DOCX                                                 | the knowledge parser (`mammoth`, to markdown)                       |
+| `text/plain`, `text/csv`, `text/markdown`            | UTF-8, as uploaded                                                  |
+| `image/jpeg`, `image/png`, `image/gif`, `image/webp` | OCR, English (`readImage()`, `tesseract.js`; see [Images](#images)) |
 
 - **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
   before it is parsed by inflating each entry with zlib's `maxOutputLength`
@@ -1912,12 +1915,12 @@ reading a file takes seconds and the stage's pass deadline is five.
   reason.
 - **By mode** (the design's table):
 
-  | Mode                     | Documents                                                                                 | Images                                    |
-  | ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------- |
-  | `off`                    | Text, CSV, markdown and DOCX as text parts. A PDF as the file, unread.                    | As uploaded, unread                       |
-  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted (below)              |
-  | `pseudonymise`, `redact` | As text parts, masked by the stage. A PDF with a text layer goes as text, not the file.   | Unreadable (task 2 reads and paints them) |
-  | `block`                  | As text; the stage refuses the call if it holds personal data                             | Unreadable                                |
+  | Mode                     | Documents                                                                                 | Images                       |
+  | ------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------- |
+  | `off`                    | Text, CSV, markdown and DOCX as text parts. A PDF as the file, unread.                    | As uploaded, unread          |
+  | `detect`                 | As `off`; a PDF's text is read and what it holds counted. The PDF still goes as the file. | As uploaded; counted (below) |
+  | `pseudonymise`, `redact` | As text parts, masked by the stage. A PDF with a text layer goes as text, not the file.   | Read and painted over        |
+  | `block`                  | As text; the stage refuses the call if it holds personal data                             | Refused if anything is found |
 
   A local provider the stage skips counts as `off` here.
 
@@ -1954,10 +1957,9 @@ reading a file takes seconds and the stage's pass deadline is five.
   A PDF sent as text needs neither, and the vision cost row counts only files
   sent as files.
 - **Counted under `detect`.** What the detectors find in text read from a
-  file that still goes as the file (a PDF, or an image an app's processor
-  read, an approved outside one included, as outside detectors run under
-  `detect`; core reads no image)
-  is counted once a turn with what the calls find in text
+  file that still goes as the file (a PDF, or an image read by core's OCR or
+  an app's processor, an approved outside one included, as outside
+  detectors run under `detect`) is counted once a turn with what the calls find in text
   (`recordPrivacyAttachments()`), with the detectors the stage runs and its
   inputs (`detectInAttachmentText()`). A file that goes unread is counted in
   `PrivacySummary.unreadableAttachments` ("N attachments sent unread" on the
@@ -1968,14 +1970,205 @@ reading a file takes seconds and the stage's pass deadline is five.
 
 ### Images
 
-_Task 2._ Every image is unreadable until then: under `pseudonymise`, `redact`
-and `block` a turn carrying one ends as below, and the image is not read at
-all, so no processor, an outside one included, is sent it for nothing (task 2
-removes that early return in `prepareOne()`). Under `detect` an image an app's
-processor can read is read, and what its words hold is counted. Task 2 fills `readImage()` in
-`core-processor.ts` with OCR (words, boxes, confidence), maps each span the
-detectors find in the words (`detectInAttachmentText()`) to the boxes that
-hold it, paints them over, and sends the painted image marked `checked`.
+t-1258. An image is read to words with their boxes, the words are checked by
+the detectors the stage uses, and every word a finding touches is painted
+over in the image that is sent. A painted value cannot be put back in the
+reply: an image carries no placeholders.
+
+**Core and app.** Core's reader is OCR in `core.media` (`readImage()`,
+`lib/privacy/media/core-processor.ts`): `tesseract.js` with its English data,
+in worker threads of this process (`lib/privacy/media/ocr.ts`). **Core reads
+English only.** An app replaces or precedes it by registering its own
+processor for image types (`registerMediaProcessor()` in
+`lib/app/privacy-adapters.ts`), for another language's data, a better reader,
+or a service; its answer is asked for before core's and painted the same way.
+Under `detect` an app's approved outside reader may read an image only for
+its findings to be counted, as t-1257 built. What an app cannot change: the
+readability rule below, the detection, the painting, the policy by mode, and
+that **an image nothing could read reliably is never passed as checked**.
+Those run in core over every processor's answer (`attachments.ts`,
+`lib/privacy/media/image-text.ts`, `lib/privacy/media/paint.ts`).
+
+**Nothing leaves the server.** Without a `langPath` the library downloads its
+language data from a CDN. Core passes local paths for all three of its
+inputs, resolved from the working directory as Node resolves packages
+(`ocrPaths()`): the English model from `@tesseract.js-data/eng` (its
+LSTM-only `4.0.0_best_int`, 2.9 MB), the worker script from `tesseract.js`
+and the engine from `tesseract.js-core`, with `cacheMethod: 'none'`, so
+nothing is read from or written to a cache. In Node the engine is
+`require`d from its package whatever `corePath` says. A missing model or
+worker file fails the read before a thread starts.
+`tests/unit/lib/privacy/media/ocr-network.test.ts` reads an image from a
+cold start in a child process with every outbound call made to throw
+(`fetch`, `http`, `https`, `net`, `tls`, DNS), preloaded with `--require`,
+which Node runs in worker threads too; the test checks the thread that read
+the model ran it. Remove `langPath` and the test fails on the CDN fetch.
+
+**Reading** (`readImage()`):
+
+- Decoded with `sharp` and **turned upright as its EXIF orientation says**
+  (a phone photo is often stored on its side), so the engine reads it the
+  right way up; each box is then turned back to **stored pixels**, as the slot
+  requires (`unorientRect()`). Flattened on white (transparent text would
+  read as black on black).
+- **Limits.** Past 40 megapixels (`MAX_IMAGE_PIXELS`) the image is
+  `too_large`, checked before decoding it; a 5 MB upload can hold far more of
+  a flat colour. An image whose longest side is past 4096 px
+  (`MAX_OCR_SIDE`) is shrunk to it for the engine only, and the boxes are
+  scaled back, outward, to stored pixels; the image painted and sent keeps its
+  size.
+- **Animated images** (a GIF or WebP of more than one frame) are
+  `unsupported`, in every mode: a word painted on one frame may show on the
+  next, and reading every frame is not worth its time for a rare case. A
+  single-frame GIF is read, painted and sent back as a GIF.
+- **Time.** 12 s for one image once it has a worker (`OCR_TIMEOUT_MS`),
+  inside the media processor's 15 s, which also bounds the wait for a
+  worker, so the worker is closed before the runner gives up. A read that fails, times out or is
+  abandoned is `other`: unreadable, never words.
+- **Workers.** At most two (`MAX_OCR_WORKERS`), started when an image is
+  first read, each closed after 60 s idle. A read waits for a free one. A
+  read that times out or is abandoned closes its worker (a running read
+  cannot be stopped otherwise); a worker thread that crashes fails its read
+  at once (it has an `error` listener, so a crash never reaches the server
+  process); the next read starts a new one. A worker that never finishes
+  starting cannot be stopped (the library gives no handle until it has
+  started): it is counted, stopped if it ever starts, and while two are
+  outstanding no more are started.
+
+**Readable or not** (`assessReadability()`, core's, over any processor's
+words). An image is read reliably only when its words' confidence, weighted
+by length, is at least **0.85**, and at most **5%** of its characters are in
+words below **0.60**. An image with no words is unreadable too
+(`no_text_layer`): a reader that finds none cannot tell an image without text
+from one whose text it could not see. Otherwise `low_confidence`. Either is a
+file nothing could read (below).
+
+How the bar was set: generated 1200×800 pages of the payslip in printed type
+(`tests/helpers/attachment-images.ts`), read with core's OCR:
+
+| Page                               | Mean confidence | Characters in words < 0.60 | What OCR got wrong                   |
+| ---------------------------------- | --------------- | -------------------------- | ------------------------------------ |
+| Sharp 26 px type                   | 0.91            | 1%                         | nothing that matters                 |
+| JPEG at quality 10, or heavy noise | 0.93            | 0%                         | nothing that matters                 |
+| A screenshot-like inbox, 16–18 px  | 0.95            | 0%                         | nothing                              |
+| Blurred, σ 2                       | 0.93            | 1%                         | "NI number" joined                   |
+| 12 px type                         | 0.84            | 1%                         | the NI number's letters read as "T)" |
+| Blurred, σ 2.5                     | 0.85            | 12%                        | the email split and misread          |
+| Blurred, σ 3                       | 0.71–0.75       | 18–24%                     | the surname and the email misread    |
+| Shrunk to 400 px wide; 9 px type   | 0.62–0.68       | 21–38%                     | most identifiers                     |
+| Blurred, σ 4 or more; no text      | 0.00–0.36       | 73–100%                    | everything                           |
+
+Every page at or below the bar misread an identifier the detectors would then
+miss; every page above it read each identifier whole. The bar refuses more
+real photographs than a looser one would; that is the owner's ruling 1
+working, and the agent's switch is the way out for an agent whose job is
+reading photos.
+
+**Checking and painting** (`prepareImage` in `attachments.ts`):
+
+- The words are joined with single spaces in reading order, with each word's
+  offsets kept, and checked by `detectInAttachmentText()`: the detectors the
+  stage uses, with its inputs and the org's approvals. **`incomplete`** (a
+  required detector did not finish) makes the image a file nothing could
+  read (`failed`). No text is cut from an image: past 100,000 characters it
+  is `too_large`.
+- Each finding is mapped to **every whole word it touches**, even by one
+  character; the words of one finding on one line become one box, so the
+  gaps do not show how long each word was (`boxesForSpans()`). **A finding
+  that touches no word** cannot be placed and makes the image unreadable
+  (`other`): never sent with what could be painted.
+- **Shown to hold personal details but not painted.** A finding that cannot
+  be placed, painting that fails after something was found, or detectors that
+  did not finish after one of them found something, ends the turn
+  **whatever the agent's switch says**: the switch is for files nothing could
+  read, and this one was read.
+- **Painting** (`paintImage()`, `lib/privacy/media/paint.ts`, `sharp`): each
+  box is padded by a fifth of its height, at least 3 px (the engine's box is
+  tight to the ink it recognised; anti-aliasing and descenders reach past
+  it), clamped to the image, and filled with **one flat colour, black**. Blur
+  or pixelation can be undone; a flat fill cannot. Painting that fails makes
+  the image unreadable (`failed`). The painted image is **flattened on white**,
+  as it was read, so text drawn only in the transparent part (unseen on white,
+  plain on a dark background) is never sent.
+- **EXIF orientation.** The image is turned upright as its orientation says,
+  the stored-pixel boxes turned with it, so it looks right in every viewer;
+  proved for all eight orientations.
+- **Metadata is stripped.** `sharp` writes no metadata unless asked, and core
+  never asks: EXIF (a phone's GPS position, camera, time), XMP, IPTC and ICC
+  profiles are dropped, and with them the orientation tag, which is why the
+  pixels are turned first. Every image sent as `checked` is re-encoded this
+  way, in the format it arrived in (JPEG and WebP at quality 90; a palette
+  PNG stays a palette PNG), **even one
+  where nothing was found**. Under `off` and `detect` an image goes byte for
+  byte as uploaded.
+- The painted image is sent marked `checked`; the stage's guard lets it
+  through, and an object spread of the part keeps the mark, so every request
+  of the turn's tool loop carries it (the smoke proves both requests).
+- What was painted is **counted on the turn's privacy record** under
+  `pseudonymise` and `redact` (`recordPrivacyAttachments()`): no text part
+  carries it, so the stage never counts it. Nothing is recorded for a turn
+  that ends on a file nothing could read.
+- **Confidential content (§130).** The text an image was read to is noted on
+  its part under a symbol (`noteReadText()`, `media-mark.ts`; JSON never
+  carries it, so it reaches no provider and no stored row), and the stage's
+  sensitivity classifiers read it with the message's text
+  (`sensitivityParts()`), under `detect` too. A screenshot of a medical letter
+  is held to the Personal group's policy as the same text typed would be.
+  Confidential routing before the turn reads it too (`routingParts()`), so a
+  confidential screenshot moves the turn to the confidential model as the
+  same text typed would.
+
+**By mode**:
+
+| Mode                     | Read reliably, nothing found       | Read reliably, something found                                 | Not read reliably                           |
+| ------------------------ | ---------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| `off`                    | As uploaded, not read              | As uploaded, not read                                          | As uploaded, not read                       |
+| `detect`                 | As uploaded                        | As uploaded; what was found is counted                         | As uploaded; counted as unread              |
+| `pseudonymise`, `redact` | Re-encoded, no metadata, `checked` | Painted, `checked`; counted                                    | [What cannot be read](#what-cannot-be-read) |
+| `block`                  | Re-encoded, no metadata, `checked` | **The turn ends**, naming the file as holding personal details | [What cannot be read](#what-cannot-be-read) |
+
+Under `block` an image holding personal details ends the turn the way an
+unreadable file does (`ATTACHMENT_UNREADABLE`, nothing saved or sent, the
+turn handed back), with reason `personal_data` and its own sentence:
+`"payslip.png" contains personal details that this deployment does not send
+to an AI provider, so your message was not sent.` It was read, so the agent's
+switch never applies to it.
+
+**Measured** on this container (4 cores, Node 24), the payslip:
+
+| What                                         | Time or size                                    |
+| -------------------------------------------- | ----------------------------------------------- |
+| Cold read: first image, worker started       | 0.74 s                                          |
+| Warm read, 1200×800                          | 0.30 s                                          |
+| Warm read, 4000×3000 with two payslips on it | 1.1 s                                           |
+| Ten payslips in one message (two workers)    | 1.5 s                                           |
+| Memory per worker                            | about 90 MB                                     |
+| Added to `node_modules`                      | 63 MB (engine 43 MB, both English models 13 MB) |
+| Added to the standalone build                | 14.5 MB (engine 10.6 MB, model 2.9 MB)          |
+
+**What OCR misses.** It reads printed text; handwriting, text along a curve
+or at an angle, white on a busy picture, very small type and stylised fonts
+read poorly or not at all. A sideways photo with no EXIF orientation to say
+so is read sideways, which reads as nothing. Most of these fall under the bar and are
+refused; the risk that remains is a page that reads well overall with one
+identifier misread (a letter read as a symbol) so the detectors do not match
+it. Faces, signatures, logos, QR codes and anything else that is not text are
+not looked at (not built). Detection on OCR text is as good as detection on
+typed text, no better: a name the detectors do not know is not painted.
+
+**The build.** `tesseract.js` is in `serverExternalPackages` (bundled, its
+worker script path and the engine's WebAssembly path would not exist), and
+`outputFileTracingIncludes` in `next.config.js` carries what no `import`
+reaches: the worker script and its dependencies, the engine (the `.js`
+loader and its `.wasm`, plain, SIMD and relaxed SIMD; the worker picks one by
+what the CPU supports) and the LSTM-only English model. The engine is the full
+build, not the `-lstm` one the library's names suggest: in Node, tesseract.js 7
+hands its `getCore` a boolean where it checks for an OEM, so the `-lstm`
+builds are never loaded. A run of the standalone output alone found that
+(inside the repository Node fell back to the repository's `node_modules`, and
+the build looked whole); `tests/unit/next-config-ocr-trace.test.ts` now checks
+every file the engine loads is matched. The Docker image's `runner` stage
+copies the standalone output, so it carries them with no Dockerfile change.
 
 ### What cannot be read
 
@@ -1984,9 +2177,10 @@ forwardedUntouched, sendUnchecked? })` (`attachments.ts`). What makes a file
 unreadable is whatever no processor could read: a PDF with no text layer
 (owner ruling 2), a DOCX past the inflation limit or broken, a media type no
 processor declares, a processor that failed or ran out of time, and, under
-`pseudonymise`, `redact` and `block`, an image no processor reads reliably
-(until task 2 fills `readImage()`, every image; after it, one whose words
-cannot be read). The rule does not change with what reads a file; only how
+`pseudonymise`, `redact` and `block`, an image no processor reads reliably:
+one with no words or read with low confidence (see [Images](#images)), an
+animated one, or one whose detectors did not finish, whose finding cannot be
+placed, or that could not be painted. The rule does not change with what reads a file; only how
 many files reach it does.
 
 | Mode                     | Agent's switch off (the default) | Agent's switch on                                                                                         |
@@ -2016,7 +2210,7 @@ details, so your message was not sent.` (`unreadableMessage()`). The names
   routed to a local model instead (not built).
 - **It changes nothing for a file that was read.** A document read to text
   still goes as a `text` part the stage masks, and a read image is still
-  painted (task 2); only the files nothing could read are sent as they are.
+  painted (t-1258); only the files nothing could read are sent as they are.
   In one message a scan can go unchecked while the letter beside it is
   masked.
 - **Never under `block`.** `block` promises that nothing holding personal
@@ -2068,8 +2262,8 @@ no seam loosens them.
 
 Under a mode that changes what is sent (`pseudonymise`, `redact`, `block`),
 on a chat call the stage acts on, an `image` or `document` part is refused
-(`media_unprepared`) unless preparation marked it `checked` (task 2's painted
-image) or `unchecked` (the agent's switch, t-1259; never under `block`). It runs right after the policy is
+(`media_unprepared`) unless preparation marked it `checked` (a painted
+image, t-1258) or `unchecked` (the agent's switch, t-1259; never under `block`). It runs right after the policy is
 resolved, before anything is classified or scanned. It is the guard for any
 path that builds such a part without preparation, and for a failover: a file
 sent under `off` or `detect` is marked `as_uploaded`, which a protecting
@@ -2090,16 +2284,17 @@ policy at another provider refuses.
   stage is left in place and unreachable for chat: preparation sends every
   such file as a `text` part in every mode.
 
-### Where to extend (tasks 2 and 3)
+### Where to extend
 
-| Need                                    | Where                                                                                    |
-| --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Read an image                           | `readImage()` in `lib/privacy/media/core-processor.ts`                                   |
-| Paint an image and send it              | `prepareOne()`'s `result.kind === 'image'` branch in `attachments.ts`; mark it `checked` |
-| Run the detectors over text from a file | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                      |
-| Decide a file nothing could read        | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`       |
-| Let a part through the guard            | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                         |
-| Add to the turn's privacy record        | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`   |
+| Need                                            | Where                                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Read images another way, or in another language | An app's processor: `registerMediaProcessor()` in `lib/app/privacy-adapters.ts`                       |
+| Core's OCR                                      | `readImage()` in `lib/privacy/media/core-processor.ts`; workers in `lib/privacy/media/ocr.ts`         |
+| Paint an image and send it                      | `prepareImage` in `attachments.ts`; `paintImage()` in `lib/privacy/media/paint.ts`; mark it `checked` |
+| Run the detectors over text from a file         | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                                   |
+| Decide a file nothing could read                | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`                    |
+| Let a part through the guard                    | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                                      |
+| Add to the turn's privacy record                | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`                |
 
 ## Testing
 

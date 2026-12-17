@@ -77,8 +77,8 @@ export function corePrivacyAdapters(): CorePrivacyAdapters {
     ],
     observers: [],
     classifiers: [{ classifier: sensitivityPhrasesClassifier() }],
-    // Reads chat attachments in this process (§129): documents now, images
-    // once OCR arrives. An app's processor for a type is asked before it.
+    // Reads chat attachments in this process (§129): documents, and images
+    // with OCR (t-1258). An app's processor for a type is asked before it.
     mediaProcessors: [{ processor: coreMediaProcessor() }],
   };
 }

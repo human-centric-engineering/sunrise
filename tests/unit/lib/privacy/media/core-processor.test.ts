@@ -11,7 +11,7 @@ import {
   coreMediaProcessor,
 } from '@/lib/privacy/media/core-processor';
 import type { MediaReadContext, MediaReadResult } from '@/lib/privacy/adapters/types';
-import { DOCX_MEDIA_TYPE, makeDocx, makePdf, TINY_PNG } from '@/tests/helpers/attachment-files';
+import { DOCX_MEDIA_TYPE, makeDocx, makePdf } from '@/tests/helpers/attachment-files';
 
 // PDF parsing can take a few seconds the first time the parser loads.
 const SLOW = 30_000;
@@ -178,16 +178,8 @@ describe('core.media: plain text types', () => {
   });
 });
 
-describe('core.media: images and unknown types', () => {
-  it.each(CORE_IMAGE_TYPES)(
-    'is unreadable (unsupported) for %s until OCR arrives',
-    async (mediaType) => {
-      const result = await read(mediaType, new Uint8Array(TINY_PNG));
-
-      expect(result).toEqual({ kind: 'unreadable', reason: 'unsupported' });
-    }
-  );
-
+describe('core.media: unknown types', () => {
+  // Images are read with OCR: tests/unit/lib/privacy/media/core-processor-images.test.ts.
   it('is unsupported for a media type it does not declare', async () => {
     const result = await read('application/zip', Uint8Array.from([0x50, 0x4b, 3, 4]));
 

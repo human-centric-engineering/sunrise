@@ -46,7 +46,11 @@ import {
   ProviderError,
 } from '@/lib/orchestration/llm/provider';
 import type { LlmMessage } from '@/lib/orchestration/llm/types';
-import { mayGoUnderProtection, uncheckedFileOf } from '@/lib/orchestration/privacy/media-mark';
+import {
+  mayGoUnderProtection,
+  readTextOf,
+  uncheckedFileOf,
+} from '@/lib/orchestration/privacy/media-mark';
 import {
   CallRestorer,
   maskMessages,
@@ -319,6 +323,10 @@ function sensitivityParts(call: PrivacyStageCall): { index: number; part: Sensit
         if (part.type === 'text' && part.text.length > 0) {
           parts.push({ index, part: { role: m.role, text: part.text } });
         }
+        // What an image attachment's words were read to (§129 t-1258): what
+        // it says is classified as typed text is.
+        const read = readTextOf(part);
+        if (read !== undefined) parts.push({ index, part: { role: m.role, text: read } });
       }
     });
     return parts;

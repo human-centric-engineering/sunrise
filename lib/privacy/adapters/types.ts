@@ -481,12 +481,15 @@ export interface SensitivityClassifier {
 /**
  * Why a processor could not read a file. A reason, never the file's text.
  *
- * - `no_text_layer` — a PDF whose pages carry no text (a scan).
+ * - `no_text_layer` — a PDF whose pages carry no text (a scan), or an
+ *   image in which no text was found.
  * - `unsupported` — the processor does not read this kind of file (core's
- *   reads no image until OCR arrives).
+ *   reads no animated image).
  * - `corrupt` — the file could not be opened as what it says it is.
  * - `too_large` — past what the processor will read.
  * - `low_confidence` — read, but not well enough to trust what was read.
+ *   Core also decides this itself from an image's words, whichever
+ *   processor read them.
  * - `other` — anything else; say more in `detail`.
  */
 export const MEDIA_UNREADABLE_REASONS = [

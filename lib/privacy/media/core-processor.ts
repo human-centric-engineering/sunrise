@@ -13,14 +13,15 @@
  * whose some pages carry none is read, and those pages are named in
  * `pagesWithoutText`, so the reader can be told what was not sent.
  *
- * **Images are unreadable here** until OCR arrives (task 2 of §129, which
- * fills {@link readImage}). An app that reads images, or scanned PDFs, now
- * registers its own processor for those types (`registerMediaProcessor()`),
- * and it is asked before this one.
+ * **Images are read with OCR** ({@link readImage}): `tesseract.js` with its
+ * English data, in worker threads of this process, loading nothing from the
+ * network (t-1258). Core reads English only. An app that reads other
+ * languages, or scanned PDFs, registers its own processor for those types
+ * (`registerMediaProcessor()`), and it is asked before this one.
  *
- * The parsers are imported when a file is first read, not with the registry:
- * the PDF parser loads `pdf-parse` and a canvas, and the registry is imported
- * by every provider call.
+ * The parsers, `sharp` and the OCR engine are imported when a file is first
+ * read, not with the registry: the PDF parser loads `pdf-parse` and a canvas,
+ * and the registry is imported by every provider call.
  *
  * @see .context/privacy/llm-privacy-layer.md — *Images and documents*
  */
@@ -40,7 +41,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 /** Read by decoding them as UTF-8: what the user uploaded is what the model reads. */
 const TEXT_TYPES = ['text/plain', 'text/csv', 'text/markdown'] as const;
 
-/** The image types a chat accepts. Unreadable until OCR (task 2). */
+/** The image types a chat accepts, read with OCR. */
 export const CORE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
 
 /**
@@ -97,13 +98,114 @@ async function readWithParser(input: MediaInput): Promise<MediaReadResult> {
 }
 
 /**
- * Read an image's words. Core reads none yet: every image is unreadable
- * until task 2 of §129 fills this with OCR, returning a {@link MediaReadResult}
- * of kind `image` (words, boxes in the image's pixels from its top-left, and
- * each word's confidence).
+ * The longest side an image is read at. A larger image is shrunk to it for
+ * the engine only, and the boxes scaled back to the stored image: past it,
+ * reading takes longer and finds no more in printed text a chat would send.
  */
-export function readImage(_input: MediaInput, _ctx: MediaReadContext): Promise<MediaReadResult> {
-  return Promise.resolve({ kind: 'unreadable', reason: 'unsupported' });
+export const MAX_OCR_SIDE = 4096;
+
+/**
+ * How long one image may take to read once it has a worker. Inside the media
+ * processor's own timeout (15 s by default), which also bounds the wait for a
+ * worker, so a worker is closed before the runner gives up on the read.
+ */
+export const OCR_TIMEOUT_MS = 12_000;
+
+function unreadable(
+  reason: Extract<MediaReadResult, { kind: 'unreadable' }>['reason'],
+  detail?: string
+): MediaReadResult {
+  return { kind: 'unreadable', reason, ...(detail !== undefined ? { detail } : {}) };
+}
+
+/**
+ * Read an image's words with OCR (`tesseract.js`, English, in this process:
+ * `lib/privacy/media/ocr.ts`). The image is read upright, turned as its EXIF
+ * orientation says, and the boxes are given back in pixels of the image as
+ * stored, from its top-left, before any EXIF rotation; confidence 0–1. Whether the
+ * words were read well enough to trust is decided by core, for every
+ * processor alike (`assessReadability`), not here.
+ *
+ * Unreadable: a file `sharp` cannot decode (`corrupt`), more than
+ * `MAX_IMAGE_PIXELS` (`too_large`), more than one frame (an animated GIF or
+ * WebP: `unsupported`, since a word painted on one frame may show on the
+ * next), and a read that failed or ran out of time (`other`).
+ */
+export async function readImage(
+  input: MediaInput,
+  ctx: MediaReadContext
+): Promise<MediaReadResult> {
+  const [
+    { default: sharp },
+    { MAX_IMAGE_PIXELS, unorientRect },
+    { recognizeWords, OcrFailedError },
+  ] = await Promise.all([
+    import('sharp'),
+    import('@/lib/privacy/media/paint'),
+    import('@/lib/privacy/media/ocr'),
+  ]);
+  const options = { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' as const };
+  const bytes = asBuffer(input.bytes);
+  let png: { data: Buffer; info: { width: number; height: number } };
+  let width: number;
+  let height: number;
+  let orientation = 1;
+  try {
+    const meta = await sharp(bytes, options).metadata();
+    if (!meta.width || !meta.height) return unreadable('corrupt');
+    width = meta.width;
+    height = meta.height;
+    if (width * height > MAX_IMAGE_PIXELS) return unreadable('too_large');
+    if ((meta.pages ?? 1) > 1) return unreadable('unsupported', 'more than one frame');
+    // Upright, as a viewer shows it (a phone photo is often stored on its
+    // side with an EXIF orientation), so the engine reads it the right way
+    // up; the boxes are turned back to stored pixels below. On white, so
+    // transparent text is not read as black on black.
+    orientation = meta.orientation ?? 1;
+    let pipeline = sharp(bytes, options).autoOrient().flatten({ background: '#ffffff' });
+    if (Math.max(width, height) > MAX_OCR_SIDE) {
+      pipeline = pipeline.resize({ width: MAX_OCR_SIDE, height: MAX_OCR_SIDE, fit: 'inside' });
+    }
+    png = await pipeline.png().toBuffer({ resolveWithObject: true });
+  } catch (err) {
+    const tooLarge = err instanceof Error && /pixel limit/i.test(err.message);
+    return unreadable(
+      tooLarge ? 'too_large' : 'corrupt',
+      err instanceof Error ? err.name : undefined
+    );
+  }
+  let read;
+  try {
+    read = await recognizeWords(png.data, { signal: ctx.signal, timeoutMs: OCR_TIMEOUT_MS });
+  } catch (err) {
+    return unreadable('other', err instanceof OcrFailedError ? `OCR ${err.reason}` : 'OCR failed');
+  }
+  // The upright image's size, before any shrinking for the engine.
+  const turned = orientation >= 5 && orientation <= 8;
+  const uprightW = turned ? height : width;
+  const uprightH = turned ? width : height;
+  const sx = uprightW / png.info.width;
+  const sy = uprightH / png.info.height;
+  const words = read.map((w) => {
+    // Scaled back to the upright image, outward, and kept inside it; then
+    // turned back to stored pixels.
+    const x0 = Math.max(0, Math.min(uprightW, Math.floor(w.x0 * sx)));
+    const y0 = Math.max(0, Math.min(uprightH, Math.floor(w.y0 * sy)));
+    const x1 = Math.max(x0, Math.min(uprightW, Math.ceil(w.x1 * sx)));
+    const y1 = Math.max(y0, Math.min(uprightH, Math.ceil(w.y1 * sy)));
+    const r = unorientRect(
+      { left: x0, top: y0, width: x1 - x0, height: y1 - y0 },
+      orientation,
+      width,
+      height
+    );
+    return {
+      text: w.text,
+      box: { x: r.left, y: r.top, width: r.width, height: r.height },
+      confidence: Math.max(0, Math.min(1, w.confidence / 100)),
+    };
+  });
+  return { kind: 'image', width, height, words };
 }
 
 export function coreMediaProcessor(): MediaProcessor {

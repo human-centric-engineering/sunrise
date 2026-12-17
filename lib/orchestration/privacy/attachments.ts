@@ -16,12 +16,20 @@
  * | -------------------------- | --------------------------------------------------------------- | ---------------------------- |
  * | `off`                      | Text, CSV, markdown, DOCX as text. A PDF as the file.            | As uploaded                  |
  * | `detect`                   | As `off`; a PDF's text is read and what it holds counted         | As uploaded; counted (1)     |
- * | `pseudonymise`, `redact`   | As text, masked by the stage. A PDF with a text layer too        | Unreadable (OCR is task 2)   |
- * | `block`                    | As text; the stage refuses the call if it holds personal data    | Unreadable                   |
+ * | `pseudonymise`, `redact`   | As text, masked by the stage. A PDF with a text layer too        | Read and painted (2)         |
+ * | `block`                    | As text; the stage refuses the call if it holds personal data    | Refused if anything is found |
  *
- * (1) Read only to count what it holds, by an app's processor that reads
- * images (an approved outside one included, as outside detectors run under
- * `detect`); core reads none, so it is counted as sent unread.
+ * (1) Read only to count what it holds, by core's OCR or an app's processor
+ * that reads images (an approved outside one included, as outside detectors
+ * run under `detect`). One that could not be read reliably is counted as sent
+ * unread.
+ *
+ * (2) Its words are checked by the detectors the stage uses, and the boxes
+ * of every word a finding touches are painted over (`paintImage`). The
+ * painted image is what is sent, marked `checked`. An image whose words were
+ * not read reliably (`assessReadability`), whose detectors did not finish, or
+ * holding a finding that cannot be placed on it, is a file nothing could read
+ * (below).
  *
  * A file nothing can read is decided in one place, {@link decideUnreadable}:
  * under `pseudonymise`, `redact` and `block` the turn ends with an error
@@ -41,14 +49,25 @@ import { logger } from '@/lib/logging';
 import { detectInAttachmentText } from '@/lib/orchestration/llm/privacy-stage';
 import type { ContentPart } from '@/lib/orchestration/llm/types';
 import type { ChatAttachment } from '@/lib/orchestration/chat/types';
-import { markPrepared, noteUncheckedFile } from '@/lib/orchestration/privacy/media-mark';
+import {
+  markPrepared,
+  noteReadText,
+  noteUncheckedFile,
+} from '@/lib/orchestration/privacy/media-mark';
 import { currentPrivacyScope, recordPrivacyAttachments } from '@/lib/orchestration/privacy/scope';
 import { protectsContent } from '@/lib/orchestration/privacy/settings-policy';
 import { DEFAULT_MEDIA_TIMEOUT_MS, MAX_MEDIA_TIMEOUT_MS } from '@/lib/privacy/adapters/registry';
 import { readMedia } from '@/lib/privacy/adapters/run';
+import {
+  assessReadability,
+  boxesForSpans,
+  joinWords,
+  textWords,
+} from '@/lib/privacy/media/image-text';
 import { orgIdForCall } from '@/lib/tenancy/context';
 import type {
   EntityType,
+  MediaBox,
   MediaReadResult,
   MediaUnreadableReason,
   PrivacyMode,
@@ -72,8 +91,14 @@ export const MAX_DOCUMENT_TEXT_CHARS = 100_000;
  */
 export const PREPARATION_DEADLINE_MS = MAX_MEDIA_TIMEOUT_MS + DEFAULT_MEDIA_TIMEOUT_MS;
 
-/** Why a file could not be read: a processor's reason, or `failed` when every one failed or ran out of time. */
-export type UnreadableReason = MediaUnreadableReason | 'failed';
+/**
+ * Why a file ends the turn: a processor's reason; `failed` when every
+ * processor failed or ran out of time, or the detectors could not finish on
+ * an image's words, or painting it failed; or `personal_data`, an image whose
+ * words hold personal details under `block` (t-1258), which was read and is
+ * refused for what it holds, not because it could not be checked.
+ */
+export type UnreadableReason = MediaUnreadableReason | 'failed' | 'personal_data';
 
 /** A file the turn ends on. Its name is the reader's own, for the reader only: never logged. */
 export interface UnreadableAttachment {
@@ -146,6 +171,30 @@ export interface AttachmentPreparation {
 
 const PDF = 'application/pdf';
 
+/** A read image's words, checked and painted under a mode that protects; the painting module is loaded on first use. */
+async function paint(
+  attachment: ChatAttachment,
+  read: Extract<MediaReadResult, { kind: 'image' }>,
+  boxes: readonly MediaBox[]
+): Promise<string | null> {
+  const { paintImage } = await import('@/lib/privacy/media/paint');
+  try {
+    const painted = await paintImage({
+      bytes: Buffer.from(attachment.data, 'base64'),
+      mediaType: attachment.mediaType,
+      boxes,
+      readSize: { width: read.width, height: read.height },
+    });
+    return painted.toString('base64');
+  } catch (err) {
+    logger.warn('Chat attachment could not be painted', {
+      mediaType: attachment.mediaType,
+      errorName: err instanceof Error ? err.name : typeof err,
+    });
+    return null;
+  }
+}
+
 /** A read document's text, headed with its name, cut at the limit, with what was left out. */
 export function documentText(
   name: string,
@@ -198,6 +247,8 @@ type FileOutcome =
       unread?: true;
       /** And marked unchecked by the agent's switch (t-1259). */
       unchecked?: true;
+      /** An image painted over (t-1258). */
+      painted?: true;
     }
   | { kind: 'unreadable'; reason: UnreadableReason };
 
@@ -296,6 +347,71 @@ export async function prepareAttachments(
     return { kind: 'part', part, counts, failed: [...found.failedAdapters] };
   };
 
+  /**
+   * An image read to words (t-1258). Unless they were read well enough to
+   * trust, it is a file nothing could read. Under `detect` it goes as
+   * uploaded and what its words hold is counted. Under a mode that protects,
+   * its words go to the detectors the stage uses, and every word a finding
+   * touches is painted over; under `block` any finding ends the turn.
+   * Anything that stops it being checked whole (detectors that did not
+   * finish, a finding that cannot be placed, painting that fails) makes it a
+   * file nothing could read, never one sent as checked; one shown to hold
+   * personal details that could not be painted is refused even with the
+   * agent's switch on. The read text is noted on the part (`noteReadText`)
+   * for the stage's sensitivity classifiers (§130).
+   */
+  const prepareImage = async (
+    attachment: ChatAttachment,
+    result: Extract<MediaReadResult, { kind: 'image' }>
+  ): Promise<FileOutcome> => {
+    const readability = assessReadability(result.words);
+    if (!readability.readable) return unread(attachment, readability.reason);
+    const words = textWords(result.words);
+    const joined = joinWords(words);
+    if (!protects || resolved === null) {
+      const outcome = await counted(attachment, joined.text);
+      // Classified by the stage as typed text is (§130), under `detect` too.
+      if (outcome.kind === 'part' && outcome.part.type === 'image') {
+        noteReadText(outcome.part, joined.text);
+      }
+      return outcome;
+    }
+    // Nothing is cut from an image's text: a value past the cut would be
+    // neither detected nor painted.
+    if (joined.text.length > MAX_DOCUMENT_TEXT_CHARS) return unread(attachment, 'too_large');
+    const found = await detectInAttachmentText(joined.text, resolved.policy, signal);
+    // A detector did not finish. With something already found the file is
+    // refused whatever the agent's switch says (below); with nothing, it is
+    // a file nothing could check.
+    if (found.incomplete) {
+      return found.spans.length > 0
+        ? { kind: 'unreadable', reason: 'failed' }
+        : unread(attachment, 'failed');
+    }
+    if (mode === 'block' && found.spans.length > 0) {
+      return { kind: 'unreadable', reason: 'personal_data' };
+    }
+    // Shown to hold personal details: if they cannot be painted, the file is
+    // refused whatever the agent's switch says, since it was read and the
+    // switch is for files nothing could read.
+    const holds = found.spans.length > 0;
+    const boxes = boxesForSpans(words, joined, found.spans);
+    if (boxes === null) return { kind: 'unreadable', reason: 'other' };
+    const data = await paint(attachment, result, boxes);
+    if (data === null)
+      return holds ? { kind: 'unreadable', reason: 'failed' } : unread(attachment, 'failed');
+    const counts: Record<EntityType, number> = {};
+    addCounts(counts, found.spans);
+    const part = noteReadText(
+      markPrepared(
+        { type: 'image', source: { type: 'base64', mediaType: attachment.mediaType, data } },
+        'checked'
+      ),
+      joined.text
+    );
+    return { kind: 'part', part, counts, failed: [...found.failedAdapters], painted: true };
+  };
+
   const prepareOne = async (attachment: ChatAttachment): Promise<FileOutcome> => {
     const isImage = attachment.mediaType.startsWith('image/');
     const isPdf = attachment.mediaType === PDF;
@@ -304,17 +420,9 @@ export async function prepareAttachments(
     if ((isImage || isPdf) && !protects && !counting) {
       return { kind: 'part', part: markPrepared(asUploaded(attachment), 'as_uploaded') };
     }
-    // Under a mode that protects, nothing yet uses what an image is read to
-    // (painting is task 2), so it is not read: sending it to a processor,
-    // perhaps another company's, would be for nothing.
-    if (isImage && protects) return unread(attachment, 'unsupported');
     const result = await read(attachment);
     if (result.kind === 'unreadable') return unread(attachment, result.reason);
-    if (result.kind === 'image') {
-      // Reached only under `detect` until task 2 paints images (above): the
-      // image is sent as uploaded and what its words hold is counted.
-      return counted(attachment, result.words.map((w) => w.text).join(' '));
-    }
+    if (result.kind === 'image') return prepareImage(attachment, result);
     // A PDF still goes as the file under `off` and `detect`: its text is read
     // under `detect` only to count what it holds.
     if (isPdf && !protects) return counted(attachment, result.text);
@@ -329,6 +437,7 @@ export async function prepareAttachments(
   const failedAdapters = new Set<string>();
   let unreadSent = 0;
   let sentUnchecked = 0;
+  let painted = 0;
   outcomes.forEach((outcome, i) => {
     const attachment = attachments[i];
     if (outcome.kind === 'unreadable') {
@@ -340,6 +449,7 @@ export async function prepareAttachments(
       return;
     }
     parts.push(outcome.part);
+    if (outcome.painted) painted++;
     if (outcome.unchecked) {
       sentUnchecked++;
     } else if (outcome.unread) {
@@ -351,12 +461,17 @@ export async function prepareAttachments(
     for (const id of outcome.failed ?? []) failedAdapters.add(id);
   });
 
-  // Only under `detect`: elsewhere a file sent unread is one the mode does
-  // not look at (`off`), or one the agent's switch let through unchecked,
-  // which the stage names on the turn's record once a call carrying it goes
+  // Under `detect`, and for what was painted over under a mode that
+  // protects (t-1258): no text part carries a painted value, so the stage
+  // never counts it. Elsewhere a file sent unread is one the mode does not
+  // look at (`off`), or one the agent's switch let through unchecked, which
+  // the stage names on the turn's record once a call carrying it goes
   // (t-1259), so a turn refused or failed before sending names nothing.
+  // Nothing for a turn that ends here: it sends nothing.
   const record =
-    counting && (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0);
+    (counting || protects) &&
+    unreadable.length === 0 &&
+    (unreadSent > 0 || Object.keys(counts).length > 0 || failedAdapters.size > 0);
   if (record && scope) {
     recordPrivacyAttachments(scope, {
       mode,
@@ -375,6 +490,7 @@ export async function prepareAttachments(
     unreadableReasons: unreadable.map((u) => u.reason),
     // A count only: a file's name is never logged.
     sentUnchecked,
+    painted,
   });
 
   if (unreadable.length > 0) {
@@ -394,15 +510,29 @@ export async function prepareAttachments(
 /**
  * The sentence the reader is shown when a turn ends on files nothing could
  * read (§129): names each, says it could not be checked for personal details,
- * and that the message was not sent. The names are the reader's own uploads.
+ * and that the message was not sent. An image refused under `block` for the
+ * personal details it holds (`personal_data`, t-1258) is named as holding
+ * them instead. The names are the reader's own uploads.
  */
 export function unreadableMessage(unreadable: readonly UnreadableAttachment[]): string {
-  const names = unreadable.map((u) => `"${u.name}"`);
-  const list =
-    names.length === 1
+  const list = (files: readonly UnreadableAttachment[]) => {
+    const names = files.map((u) => `"${u.name}"`);
+    return names.length === 1
       ? names[0]
       : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${list} could not be checked for personal details, so your message was not sent.`;
+  };
+  const holding = unreadable.filter((u) => u.reason === 'personal_data');
+  const unchecked = unreadable.filter((u) => u.reason !== 'personal_data');
+  const clauses: string[] = [];
+  if (holding.length > 0) {
+    clauses.push(
+      `${list(holding)} ${holding.length === 1 ? 'contains' : 'contain'} personal details that this deployment does not send to an AI provider`
+    );
+  }
+  if (unchecked.length > 0) {
+    clauses.push(`${list(unchecked)} could not be checked for personal details`);
+  }
+  return `${clauses.join(', and ')}, so your message was not sent.`;
 }
 
 /** The SSE error code a turn ends with when it carries a file nothing could read. */

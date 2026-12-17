@@ -104,7 +104,37 @@ const nextConfig = {
     // `DOMMatrix`/`Path2D`/`ImageData` globals pdfjs-dist needs in Node.
     // It ships platform-specific `.node` binaries that must not be bundled.
     '@napi-rs/canvas',
+    // Core's OCR (§129 t-1258). It starts a worker thread from a script
+    // inside its own package (`src/worker-script/node/index.js`), and the
+    // engine loads its WebAssembly from beside itself; bundled, neither path
+    // exists. Kept in node_modules, and the files no import reaches are
+    // traced in below.
+    'tesseract.js',
   ],
+
+  // Files the OCR reads by path, which no `import` reaches, so the tracer
+  // never finds them: the worker script and what it requires, the engine
+  // (the `.js` loader and its `.wasm`, in plain, SIMD and relaxed SIMD builds;
+  // the worker picks one by what the CPU supports), and the English model,
+  // LSTM only. The engine is the full build, not the `-lstm` one: in Node,
+  // tesseract.js 7 hands `getCore` a boolean where it checks for an OEM, so
+  // the `-lstm` builds are never loaded (a run of the standalone output in
+  // node:24-alpine, with nothing else to fall back on, found it).
+  // `tests/unit/next-config-ocr-trace.test.ts` checks each file is matched. Without them `output: 'standalone'` and the
+  // Docker image read no image (spec § Images, "The build"). Every route
+  // under /api, since a chat turn can arrive on several; standalone output
+  // copies each file once whatever the number of routes.
+  outputFileTracingIncludes: {
+    '/api/**': [
+      './node_modules/tesseract.js/package.json',
+      './node_modules/tesseract.js/src/**/*.js',
+      './node_modules/tesseract.js-core/package.json',
+      './node_modules/tesseract.js-core/tesseract-core{,-simd,-relaxedsimd}.{js,wasm}',
+      './node_modules/@tesseract.js-data/eng/package.json',
+      './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+      './node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect}/**/*',
+    ],
+  },
 
   // Security headers
   async headers() {
