@@ -338,7 +338,8 @@ function defaultResultPreview(result: unknown): string {
  * `capability_result` event and the trace keep the full result.
  *
  * No handler (a name the agent never bound, or a DB-only capability) → the
- * result unchanged, as before. A hook that throws → a placeholder carrying the
+ * result unchanged, as before. A hook that throws, or returns a value that does
+ * not serialise to JSON → a placeholder carrying the
  * success flag and no data, never the full result: the capability declared a
  * stored form because the full one must not be kept.
  */
@@ -346,9 +347,18 @@ function storedToolResult(slug: string, args: unknown, result: unknown): unknown
   const handler = capabilityDispatcher.getHandler(slug);
   if (!handler) return result;
   try {
-    return handler.storedResult(args, result as CapabilityResult<unknown>);
+    const stored = handler.storedResult(args, result as CapabilityResult<unknown>);
+    // Every persist site stringifies the stored copy. A hook that returns
+    // `undefined`, a BigInt or a circular value would fail there, outside
+    // this guard, and end the turn — so prove it serialises here and keep
+    // the JSON round-trip, which is what the row will hold anyway.
+    const json: unknown = JSON.stringify(stored);
+    if (typeof json !== 'string') {
+      throw new Error('storedResult returned a value that does not serialise to JSON');
+    }
+    return JSON.parse(json) as unknown;
   } catch (err) {
-    logger.error('storedResult threw — storing a placeholder instead of the result', {
+    logger.error('storedResult failed — storing a placeholder instead of the result', {
       capabilitySlug: slug,
       error: err instanceof Error ? err.message : String(err),
     });

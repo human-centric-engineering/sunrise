@@ -11925,6 +11925,18 @@ describe("a capability's stored result (t-1265)", () => {
     }
   }
 
+  class UndefinedLookup extends PlainLookup {
+    storedResult(): unknown {
+      return undefined;
+    }
+  }
+
+  class BigIntLookup extends PlainLookup {
+    storedResult(): unknown {
+      return { success: true, data: { total: BigInt(1) } };
+    }
+  }
+
   function useHandler(handler: InstanceType<typeof PlainLookup>) {
     vi.mocked(capabilityDispatcher.getHandler).mockImplementation((slug: string) =>
       slug === 'lookup_order' ? handler : undefined
@@ -12129,8 +12141,35 @@ describe("a capability's stored result (t-1265)", () => {
     });
     expect(JSON.stringify(resultLogs[0].outputData)).not.toContain('ada@example.com');
     expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('storedResult threw'),
+      expect.stringContaining('storedResult failed'),
       expect.objectContaining({ capabilitySlug: 'lookup_order', error: 'boom' })
+    );
+  });
+
+  it.each([
+    ['undefined', () => new UndefinedLookup()],
+    ['a value JSON cannot serialise', () => new BigIntLookup()],
+  ])('stores a placeholder when the hook returns %s', async (_label, make) => {
+    useHandler(make());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { toolRows, resultLogs } = await runTurn(
+      [{ id: 'tc1', name: 'lookup_order' }],
+      evalRequest
+    );
+
+    // The turn still saves the row: the bad return never reaches a persist site.
+    expect(JSON.parse(toolRows[0].content as string)).toEqual({
+      success: true,
+      data: '<redacted: stored-result-failed>',
+    });
+    expect(resultLogs[0].outputData).toEqual({
+      success: true,
+      data: '<redacted: stored-result-failed>',
+    });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('storedResult failed'),
+      expect.objectContaining({ capabilitySlug: 'lookup_order' })
     );
   });
 

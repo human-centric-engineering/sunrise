@@ -984,6 +984,27 @@ describe('OrchestrationEngine', () => {
       expect(seen).toEqual(narrowing);
     });
 
+    it('applies the resume check to a fresh run, so it gets the same tools after a pause', async () => {
+      let seen: unknown;
+      registerStepType('llm_call', async (_step, ctx) => {
+        seen = ctx.toolNarrowing;
+        return { output: 'x', tokensUsed: 1, costUsd: 0 };
+      });
+
+      const engine = new OrchestrationEngine();
+      // Over the 512-character limit the resume schema enforces.
+      await collect(engine, makeWorkflow(linearDefinition()), {
+        userId: USER_ID,
+        toolNarrowing: { ...narrowing, contextId: 'x'.repeat(513) },
+      });
+
+      expect(seen).toBe('unreadable');
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('tool-narrowing'),
+        expect.objectContaining({ executionId: expect.any(String) })
+      );
+    });
+
     it('leaves a run not started from chat without one', async () => {
       let seen: unknown = 'unset';
       registerStepType('llm_call', async (_step, ctx) => {

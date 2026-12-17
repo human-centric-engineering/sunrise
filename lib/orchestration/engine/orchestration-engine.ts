@@ -2631,13 +2631,19 @@ export class OrchestrationEngine {
       },
     });
 
+    // Read the narrowing back through the same check a resume uses, so a
+    // value that would fail on resume fails here too and the run gets the
+    // same tools before and after an approval pause (t-1266).
+    const freshNarrowing = options.toolNarrowing
+      ? readPersistedToolNarrowing(options.toolNarrowing, row.id, baseLogger)
+      : undefined;
     const ctx = createContext({
       executionId: row.id,
       workflowId: workflow.id,
       userId: options.userId,
       inputData,
       ...(options.scope ? { scope: options.scope } : {}),
-      ...(options.toolNarrowing ? { toolNarrowing: options.toolNarrowing } : {}),
+      ...(freshNarrowing !== undefined ? { toolNarrowing: freshNarrowing } : {}),
       defaultErrorStrategy: workflow.definition.errorStrategy,
       budgetLimitUsd: options.budgetLimitUsd,
       signal: options.signal,
