@@ -1,0 +1,136 @@
+/**
+ * Tests for the tool-narrowing seam — a fork chooses which of an agent's tools
+ * each person is offered in chat. A narrower only ever NARROWS, and every
+ * failure fails closed (no tools), never open (every tool).
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@/lib/logging', () => ({
+  logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('@/lib/app/tool-narrowers', () => ({
+  initAppToolNarrowers: vi.fn(),
+}));
+
+const { logger } = await import('@/lib/logging');
+const { initAppToolNarrowers } = await import('@/lib/app/tool-narrowers');
+const { registerToolNarrower, narrowOfferedTools, __resetToolNarrowersForTests } =
+  await import('@/lib/orchestration/chat/tool-narrowing');
+
+const loggerError = logger.error as ReturnType<typeof vi.fn>;
+const initMock = initAppToolNarrowers as ReturnType<typeof vi.fn>;
+
+const defs = [{ name: 'search' }, { name: 'refund' }, { name: 'escalate' }];
+const turn = { agentId: 'agent-1', agentSlug: 'helper', userId: 'u1', conversationId: 'c1' };
+
+const names = (list: readonly { name: string }[]) => list.map((d) => d.name);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  initMock.mockImplementation(() => {});
+  __resetToolNarrowersForTests();
+});
+
+describe('narrowOfferedTools', () => {
+  it('returns the same list when nothing is registered', async () => {
+    const result = await narrowOfferedTools(defs, turn);
+
+    expect(result).toBe(defs);
+    expect(loggerError).not.toHaveBeenCalled();
+  });
+
+  it('keeps only the names the narrower returned, in the original order', async () => {
+    registerToolNarrower('roles', () => ['escalate', 'search']);
+
+    expect(names(await narrowOfferedTools(defs, turn))).toEqual(['search', 'escalate']);
+  });
+
+  it('hands the narrower the turn and the agent’s bound names', async () => {
+    const narrower = vi.fn(() => ['search']);
+    registerToolNarrower('roles', narrower);
+
+    await narrowOfferedTools(defs, { ...turn, scope: { module: 'billing' } });
+
+    expect(narrower).toHaveBeenCalledWith({
+      ...turn,
+      scope: { module: 'billing' },
+      offered: ['search', 'refund', 'escalate'],
+    });
+  });
+
+  it('drops a name the agent does not bind, so a narrower cannot grant a tool', async () => {
+    registerToolNarrower('greedy', () => ['search', 'run_workflow']);
+
+    expect(names(await narrowOfferedTools(defs, turn))).toEqual(['search']);
+  });
+
+  it('offers what every narrower kept when several are registered', async () => {
+    registerToolNarrower('roles', () => ['search', 'refund']);
+    registerToolNarrower('page', async () => ['refund', 'escalate']);
+
+    expect(names(await narrowOfferedTools(defs, turn))).toEqual(['refund']);
+  });
+
+  it('replaces a narrower registered again under the same key', async () => {
+    registerToolNarrower('roles', () => []);
+    registerToolNarrower('roles', () => ['refund']);
+
+    expect(names(await narrowOfferedTools(defs, turn))).toEqual(['refund']);
+  });
+
+  it('offers no tools and logs when a narrower throws', async () => {
+    registerToolNarrower('fine', () => ['search', 'refund', 'escalate']);
+    registerToolNarrower('broken', () => {
+      throw new Error('role lookup failed');
+    });
+
+    expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+    expect(loggerError).toHaveBeenCalledWith(
+      'tool-narrowing: narrower threw — offering no tools',
+      expect.objectContaining({ narrowerKey: 'broken', error: 'role lookup failed' })
+    );
+  });
+
+  it('offers no tools when a narrower rejects', async () => {
+    registerToolNarrower('broken', () => Promise.reject(new Error('timeout')));
+
+    expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+  });
+
+  it('offers no tools when a narrower returns something other than a name list', async () => {
+    registerToolNarrower('wrong', () => 'search' as unknown as string[]);
+
+    expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+    expect(loggerError).toHaveBeenCalledWith(
+      'tool-narrowing: narrower returned something other than a name list',
+      expect.objectContaining({ narrowerKey: 'wrong' })
+    );
+  });
+
+  it('runs the fork init once, before the first turn', async () => {
+    initMock.mockImplementation(() => registerToolNarrower('from-init', () => ['refund']));
+
+    expect(names(await narrowOfferedTools(defs, turn))).toEqual(['refund']);
+    await narrowOfferedTools(defs, turn);
+    expect(initMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no tools on every turn after the fork init threw', async () => {
+    // Rolling back to an empty registry would offer every bound tool — the
+    // widening the fork registered a narrower to prevent.
+    initMock.mockImplementation(() => {
+      registerToolNarrower('partial', () => ['search', 'refund', 'escalate']);
+      throw new Error('bad config');
+    });
+
+    expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+    expect(await narrowOfferedTools(defs, turn)).toEqual([]);
+    expect(initMock).toHaveBeenCalledTimes(1);
+    expect(loggerError).toHaveBeenCalledWith(
+      'tool-narrowing: app init failed earlier — offering no tools',
+      expect.objectContaining({ agentId: 'agent-1' })
+    );
+  });
+});

@@ -28,6 +28,8 @@ export type {
   GuardFloorRequest,
   GuardFloorContributor,
 } from '@/lib/orchestration/chat/guard-floor';
+export { registerToolNarrower } from '@/lib/orchestration/chat/tool-narrowing';
+export type { ToolNarrowingRequest, ToolNarrower } from '@/lib/orchestration/chat/tool-narrowing';
 export { registerGuardEventContributor } from '@/lib/orchestration/chat/guard-events';
 export type {
   GuardEventContext,

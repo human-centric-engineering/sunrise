@@ -48,6 +48,7 @@ import { appWelcomeRoute } from '@/lib/app/welcome';
 import { initApp } from '@/lib/app/bootstrap';
 import { initAppKnowledgeAccessContributors } from '@/lib/app/knowledge-access-contributors';
 import { initAppGuardFloorContributors } from '@/lib/app/guard-floor-contributors';
+import { initAppToolNarrowers } from '@/lib/app/tool-narrowers';
 import { initAppGuardEventContributors } from '@/lib/app/guard-event-contributors';
 import { appAgentFields } from '@/lib/app/agent-fields';
 import { appProtectedRoutes } from '@/lib/app/protected-routes';
@@ -461,6 +462,11 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     seam: 'lib/app/guard-floor-contributors.ts',
     risk: 'a stray contributor would raise the guard floor on every install',
     assert: () => expect(initAppGuardFloorContributors()).toBeUndefined(),
+  },
+  {
+    seam: 'lib/app/tool-narrowers.ts',
+    risk: 'a stray narrower would take tools away from every install’s chat agents',
+    assert: () => expect(initAppToolNarrowers()).toBeUndefined(),
   },
   {
     seam: 'lib/app/guard-event-contributors.ts',

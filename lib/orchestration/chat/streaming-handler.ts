@@ -127,6 +127,7 @@ import {
   applyGuardFloor,
   type GuardFloors,
 } from '@/lib/orchestration/chat/guard-floor';
+import { narrowOfferedTools } from '@/lib/orchestration/chat/tool-narrowing';
 import { emitGuardEvent, type GuardEventContext } from '@/lib/orchestration/chat/guard-events';
 import { platformSlugWhere } from '@/lib/orchestration/agents/platform-agent-guard';
 import {
@@ -1655,7 +1656,24 @@ export class StreamingChatHandler {
               take: 50,
               select: { id: true, key: true, value: true, updatedAt: true },
             }),
-        getCapabilityDefinitions(agent.id),
+        // Tool-narrowing seam: a fork may take some of the agent's tools away
+        // for this person on this turn (never add one). Chained onto the read
+        // so the batch's cost stays the slowest of three. Empty registry →
+        // the same list back (inert in vanilla Sunrise); a narrower that fails
+        // → no tools (fails closed). The narrowed list is also what dispatch
+        // accepts — see `advertisedToolNames` below.
+        getCapabilityDefinitions(agent.id).then((definitions) =>
+          narrowOfferedTools(definitions, {
+            agentId: agent.id,
+            agentSlug: agent.slug,
+            userId: request.userId,
+            ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
+            conversationId: conversation.id,
+            contextType: request.contextType,
+            contextId: request.contextId,
+            ...(request.scope ? { scope: request.scope } : {}),
+          })
+        ),
       ]);
 
       // Resolve the context window for token-aware truncation.
@@ -1861,7 +1879,9 @@ export class StreamingChatHandler {
        * `toolDefinitions` is the set advertised to the model, built by
        * `getCapabilityDefinitions(agent.id)` from `AiAgentCapability` rows that
        * are explicitly enabled AND whose capability is active AND which the
-       * dispatcher holds. Dispatch, however, took the tool name straight off
+       * dispatcher holds. A fork's tool narrowers may then have taken some
+       * away for this person (`narrowOfferedTools`); what they took is refused
+       * here too. Dispatch, however, took the tool name straight off
        * the model's emitted call — so a name the agent was never granted still
        * reached `capabilityDispatcher.dispatch`, where a MISSING pivot row
        * synthesizes a default-ALLOW binding and executes it unrestricted.

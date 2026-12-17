@@ -63,6 +63,8 @@ Everything is exported from `@/lib/orchestration/chat`:
 | `GuardKind` / `GuardMode` / `GuardFloors` / `GuardFloorRequest` / `GuardFloorContributor` | types    | Guard-floor seam types                                                                                                                                                    |
 | `registerGuardEventContributor`                                                           | function | Register a fork-owned fire-and-forget observer for an inline guard firing (see Guard-events seam)                                                                         |
 | `GuardEventContext` / `GuardEvent` / `GuardEventContributor`                              | types    | Guard-events seam types                                                                                                                                                   |
+| `registerToolNarrower`                                                                    | function | Register a fork-owned per-turn choice of which of an agent's tools a person is offered; narrow-only, fails closed (see Tool-narrowing seam)                               |
+| `ToolNarrowingRequest` / `ToolNarrower`                                                   | types    | Tool-narrowing seam types                                                                                                                                                 |
 | `findResumableConversation`                                                               | function | Resolve a surface's most-recent-active conversation by `(userId, agentId, contextType, contextId)` (see Resuming a surface conversation)                                  |
 | `ResumableConversationQuery`                                                              | type     | Input to `findResumableConversation`                                                                                                                                      |
 
@@ -587,6 +589,34 @@ export function initAppGuardFloorContributors(): void {
 ```
 
 Pairs with the [Guard-events seam](#guard-events-seam) below: a floor is a **pre-detection** input to how strictly a guard acts; an event is a **post-detection** observation that a guard fired.
+
+## Tool-narrowing seam
+
+Every person who chats with an agent is offered the tools the agent is bound to (`getCapabilityDefinitions(agent.id)`). `registerToolNarrower(key, narrower)` lets a fork take some of them away for some people on some turns, without building one agent per role — e.g. offer `issue_refund` only to people with a support role, or only on the billing page.
+
+A narrower receives a `ToolNarrowingRequest` — `agentId`, `agentSlug`, `userId` (plus `embedVisitorId` for an anonymous embed visitor, whose `userId` is then not a `User.id`), `conversationId`, `contextType`, `contextId`, `scope` (the consumer's `ChatRequest.scope`, a hint from the request body: fine to narrow on, never to widen on) and `offered`, the bound tool names — and returns the names to keep (it may be async). The org is the ambient tenant context.
+
+- **Narrow-only.** A returned name the agent does not bind is dropped, so a narrower cannot grant a tool. With several narrowers the turn is offered what all of them kept.
+- **The same list is offered and accepted.** The handler applies the narrowed list to the tool definitions sent to the model _and_ to `advertisedToolNames`, so a narrowed-out name the model emits anyway is refused as `tool_not_advertised`. Each capability's own access check still runs at dispatch.
+- **Fails closed.** A narrower that throws, rejects or returns anything but an array of strings leaves that turn with **no tools**, logged as an error. A throwing **init** is rolled back like every fork seam, but rolling back here would offer every tool to everyone, so the failure is remembered and every turn gets no tools until it is fixed. The chat still answers; it cannot call a tool. See [Fork Init Seams](../architecture/fork-init-seams.md).
+- An empty registry leaves the offered list unchanged (inert in vanilla Sunrise). The narrower runs once per turn, chained onto the capability read in the pre-token batch.
+
+```typescript
+// lib/app/tool-narrowers.ts — called once by the chat handler
+import { registerToolNarrower } from '@/lib/orchestration/chat';
+import { userHasRole } from '@/lib/app/roles'; // your own lookup
+
+export function initAppToolNarrowers(): void {
+  registerToolNarrower('support-only-refunds', async ({ userId, embedVisitorId, offered }) => {
+    if (embedVisitorId || !(await userHasRole(userId, 'support'))) {
+      return offered.filter((name) => name !== 'issue_refund');
+    }
+    return offered;
+  });
+}
+```
+
+Only the chat handler applies narrowers. An agent another workflow step calls (`agent_call`) is offered its full bound list.
 
 ## Guard-events seam
 
