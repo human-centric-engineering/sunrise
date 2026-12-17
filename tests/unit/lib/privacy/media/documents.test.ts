@@ -90,7 +90,7 @@ describe('documents: the real worker', () => {
         signal: never(),
         timeoutMs: 20_000,
       });
-      expect(docx.kind === 'docx' && docx.markdown).toContain('Tomasz Nowak');
+      expect(docx.kind === 'docx' && docx.text).toContain('Tomasz Nowak');
       // The same process read both.
       expect(documentWorkerPids()).toEqual([pid]);
     },

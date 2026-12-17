@@ -65,6 +65,7 @@ import {
   textWords,
 } from '@/lib/privacy/media/image-text';
 import { orgIdForCall } from '@/lib/tenancy/context';
+import { MAX_CHAT_ATTACHMENT_BASE64_CHARS } from '@/lib/validations/orchestration';
 import type {
   EntityType,
   MediaBox,
@@ -185,7 +186,17 @@ async function paint(
       boxes,
       readSize: { width: read.width, height: read.height },
     });
-    return painted.toString('base64');
+    const data = painted.toString('base64');
+    // Re-encoding can come out larger than the upload. Past what a chat
+    // accepts for one file, a provider would refuse the call after the turn
+    // was saved: it is a file that could not be painted.
+    if (data.length > MAX_CHAT_ATTACHMENT_BASE64_CHARS) {
+      logger.warn('Chat attachment was too large once painted', {
+        mediaType: attachment.mediaType,
+      });
+      return null;
+    }
+    return data;
   } catch (err) {
     logger.warn('Chat attachment could not be painted', {
       mediaType: attachment.mediaType,

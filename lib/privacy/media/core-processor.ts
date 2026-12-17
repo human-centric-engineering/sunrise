@@ -4,8 +4,9 @@
  * Reads a chat attachment on this server and sends it nowhere: a PDF's text
  * layer and a DOCX with the knowledge parsers' libraries in a worker process
  * (`documents.ts`: a hard time limit, a heap limit, two at once, t-1261),
- * shaped as `parseDocument` shapes them; plain text, CSV and markdown by
- * decoding them as UTF-8, exactly as the provider adapters used to send them.
+ * a PDF shaped as `parseDocument` shapes it and a DOCX as plain text; plain
+ * text, CSV and markdown by decoding them (UTF-8, or UTF-16 by its byte-order
+ * mark).
  * It only reads: what is done with the text (detecting, masking, refusing) is
  * core's privacy stage, through `lib/orchestration/privacy/attachments.ts`.
  *
@@ -67,9 +68,6 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-/** A picture written into markdown as a data URI: `![description](data:...)`. */
-const EMBEDDED_PICTURE = /!\[([^\]]*)\]\(data:[^)]*\)/g;
-
 /** How a failure in the document worker reads as an unreadable file. */
 function unreadableDocument(err: {
   reason: DocumentReadFailure;
@@ -91,9 +89,9 @@ function unreadableDocument(err: {
 /**
  * Read a PDF or DOCX: the library runs in a worker process
  * (`lib/privacy/media/documents.ts`), never on the request thread, under a
- * hard time limit and a heap limit; what it read is shaped here by the
- * knowledge parsers' own `shapePdf` and `shapeDocx`, so the text is what
- * `parseDocument` gave when it ran in process.
+ * hard time limit and a heap limit. A PDF's pages are shaped here by the
+ * knowledge parsers' own `shapePdf`, so its text is what `parseDocument`
+ * gives; a DOCX's words come back as plain text.
  */
 async function readWithParser(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult> {
   if (input.mediaType === DOCX) {
@@ -104,11 +102,9 @@ async function readWithParser(input: MediaInput, ctx: MediaReadContext): Promise
   const [
     { readDocumentInWorker, DocumentReadFailedError, DOCUMENT_PARSE_TIMEOUT_MS },
     { shapePdf },
-    { shapeDocx },
   ] = await Promise.all([
     import('@/lib/privacy/media/documents'),
     import('@/lib/orchestration/knowledge/parsers/pdf-parser'),
-    import('@/lib/orchestration/knowledge/parsers/docx-parser'),
   ]);
   let parsed;
   try {
@@ -116,26 +112,26 @@ async function readWithParser(input: MediaInput, ctx: MediaReadContext): Promise
       signal: ctx.signal,
       timeoutMs: DOCUMENT_PARSE_TIMEOUT_MS,
     });
+    // A DOCX's words come back as plain text, as written: not markdown,
+    // whose escapes (`jane\\.doe@example\\.com`) no detector matches, and with
+    // no picture in it (`document-worker.mjs`).
+    if (raw.kind === 'docx') return { kind: 'document', text: raw.text.trim() };
     // Never the upload's own name: it is the user's.
-    parsed =
-      raw.kind === 'pdf'
-        ? shapePdf(raw, PARSER_NAME[PDF])
-        : shapeDocx({ value: raw.markdown, messages: raw.messages }, PARSER_NAME[DOCX]);
+    parsed = shapePdf(raw, PARSER_NAME[PDF]);
   } catch (err) {
     if (err instanceof DocumentReadFailedError) return unreadableDocument(err);
     // Shaping threw: as when the parser threw in process.
     return unreadable('corrupt', err instanceof Error ? err.name : typeof err);
   }
-  // The worker leaves a DOCX's pictures out; were one ever written into the
-  // markdown as a data URI, its bytes would go on unchecked as text. Only its
-  // description is kept.
-  const text = parsed.fullText.replace(EMBEDDED_PICTURE, '$1').trim();
-  if (input.mediaType !== PDF) return { kind: 'document', text };
+  const text = parsed.fullText.trim();
   const pages = parsed.pageInfo ?? [];
   if (text.length < MIN_PDF_TEXT && pages.every((p) => !p.hasText)) {
     return { kind: 'unreadable', reason: 'no_text_layer' };
   }
-  const pagesWithoutText = pages.filter((p) => !p.hasText).map((p) => p.num);
+  // Only a page with no text at all: a short page (a title, a signature
+  // line) has its words in `text`, and the note the chat adds says a listed
+  // page's content "was not sent".
+  const pagesWithoutText = pages.filter((p) => p.charCount === 0).map((p) => p.num);
   return {
     kind: 'document',
     text,
@@ -254,6 +250,34 @@ export async function readImage(
   return { kind: 'image', width, height, words };
 }
 
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/**
+ * Decode a text, CSV or markdown file. UTF-8, or UTF-16 by its byte-order
+ * mark (what Excel's "Unicode Text" and Notepad's "Unicode" write). Bytes that
+ * are neither are `unreadable`, never decoded as UTF-8 anyway: UTF-16 read
+ * as UTF-8 puts a NUL after every character, no detector matches anything in
+ * it, and the file would go on unmasked as text that looks checked.
+ */
+function readText(bytes: Buffer): MediaReadResult {
+  let text: string;
+  try {
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      text = new TextDecoder('utf-16le', { fatal: true }).decode(bytes.subarray(2));
+    } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      text = new TextDecoder('utf-16be', { fatal: true }).decode(bytes.subarray(2));
+    } else {
+      const body = bytes.subarray(0, 3).equals(UTF8_BOM) ? bytes.subarray(3) : bytes;
+      text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    }
+  } catch {
+    return unreadable('unsupported', 'not UTF-8 or UTF-16 text');
+  }
+  // UTF-16 with no byte-order mark decodes as UTF-8 full of NULs; so does a binary file.
+  if (text.includes('\u0000')) return unreadable('unsupported', 'not text');
+  return { kind: 'document', text };
+}
+
 export function coreMediaProcessor(): MediaProcessor {
   return {
     id: CORE_MEDIA_PROCESSOR_ID,
@@ -262,10 +286,7 @@ export function coreMediaProcessor(): MediaProcessor {
     read(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult> {
       if (input.mediaType.startsWith('image/')) return readImage(input, ctx);
       if (TEXT_TYPES.some((t) => t === input.mediaType)) {
-        return Promise.resolve({
-          kind: 'document',
-          text: asBuffer(input.bytes).toString('utf-8'),
-        });
+        return Promise.resolve(readText(asBuffer(input.bytes)));
       }
       if (input.mediaType === PDF || input.mediaType === DOCX) return readWithParser(input, ctx);
       return Promise.resolve({ kind: 'unreadable', reason: 'unsupported' });

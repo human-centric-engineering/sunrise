@@ -100,7 +100,7 @@ describe('document-worker.mjs', () => {
     expect(reply.rssMb).toBeGreaterThan(0);
   }, 30_000);
 
-  it("converts a DOCX to mammoth's markdown", async () => {
+  it("reads a DOCX's words as plain text", async () => {
     const reply = await run({
       id: 2,
       kind: 'docx',
@@ -108,7 +108,7 @@ describe('document-worker.mjs', () => {
     });
 
     expect(reply).toMatchObject({ id: 2, ok: true, result: { kind: 'docx' } });
-    expect((reply.result as { markdown: string }).markdown).toContain('Tomasz Nowak');
+    expect((reply.result as { text: string }).text).toContain('Tomasz Nowak');
     expect(DOCX_MEDIA_TYPE).toContain('wordprocessingml');
   });
 
@@ -124,7 +124,7 @@ describe('document-worker.mjs', () => {
   });
 
   it('refuses text past the limit as too large', async () => {
-    // One paragraph longer than the limit: mammoth's markdown carries it whole.
+    // One paragraph longer than the limit: the text carries it whole.
     const long = 'x'.repeat(MAX_WORKER_TEXT_CHARS + 1);
     const reply = await run({ id: 4, kind: 'docx', bytes: makeDocx([long]) });
 

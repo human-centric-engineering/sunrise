@@ -38,6 +38,18 @@ export function measureZip(zip: Buffer, budget: number): ZipMeasure {
   if (end < 0) return { kind: 'unreadable' };
   const entries = zip.readUInt16LE(end + 10);
   let at = zip.readUInt32LE(end + 16);
+  // Split across disks, or values that send a reader to ZIP64 records this
+  // does not follow: not a DOCX this reads.
+  if (
+    zip.readUInt16LE(end + 4) !== 0 ||
+    zip.readUInt16LE(end + 6) !== 0 ||
+    zip.readUInt16LE(end + 8) !== entries ||
+    entries === 0xffff ||
+    zip.readUInt32LE(end + 12) === 0xffffffff ||
+    at === 0xffffffff
+  ) {
+    return { kind: 'unreadable' };
+  }
   let total = 0;
   try {
     for (let n = 0; n < entries; n++) {
@@ -72,6 +84,11 @@ export function measureZip(zip: Buffer, budget: number): ZipMeasure {
       if (total > budget) return { kind: 'too_large' };
       at = next;
     }
+    // The count is the archive's own claim, and the parser's ZIP reader does
+    // not go by it: it reads central records for as long as they follow one
+    // another. A record past the declared count is an entry the parser would
+    // inflate and this did not measure.
+    if (at + 4 <= zip.length && zip.readUInt32LE(at) === CENTRAL) return { kind: 'unreadable' };
   } catch {
     // A read past the end of the buffer: offsets that point nowhere.
     return { kind: 'unreadable' };

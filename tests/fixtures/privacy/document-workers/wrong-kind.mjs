@@ -4,6 +4,6 @@ process.on('message', (job) => {
     id: job.id,
     rssMb: 50,
     ok: true,
-    result: { kind: 'docx', markdown: 'x', messages: [] },
+    result: { kind: 'docx', text: 'x', messages: [] },
   });
 });

@@ -1882,20 +1882,29 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 | Media type                                           | Read by                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
 | `application/pdf`                                    | `pdf-parse`'s text layer, in a worker process; shaped by `shapePdf` |
-| DOCX                                                 | `mammoth`, to markdown, in a worker process; shaped by `shapeDocx`  |
-| `text/plain`, `text/csv`, `text/markdown`            | UTF-8, as uploaded                                                  |
+| DOCX                                                 | `mammoth`, as plain text (`extractRawText`), in a worker process    |
+| `text/plain`, `text/csv`, `text/markdown`            | UTF-8, or UTF-16 by its byte-order mark                             |
 | `image/jpeg`, `image/png`, `image/gif`, `image/webp` | OCR, English (`readImage()`, `tesseract.js`; see [Images](#images)) |
 
-- **A picture inside a DOCX is not sent, and nothing says so.** Only the
-  file's words go on: the worker leaves each picture out (`convertImage` in
-  `document-worker.mjs`), keeping its description when it has one, and
-  `readWithParser` strips any picture written into the text as a data URI.
-  `mammoth`'s default writes a picture's bytes into the markdown as base64,
-  which no detector reads, so it would reach the provider unchecked in every
-  mode. A picture that holds what matters (a photographed letter pasted into a
-  document) is therefore not read at all, as a PDF's pictures are not;
-  attach it as an image to have it read. Knowledge ingestion's `parseDocx`
-  still uses the default: its files are an admin's, not a chat user's.
+- **A DOCX is read as plain text, not markdown.** `mammoth`'s markdown
+  escapes punctuation (`jane\\.doe@example\\.com`, `12\\-34\\-56`), and no
+  detector matches an escaped address, sort code or card number, so it would
+  go on unmasked; the knowledge parsers' shaping also drops heading lines from
+  it. Plain text has every paragraph as written, headings included, with no
+  heading marks or list numbers.
+- **A picture inside a DOCX is not sent, and nothing says so.** Plain text
+  holds no pictures (markdown wrote each one in as a base64 data URI, bytes no
+  detector reads). A picture that holds what matters (a photographed letter
+  pasted into a document) is therefore not read at all, as a PDF's pictures
+  are not; attach it as an image to have it read.
+- **A text file that is not UTF-8 or marked UTF-16 is unreadable**
+  (`unsupported`), as is one holding a NUL. UTF-16 decoded as UTF-8 puts a NUL
+  after every character, which no detector matches. Excel's "Unicode Text" and
+  Notepad's "Unicode" write UTF-16 with a byte-order mark, which is decoded.
+- **The count of entries a DOCX declares is not trusted either**: an archive
+  holding more directory records than it declares, or pointing a reader to
+  ZIP64 records, is `corrupt`, since the parser's ZIP reader would inflate
+  entries the measure below never saw.
 - **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
   before it is parsed by inflating each entry with zlib's `maxOutputLength`
   (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can
@@ -1911,11 +1920,14 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 - Text, CSV and markdown are decoded as they are, not through the knowledge
   parsers, which restructure text for chunking: the model reads what was
   uploaded.
-- **Read exactly as the knowledge parsers read it.** The worker runs only the
-  libraries and hands back what they read; the knowledge parsers' own shaping
-  (`shapePdf`, `shapeDocx` in `lib/orchestration/knowledge/parsers/`, which
-  `parsePdf` and `parseDocx` call too) turns it into text in the web process.
-  The shaping is given a name made from the media type, never the upload's.
+- **A PDF is read exactly as the knowledge parsers read it.** The worker runs
+  only the libraries and hands back what they read; the knowledge parsers' own
+  shaping (`shapePdf` in `lib/orchestration/knowledge/parsers/`, which
+  `parsePdf` calls too) turns a PDF's pages into text in the web process,
+  given a name made from the media type, never the upload's. A DOCX is not
+  shaped: its plain text goes on as it is (above).
+- **A page is named as having no text only when it has none.** A page with a
+  few words (a title, a signature line) has them in the text.
 - The worker pool and the shaping are imported on the first read, not with
   the registry, which every provider call imports.
 

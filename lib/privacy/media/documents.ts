@@ -77,7 +77,7 @@ export const DOCUMENT_WORKER_HEAP_MB = 384;
  * The most characters a file's text may come to. Past it the file is
  * `too_large`, not handed back: the chat sends at most
  * `MAX_DOCUMENT_TEXT_CHARS` (100,000) of it anyway, and the text is copied to
- * the web process and shaped there (`shapePdf`, `shapeDocx`), in time
+ * the web process and, for a PDF, shaped there (`shapePdf`), in time
  * proportional to its length (7.7 million characters shape in about 20 ms).
  * The densest real 5 MB DOCX comes to about nine million.
  */
@@ -133,10 +133,10 @@ const rawPdfSchema = z.object({
   pages: z.array(z.object({ num: z.number().optional(), text: z.string().optional() })).optional(),
 });
 
-/** What a worker hands back for a DOCX: `mammoth`'s markdown and its messages. */
+/** What a worker hands back for a DOCX: its words as plain text, and `mammoth`'s messages. */
 const rawDocxSchema = z.object({
   kind: z.literal('docx'),
-  markdown: z.string(),
+  text: z.string(),
   messages: z.array(z.object({ type: z.string(), message: z.string() })),
 });
 

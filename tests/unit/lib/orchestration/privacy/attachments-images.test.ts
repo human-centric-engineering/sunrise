@@ -12,6 +12,8 @@
  *
  * @see lib/orchestration/privacy/attachments.ts
  */
+import { randomBytes } from 'node:crypto';
+
 import sharp from 'sharp';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -474,6 +476,31 @@ describe('round 1 review fixes', () => {
     );
     const notAnImage = attachment('broken.png', 'image/png', Buffer.from('not an image at all'));
     const prepared = await prepareAttachments([notAnImage], {
+      policy: policyFor('pseudonymise'),
+      sendUnchecked: true,
+    });
+
+    expect(prepared.parts).toEqual([]);
+    expect(prepared.unreadable.map((u) => u.reason)).toEqual(['failed']);
+  });
+
+  it('refuses an image that comes out of painting larger than a chat accepts for one file', async () => {
+    // Noise does not compress: 1,600 × 1,600 pixels re-encode to about 7.7 MB
+    // of PNG, past the 7,500,000 base64 characters one attachment may be.
+    const side = 1600;
+    const noise = randomBytes(side * side * 3);
+    const png = await sharp(noise, { raw: { width: side, height: side, channels: 3 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    seam.init.mockImplementation(() =>
+      registerMediaProcessor(
+        appProcessor('acme.reader', async () =>
+          wordsResult([{ text: 'Email' }, { text: PAYSLIP_SEEDED.email }], side, side)
+        )
+      )
+    );
+
+    const prepared = await prepareAttachments([attachment('scan.png', 'image/png', png)], {
       policy: policyFor('pseudonymise'),
       sendUnchecked: true,
     });

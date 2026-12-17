@@ -150,6 +150,20 @@ describe('core.media: DOCX', () => {
   );
 });
 
+describe('core.media: a PDF page with only a few words', () => {
+  it(
+    'sends its words and does not name it as a page with no text',
+    async () => {
+      const result = await read(PDF, makePdf([LINES, ['Signed: Priya Shah']]));
+
+      if (result.kind !== 'document') throw new Error('expected a document');
+      expect(result.text).toContain('Signed: Priya Shah');
+      expect(result).not.toHaveProperty('pagesWithoutText');
+    },
+    SLOW
+  );
+});
+
 describe('core.media: plain text types', () => {
   it.each(['text/plain', 'text/csv', 'text/markdown'])(
     'returns exactly the UTF-8 decoding of the bytes for %s',
@@ -171,6 +185,36 @@ describe('core.media: plain text types', () => {
     const result = await read('text/plain', view);
 
     expect(result).toEqual({ kind: 'document', text: 'Hello Priya' });
+  });
+
+  it.each([
+    [
+      'UTF-16 little-endian',
+      Buffer.from('\ufeffName,Email\nJane Doe,jane.doe@example.com', 'utf16le'),
+    ],
+    [
+      'UTF-16 big-endian',
+      Buffer.from('\ufeffName,Email\nJane Doe,jane.doe@example.com', 'utf16le').swap16(),
+    ],
+    [
+      'UTF-8 with a byte-order mark',
+      Buffer.from('\ufeffName,Email\nJane Doe,jane.doe@example.com'),
+    ],
+  ])('decodes %s by its byte-order mark, so detectors see the words', async (_name, bytes) => {
+    expect(await read('text/csv', bytes)).toEqual({
+      kind: 'document',
+      text: 'Name,Email\nJane Doe,jane.doe@example.com',
+    });
+  });
+
+  it.each([
+    ['UTF-16 with no byte-order mark', Buffer.from('Jane Doe,jane.doe@example.com', 'utf16le')],
+    ['bytes that are not UTF-8', Buffer.from([0x4a, 0x61, 0xff, 0xfe, 0x6e, 0x65])],
+    ['a file with a NUL in it', Buffer.from('Jane\u0000Doe')],
+  ])('is unreadable for %s, never text that looks checked', async (_name, bytes) => {
+    const result = await read('text/plain', bytes);
+
+    expect(result).toMatchObject({ kind: 'unreadable', reason: 'unsupported' });
   });
 
   it('returns an empty document for an empty text file', async () => {

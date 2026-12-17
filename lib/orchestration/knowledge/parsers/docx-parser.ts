@@ -22,9 +22,9 @@ export interface DocxConversion {
 /**
  * Shape mammoth's markdown into a {@link ParsedDocument}: sections split on
  * headings, the title, the full text and mammoth's warnings. No I/O and no
- * library: core's media processor converts a chat attachment's DOCX in a
- * worker thread and shapes it here (§129 t-1261), so it reads exactly as an
- * upload parsed in process.
+ * library. For knowledge ingestion only: a chat attachment's DOCX is read as
+ * plain text (`lib/privacy/media/document-worker.mjs`), since markdown's
+ * escapes hide addresses and numbers from the privacy detectors.
  */
 export function shapeDocx(result: DocxConversion, fileName: string): ParsedDocument {
   const warnings: string[] = [];

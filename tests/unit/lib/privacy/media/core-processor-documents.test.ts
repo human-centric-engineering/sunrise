@@ -3,7 +3,7 @@
  * Tests: `core.media` opens a chat PDF or DOCX outside the web process's
  * request thread (§129 t-1261). The knowledge parsers' in-process entry
  * points are made to throw here, so a processor that parsed in process again
- * would fail these reads; the shaping (`shapePdf`, `shapeDocx`) stays real.
+ * would fail these reads; the PDF shaping (`shapePdf`) stays real.
  * A stand-in worker that never returns proves the hard stop through the
  * processor: the file is unreadable and its worker process is gone.
  */
@@ -156,7 +156,23 @@ describe('core.media: a picture inside a DOCX', () => {
   );
 
   it(
-    "keeps a picture's description as words, still without its bytes",
+    'reads the words as written, headings included, with no markdown escapes',
+    async () => {
+      const line = 'Contact jane.doe@example.com or +44 7700 900123 (mobile), sort code 12-34-56';
+      const read = await coreMediaProcessor().read(
+        { mediaType: DOCX_MEDIA_TYPE, bytes: makeDocx(['# Staff record', line]) },
+        ctx()
+      );
+
+      // As written, so a detector matches the address and the sort code: as
+      // markdown they came back `jane\\.doe@example\\.com` and `12\\-34\\-56`.
+      expect(read).toEqual({ kind: 'document', text: `# Staff record\n\n${line}` });
+    },
+    SLOW
+  );
+
+  it(
+    'keeps none of a picture, its description included',
     async () => {
       const read = await coreMediaProcessor().read(
         {
@@ -166,11 +182,7 @@ describe('core.media: a picture inside a DOCX', () => {
         ctx()
       );
 
-      if (read.kind !== 'document') throw new Error(`read as ${read.kind}`);
-      expect(read.text).toContain('Claim form');
-      expect(read.text).toContain('Photo of a driving licence');
-      expect(read.text).not.toContain('data:');
-      expect(read.text).not.toContain(TINY_PNG.toString('base64').slice(0, 24));
+      expect(read).toEqual({ kind: 'document', text: 'Claim form' });
     },
     SLOW
   );

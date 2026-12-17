@@ -116,6 +116,37 @@ describe('measureZip', () => {
     expect(measureZip(docx, 10)).toEqual({ kind: 'too_large' });
   });
 
+  it('is unreadable when the archive holds more entries than it declares', () => {
+    // The parser's ZIP reader reads directory records until they stop, not
+    // the declared count: an undeclared entry would be inflated unmeasured.
+    const zip = Buffer.from(makeDocx(['Hello']));
+    const end = zip.length - 22;
+    expect(zip.readUInt32LE(end)).toBe(0x06054b50);
+    expect(zip.readUInt16LE(end + 10)).toBeGreaterThan(1);
+    zip.writeUInt16LE(1, end + 8);
+    zip.writeUInt16LE(1, end + 10);
+
+    expect(measureZip(zip, 1_000_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it.each([
+    ['a disk number', 4, 1],
+    ['a directory on another disk', 6, 1],
+    ['a per-disk count that differs from the total', 8, 7],
+  ])('is unreadable when the end record carries %s', (_name, offset, value) => {
+    const zip = Buffer.from(makeDocx(['Hello']));
+    zip.writeUInt16LE(value, zip.length - 22 + offset);
+
+    expect(measureZip(zip, 1_000_000)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('is unreadable when the end record points a reader to ZIP64', () => {
+    const zip = Buffer.from(makeDocx(['Hello']));
+    zip.writeUInt32LE(0xffffffff, zip.length - 22 + 16);
+
+    expect(measureZip(zip, 1_000_000)).toEqual({ kind: 'unreadable' });
+  });
+
   it('is unreadable for an encrypted entry', () => {
     const zip = deflatedZip(Buffer.alloc(100, 65));
     const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
