@@ -9235,6 +9235,54 @@ describe('tool-narrowing seam (#1507)', () => {
     expect(offeredTools(provider)).toBeUndefined();
     expect(events.some((e) => e.type === 'done')).toBe(true);
   });
+
+  it('does not switch an agent with tools to structured output when a narrower leaves none', async () => {
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { tools?: unknown; responseFormat?: unknown } | undefined;
+    expect(options?.tools).toBeUndefined();
+    expect(options?.responseFormat).toBeUndefined();
+  });
+
+  it('still sends structured output for an agent with no bound tools', async () => {
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([]);
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: '{}' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { responseFormat?: unknown } | undefined;
+    expect(options?.responseFormat).toEqual({ type: 'json_object' });
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -1639,42 +1639,46 @@ export class StreamingChatHandler {
       // that way — moving a read that depends on the resolved prompt or the
       // built messages into this batch would be a real reordering, not a
       // scheduling change.
-      const [contextBlock, memoryRows, capabilityDefinitions] = await Promise.all([
-        request.contextType && request.contextId
-          ? buildContext(request.contextType, request.contextId, {
+      const [contextBlock, memoryRows, { boundToolCount, offered: capabilityDefinitions }] =
+        await Promise.all([
+          request.contextType && request.contextId
+            ? buildContext(request.contextType, request.contextId, {
+                userId: request.userId,
+              })
+            : Promise.resolve(null),
+          // Per-user-per-agent memories for context injection. An embed visitor
+          // has none (the `user-memory` capability refuses them), so the read
+          // is skipped rather than sent to find nothing.
+          isEmbedUserId(request.userId)
+            ? Promise.resolve([])
+            : prisma.aiUserMemory.findMany({
+                where: { userId: request.userId, agentId: agent.id },
+                orderBy: { updatedAt: 'desc' },
+                take: 50,
+                select: { id: true, key: true, value: true, updatedAt: true },
+              }),
+          // Tool-narrowing seam: a fork may take some of the agent's tools away
+          // for this person on this turn (never add one). Chained onto the read
+          // so the batch's cost stays the slowest of three. Empty registry →
+          // the same list back (inert in vanilla Sunrise); a narrower that fails
+          // → no tools (fails closed). The narrowed list is also what dispatch
+          // accepts — see `advertisedToolNames` below. `boundToolCount` is the
+          // count before narrowing, so a narrower changes the tools offered and
+          // nothing else (see `responseFormat` below).
+          getCapabilityDefinitions(agent.id).then(async (definitions) => ({
+            boundToolCount: definitions.length,
+            offered: await narrowOfferedTools(definitions, {
+              agentId: agent.id,
+              agentSlug: agent.slug,
               userId: request.userId,
-            })
-          : Promise.resolve(null),
-        // Per-user-per-agent memories for context injection. An embed visitor
-        // has none (the `user-memory` capability refuses them), so the read
-        // is skipped rather than sent to find nothing.
-        isEmbedUserId(request.userId)
-          ? Promise.resolve([])
-          : prisma.aiUserMemory.findMany({
-              where: { userId: request.userId, agentId: agent.id },
-              orderBy: { updatedAt: 'desc' },
-              take: 50,
-              select: { id: true, key: true, value: true, updatedAt: true },
+              ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
+              conversationId: conversation.id,
+              contextType: request.contextType,
+              contextId: request.contextId,
+              ...(request.scope ? { scope: request.scope } : {}),
             }),
-        // Tool-narrowing seam: a fork may take some of the agent's tools away
-        // for this person on this turn (never add one). Chained onto the read
-        // so the batch's cost stays the slowest of three. Empty registry →
-        // the same list back (inert in vanilla Sunrise); a narrower that fails
-        // → no tools (fails closed). The narrowed list is also what dispatch
-        // accepts — see `advertisedToolNames` below.
-        getCapabilityDefinitions(agent.id).then((definitions) =>
-          narrowOfferedTools(definitions, {
-            agentId: agent.id,
-            agentSlug: agent.slug,
-            userId: request.userId,
-            ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
-            conversationId: conversation.id,
-            contextType: request.contextType,
-            contextId: request.contextId,
-            ...(request.scope ? { scope: request.scope } : {}),
-          })
-        ),
-      ]);
+          })),
+        ]);
 
       // Resolve the context window for token-aware truncation.
       // Agent-level maxHistoryTokens overrides the model's context window.
@@ -1999,7 +2003,10 @@ export class StreamingChatHandler {
           ...(toolDefinitions.length > 0 ? { tools: toolDefinitions } : {}),
           // Only pin the forced tool on the first iteration — see forcedToolChoice above.
           ...(iteration === 1 && forcedToolChoice ? { toolChoice: forcedToolChoice } : {}),
-          ...(responseFormat && toolDefinitions.length === 0 ? { responseFormat } : {}),
+          // Decided on the agent's bound tools, not the narrowed list: an agent
+          // with tools never gets structured output, even on a turn a narrower
+          // left with none (it would answer in JSON where chat text is expected).
+          ...(responseFormat && boundToolCount === 0 ? { responseFormat } : {}),
           ...(request.signal ? { signal: request.signal } : {}),
         };
 
