@@ -47,6 +47,17 @@
  *         uploaded, and what it holds is counted.
  *      d. switch on, pseudonymise — the blurred image goes as uploaded,
  *         named on the turn's record as sent unchecked.
+ *   9. Documents read off the request thread (t-1261):
+ *      a. pseudonymise — a PDF and a DOCX on one turn reach the provider as
+ *         masked text, read by a document worker process that is not this
+ *         one (case 1 proves the masking with more files; this names the
+ *         process).
+ *      b. pseudonymise — a stand-in worker whose parse never returns
+ *         (`tests/fixtures/privacy/document-workers/hang.mjs`): the turn ends
+ *         naming the file inside core's 15 s read timeout, the worker process
+ *         is gone, this process kept answering throughout (a timer measured
+ *         it), and the next turn's PDF and DOCX, with the real worker, are
+ *         read and masked.
  *
  * Adding a case: write an `async function` that sets the mode with
  * `setMode()`, makes its files with the helpers, runs `turn()` on the
@@ -91,6 +102,12 @@ import type { ChatEvent, PrivacySummary } from '@/types/orchestration';
 import { privacySummarySchema } from '@/lib/validations/orchestration';
 import { readImage } from '@/lib/privacy/media/core-processor';
 import { closeOcrWorkers } from '@/lib/privacy/media/ocr';
+import {
+  closeDocumentWorkers,
+  documentWorkerPids,
+  setDocumentWorkerEntryForTests,
+} from '@/lib/privacy/media/documents';
+import path from 'node:path';
 import { attachment, DOCX_MEDIA_TYPE, makeDocx, makePdf } from '@/tests/helpers/attachment-files';
 import {
   makeLowConfidencePng,
@@ -777,6 +794,106 @@ async function cleanUp(): Promise<void> {
   );
 }
 
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function documentsInWorker(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 9a. pseudonymise: a PDF and a DOCX, read by a worker process ════');
+  await setMode('pseudonymise');
+  const agent = await makeAgent(userId, 'worker-docs');
+  received.length = 0;
+  await closeDocumentWorkers();
+  const f = await files();
+  const result = await turn(agent.slug, userId, 'Here are two files.', [f.pdf, f.docx]);
+  const pids = documentWorkerPids();
+  console.log(`    worker pids: ${JSON.stringify(pids)}; this process: ${process.pid}`);
+  check(!result.error, 'the turn was answered');
+  check(
+    pids.length > 0 && !pids.includes(process.pid),
+    'the documents were read by a worker process, not this one'
+  );
+  const parts = received.length > 0 ? lastUserParts(received[0]) : [];
+  check(
+    parts.length === 3 && parts.every((p) => p.type === 'text'),
+    'the message and both documents reached the provider as text parts'
+  );
+  const leaks = leaked(received);
+  check(leaks.length === 0, `no seeded value reached the provider (${leaks.join(', ') || 'none'})`);
+  const text = JSON.stringify(received);
+  check(
+    /\[PERSON_\d+\]/.test(text) && /\[EMAIL_\d+\]/.test(text) && /\[UK_NINO_\d+\]/.test(text),
+    'the documents carried placeholders in place of the values'
+  );
+}
+
+async function hangingDocument(userId: string, received: LlmMessage[][]) {
+  console.log('\n════ 9b. pseudonymise: a document whose parse never returns ════');
+  await setMode('pseudonymise');
+  const agent = await makeAgent(userId, 'worker-hang');
+  received.length = 0;
+  await setDocumentWorkerEntryForTests(
+    path.join(process.cwd(), 'tests', 'fixtures', 'privacy', 'document-workers', 'hang.mjs')
+  );
+  const f = await files();
+  let ticks = 0;
+  let worst = 0;
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    worst = Math.max(worst, now - last);
+    last = now;
+    ticks++;
+  }, 100);
+  let hungPid: number | undefined;
+  const watch = setInterval(() => {
+    hungPid ??= documentWorkerPids()[0];
+  }, 50);
+  const started = Date.now();
+  const result = await turn(agent.slug, userId, 'Here is a file.', [f.pdf]);
+  const took = Date.now() - started;
+  clearInterval(timer);
+  clearInterval(watch);
+  await setDocumentWorkerEntryForTests(null);
+  console.log(
+    `    took ${took} ms; timer ticks ${ticks}, longest gap ${worst} ms; hung worker pid ${hungPid}; error: ${JSON.stringify(result.error ?? null)}`
+  );
+  check(
+    result.error?.type === 'error' &&
+      result.error.code === 'ATTACHMENT_UNREADABLE' &&
+      result.error.message.includes(`"${f.pdf.name}"`),
+    'the turn ends with an error naming the file'
+  );
+  check(took < 16_000, "inside core's 15 s read timeout");
+  check(received.length === 0, 'the provider received nothing');
+  // Killed at the hard stop; reaped a moment later.
+  let goneAfter = -1;
+  for (let waited = 0; hungPid !== undefined && waited <= 2_000; waited += 25) {
+    if (!pidAlive(hungPid)) {
+      goneAfter = waited;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  console.log(`    hung worker gone ${goneAfter} ms after the turn ended`);
+  check(goneAfter >= 0, 'the hung worker process is gone');
+  check(worst < 1_000, 'this process kept answering while the worker spun (no gap of a second)');
+
+  received.length = 0;
+  const next = await turn(agent.slug, userId, 'Here are two files.', [f.pdf, f.docx]);
+  check(!next.error, "the next turn's documents were read");
+  const leaks = leaked(received);
+  check(
+    received.length === 1 && leaks.length === 0,
+    `and reached the provider masked (${leaks.join(', ') || 'none'})`
+  );
+}
+
 async function main(): Promise<void> {
   const user = await prisma.user.findFirst({ select: { id: true } });
   if (!user) throw new Error('No user rows in the dev DB: seed one first.');
@@ -829,12 +946,15 @@ async function main(): Promise<void> {
     await switchOffRefuses(user.id, received);
     await switchOnSendsUnchecked(user.id, received);
     await switchOnUnderBlock(user.id, received);
+    await documentsInWorker(user.id, received);
+    await hangingDocument(user.id, received);
   } finally {
     await setMode(before.privacyMode);
     // A turn's reply embedding is fire-and-forget: let it settle first.
     await new Promise((r) => setTimeout(r, 500));
     await cleanUp();
     await closeOcrWorkers();
+    await setDocumentWorkerEntryForTests(null);
     console.log(`\n[cleanup] privacy mode restored (${before.privacyMode}); smoke rows removed`);
   }
 

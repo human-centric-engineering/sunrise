@@ -133,6 +133,36 @@ const nextConfig = {
       './node_modules/@tesseract.js-data/eng/package.json',
       './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
       './node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect}/**/*',
+      // Core's document worker (§129 t-1261): a child process started from a
+      // plain-JavaScript entry by path, which no `import` reaches, so the
+      // tracer never sees it or what it loads. The entry and its watchdog,
+      // then the libraries it imports from `node_modules`: pdf-parse's ESM
+      // build (the one the in-process parser loads) over pdfjs-dist's legacy
+      // build and its worker, the canvas polyfill and whichever platform
+      // binary is installed, and mammoth with its dependencies: the files the tracer
+      // finds, not whole packages (each route's trace lists every one, and
+      // a whole-package glob tripled the count). Without them the
+      // standalone output, the Docker image and a Vercel function read no
+      // PDF or DOCX (each is `unreadable`, and blocked where the mode
+      // protects). `tests/unit/next-config-document-worker-trace.test.ts`
+      // traces the entry and checks every file it loads is matched here.
+      './lib/privacy/media/document-worker{,-watchdog}.mjs',
+      './node_modules/pdf-parse/package.json',
+      './node_modules/pdf-parse/dist/pdf-parse/{esm/**/*.js,cjs/index.cjs}',
+      './node_modules/pdfjs-dist/package.json',
+      './node_modules/pdfjs-dist/build/pdf.worker.mjs',
+      './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+      './node_modules/@napi-rs/canvas/{package.json,*.js}',
+      './node_modules/@napi-rs/canvas-*/{package.json,*.node}',
+      './node_modules/{mammoth,jszip,lie,immediate,core-util-is,string_decoder,@xmldom/xmldom,xmlbuilder}/{package.json,lib/**/*.js}',
+      './node_modules/{lop,pako}/{package.json,index.js,lib/**/*.js}',
+      './node_modules/{base64-js,option,process-nextick-args,safe-buffer}/{package.json,index.js}',
+      './node_modules/dingbat-to-unicode/{package.json,dist/**/*.js}',
+      './node_modules/inherits/{package.json,inherits.js,inherits_browser.js}',
+      './node_modules/readable-stream/{package.json,readable.js,lib/**/*.js,node_modules/**/*.{js,json}}',
+      './node_modules/setimmediate/{package.json,setImmediate.js}',
+      './node_modules/underscore/{package.json,underscore-node.cjs,underscore-node-f.cjs,underscore-umd.js}',
+      './node_modules/util-deprecate/{package.json,node.js}',
     ],
   },
 

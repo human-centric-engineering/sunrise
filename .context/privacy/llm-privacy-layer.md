@@ -114,6 +114,14 @@ State these plainly in the admin UI and in `llm-providers.md`:
   `off` and `detect`, unmasked. A PDF with no text layer (a scan) is never
   read, and pages of a PDF that carry no text are left out of what is sent.
   See [Images and documents](#images-and-documents).
+- **An app's own media processor runs in the web process as written** (§129
+  t-1261). Core parses PDFs and DOCX files in a worker process with a time
+  limit, a heap limit and a bound on how many at once; an app's processor gets
+  none of that. The runner's timeout stops the wait, not the work, so a slow
+  or crashing reader of untrusted files holds or takes down the server. Core's
+  document worker bounds the heap only, not native memory or buffers, and OCR
+  runs in threads of the web process. See
+  [Where files are read](#where-files-are-read).
 
 ## How a call flows
 
@@ -1779,11 +1787,13 @@ nothing to flag it. The optional local model (§131) can score more subtly.
 
 ## Images and documents
 
-The binding spec for §129 (`f-attachment-privacy`), built in three tasks:
+The binding spec for §129 (`f-attachment-privacy`), built in four tasks:
 t-1257 (the slot, documents as text, the stage's guard), t-1258 (images read
-and painted over) and t-1259 (the agent's switch for files that cannot be
-read, and what people see). The owner's rulings of 16 Dec 2026 are marked as
-such; the Hub document `attachment-privacy-design` holds the agreed design.
+and painted over), t-1259 (the agent's switch for files that cannot be
+read, and what people see) and t-1261 (documents parsed in a worker process,
+with hard limits: [Where files are read](#where-files-are-read)). The owner's
+rulings of 16 Dec 2026 are marked as such; the Hub document
+`attachment-privacy-design` holds the agreed design.
 
 **The problem.** The stage masks and classifies `text` parts only. Before
 §129 a chat attachment went out as an `image` or `document` part in every
@@ -1867,12 +1877,12 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 
 ### Core's processor
 
-`core.media` (`lib/privacy/media/core-processor.ts`), in process, no network:
+`core.media` (`lib/privacy/media/core-processor.ts`), on this server, no network:
 
 | Media type                                           | Read by                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
-| `application/pdf`                                    | the knowledge parser's text layer (`parseDocument`)                 |
-| DOCX                                                 | the knowledge parser (`mammoth`, to markdown)                       |
+| `application/pdf`                                    | `pdf-parse`'s text layer, in a worker process; shaped by `shapePdf` |
+| DOCX                                                 | `mammoth`, to markdown, in a worker process; shaped by `shapeDocx`  |
 | `text/plain`, `text/csv`, `text/markdown`            | UTF-8, as uploaded                                                  |
 | `image/jpeg`, `image/png`, `image/gif`, `image/webp` | OCR, English (`readImage()`, `tesseract.js`; see [Images](#images)) |
 
@@ -1880,7 +1890,7 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
   before it is parsed by inflating each entry with zlib's `maxOutputLength`
   (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can
   lie; one whose ZIP directory cannot be followed is `corrupt`. The parser
-  inflates the whole archive in this process, and a chat file is untrusted.
+  inflates the whole archive, and a chat file is untrusted.
 - **A PDF with no text layer is unreadable** (`no_text_layer`; owner ruling 2:
   a scanned PDF counts as unreadable, and its pages are not turned into images
   and read). The test is the knowledge parser's own: no page with 50
@@ -1891,10 +1901,141 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 - Text, CSV and markdown are decoded as they are, not through the knowledge
   parsers, which restructure text for chunking: the model reads what was
   uploaded.
-- The parser is given a name made from the media type, never the upload's
-  name: it logs the name, and the name chooses the parser.
-- The parsers are imported on the first read, not with the registry, which
-  every provider call imports.
+- **Read exactly as the knowledge parsers read it.** The worker runs only the
+  libraries and hands back what they read; the knowledge parsers' own shaping
+  (`shapePdf`, `shapeDocx` in `lib/orchestration/knowledge/parsers/`, which
+  `parsePdf` and `parseDocx` call too) turns it into text in the web process.
+  The shaping is given a name made from the media type, never the upload's.
+- The worker pool and the shaping are imported on the first read, not with
+  the registry, which every provider call imports.
+
+### Where files are read
+
+t-1261. Where each kind of file is opened, and what bounds it. A chat file is
+chosen by whoever is chatting, an end user on the consumer chat and the embed
+widget, so opening it is treated as running untrusted input.
+
+| File                | Where it is opened                                                 | Time                                                 | Memory                                          | At once                   |
+| ------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| PDF, DOCX           | a **child process** (`document-worker.mjs`, `documents.ts`)        | 12 s once it has a worker, then killed (`SIGKILL`)   | 384 MB heap per worker (`--max-old-space-size`) | 2 workers, one file each  |
+| Image               | a **worker thread** of the web process (`ocr.ts`, `tesseract.js`)  | 12 s once it has a worker, then the worker is closed | not bounded (about 90 MB a worker)              | 2 workers, one image each |
+| Text, CSV, markdown | the request thread: decoded as UTF-8, not parsed                   | none needed                                          | the file, 5 MB at most                          | any                       |
+| An app's processor  | wherever the app runs it: **the web process, as the app wrote it** | the runner's timeout stops the wait, not the work    | not bounded                                     | not bounded               |
+
+So the web process holds at most two OCR worker threads and two document
+worker processes at once: four, besides itself.
+
+**Documents, in a child process.** The parsing libraries (`pdf-parse` over
+`pdfjs-dist` with the `@napi-rs/canvas` globals, and `mammoth`) run in a
+separate Node process started from a plain-JavaScript entry,
+`lib/privacy/media/document-worker.mjs`, and driven by
+`readDocumentInWorker()` in `lib/privacy/media/documents.ts`:
+
+- **The hard stop.** A parse gets 12 s once it has a worker
+  (`DOCUMENT_PARSE_TIMEOUT_MS`). At 12 s, or when its read is given up (core's
+  15 s media timeout, preparation's 75 s deadline, the turn abandoned), its
+  worker is killed with `SIGKILL`, never left running, and the file is
+  `unreadable` (`other`, "document timeout" or "aborted"), so under
+  `pseudonymise`, `redact` and `block` the turn ends naming the file unless
+  the agent's switch sends it unchecked. The 12 s sits inside the 15 s, which
+  also bounds the wait for a worker, so a kill comes no later than the runner
+  stops waiting; a kill is not refused by a parse stuck in native code, as
+  terminating a thread can be.
+- **Memory.** Each worker runs with its own `--max-old-space-size=384`, set on
+  its command line; the web process's `NODE_OPTIONS` is not passed on, so a
+  heap flag there does not replace it (it would for a worker thread: V8's
+  flags are per process). A parse that passes it ends that worker, not the
+  server, and the file is `too_large` ("memory limit"). **It bounds the
+  JavaScript heap only**: native memory (`@napi-rs/canvas`) and
+  `ArrayBuffer`s (pdfjs's decoded streams, the file's bytes) are outside it.
+  A worker holding more than 256 MB after a read is closed rather than kept
+  (`DOCUMENT_WORKER_RECYCLE_MB`): V8 keeps the heap a large file grew to.
+- **How many at once.** At most two workers across the process
+  (`MAX_DOCUMENT_WORKERS`), one file each. A further file waits, first come
+  first served, under its read's signal: the wait counts against core's 15 s
+  and preparation's 75 s, and a file still waiting at 15 s is `unreadable`.
+  Ten documents on each of several turns start at most two parses; real
+  files parse in well under a second, the densest 5 MB in about two.
+- **Kept, not started per file.** A worker starts on the first document and is
+  closed after 60 s without work (`DOCUMENT_IDLE_MS`). One that crashes, is
+  killed or exits is dropped and replaced by the next read. A file the
+  library cannot open (`corrupt`) leaves its worker running. The worker keeps
+  nothing between files.
+- **No orphans.** A parse that spins holds the worker's own thread, so it
+  could not hear the web process go. Each worker runs a watchdog thread
+  (`document-worker-watchdog.mjs`) that kills its own process once its parent
+  is no longer the process that started it, or once a file has parsed for 60 s
+  (`MAX_JOB_MS`, a backstop well past the 12 s): a web process killed mid-parse
+  leaves no worker spinning. An idle worker leaves when the web process does
+  (`disconnect`).
+- **What it can reach.** It is started with an empty environment (only
+  `NODE_ENV`), so a misbehaving parser finds none of the server's secrets in
+  its environment. It runs as the server's user, with the server's
+  filesystem and network: it is a crash and time boundary, not a sandbox.
+- **Text past 16 million characters** is `too_large`
+  (`MAX_WORKER_TEXT_CHARS`): the chat sends at most 100,000 of it, and the
+  text is copied to the web process to be shaped.
+- **A worker that cannot start** (its entry file or a library missing from a
+  build) fails its read, and the file is `unreadable`; the server keeps
+  answering. Its listeners are attached before it can emit anything, and a
+  missing entry file is found before a process starts. A library that will
+  not load (a build that left it out of the trace) is reported by the worker
+  as such: the read fails (`other`, "document failed") and the worker is
+  closed, and the log says `library did not load`, never that the user's
+  file was `corrupt`.
+- **Logged** by reason and error class only, with the worker's pid on start
+  and stop (`core.media: document worker started` / `stopped`, `why`:
+  `idle`, `recycled`, `timeout`, `aborted`, `out_of_memory`, `failed`).
+  Never the file or its text.
+
+Measured (Linux, Node 24, real files written by LibreOffice: an 857-page
+4.5 MB PDF and a 4.3 MB DOCX of 7.7 million characters; small files generated
+in code):
+
+| Measure                                             | In a worker process                                       | In the web process (before)                       |
+| --------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------- |
+| First PDF or DOCX, worker started                   | 0.3–0.4 s                                                 | about 1 s for the first PDF (loading `pdf-parse`) |
+| Small PDF or DOCX, warm                             | 5–13 ms                                                   | 3–12 ms                                           |
+| Dense 4.5 MB PDF                                    | 1.6–2.3 s                                                 | 1.4–2.2 s                                         |
+| Dense 4.3 MB DOCX                                   | 0.85–1.8 s                                                | 0.7–0.85 s                                        |
+| Worker heap, peak, dense files                      | 165–195 MB (fails at 128)                                 | —                                                 |
+| Worker resident memory                              | 130 MB idle; 340–520 MB after a dense file, then recycled | —                                                 |
+| Web process resident growth, both dense files twice | 159 → 287 MB                                              | 649 → 1,340 MB                                    |
+
+**Images, in a worker thread.** OCR stays as t-1258 built it ([Images](#images)):
+`tesseract.js` makes its own worker threads inside the library, so neither a
+heap limit nor a process boundary can be set on them without replacing how the
+library starts its worker. A runaway read is closed at 12 s; a crash in a
+thread that is native, or an engine that grows past the host's memory, can
+take the server. Merging the two pools is left for when the OCR worker is
+started by core itself.
+
+**An app's own processor is not isolated.** A processor an app registers with
+`registerMediaProcessor()` runs in the web process, on the request thread
+unless the app moves its own work elsewhere. The runner's timeout
+(`readMedia`, 15 s by default) stops _waiting_ for it and hands the file to
+the next processor; it does not stop the work. A synchronous parse holds every
+other request until it ends, and a crash or a memory blow-up in it takes the
+server. **An app that opens untrusted files should parse them off the request
+thread itself**: in a child process as core does (`documents.ts` is the
+pattern: a plain-JavaScript entry carried into the build with
+`outputFileTracingIncludes`, a heap flag, a kill at a time limit, and a bound
+on how many run at once), or in a service it calls, honouring `ctx.signal`.
+A processor that only calls a service and awaits it needs none of this.
+
+**The build.** The worker's entry is started by path, which no `import`
+reaches, so `outputFileTracingIncludes` in `next.config.js` (every route
+under `/api`) carries it and what it imports from `node_modules`:
+`pdf-parse`'s ESM build, `pdfjs-dist`'s legacy build and its worker, the
+canvas polyfill with whichever platform binary is installed, and `mammoth`
+with its dependencies. `tests/unit/next-config-document-worker-trace.test.ts`
+traces the entry with Next's own tracer and fails on any file not included.
+The entry is found from the working directory: the repository under
+`next dev`, `tsx` and vitest, the folder `server.js` runs from in the
+standalone output and the Docker image, the function's root on Vercel. **On
+Vercel** each function instance holds its own workers, their memory counts
+against the function's, and spawning `node` (`process.execPath`) must be
+allowed there; check one PDF and one DOCX on a preview.
 
 ### Preparation
 
@@ -2286,15 +2427,16 @@ policy at another provider refuses.
 
 ### Where to extend
 
-| Need                                            | Where                                                                                                 |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Read images another way, or in another language | An app's processor: `registerMediaProcessor()` in `lib/app/privacy-adapters.ts`                       |
-| Core's OCR                                      | `readImage()` in `lib/privacy/media/core-processor.ts`; workers in `lib/privacy/media/ocr.ts`         |
-| Paint an image and send it                      | `prepareImage` in `attachments.ts`; `paintImage()` in `lib/privacy/media/paint.ts`; mark it `checked` |
-| Run the detectors over text from a file         | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                                   |
-| Decide a file nothing could read                | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`                    |
-| Let a part through the guard                    | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                                      |
-| Add to the turn's privacy record                | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`                |
+| Need                                            | Where                                                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Read images another way, or in another language | An app's processor: `registerMediaProcessor()` in `lib/app/privacy-adapters.ts`                                                 |
+| Core's OCR                                      | `readImage()` in `lib/privacy/media/core-processor.ts`; workers in `lib/privacy/media/ocr.ts`                                   |
+| Core's document reading                         | `readWithParser()` in `core-processor.ts`; the worker pool in `lib/privacy/media/documents.ts`, its entry `document-worker.mjs` |
+| Paint an image and send it                      | `prepareImage` in `attachments.ts`; `paintImage()` in `lib/privacy/media/paint.ts`; mark it `checked`                           |
+| Run the detectors over text from a file         | `detectInAttachmentText(text, policy, signal)` — `privacy-stage.ts`                                                             |
+| Decide a file nothing could read                | `decideUnreadable({ mode, forwardedUntouched, sendUnchecked })` — `attachments.ts`                                              |
+| Let a part through the guard                    | `markPrepared(part, 'checked' \| 'unchecked')` — `media-mark.ts`                                                                |
+| Add to the turn's privacy record                | `recordPrivacyAttachments()` and `PrivacyTally` — `lib/orchestration/privacy/scope.ts`                                          |
 
 ## Testing
 
@@ -2340,8 +2482,21 @@ policy at another provider refuses.
   naming the scan; on, under `pseudonymise`, the scan reaches the provider
   byte for byte, the summary names it as sent unchecked, and no seeded value
   from the documents beside it is anywhere in the whole request; on, under
-  `block`, the scan is still refused. It runs at
-  `TENANCY_MODE=multi` for that last case.
+  `block`, the scan is still refused. Case 9 (t-1261): a PDF and a DOCX are
+  read by a worker process that is not the smoke's, and masked; a stand-in
+  worker whose parse never returns ends the turn naming the file at 12 s, the
+  worker process is gone, the smoke's own timer kept ticking, and the next
+  turn's documents are read. It runs at `TENANCY_MODE=multi` for case 6.
+- The document worker pool (`tests/unit/lib/privacy/media/documents.test.ts`,
+  `documents-survives.test.ts`, `core-processor-documents.test.ts`) runs real
+  child processes: stand-ins from `tests/fixtures/privacy/document-workers/`
+  that never return, throw, run out of heap, crash, cannot start or report
+  themselves left big, and the real worker. A harness killed mid-parse proves
+  the watchdog ends its spinning worker. A killed worker is checked gone
+  by its pid; the knowledge parsers' in-process entry points are made to
+  throw, so parsing in the web process again fails; a crash, a heap
+  overflow, a start failure and a spawn failure each run in a child harness
+  that must still answer afterwards.
 - The registry and runner tests (`tests/unit/lib/privacy/adapters/`) mock both
   the app seam and core's defaults: their subject is the registry and the
   runner, not core's detectors, which have their own tests.
