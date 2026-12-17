@@ -80,7 +80,7 @@ describe('documents: the real worker', () => {
       });
 
       expect(raw.kind).toBe('pdf');
-      expect(raw.kind === 'pdf' && raw.pages[0]?.text).toContain('Priya Shah');
+      expect(raw.kind === 'pdf' && raw.pages?.[0]?.text).toContain('Priya Shah');
       const [pid] = documentWorkerPids();
       expect(pid).toBeDefined();
       expect(pid).not.toBe(process.pid);
@@ -247,6 +247,40 @@ describe('documents: a worker that fails', () => {
       Object.defineProperty(process, 'execPath', { value: execPath, configurable: true });
     }
   });
+
+  it(
+    'fails the read, and closes the worker, when a parsing library would not load: the build, not the file',
+    async () => {
+      await setDocumentWorkerEntryForTests(standIn('load-fails.mjs'));
+      const failure = await failureOf(
+        readDocumentInWorker('docx', makeDocx(['x']), { signal: never(), timeoutMs: 20_000 })
+      );
+
+      expect(failure.reason).toBe('failed');
+      expect(failure.errorName).toBe('library did not load');
+      expect(documentWorkerCount()).toBe(0);
+    },
+    SLOW
+  );
+
+  it(
+    'starts a fresh worker when the kept one died while idle',
+    async () => {
+      await readDocumentInWorker('pdf', makePdf([LINES]), { signal: never(), timeoutMs: 20_000 });
+      const [pid] = documentWorkerPids();
+      process.kill(pid, 'SIGKILL');
+      expect(await goneWithin(pid, 5_000)).toBe(true);
+
+      const next = await readDocumentInWorker('pdf', makePdf([LINES]), {
+        signal: never(),
+        timeoutMs: 20_000,
+      });
+
+      expect(next.kind).toBe('pdf');
+      expect(documentWorkerPids()).not.toContain(pid);
+    },
+    SLOW
+  );
 
   it('fails the read, without a process, when the entry file is missing', async () => {
     await setDocumentWorkerEntryForTests(path.join(FIXTURES, 'no-such-worker.mjs'));

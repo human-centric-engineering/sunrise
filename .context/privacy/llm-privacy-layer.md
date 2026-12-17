@@ -1978,7 +1978,11 @@ separate Node process started from a plain-JavaScript entry,
 - **A worker that cannot start** (its entry file or a library missing from a
   build) fails its read, and the file is `unreadable`; the server keeps
   answering. Its listeners are attached before it can emit anything, and a
-  missing entry file is found before a process starts.
+  missing entry file is found before a process starts. A library that will
+  not load (a build that left it out of the trace) is reported by the worker
+  as such: the read fails (`other`, "document failed") and the worker is
+  closed, and the log says `library did not load`, never that the user's
+  file was `corrupt`.
 - **Logged** by reason and error class only, with the worker's pid on start
   and stop (`core.media: document worker started` / `stopped`, `why`:
   `idle`, `recycled`, `timeout`, `aborted`, `out_of_memory`, `failed`).

@@ -126,8 +126,11 @@ const rawPdfSchema = z.object({
   // Whatever the PDF's info dictionary held: `shapePdf` reads them only as strings.
   info: z.object({ Title: z.unknown().optional(), Author: z.unknown().optional() }),
   total: z.number().optional(),
-  text: z.string(),
-  pages: z.array(z.object({ num: z.number(), text: z.string() })),
+  // Optional as `pdf-parse`'s result is to `shapePdf` (`PdfExtract`), which
+  // numbers a page by its place, empties a missing text, and splits the
+  // joined text when there are no pages.
+  text: z.string().optional(),
+  pages: z.array(z.object({ num: z.number().optional(), text: z.string().optional() })).optional(),
 });
 
 /** What a worker hands back for a DOCX: `mammoth`'s markdown and its messages. */
@@ -149,6 +152,8 @@ const replySchema = z.union([
     rssMb: z.number(),
     ok: z.literal(false),
     tooLarge: z.boolean(),
+    /** A library would not load: the build, not the file. */
+    loadFailed: z.boolean().optional(),
     errorName: z.string(),
   }),
 ]);
@@ -190,6 +195,10 @@ export function documentWorkerEntry(): string {
 export async function setDocumentWorkerEntryForTests(entry: string | null): Promise<void> {
   entryOverride = entry;
   await closeDocumentWorkers();
+}
+
+function alive(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null && child.connected;
 }
 
 /** Kill the worker and resolve once it has gone (at once when it already has). */
@@ -279,14 +288,13 @@ function spawn(entry: string): Slot {
   child.on('error', (err: unknown) =>
     reject(new DocumentReadFailedError('failed', err instanceof Error ? err.name : typeof err))
   );
-  child.on('exit', (code, signal) => {
-    // stderr may still hold V8's last words: let it drain first.
-    setImmediate(() =>
-      reject(
-        new DocumentReadFailedError(
-          outOfMemory ? 'out_of_memory' : 'failed',
-          signal ? `exit ${signal}` : `exit ${String(code)}`
-        )
+  // `close`, not `exit`: only once its stdio has closed has V8's last word
+  // on stderr (the heap limit) been read.
+  child.on('close', (code, signal) => {
+    reject(
+      new DocumentReadFailedError(
+        outOfMemory ? 'out_of_memory' : 'failed',
+        signal ? `exit ${signal}` : `exit ${String(code)}`
       )
     );
   });
@@ -306,6 +314,9 @@ function spawn(entry: string): Slot {
 async function acquire(signal: AbortSignal): Promise<Slot> {
   for (;;) {
     if (signal.aborted) throw new DocumentReadFailedError('aborted');
+    // A worker that has gone but whose `close` has not yet dropped it is
+    // closed here, not handed out.
+    for (const s of slots.filter((s) => !s.busy && !alive(s.child))) void close(s, 'gone');
     const free = slots.find((s) => !s.busy);
     if (free) {
       free.busy = true;
@@ -386,6 +397,11 @@ export async function readDocumentInWorker(
     const message = await Promise.race([replied, stopped, slot.died, sent.then(() => replied)]);
     const reply = replySchema.safeParse(message);
     if (!reply.success) throw new DocumentReadFailedError('failed', 'malformed reply');
+    if (!reply.data.ok && reply.data.loadFailed) {
+      // Not the user's file: the worker cannot read any. Closed, so the next
+      // read tries a fresh one, and logged as a failure, never as `corrupt`.
+      throw new DocumentReadFailedError('failed', 'library did not load');
+    }
     if (!reply.data.ok) {
       release(slot, reply.data.rssMb);
       throw new DocumentReadFailedError(
