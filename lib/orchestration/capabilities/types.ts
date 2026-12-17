@@ -6,6 +6,7 @@
  */
 
 import type { ZodType } from 'zod';
+import type { ToolNarrowingPerson } from '@/lib/orchestration/chat/tool-narrowing';
 
 /**
  * Uniform result shape returned by every capability execution. The
@@ -158,6 +159,15 @@ export interface CapabilityContext {
    * dispatcher; absent when a caller constructs a context directly.
    */
   isEnabled?: boolean;
+  /**
+   * The person a chat turn was for, when this dispatch is part of one or of a
+   * workflow one started (t-1266). Set by the chat handler, and by the
+   * `agent_call` / `tool_call` executors of a run that carries one. Read by
+   * `run_workflow`, which saves it on the run it starts so that run's steps
+   * are narrowed by the tool-narrowing seam for the same person. Absent on any
+   * other dispatch: a run started without it is not narrowed.
+   */
+  toolNarrowing?: ToolNarrowingPerson;
 }
 
 /**

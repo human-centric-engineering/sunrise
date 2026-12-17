@@ -86,6 +86,10 @@ import {
 } from '@/lib/validations/orchestration';
 import { resolvePersistedScope } from '@/lib/orchestration/scope';
 import {
+  readPersistedToolNarrowing,
+  type WorkflowToolNarrowing,
+} from '@/lib/orchestration/chat/tool-narrowing';
+import {
   WorkflowStatus,
   type ExecutionEvent,
   type ExecutionTraceEntry,
@@ -235,6 +239,15 @@ export interface ExecuteOptions {
    * Core names no keys; undefined leaves behaviour unchanged.
    */
   scope?: Record<string, string>;
+  /**
+   * The person a chat turn was for, when `run_workflow` starts this run from
+   * chat (t-1266). Saved on `AiWorkflowExecution.toolNarrowing` and read back
+   * on resume, so each step's tools are narrowed for that person by the
+   * tool-narrowing seam. Fresh runs only, like `scope`: a resume never takes
+   * it from the caller. Set only by `run_workflow`; leave it out everywhere
+   * else (schedules, webhooks, admin runs and reruns are not narrowed).
+   */
+  toolNarrowing?: WorkflowToolNarrowing;
   /**
    * Optional subscriber that receives every event in addition to the
    * AsyncIterable. Useful for tapping events without consuming the
@@ -2427,12 +2440,18 @@ export class OrchestrationEngine {
       // scope here would let a paused run be re-scoped mid-flight. A malformed
       // payload is dropped (run continues unscoped) rather than failing resume.
       const resumeScope = resolvePersistedScope(row.scope, { executionId: row.id }, baseLogger);
+      // The run's tool narrowing, likewise pinned at creation and never taken
+      // from the caller on resume (t-1266). Unlike scope, an unreadable value
+      // is not dropped: dropping it would offer the full tool list, so it
+      // narrows every step to none instead.
+      const resumeNarrowing = readPersistedToolNarrowing(row.toolNarrowing, row.id, baseLogger);
       const ctx = createContext({
         executionId: row.id,
         workflowId: workflow.id,
         userId: options.userId,
         inputData,
         ...(resumeScope ? { scope: resumeScope } : {}),
+        ...(resumeNarrowing !== undefined ? { toolNarrowing: resumeNarrowing } : {}),
         defaultErrorStrategy: workflow.definition.errorStrategy,
         budgetLimitUsd: row.budgetLimitUsd ?? options.budgetLimitUsd,
         signal: options.signal,
@@ -2596,6 +2615,11 @@ export class OrchestrationEngine {
         status: WorkflowStatus.RUNNING,
         inputData: inputData as unknown as Prisma.InputJsonValue,
         ...(options.scope ? { scope: options.scope } : {}),
+        ...(options.toolNarrowing
+          ? {
+              toolNarrowing: options.toolNarrowing as unknown as Prisma.InputJsonValue,
+            }
+          : {}),
         executionTrace: [],
         totalTokensUsed: 0,
         totalCostUsd: 0,
@@ -2613,6 +2637,7 @@ export class OrchestrationEngine {
       userId: options.userId,
       inputData,
       ...(options.scope ? { scope: options.scope } : {}),
+      ...(options.toolNarrowing ? { toolNarrowing: options.toolNarrowing } : {}),
       defaultErrorStrategy: workflow.definition.errorStrategy,
       budgetLimitUsd: options.budgetLimitUsd,
       signal: options.signal,

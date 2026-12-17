@@ -21,6 +21,9 @@ const {
   narrowOfferedTools,
   __resetToolNarrowersForTests,
   TOOL_NARROWER_TIMEOUT_MS,
+  narrowWorkflowStepTools,
+  readPersistedToolNarrowing,
+  narrowingPersonOf,
 } = await import('@/lib/orchestration/chat/tool-narrowing');
 
 const loggerError = logger.error as ReturnType<typeof vi.fn>;
@@ -158,5 +161,130 @@ describe('narrowOfferedTools', () => {
       'tool-narrowing: app init failed earlier — offering no tools',
       expect.objectContaining({ agentId: 'agent-1' })
     );
+  });
+});
+
+describe('a workflow started from chat (t-1266)', () => {
+  const run = {
+    userId: 'u1',
+    conversationId: 'c1',
+    contextType: 'order',
+    contextId: 'o-9',
+    scope: { module: 'billing' },
+    startedBy: { agentId: 'agent-chat', agentSlug: 'front-desk' },
+    workflowSlug: 'refund-flow',
+  };
+  const step = { executionId: 'exec-1', stepId: 'lookup' };
+
+  describe('narrowWorkflowStepTools', () => {
+    it('returns the same list for a run not started from chat, without asking a narrower', async () => {
+      const narrower = vi.fn(() => []);
+      registerToolNarrower('roles', narrower);
+
+      const result = await narrowWorkflowStepTools(defs, undefined, step);
+
+      expect(result).toBe(defs);
+      expect(narrower).not.toHaveBeenCalled();
+    });
+
+    it('asks the narrowers for the saved person, as the step agent, with the workflow set', async () => {
+      const narrower = vi.fn(() => ['search']);
+      registerToolNarrower('roles', narrower);
+
+      const result = await narrowWorkflowStepTools(defs, run, {
+        ...step,
+        agent: { id: 'agent-step', slug: 'researcher' },
+      });
+
+      expect(names(result)).toEqual(['search']);
+      expect(narrower).toHaveBeenCalledWith({
+        agentId: 'agent-step',
+        agentSlug: 'researcher',
+        userId: 'u1',
+        conversationId: 'c1',
+        contextType: 'order',
+        contextId: 'o-9',
+        scope: { module: 'billing' },
+        offered: ['search', 'refund', 'escalate'],
+        workflow: { slug: 'refund-flow', executionId: 'exec-1', stepId: 'lookup' },
+      });
+    });
+
+    it('asks as the agent that started the run when the step has no agent', async () => {
+      const narrower = vi.fn(() => ['refund']);
+      registerToolNarrower('roles', narrower);
+
+      await narrowWorkflowStepTools([{ name: 'refund' }], run, step);
+
+      expect(narrower).toHaveBeenCalledWith(
+        expect.objectContaining({ agentId: 'agent-chat', agentSlug: 'front-desk' })
+      );
+    });
+
+    it('passes an embed visitor on as one', async () => {
+      const narrower = vi.fn(() => ['search']);
+      registerToolNarrower('roles', narrower);
+
+      await narrowWorkflowStepTools(
+        defs,
+        { ...run, userId: 'embed_abc', embedVisitorId: 'embed_abc' },
+        step
+      );
+
+      expect(narrower).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'embed_abc', embedVisitorId: 'embed_abc' })
+      );
+    });
+
+    it('offers no tools and logs the step when a narrower throws', async () => {
+      registerToolNarrower('roles', () => {
+        throw new Error('role lookup down');
+      });
+
+      expect(await narrowWorkflowStepTools(defs, run, step)).toEqual([]);
+      expect(loggerError).toHaveBeenCalledWith(
+        expect.stringContaining('narrower failed'),
+        expect.objectContaining({ executionId: 'exec-1', stepId: 'lookup' })
+      );
+    });
+
+    it('offers no tools when the saved narrowing was unreadable, even with nothing registered', async () => {
+      expect(await narrowWorkflowStepTools(defs, 'unreadable', step)).toEqual([]);
+      expect(loggerError).toHaveBeenCalledWith(
+        expect.stringContaining('unreadable'),
+        expect.objectContaining({ executionId: 'exec-1', stepId: 'lookup' })
+      );
+    });
+  });
+
+  describe('readPersistedToolNarrowing', () => {
+    it('reads no value as a run not started from chat', () => {
+      expect(readPersistedToolNarrowing(null, 'exec-1')).toBeUndefined();
+      expect(readPersistedToolNarrowing(undefined, 'exec-1')).toBeUndefined();
+    });
+
+    it('reads a saved value back as it was written', () => {
+      expect(readPersistedToolNarrowing(JSON.parse(JSON.stringify(run)), 'exec-1')).toEqual(run);
+    });
+
+    it('reads a malformed value as unreadable and logs it, never as un-narrowed', () => {
+      expect(readPersistedToolNarrowing({ userId: 'u1' }, 'exec-1')).toBe('unreadable');
+      expect(readPersistedToolNarrowing({ ...run, extra: 1 }, 'exec-1')).toBe('unreadable');
+      expect(readPersistedToolNarrowing('u1', 'exec-1')).toBe('unreadable');
+      expect(loggerError).toHaveBeenCalledWith(
+        expect.stringContaining('malformed'),
+        expect.objectContaining({ executionId: 'exec-1' })
+      );
+    });
+  });
+
+  it('narrowingPersonOf leaves out the run’s slug and starting agent', () => {
+    expect(narrowingPersonOf(run)).toEqual({
+      userId: 'u1',
+      conversationId: 'c1',
+      contextType: 'order',
+      contextId: 'o-9',
+      scope: { module: 'billing' },
+    });
   });
 });

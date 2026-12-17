@@ -2948,6 +2948,18 @@ export class StreamingChatHandler {
           // dispatcher merges this under its own `slug`/`success` regardless
           // (#600).
           ...(request.costLogMetadata ? { costLogMetadata: request.costLogMetadata } : {}),
+          // The person this turn is for, so a workflow `run_workflow` starts is
+          // narrowed for them too (t-1266). Same fields the turn's own
+          // narrowing used above.
+          toolNarrowing: {
+            userId: request.userId,
+            ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
+            conversationId: conversation.id,
+            ...(request.contextType !== undefined ? { contextType: request.contextType } : {}),
+            ...(request.contextId !== undefined ? { contextId: request.contextId } : {}),
+            ...(request.scope ? { scope: request.scope } : {}),
+            startedBy: { agentId: agent.id, agentSlug: agent.slug },
+          },
         };
 
         if (toolCallArray.length === 1) {

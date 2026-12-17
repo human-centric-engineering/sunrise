@@ -917,6 +917,133 @@ describe('OrchestrationEngine', () => {
     });
   });
 
+  // ─── Tool narrowing for a run started from chat (t-1266) ─────────────
+
+  describe('tool narrowing carrier', () => {
+    const narrowing = {
+      userId: USER_ID,
+      conversationId: 'conv-1',
+      startedBy: { agentId: 'agent-chat', agentSlug: 'front-desk' },
+      workflowSlug: 'refund-flow',
+    };
+
+    function pausedRow(toolNarrowing: unknown) {
+      return {
+        id: 'exec_narrow',
+        workflowId: 'wf_test',
+        userId: USER_ID,
+        status: 'paused_for_approval',
+        inputData: {},
+        scope: null,
+        toolNarrowing,
+        executionTrace: [
+          {
+            stepId: 'a',
+            stepType: 'llm_call',
+            label: 'A',
+            status: 'completed',
+            output: 'out:a',
+            tokensUsed: 5,
+            costUsd: 0.01,
+            startedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            durationMs: 10,
+          },
+        ],
+        totalTokensUsed: 5,
+        totalCostUsd: 0.01,
+        budgetLimitUsd: null,
+        currentStep: 'a',
+        startedAt: new Date(),
+        completedAt: null,
+        outputData: null,
+        errorMessage: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    }
+
+    it('saves options.toolNarrowing on the created row and hands it to the steps', async () => {
+      let seen: unknown;
+      registerStepType('llm_call', async (_step, ctx) => {
+        seen = ctx.toolNarrowing;
+        return { output: 'x', tokensUsed: 1, costUsd: 0 };
+      });
+
+      const engine = new OrchestrationEngine();
+      await collect(engine, makeWorkflow(linearDefinition()), {
+        userId: USER_ID,
+        toolNarrowing: narrowing,
+      });
+
+      expect(prisma.aiWorkflowExecution.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ toolNarrowing: narrowing }),
+        })
+      );
+      expect(seen).toEqual(narrowing);
+    });
+
+    it('leaves a run not started from chat without one', async () => {
+      let seen: unknown = 'unset';
+      registerStepType('llm_call', async (_step, ctx) => {
+        seen = ctx.toolNarrowing;
+        return { output: 'x', tokensUsed: 1, costUsd: 0 };
+      });
+
+      const engine = new OrchestrationEngine();
+      await collect(engine, makeWorkflow(linearDefinition()), { userId: USER_ID });
+
+      const createArg = vi.mocked(prisma.aiWorkflowExecution.create).mock.calls[0][0];
+      expect(createArg.data).not.toHaveProperty('toolNarrowing');
+      expect(seen).toBeUndefined();
+    });
+
+    it('reads the saved narrowing back when an approval pause resumes', async () => {
+      let seen: unknown;
+      registerStepType('llm_call', async (_step, ctx) => {
+        seen = ctx.toolNarrowing;
+        return { output: 'out:b', tokensUsed: 5, costUsd: 0.01 };
+      });
+      vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue(
+        pausedRow(narrowing) as never
+      );
+
+      const engine = new OrchestrationEngine();
+      // The approval route resumes with no narrowing of its own; it must not
+      // be able to drop or replace the saved one.
+      await collect(engine, makeWorkflow(linearDefinition()), {
+        userId: USER_ID,
+        resumeFromExecutionId: 'exec_narrow',
+      });
+
+      expect(seen).toEqual(narrowing);
+    });
+
+    it('marks a malformed saved narrowing unreadable on resume, never un-narrowed', async () => {
+      let seen: unknown;
+      registerStepType('llm_call', async (_step, ctx) => {
+        seen = ctx.toolNarrowing;
+        return { output: 'out:b', tokensUsed: 5, costUsd: 0.01 };
+      });
+      vi.mocked(prisma.aiWorkflowExecution.findUnique).mockResolvedValue(
+        pausedRow({ userId: USER_ID }) as never
+      );
+
+      const engine = new OrchestrationEngine();
+      await collect(engine, makeWorkflow(linearDefinition()), {
+        userId: USER_ID,
+        resumeFromExecutionId: 'exec_narrow',
+      });
+
+      expect(seen).toBe('unreadable');
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('malformed'),
+        expect.objectContaining({ executionId: 'exec_narrow' })
+      );
+    });
+  });
+
   // ─── AbortSignal ───────────────────────────────────────────────────
 
   it('aborts execution when signal is already aborted', async () => {

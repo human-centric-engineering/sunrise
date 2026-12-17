@@ -12199,3 +12199,81 @@ describe("a capability's stored result (t-1265)", () => {
     expect(sent.some((m) => String(m.content).includes('ada@example.com'))).toBe(false);
   });
 });
+
+describe('the person a turn is for, handed to dispatch (t-1266)', () => {
+  beforeEach(() => {
+    // See the note in the stored-result suite above.
+    (buildContext as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+  });
+
+  function providerCallingRunWorkflow() {
+    return mockProvider([
+      [
+        {
+          type: 'tool_call',
+          toolCall: { id: 'tc1', name: 'run_workflow', arguments: { workflowSlug: 'refund-flow' } },
+        },
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 2 }, finishReason: 'tool_use' },
+      ],
+      [
+        { type: 'text', content: 'Started.' },
+        { type: 'done', usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop' },
+      ],
+    ]);
+  }
+
+  it('sets toolNarrowing to the turn’s person and agent, so a workflow it starts is narrowed for them', async () => {
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerCallingRunWorkflow(),
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: {},
+    });
+
+    await collect(
+      streamChat({
+        ...baseRequest,
+        contextType: 'order',
+        contextId: 'o-9',
+        scope: { module: 'billing' },
+      })
+    );
+
+    expect(capabilityDispatcher.dispatch).toHaveBeenCalledWith(
+      'run_workflow',
+      { workflowSlug: 'refund-flow' },
+      expect.objectContaining({
+        toolNarrowing: {
+          userId: 'u1',
+          conversationId: 'conv-1',
+          contextType: 'order',
+          contextId: 'o-9',
+          scope: { module: 'billing' },
+          startedBy: { agentId: 'agent-1', agentSlug: 'helper' },
+        },
+      })
+    );
+  });
+
+  it('marks an embed visitor as one', async () => {
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerCallingRunWorkflow(),
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: {},
+    });
+
+    await collect(streamChat({ ...baseRequest, userId: 'embed_abc123' }));
+
+    const dispatchCtx = (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mock
+      .calls[0]?.[2] as { toolNarrowing?: Record<string, unknown> };
+    expect(dispatchCtx.toolNarrowing).toMatchObject({
+      userId: 'embed_abc123',
+      embedVisitorId: 'embed_abc123',
+    });
+  });
+});
