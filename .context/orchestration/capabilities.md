@@ -413,6 +413,11 @@ export abstract class BaseCapability<TArgs = unknown, TData = unknown> {
     args: TArgs,
     result: CapabilityResult<TData>
   ): { args: unknown; resultPreview: string };
+  /**
+   * The copy of a result the chat conversation and evaluation log keep.
+   * Default = the result unchanged. The model still gets the full result.
+   */
+  storedResult(args: TArgs, result: CapabilityResult<TData>): unknown;
 
   protected success<T extends TData>(
     data: T,
