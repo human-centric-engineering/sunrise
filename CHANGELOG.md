@@ -26,9 +26,11 @@ release process.
   A narrower is handed the turn (agent, person, context, scope hint, the bound
   tool names) and returns the names to keep. It can only take tools away, and
   the narrowed list is also what dispatch accepts. It fails closed: a narrower
-  that throws leaves that turn with no tools, and an init that throws leaves
-  every turn with no tools until fixed. With nothing registered, nothing
-  changes. Guide: `.context/orchestration/chat.md`.
+  that throws or takes over 5 seconds leaves that turn with no tools, and an
+  init that throws leaves every turn with no tools until fixed. With nothing
+  registered, nothing changes. Only chat is narrowed: a workflow started with
+  `run_workflow` offers its agents their full bound list, so withhold
+  `run_workflow` too. Guide: `.context/orchestration/chat.md`.
 - **Admin page parts** (sunrise#1444): `PageHeader`, `SectionCard`, `TableCard`,
   `SettingsRow` and `Note` in `components/admin/page-parts/`, for a fork's admin
   pages as well as Sunrise's. A page header has no title of its own (the header
