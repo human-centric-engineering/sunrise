@@ -207,20 +207,36 @@ describe('the painted boxes', () => {
         }
         return colours;
       };
-      const seededWords = new Set(SEEDED.flatMap((v) => v.split(' ')));
+      // Each seeded value's words, and every run of neighbours joined: where
+      // the font sets its spaces narrow (macOS's default sans-serif, used
+      // when DejaVu Sans is absent) the engine reads "15 36" as "1536".
+      const seededRuns = new Set(
+        SEEDED.flatMap((v) => {
+          const parts = v.split(' ');
+          const runs: string[] = [];
+          for (let i = 0; i < parts.length; i++) {
+            for (let j = i + 1; j <= parts.length; j++) runs.push(parts.slice(i, j).join(''));
+          }
+          return runs;
+        })
+      );
+      const seededChars = SEEDED.join('').replaceAll(' ', '').length;
       const black = `${PAINT_COLOUR.r},${PAINT_COLOUR.g},${PAINT_COLOUR.b}`;
-      let checkedSeeded = 0;
+      let checkedChars = 0;
       for (const word of original.words) {
         const colours = coloursIn(word.box);
-        if (seededWords.has(word.text)) {
-          checkedSeeded++;
+        if (seededRuns.has(word.text)) {
+          checkedChars += word.text.length;
           expect([...colours]).toEqual([black]);
         } else if ((PAYSLIP_PLAIN as readonly string[]).includes(word.text)) {
           // Still ink on paper: more than one colour.
           expect(colours.size).toBeGreaterThan(1);
         }
       }
-      expect(checkedSeeded).toBeGreaterThanOrEqual(seededWords.size - 1);
+      // By characters, not words, so how the engine splits a value does not
+      // matter: all but one short word's worth must have been found and
+      // checked black (the email address alone is 28 of the 63).
+      expect(checkedChars).toBeGreaterThanOrEqual(seededChars - 8);
     },
     SLOW
   );
