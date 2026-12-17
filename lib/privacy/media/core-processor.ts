@@ -1,12 +1,13 @@
 /**
  * `core.media` — Sunrise's own media processor (§129).
  *
- * Reads a chat attachment in this process and sends it nowhere: a PDF's text
- * layer and a DOCX through the knowledge parsers (`parseDocument`), plain
- * text, CSV and markdown by decoding them as UTF-8, exactly as the provider
- * adapters used to send them. It only reads: what is done with the text
- * (detecting, masking, refusing) is core's privacy stage, through
- * `lib/orchestration/privacy/attachments.ts`.
+ * Reads a chat attachment on this server and sends it nowhere: a PDF's text
+ * layer and a DOCX with the knowledge parsers' libraries in a worker thread
+ * (`documents.ts`: a hard time limit, a heap limit, two at once, t-1261),
+ * shaped as `parseDocument` shapes them; plain text, CSV and markdown by
+ * decoding them as UTF-8, exactly as the provider adapters used to send them.
+ * It only reads: what is done with the text (detecting, masking, refusing) is
+ * core's privacy stage, through `lib/orchestration/privacy/attachments.ts`.
  *
  * **A PDF with no text layer is unreadable** (owner ruling 2, 16 Dec 2026):
  * its pages are not turned into images and read. A PDF with a text layer
@@ -19,9 +20,9 @@
  * languages, or scanned PDFs, registers its own processor for those types
  * (`registerMediaProcessor()`), and it is asked before this one.
  *
- * The parsers, `sharp` and the OCR engine are imported when a file is first
- * read, not with the registry: the PDF parser loads `pdf-parse` and a canvas,
- * and the registry is imported by every provider call.
+ * The document worker's pool, the parsers' shaping, `sharp` and the OCR
+ * engine are imported when a file is first read, not with the registry: the
+ * registry is imported by every provider call.
  *
  * @see .context/privacy/llm-privacy-layer.md — *Images and documents*
  */
@@ -31,6 +32,7 @@ import type {
   MediaReadContext,
   MediaReadResult,
 } from '@/lib/privacy/adapters/types';
+import type { DocumentReadFailure } from '@/lib/privacy/media/documents';
 import { measureZip } from '@/lib/privacy/media/zip-limit';
 
 export const CORE_MEDIA_PROCESSOR_ID = 'core.media';
@@ -65,23 +67,61 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-async function readWithParser(input: MediaInput): Promise<MediaReadResult> {
+/** How a failure in the document worker reads as an unreadable file. */
+function unreadableDocument(err: {
+  reason: DocumentReadFailure;
+  errorName?: string;
+}): MediaReadResult {
+  switch (err.reason) {
+    case 'threw':
+      // The library could not open it, as when it was parsed in process.
+      return unreadable('corrupt', err.errorName);
+    case 'too_large':
+      return unreadable('too_large', 'text too large');
+    case 'out_of_memory':
+      return unreadable('too_large', 'memory limit');
+    default:
+      return unreadable('other', `document ${err.reason}`);
+  }
+}
+
+/**
+ * Read a PDF or DOCX: the library runs in a worker thread
+ * (`lib/privacy/media/documents.ts`), never on the request thread, under a
+ * hard time limit and a heap limit; what it read is shaped here by the
+ * knowledge parsers' own `shapePdf` and `shapeDocx`, so the text is what
+ * `parseDocument` gave when it ran in process.
+ */
+async function readWithParser(input: MediaInput, ctx: MediaReadContext): Promise<MediaReadResult> {
   if (input.mediaType === DOCX) {
     const measured = measureZip(asBuffer(input.bytes), MAX_DOCX_INFLATED_BYTES);
     if (measured.kind === 'too_large') return { kind: 'unreadable', reason: 'too_large' };
     if (measured.kind === 'unreadable') return { kind: 'unreadable', reason: 'corrupt' };
   }
-  const { parseDocument } = await import('@/lib/orchestration/knowledge/parsers');
+  const [
+    { readDocumentInWorker, DocumentReadFailedError, DOCUMENT_PARSE_TIMEOUT_MS },
+    { shapePdf },
+    { shapeDocx },
+  ] = await Promise.all([
+    import('@/lib/privacy/media/documents'),
+    import('@/lib/orchestration/knowledge/parsers/pdf-parser'),
+    import('@/lib/orchestration/knowledge/parsers/docx-parser'),
+  ]);
   let parsed;
   try {
-    // Never the upload's own name: it is the user's, and the parser logs it.
-    parsed = await parseDocument(asBuffer(input.bytes), PARSER_NAME[input.mediaType]);
+    const raw = await readDocumentInWorker(input.mediaType === PDF ? 'pdf' : 'docx', input.bytes, {
+      signal: ctx.signal,
+      timeoutMs: DOCUMENT_PARSE_TIMEOUT_MS,
+    });
+    // Never the upload's own name: it is the user's.
+    parsed =
+      raw.kind === 'pdf'
+        ? shapePdf(raw, PARSER_NAME[PDF])
+        : shapeDocx({ value: raw.markdown, messages: raw.messages }, PARSER_NAME[DOCX]);
   } catch (err) {
-    return {
-      kind: 'unreadable',
-      reason: 'corrupt',
-      detail: err instanceof Error ? err.name : typeof err,
-    };
+    if (err instanceof DocumentReadFailedError) return unreadableDocument(err);
+    // Shaping threw: as when the parser threw in process.
+    return unreadable('corrupt', err instanceof Error ? err.name : typeof err);
   }
   const text = parsed.fullText.trim();
   if (input.mediaType !== PDF) return { kind: 'document', text };
@@ -221,7 +261,7 @@ export function coreMediaProcessor(): MediaProcessor {
           text: asBuffer(input.bytes).toString('utf-8'),
         });
       }
-      if (input.mediaType === PDF || input.mediaType === DOCX) return readWithParser(input);
+      if (input.mediaType === PDF || input.mediaType === DOCX) return readWithParser(input, ctx);
       return Promise.resolve({ kind: 'unreadable', reason: 'unsupported' });
     },
   };

@@ -130,12 +130,12 @@ interface PageEntry {
   text: string;
 }
 
-interface RawPageResult {
+export interface RawPageResult {
   num?: number;
   text?: string;
 }
 
-interface RawPageTableResult {
+export interface RawPageTableResult {
   num: number;
   tables: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>>;
 }
@@ -410,8 +410,6 @@ export async function parsePdf(
   fileName: string,
   opts: ParsePdfOptions = {}
 ): Promise<ParsedDocument> {
-  const warnings: string[] = [];
-
   const { PDFParse } = await loadPdfParse();
   const parser = new PDFParse({ data: buffer });
   // Must NOT run getText and getInfo via Promise.all: both call
@@ -425,22 +423,64 @@ export async function parsePdf(
   const infoResult = await parser.getInfo();
   const textResult = await parser.getText();
 
+  let pageTables: ReadonlyArray<RawPageTableResult> | undefined;
+  if (opts.extractTables) {
+    const tableResult = await parser.getTable();
+    pageTables = tableResult.pages ?? [];
+  }
+
+  return shapePdf(
+    {
+      info: infoResult.info as Record<string, unknown> | undefined,
+      total: infoResult.total,
+      text: textResult.text,
+      pages: textResult.pages,
+    },
+    fileName,
+    pageTables
+  );
+}
+
+/** What `pdf-parse` read from a PDF, before {@link shapePdf} turns it into a document. */
+export interface PdfExtract {
+  /** The document's info dictionary (`getInfo().info`): `Title` and `Author` are read. */
+  info?: Record<string, unknown>;
+  /** The page count (`getInfo().total`). */
+  total?: number;
+  /** The joined text (`getText().text`). */
+  text?: string;
+  /** Each page's text (`getText().pages`). */
+  pages?: ReadonlyArray<RawPageResult>;
+}
+
+/**
+ * Shape what `pdf-parse` read into a {@link ParsedDocument}: page entries,
+ * tables when given, running headers and footers stripped, per-page
+ * diagnostics and the scanned-page warnings. No I/O and no library: core's
+ * media processor reads a chat attachment's PDF in a worker thread and shapes
+ * it here (§129 t-1261), so it reads exactly as an upload parsed in process.
+ */
+export function shapePdf(
+  extract: PdfExtract,
+  fileName: string,
+  pageTables?: ReadonlyArray<RawPageTableResult>
+): ParsedDocument {
+  const warnings: string[] = [];
+
   const metadata: Record<string, string> = { format: 'pdf' };
-  const pdfInfo = infoResult.info as Record<string, unknown> | undefined;
+  const pdfInfo = extract.info;
   const rawTitle = pdfInfo?.Title;
   const rawAuthor = pdfInfo?.Author;
   if (typeof rawTitle === 'string' && rawTitle) metadata.title = rawTitle;
   if (typeof rawAuthor === 'string' && rawAuthor) metadata.author = rawAuthor;
-  if (infoResult.total) metadata.pages = String(infoResult.total);
+  if (extract.total) metadata.pages = String(extract.total);
 
-  const rawText = textResult.text?.trim() ?? '';
+  const rawText = extract.text?.trim() ?? '';
 
-  let pageEntries = extractPages(textResult.pages, rawText);
+  let pageEntries = extractPages(extract.pages, rawText);
 
-  if (opts.extractTables) {
-    const tableResult = await parser.getTable();
-    const pageTableResults = (tableResult.pages ?? []) as ReadonlyArray<RawPageTableResult>;
-    const applied = applyPageTables(pageEntries, pageTableResults);
+  if (pageTables) {
+    const applied = applyPageTables(pageEntries, pageTables);
     pageEntries = applied.entries;
     if (applied.tablesRendered > 0) {
       metadata.tablesExtracted = String(applied.tablesRendered);
