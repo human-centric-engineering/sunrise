@@ -1886,6 +1886,16 @@ registerMediaProcessor(scannedPdfReader(), { timeoutMs: 30_000 });
 | `text/plain`, `text/csv`, `text/markdown`            | UTF-8, as uploaded                                                  |
 | `image/jpeg`, `image/png`, `image/gif`, `image/webp` | OCR, English (`readImage()`, `tesseract.js`; see [Images](#images)) |
 
+- **A picture inside a DOCX is not sent, and nothing says so.** Only the
+  file's words go on: the worker leaves each picture out (`convertImage` in
+  `document-worker.mjs`), keeping its description when it has one, and
+  `readWithParser` strips any picture written into the text as a data URI.
+  `mammoth`'s default writes a picture's bytes into the markdown as base64,
+  which no detector reads, so it would reach the provider unchecked in every
+  mode. A picture that holds what matters (a photographed letter pasted into a
+  document) is therefore not read at all, as a PDF's pictures are not;
+  attach it as an image to have it read. Knowledge ingestion's `parseDocx`
+  still uses the default: its files are an admin's, not a chat user's.
 - **A DOCX that inflates past 50 MB is unreadable** (`too_large`), measured
   before it is parsed by inflating each entry with zlib's `maxOutputLength`
   (`measureZip()`, `zip-limit.ts`), since the sizes an archive declares can

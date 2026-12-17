@@ -151,6 +151,62 @@ export function makeDocx(paragraphs: readonly string[]): Buffer {
   ]);
 }
 
+/**
+ * A DOCX holding one paragraph per entry, then one picture (a PNG) placed
+ * inline, with `altText` as its description when given.
+ */
+export function makeDocxWithPicture(
+  paragraphs: readonly string[],
+  png: Buffer,
+  altText?: string
+): Buffer {
+  const contentTypes =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Default Extension="png" ContentType="image/png"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+    '</Types>';
+  const rels =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+    '</Relationships>';
+  const documentRels =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>' +
+    '</Relationships>';
+  const descr = altText === undefined ? '' : ` descr="${xmlText(altText).replace(/"/g, '&quot;')}"`;
+  const picture =
+    '<w:p><w:r><w:drawing><wp:inline>' +
+    `<wp:docPr id="1" name="Picture 1"${descr}/>` +
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    '<pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic>' +
+    '</a:graphicData></a:graphic>' +
+    '</wp:inline></w:drawing></w:r></w:p>';
+  const document =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+    ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
+    ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
+    ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
+    ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>' +
+    paragraphs
+      .map((p) => `<w:p><w:r><w:t xml:space="preserve">${xmlText(p)}</w:t></w:r></w:p>`)
+      .join('') +
+    picture +
+    '</w:body></w:document>';
+  return makeZip([
+    { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf-8') },
+    { name: '_rels/.rels', data: Buffer.from(rels, 'utf-8') },
+    { name: 'word/_rels/document.xml.rels', data: Buffer.from(documentRels, 'utf-8') },
+    { name: 'word/document.xml', data: Buffer.from(document, 'utf-8') },
+    { name: 'word/media/image1.png', data: png },
+  ]);
+}
+
 /** A chat attachment from bytes. */
 export function attachment(name: string, mediaType: string, bytes: Buffer): GeneratedAttachment {
   return { name, mediaType, data: bytes.toString('base64') };

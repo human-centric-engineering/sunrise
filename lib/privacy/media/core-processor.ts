@@ -67,6 +67,9 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+/** A picture written into markdown as a data URI: `![description](data:...)`. */
+const EMBEDDED_PICTURE = /!\[([^\]]*)\]\(data:[^)]*\)/g;
+
 /** How a failure in the document worker reads as an unreadable file. */
 function unreadableDocument(err: {
   reason: DocumentReadFailure;
@@ -123,7 +126,10 @@ async function readWithParser(input: MediaInput, ctx: MediaReadContext): Promise
     // Shaping threw: as when the parser threw in process.
     return unreadable('corrupt', err instanceof Error ? err.name : typeof err);
   }
-  const text = parsed.fullText.trim();
+  // The worker leaves a DOCX's pictures out; were one ever written into the
+  // markdown as a data URI, its bytes would go on unchecked as text. Only its
+  // description is kept.
+  const text = parsed.fullText.replace(EMBEDDED_PICTURE, '$1').trim();
   if (input.mediaType !== PDF) return { kind: 'document', text };
   const pages = parsed.pageInfo ?? [];
   if (text.length < MIN_PDF_TEXT && pages.every((p) => !p.hasText)) {

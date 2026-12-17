@@ -31,7 +31,13 @@ vi.mock('@/lib/orchestration/knowledge/parsers/docx-parser', async (importActual
 import type { MediaReadContext } from '@/lib/privacy/adapters/types';
 import { coreMediaProcessor } from '@/lib/privacy/media/core-processor';
 import { documentWorkerPids, setDocumentWorkerEntryForTests } from '@/lib/privacy/media/documents';
-import { DOCX_MEDIA_TYPE, makeDocx, makePdf } from '@/tests/helpers/attachment-files';
+import {
+  DOCX_MEDIA_TYPE,
+  makeDocx,
+  makeDocxWithPicture,
+  makePdf,
+  TINY_PNG,
+} from '@/tests/helpers/attachment-files';
 
 const PDF = 'application/pdf';
 const SLOW = 30_000;
@@ -127,4 +133,45 @@ describe('core.media: documents are parsed in a worker process', () => {
 
     expect(result).toEqual({ kind: 'unreadable', reason: 'too_large', detail: 'memory limit' });
   }, 60_000);
+});
+
+describe('core.media: a picture inside a DOCX', () => {
+  // A picture's bytes are not text: no detector reads them, so handed on as
+  // a data URI they would reach the provider unchecked in every mode (§129,
+  // feature security review).
+  it(
+    "hands back the words and none of the picture's bytes",
+    async () => {
+      const read = await coreMediaProcessor().read(
+        {
+          mediaType: DOCX_MEDIA_TYPE,
+          bytes: makeDocxWithPicture(['Claim form for Tomasz Nowak'], TINY_PNG),
+        },
+        ctx()
+      );
+
+      expect(read).toEqual({ kind: 'document', text: 'Claim form for Tomasz Nowak' });
+    },
+    SLOW
+  );
+
+  it(
+    "keeps a picture's description as words, still without its bytes",
+    async () => {
+      const read = await coreMediaProcessor().read(
+        {
+          mediaType: DOCX_MEDIA_TYPE,
+          bytes: makeDocxWithPicture(['Claim form'], TINY_PNG, 'Photo of a driving licence'),
+        },
+        ctx()
+      );
+
+      if (read.kind !== 'document') throw new Error(`read as ${read.kind}`);
+      expect(read.text).toContain('Claim form');
+      expect(read.text).toContain('Photo of a driving licence');
+      expect(read.text).not.toContain('data:');
+      expect(read.text).not.toContain(TINY_PNG.toString('base64').slice(0, 24));
+    },
+    SLOW
+  );
 });
