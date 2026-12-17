@@ -1961,6 +1961,13 @@ separate Node process started from a plain-JavaScript entry,
   killed or exits is dropped and replaced by the next read. A file the
   library cannot open (`corrupt`) leaves its worker running. The worker keeps
   nothing between files.
+- **No orphans.** A parse that spins holds the worker's own thread, so it
+  could not hear the web process go. Each worker runs a watchdog thread
+  (`document-worker-watchdog.mjs`) that kills its own process once its parent
+  is no longer the process that started it, or once a file has parsed for 60 s
+  (`MAX_JOB_MS`, a backstop well past the 12 s): a web process killed mid-parse
+  leaves no worker spinning. An idle worker leaves when the web process does
+  (`disconnect`).
 - **What it can reach.** It is started with an empty environment (only
   `NODE_ENV`), so a misbehaving parser finds none of the server's secrets in
   its environment. It runs as the server's user, with the server's
@@ -2480,7 +2487,8 @@ policy at another provider refuses.
   `documents-survives.test.ts`, `core-processor-documents.test.ts`) runs real
   child processes: stand-ins from `tests/fixtures/privacy/document-workers/`
   that never return, throw, run out of heap, crash, cannot start or report
-  themselves left big, and the real worker. A killed worker is checked gone
+  themselves left big, and the real worker. A harness killed mid-parse proves
+  the watchdog ends its spinning worker. A killed worker is checked gone
   by its pid; the knowledge parsers' in-process entry points are made to
   throw, so parsing in the web process again fails; a crash, a heap
   overflow, a start failure and a spawn failure each run in a child harness

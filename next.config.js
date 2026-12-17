@@ -135,7 +135,8 @@ const nextConfig = {
       './node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect}/**/*',
       // Core's document worker (§129 t-1261): a child process started from a
       // plain-JavaScript entry by path, which no `import` reaches, so the
-      // tracer never sees it or what it loads. The entry, then the libraries
+      // tracer never sees it or what it loads. The entry and its watchdog,
+      // then the libraries
       // it imports from `node_modules`: pdf-parse's ESM build (the one the
       // in-process parser loads) over pdfjs-dist's legacy build and its
       // worker, the canvas polyfill and whichever platform binary is
@@ -144,7 +145,7 @@ const nextConfig = {
       // PDF or DOCX (each is `unreadable`, and blocked where the mode
       // protects). `tests/unit/next-config-document-worker-trace.test.ts`
       // traces the entry and checks every file it loads is matched here.
-      './lib/privacy/media/document-worker.mjs',
+      './lib/privacy/media/document-worker{,-watchdog}.mjs',
       './node_modules/pdf-parse/package.json',
       './node_modules/pdf-parse/dist/pdf-parse/{esm/**/*.js,cjs/index.cjs}',
       './node_modules/pdfjs-dist/package.json',

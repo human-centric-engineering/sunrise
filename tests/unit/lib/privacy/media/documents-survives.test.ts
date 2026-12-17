@@ -53,3 +53,34 @@ describe('documents: the web process survives its worker', () => {
     60_000
   );
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('documents: a worker outlives no web process', () => {
+  it('ends a worker that is spinning when the web process is killed mid-parse', async () => {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', HARNESS, 'orphan'], {
+      cwd: process.cwd(),
+      encoding: 'utf-8',
+      timeout: 50_000,
+    });
+    const line = result.stdout.trim().split('\n').pop() ?? '{}';
+    const parsed: unknown = JSON.parse(line);
+    const workerPid =
+      typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'workerPid') : undefined;
+
+    expect(result.signal).toBe('SIGKILL');
+    expect(typeof workerPid).toBe('number');
+    if (typeof workerPid !== 'number') return;
+    // The watchdog looks once a second; allow a slow machine several.
+    const until = Date.now() + 8_000;
+    while (alive(workerPid) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    expect(alive(workerPid)).toBe(false);
+  }, 60_000);
+});
