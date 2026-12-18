@@ -2445,3 +2445,132 @@ describe('executeAgentCall — the model for confidential messages (§130 t-1038
     expect(mockChat.mock.calls[0][1]).toMatchObject({ model: 'llama3.1:8b' });
   });
 });
+
+describe('executeAgentCall in a run started from chat (t-1266)', () => {
+  const run = {
+    userId: 'user_1',
+    conversationId: 'conv_1',
+    contextType: 'order',
+    contextId: 'o-9',
+    startedBy: { agentId: 'agent_chat', agentSlug: 'front-desk' },
+    workflowSlug: 'refund-flow',
+  };
+
+  async function narrowing() {
+    return import('@/lib/orchestration/chat/tool-narrowing');
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+    (await narrowing()).__resetToolNarrowersForTests();
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue(
+      ['search', 'refund'].map((name) => ({
+        name,
+        description: `${name} tool`,
+        parameters: { type: 'object', properties: {} },
+      }))
+    );
+  });
+
+  function modelCalls(toolName: string): void {
+    mockChat.mockResolvedValueOnce({
+      content: '',
+      toolCalls: [{ id: 'tc_1', name: toolName, arguments: {} }],
+      usage: { inputTokens: 10, outputTokens: 5 },
+      finishReason: 'tool_use',
+      model: 'claude-sonnet-4-20250514',
+    });
+    mockChat.mockResolvedValueOnce({
+      content: 'Done.',
+      usage: { inputTokens: 10, outputTokens: 5 },
+      finishReason: 'stop',
+      model: 'claude-sonnet-4-20250514',
+    });
+  }
+
+  it('offers the model only the tools the narrowers keep for the person who started the run', async () => {
+    const narrower = vi.fn(() => ['search']);
+    (await narrowing()).registerToolNarrower('roles', narrower);
+
+    await executeAgentCall(makeStep(), makeCtx({ toolNarrowing: run }));
+
+    const options = mockChat.mock.calls[0][1] as { tools: Array<{ name: string }> };
+    expect(options.tools.map((t) => t.name)).toEqual(['search']);
+    // Asked for the chat turn's person, as this step's agent, with the workflow set.
+    expect(narrower).toHaveBeenCalledWith({
+      agentId: 'agent_1',
+      agentSlug: 'summarizer',
+      userId: 'user_1',
+      conversationId: 'conv_1',
+      contextType: 'order',
+      contextId: 'o-9',
+      offered: ['search', 'refund'],
+      workflow: { slug: 'refund-flow', executionId: 'exec_1', stepId: 'step1' },
+    });
+  });
+
+  it('refuses at dispatch a narrowed-out tool the model calls anyway', async () => {
+    (await narrowing()).registerToolNarrower('roles', () => ['search']);
+    modelCalls('refund');
+
+    await executeAgentCall(makeStep(), makeCtx({ toolNarrowing: run }));
+
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+    const secondCall = mockChat.mock.calls[1][0] as Array<{ role: string; content?: string }>;
+    expect(secondCall.find((m) => m.role === 'tool')?.content).toContain('tool_not_advertised');
+  });
+
+  it('gives the step no tools, and logs an error, when a narrower fails', async () => {
+    (await narrowing()).registerToolNarrower('roles', () => {
+      throw new Error('role lookup down');
+    });
+    modelCalls('search');
+
+    await executeAgentCall(makeStep(), makeCtx({ toolNarrowing: run }));
+
+    expect((mockChat.mock.calls[0][1] as { tools?: unknown }).tools).toBeUndefined();
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('narrower failed'),
+      expect.objectContaining({ executionId: 'exec_1', stepId: 'step1' })
+    );
+  });
+
+  it('hands the person on with this agent as the starter, so a run_workflow it calls is narrowed', async () => {
+    (await narrowing()).registerToolNarrower('roles', (req) => req.offered);
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: {} });
+    modelCalls('search');
+
+    await executeAgentCall(makeStep(), makeCtx({ toolNarrowing: run }));
+
+    expect(capabilityDispatcher.dispatch).toHaveBeenCalledWith(
+      'search',
+      {},
+      expect.objectContaining({
+        toolNarrowing: {
+          userId: 'user_1',
+          conversationId: 'conv_1',
+          contextType: 'order',
+          contextId: 'o-9',
+          startedBy: { agentId: 'agent_1', agentSlug: 'summarizer' },
+        },
+      })
+    );
+  });
+
+  it('leaves a run not started from chat unchanged: full list, no narrower asked', async () => {
+    const narrower = vi.fn(() => []);
+    (await narrowing()).registerToolNarrower('roles', narrower);
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: {} });
+    modelCalls('refund');
+
+    await executeAgentCall(makeStep(), makeCtx());
+
+    const options = mockChat.mock.calls[0][1] as { tools: Array<{ name: string }> };
+    expect(options.tools.map((t) => t.name)).toEqual(['search', 'refund']);
+    expect(narrower).not.toHaveBeenCalled();
+    const dispatchCtx = vi.mocked(capabilityDispatcher.dispatch).mock.calls[0]?.[2];
+    expect(dispatchCtx).not.toHaveProperty('toolNarrowing');
+  });
+});

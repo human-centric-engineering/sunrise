@@ -257,6 +257,14 @@ model AiWorkflowExecution {
   // capability dispatch; core names no keys and no built-in capability reads
   // it. NULL for runs that don't set a scope (unchanged behaviour).
   scope                Json?
+  // The person a chat turn was for, when `run_workflow` started this run from
+  // chat (t-1266): user or embed visitor id, conversation id, context, the
+  // chat's scope hint, the agent that started it, the workflow slug. Shape:
+  // `workflowToolNarrowingSchema` in lib/orchestration/chat/tool-narrowing.ts.
+  // Written once at creation, read back on resume, so each `agent_call` /
+  // `tool_call` step is narrowed by the fork's tool narrowers for that person.
+  // NULL for every run not started from chat, which is not narrowed.
+  toolNarrowing        Json?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 

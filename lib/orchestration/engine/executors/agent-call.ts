@@ -83,6 +83,10 @@ import {
   withSpan,
 } from '@/lib/orchestration/tracing';
 import { platformSlugWhere } from '@/lib/orchestration/agents/platform-agent-guard';
+import {
+  narrowingPersonOf,
+  narrowWorkflowStepTools,
+} from '@/lib/orchestration/chat/tool-narrowing';
 
 const DEFAULT_MAX_TOOL_ITERATIONS = 5;
 const DEFAULT_MAX_TURNS = 3;
@@ -472,6 +476,16 @@ async function runSingleTurn(
             stepAttempt: ctx.stepAttempt ?? 0,
             ...(ctx.stepAttemptId ? { stepAttemptId: ctx.stepAttemptId } : {}),
             costLogMetadata: { ...(ctx.costLogMetadata ?? {}), stepId: step.id },
+            // A narrowed run hands its person on, with this agent as the one
+            // dispatching, so a `run_workflow` it calls is narrowed too.
+            ...(ctx.toolNarrowing && ctx.toolNarrowing !== 'unreadable'
+              ? {
+                  toolNarrowing: {
+                    ...narrowingPersonOf(ctx.toolNarrowing),
+                    startedBy: { agentId: agent!.id, agentSlug: agent!.slug },
+                  },
+                }
+              : {}),
           });
         }
 
@@ -699,7 +713,16 @@ async function runAgentCall(
 
   // Resolve agent capabilities as tool definitions
   registerBuiltInCapabilities();
-  const capabilityDefinitions = await getCapabilityDefinitions(agent.id);
+  // In a run `run_workflow` started from chat, the fork's tool narrowers take
+  // away the tools the person who started it was not to be offered (t-1266).
+  // The narrowed list is both what the model is offered and what dispatch
+  // accepts (`advertisedToolNames`), as on a chat turn. Any other run: the
+  // agent's bound list, unchanged.
+  const capabilityDefinitions = await narrowWorkflowStepTools(
+    await getCapabilityDefinitions(agent.id),
+    ctx.toolNarrowing,
+    { executionId: ctx.executionId, stepId: step.id, agent: { id: agent.id, slug: agent.slug } }
+  );
   const toolDefinitions: LlmToolDefinition[] = capabilityDefinitions.map((def) => ({
     name: def.name,
     description: def.description,

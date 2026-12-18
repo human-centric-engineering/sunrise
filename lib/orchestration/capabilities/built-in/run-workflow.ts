@@ -332,6 +332,13 @@ export class RunWorkflowCapability extends BaseCapability<Args, Data> {
           // guarantee should be structural rather than a convention every
           // future sink has to honour (#600).
           ...(childCostLogMetadata ? { costLogMetadata: childCostLogMetadata } : {}),
+          // The person the chat turn was for, so the fork's tool narrowers
+          // apply to this run's steps as they did to the turn (t-1266). Present
+          // only when chat started this call, directly or through a run it
+          // started; any other caller starts an un-narrowed run, as before.
+          ...(context.toolNarrowing
+            ? { toolNarrowing: { ...context.toolNarrowing, workflowSlug: args.workflowSlug } }
+            : {}),
         }
       )) {
         if (event.type === 'workflow_started') {

@@ -45,6 +45,10 @@ import { ExecutorError } from '@/lib/orchestration/engine/errors';
 import { registerStepType } from '@/lib/orchestration/engine/executor-registry';
 import { platformScope, hintScope } from '@/lib/orchestration/scope';
 import {
+  narrowingPersonOf,
+  narrowWorkflowStepTools,
+} from '@/lib/orchestration/chat/tool-narrowing';
+import {
   latestStepOutputId,
   resolveTemplatesInRecord,
 } from '@/lib/orchestration/engine/interpolate-prompt';
@@ -74,6 +78,32 @@ export async function executeToolCall(
   // naming a slug that is registered perfectly well (#537). Under load the bug
   // hides, which is why no green test suite says anything about it.
   registerBuiltInCapabilities();
+
+  // In a run `run_workflow` started from chat, a fixed tool is refused when the
+  // fork's tool narrowers would not offer it to the person who started the run
+  // (t-1266). The workflow's author chose it, but the narrower is the fork's
+  // access policy for that person; without this a fixed step would be a way
+  // round it. Asked as the agent whose `run_workflow` call started the run.
+  // Any other run: unchanged.
+  if (ctx.toolNarrowing !== undefined) {
+    const kept = await narrowWorkflowStepTools([{ name: slug }], ctx.toolNarrowing, {
+      executionId: ctx.executionId,
+      stepId: step.id,
+    });
+    if (kept.length === 0) {
+      ctx.logger.warn('tool_call: refusing a tool the narrowers took away from this person', {
+        stepId: step.id,
+        slug,
+      });
+      throw new ExecutorError(
+        step.id,
+        'tool_narrowed',
+        `Tool '${slug}' is not available to the person this run is for`,
+        undefined,
+        false
+      );
+    }
+  }
 
   // Resolve the capability's `isIdempotent` flag from the registry. A registry
   // miss (cache cold, capability unknown) defaults to `false`: the conservative
@@ -155,6 +185,17 @@ export async function executeToolCall(
     // still shows no cost — and `ctx.costLogMetadata` carries an evaluation
     // run's tags across the capability boundary (#600).
     costLogMetadata: { ...(ctx.costLogMetadata ?? {}), stepId: step.id },
+    // A narrowed run hands its person on, so a `run_workflow` this step calls
+    // starts a narrowed run too. The run's starting agent stays `startedBy`:
+    // this step has no agent of its own.
+    ...(ctx.toolNarrowing && ctx.toolNarrowing !== 'unreadable'
+      ? {
+          toolNarrowing: {
+            ...narrowingPersonOf(ctx.toolNarrowing),
+            startedBy: ctx.toolNarrowing.startedBy,
+          },
+        }
+      : {}),
   });
 
   if (!result.success) {

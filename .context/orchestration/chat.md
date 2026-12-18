@@ -617,7 +617,16 @@ export function initAppToolNarrowers(): void {
 }
 ```
 
-Only the chat handler applies narrowers. An agent that a workflow step calls (`agent_call`) is offered its full bound list, and that includes a workflow the chat starts with `run_workflow`. So a person who keeps `run_workflow` can reach, through a workflow's `agent_call` step, a tool you narrowed away from them in chat. If a narrower keeps a tool from some people, also take `run_workflow` away from them, unless none of the workflows they can start calls an agent bound to that tool. Better still, put the rule in the capability's own access check too, which runs on every path.
+### Workflows started from chat
+
+A workflow the chat starts with `run_workflow` is narrowed for the same person (t-1266). The turn hands `run_workflow` the person it was for, and the run saves it on `AiWorkflowExecution.toolNarrowing`, so it still applies after an approval pause and a resume. Then:
+
+- **Each `agent_call` step** (and each `orchestrator` delegation, which runs through it) asks the narrowers about its own agent's bound tools for that person. The request carries the chat turn's `userId`, `embedVisitorId`, `conversationId`, `contextType`, `contextId` and `scope`, the step's `agentId` / `agentSlug`, and `workflow: { slug, executionId, stepId }`, which is absent on a chat turn. Check `workflow` if your rule should differ inside a workflow. The narrowed list is both what the model is offered and what dispatch accepts, and a narrower that fails gives that step no tools, as on a chat turn.
+- **Each `tool_call` step** (a fixed tool the workflow's author chose) asks the narrowers about its one tool, as the agent whose `run_workflow` call started the run. If they drop it, the step fails with `tool_narrowed` and the tool does not run.
+- **A workflow started inside one** with `run_workflow` (from an `agent_call` or `tool_call` step) carries the same person on.
+- **A saved value that can't be read back** gives every step of the run no tools, logged as an error.
+
+A workflow started any other way is not narrowed: a schedule, a webhook or inbound trigger, an admin run, or an admin rerun of a run that chat started. The person who starts it is an operator, not the person in the chat. Other paths to a capability (MCP, an API key) are not narrowed either, so a rule that must hold everywhere belongs in the capability's own access check too.
 
 ## Guard-events seam
 

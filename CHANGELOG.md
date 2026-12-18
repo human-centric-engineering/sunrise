@@ -18,6 +18,13 @@ release process.
 
 ### Added
 
+- **`BaseCapability.storedResult(args, result)`** (sunrise#1540, t-1265): a
+  capability can choose the copy of its result that a chat conversation keeps.
+  The chat handler stores what it returns on the tool message
+  (`AiMessage.content`, `metadata.result`) and in the evaluation log, on every
+  path; the model, the `capability_result` event and the trace still get the
+  full result within the turn, and later turns see the stored form. Default:
+  the result unchanged. Guide: `.context/security/pii-redaction.md`.
 - **Tool-narrowing seam for chat** (sunrise#1507, t-1264): a fork can choose
   which of an agent's tools each person is offered in chat, without one agent
   per role. Register with `registerToolNarrower(key, narrower)` from
@@ -28,9 +35,18 @@ release process.
   the narrowed list is also what dispatch accepts. It fails closed: a narrower
   that throws or takes over 5 seconds leaves that turn with no tools, and an
   init that throws leaves every turn with no tools until fixed. With nothing
-  registered, nothing changes. Only chat is narrowed: a workflow started with
-  `run_workflow` offers its agents their full bound list, so withhold
-  `run_workflow` too. Guide: `.context/orchestration/chat.md`.
+  registered, nothing changes. Guide: `.context/orchestration/chat.md`.
+- **Tool narrowing in workflows started from chat** (t-1266): a workflow a chat
+  turn starts with `run_workflow` is narrowed for the same person. Each
+  `agent_call` step (and `orchestrator` delegation) offers, and accepts, only
+  the tools the narrowers keep for that person, under the same fail-closed
+  rules. A `tool_call` step whose fixed tool they drop fails with
+  `tool_narrowed`. `ToolNarrowingRequest` gains an optional
+  `workflow: { slug, executionId, stepId }`, set only inside such a run. The
+  person is saved on a new nullable `AiWorkflowExecution.toolNarrowing`
+  column (migration `20261217100000_workflow_execution_tool_narrowing`), so it
+  holds across an approval pause and resume. Runs not started from chat
+  (schedules, webhooks, admin runs and reruns) are unchanged.
 - **Admin page parts** (sunrise#1444): `PageHeader`, `SectionCard`, `TableCard`,
   `SettingsRow` and `Note` in `components/admin/page-parts/`, for a fork's admin
   pages as well as Sunrise's. A page header has no title of its own (the header
