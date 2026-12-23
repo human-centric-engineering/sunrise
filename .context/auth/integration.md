@@ -220,7 +220,7 @@ export interface WithAuthOptions {
  * - Retrieves the session from better-auth
  * - Throws UnauthorizedError (401) if no session
  * - Throws ForbiddenError (403) if `options.scope` is set and an API-key
- *   caller lacks it
+ *   caller lacks it, or if it is not set and the key holds no core scope
  * - Asks the authorization policy `canRead(principal, subject)`, where the
  *   target comes from `options.resource` — or `{ kind: 'nothing' }` when the
  *   route named none, which the default policy allows. Every core route but
@@ -318,8 +318,9 @@ export const GET = withAuth(
 export const POST = withAuth(handler, { scope: 'capture' });
 ```
 
-`withAuth` otherwise accepts an API key of **any** scope, so a route that means
-to be narrower has to say so. The option applies to API-key callers only — a
+Without `scope`, `withAuth` accepts an API key holding any **core** scope, so a
+route that means to be narrower has to say so. It refuses a key holding only
+fork scopes, so a route meant for one must declare that scope (#1255). The option applies to API-key callers only — a
 cookie session is the full user, and scopes exist to make a _credential_
 narrower than the person it belongs to. `admin` satisfies any scope. It is
 opt-in and no core route sets it yet: adding a requirement to a shipped endpoint

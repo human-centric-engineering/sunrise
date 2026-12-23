@@ -1369,10 +1369,11 @@ export const APP_API_KEY_SCOPES: readonly string[] = ['capture'];
 export const POST = withAuth(handler, { scope: 'capture' });
 ```
 
-**Both halves, or neither.** `withAuth` accepts an API key of **any** scope, so
-a wider scope list on its own is just labels: the key on someone's phone still
-reaches every authenticated route as them. The `scope` option on `withAuth` is
-what makes the name mean something. It applies **only** to API-key callers — a
+**Both halves, or neither.** A key holding only your scopes is refused by every
+`withAuth` route that declares no `scope`, Sunrise's and yours, so it reaches
+nothing until a route names its scope. Mint it with your scope alone: a key that
+also holds a core scope such as `chat` still reaches every route that declares
+none, as its owner. The `scope` option applies **only** to API-key callers — a
 browser session is the full user, and gating it on a scope would lock a person
 out of their own page. `admin` satisfies every scope, and still requires an
 ADMIN user to mint.

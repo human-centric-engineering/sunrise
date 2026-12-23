@@ -20,6 +20,7 @@ export {
   listValidApiKeyScopes,
   validateScopes,
   hasScope,
+  holdsCoreScope,
   type CoreApiKeyScope,
   type ApiKeyScope,
 } from '@/lib/auth/api-key-scopes';
@@ -34,8 +35,8 @@ export const API_KEY_SESSION_ID_PREFIX = 'apikey_';
  * True when this principal authenticated with an API key rather than a browser
  * session.
  *
- * `withAuth` accepts an API key of **any** scope and hands the handler a
- * session-shaped object, so a route cannot tell the two apart without asking.
+ * `withAuth` accepts an API key holding **any** core scope unless the route
+ * declares one, and hands the handler a session-shaped object, so a route cannot tell the two apart without asking.
  * That is fine for reading data, and wrong for anything that mutates identity:
  * API keys are self-service (`POST /api/v1/user/api-keys`) and a scope like
  * `chat` is meant to convey "talk to my agents", not "change my email address".

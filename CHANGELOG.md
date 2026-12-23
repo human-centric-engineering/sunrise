@@ -314,6 +314,15 @@ release process.
 
 ### Changed
 
+- **`withAuth` refuses a key holding only fork scopes on a route that declares
+  no `scope`** (#1255, t-1267). Such a key was minted for one narrow job but
+  reached every core route that asks for no scope, as its owner; it now gets a
+  403 there. Keys holding any core scope (alone or beside a fork one), `admin`
+  keys and browser sessions are unchanged. **Upgrading:** a fork route that
+  takes its own fork-scoped key without declaring it must now say
+  `withAuth(handler, { scope: '<yours>' })`, and a fork-scoped key that also
+  calls core routes needs a core scope as well. New helper `holdsCoreScope()`
+  in `lib/auth/api-key-scopes.ts`.
 - **The admin pages are built from the page parts.** Overview, Users, a user,
   Logs, Feature flags, Organisations, an organisation, Subdomains, Members,
   Options, AI keys, Support access, Domains, Billing, Waitlist and Roles and
