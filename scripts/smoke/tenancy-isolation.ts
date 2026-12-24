@@ -111,6 +111,10 @@
  *   - an org's admin history (t-1005): a support row and a member's row
  *     made in B both name B, B's `listOrgAuditLog` reads both back and A's
  *     reads neither, and after B's erasure both still name B;
+ *   - the problem log (t-1269): a failure recorded inside a transaction that
+ *     rolls back is kept, in its own org's log only; A finds B's neither by
+ *     reference nor with no filter at all; the staff lookup names B; and a
+ *     failure with no org is stored nowhere;
  *   - the org export and erasure (§106 t-735, t-730): B's export, asked
  *     from inside A (an admin's session) and from no org (an admin API key),
  *     holds B's rows and none of A's; B, holding a knowledge base with
@@ -142,10 +146,18 @@
  * killed before it can put the pin back leaves the next run to do it; a pin
  * set while the smoke holds it is left as the operator set it.
  */
+import { createHmac } from 'node:crypto';
 import '@/prisma/load-env';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
+import { auth } from '@/lib/auth/config';
+import { recordFailure } from '@/lib/errors/failure';
+import { errorReferenceFromDigest } from '@/lib/errors/reference';
+import { recordRequestError } from '@/lib/errors/request-error';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
+import { installProblemCapture } from '@/lib/problem-log/capture';
+import { findProblemsByReference, listProblems } from '@/lib/problem-log/read';
 import {
   forEachOrg,
   getTenantContext,
@@ -4077,6 +4089,134 @@ async function main(): Promise<void> {
       bHistory.total > 0 &&
         !aHistory.entries.some((e) => e.id === supportRow?.id || e.id === memberRow?.id),
       `A’s history holds neither of B’s rows (${aHistory.total} rows of its own)`
+    );
+
+    // ── [19f] The problem log: written past a rollback, read by its own org only (t-1269)
+    console.log('\n[19f] problem log: a failure is its org’s, and only staff look across');
+    installProblemCapture();
+    const fail = (orgId: string, code?: string) =>
+      runAsOrg(orgId, async () => {
+        let shown = '';
+        await prisma
+          .$transaction(async (tx) => {
+            await tx.org.count();
+            const error = new Error('smoke: the words of an exception');
+            shown = recordFailure('Smoke failure', error, code ? { problem: { code } } : {});
+            throw error;
+          })
+          .catch(() => undefined);
+        return shown;
+      });
+    const aProblem = await fail(a.orgId);
+    const bProblem = await fail(b.orgId, 'CHAT_FAILED');
+    const nobodys = recordFailure('Smoke failure with no org', new Error('smoke: no org'));
+    const lookUp = (reference: string) =>
+      findProblemsByReference({ reference, page: 1, limit: 10 });
+    const written = async () =>
+      (await lookUp(aProblem)).total > 0 && (await lookUp(bProblem)).total > 0;
+    for (let tries = 0; tries < 50 && !(await written()); tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const problemsOf = (orgId: string, reference?: string) =>
+      runAsOrg(orgId, () => listProblems({ page: 1, limit: 100, reference }));
+    const [aProblems, bProblems] = [await problemsOf(a.orgId), await problemsOf(b.orgId)];
+    check(
+      aProblems.problems.map((p) => p.reference).join() === aProblem &&
+        bProblems.problems.map((p) => p.reference).join() === bProblem,
+      `each org lists its own failure and not the other’s, though its transaction rolled back (${aProblems.total}, ${bProblems.total})`
+    );
+    check(
+      (await problemsOf(a.orgId, bProblem)).total === 0,
+      'A asking for B’s reference by name finds nothing'
+    );
+    const { bare, bareCount } = await runAsOrg(a.orgId, async () => ({
+      bare: await prisma.orgProblem.findMany({ select: { orgId: true } }),
+      bareCount: await prisma.orgProblem.count({ where: { orgId: b.orgId } }),
+    }));
+    check(
+      bare.length === 1 && bare[0]?.orgId === a.orgId && bareCount === 0,
+      'the policy alone holds A to its own entries, with no filter in the query'
+    );
+    const staffFound = await lookUp(bProblem);
+    check(
+      staffFound.total === 1 && staffFound.problems[0]?.org.id === b.orgId,
+      'the staff lookup finds B’s failure and names B'
+    );
+    check((await lookUp(nobodys)).total === 0, 'a failure with no org is in no org’s log');
+
+    // Whose it is, with a real session: B's owner, signed in to B.
+    const authContext = await auth.$context;
+    const { sessionToken, sessionData } = authContext.authCookies;
+    const token = `${PREFIX}-problem-${stamp}`;
+    await prisma.session.create({
+      data: {
+        userId: b.ownerId,
+        token,
+        expiresAt: new Date(Date.now() + 600_000),
+        activeOrgId: b.orgId,
+      },
+    });
+    const signed = createHmac('sha256', authContext.secret).update(token).digest('base64');
+    const cookie = `${sessionToken.name}=${encodeURIComponent(`${token}.${signed}`)}`;
+    /** What Next does with an error nothing caught. Answers the reference the page shows. */
+    const uncaught = (error: Error, cookies: string, id: string): string => {
+      const digest = `${stamp}-${id}`;
+      recordRequestError(
+        Object.assign(error, { digest }),
+        { method: 'GET', headers: { ':authority': 'x', cookie: cookies, 'x-request-id': id } },
+        { routePath: '/smoke', routeType: 'render', renderSource: 'react-server-components' }
+      );
+      return errorReferenceFromDigest(digest);
+    };
+    const entryOf = async (reference: string) => {
+      for (let tries = 0; tries < 50; tries += 1) {
+        const entry = await runAsSystem('smoke: read an entry whichever org it is in', () =>
+          prisma.orgProblem.findFirst({
+            where: { reference },
+            select: { orgId: true, userId: true },
+          })
+        );
+        if (entry) return entry;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return null;
+    };
+    const ownPage = await entryOf(uncaught(new Error('smoke: B’s own page'), cookie, 'own'));
+    check(
+      ownPage?.orgId === b.orgId && ownPage.userId === b.ownerId,
+      'a page that fails for B’s signed-in owner is in B’s log, with their name'
+    );
+    const thrownInA = new Error('smoke: thrown in A');
+    await runAsOrg(a.orgId, () => Promise.reject(thrownInA)).catch(() => undefined);
+    const fromA = await entryOf(uncaught(thrownInA, cookie, 'crossed'));
+    check(
+      fromA?.orgId === a.orgId && fromA.userId === null,
+      'an error thrown in A, on a page B’s owner opened, is in A’s log and names nobody'
+    );
+    const damaged = `${cookie}; ${sessionData.name}=not!base64`;
+    const unread = await auth.api
+      .getSession({ headers: new Headers({ cookie: damaged }) })
+      .then(() => false)
+      .catch(() => true);
+    uncaught(new Error('smoke: a damaged cookie'), damaged, 'damaged');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    check(
+      unread && (await entryOf(await fail(a.orgId)))?.orgId === a.orgId,
+      'a session cookie better-auth throws on does not stop other failures being stored'
+    );
+    let jobProblem = '';
+    await runInRequestScope({ headers: new Headers() }, async () => {
+      setRequestUser(b.ownerId);
+      setRequestOrg(b.orgId);
+      await forEachOrg((orgId) => {
+        if (orgId === a.orgId) jobProblem = recordFailure('Smoke job failed', new Error('smoke'));
+        return Promise.resolve();
+      });
+    });
+    const job = await entryOf(jobProblem);
+    check(
+      job?.orgId === a.orgId && job.userId === null,
+      'a job that fails for A names nobody, though B’s owner set it off'
     );
 
     // ── [20] Org erasure: from inside another org, with knowledge documents ─

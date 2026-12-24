@@ -105,6 +105,10 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 
 // The pending-erasure retrier (t-842): its own module, mocked idle.
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
+// The problem log's retention job (t-1269): its own module, mocked idle.
+vi.mock('@/lib/problem-log/retention', () => ({
+  pruneProblems: vi.fn(async () => ({ deleted: 0 })),
+}));
 // The embedding switch job (§132 t-1252): one read at rest, mocked idle.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
   runEmbeddingSwitchJob: vi.fn(async () => ({
@@ -275,6 +279,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'balanceTopUps',
       'aiChargeSettle',
       'embeddingSwitch',
+      'problemLogRetention',
     ]);
     expect(body.data.durationMs).toEqual(expect.any(Number));
   });

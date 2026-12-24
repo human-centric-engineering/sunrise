@@ -215,6 +215,7 @@ On Vercel, set `CRON_SECRET` and add the cron to `vercel.json` — see [Vercel: 
 | `balanceTopUps`            | every tick | per-org | charges a marked account's top-up; follows one in flight (t-1218)         |
 | `aiChargeSettle`           | every tick | system  | decides and charges AI use made while billing setup was broken (t-1240)   |
 | `embeddingSwitch`          | every tick | system  | re-embeds every org's chunks for a running embedding switch (§132 t-1252) |
+| `problemLogRetention`      | 1 hour     | system  | deletes every org's expired problem log entries, once (t-1269)            |
 
 **Tick duration grows with the org count, and the overlap guard does not.**
 `forEachOrg` is sequential, so at `multi` a per-org task costs roughly its
@@ -273,6 +274,7 @@ Forks add their own recurring work through `registerAppJob`, which shares the th
       "balanceTopUps",
       "aiChargeSettle",
       "embeddingSwitch",
+      "problemLogRetention",
     ],
     "durationMs": 47,
   },

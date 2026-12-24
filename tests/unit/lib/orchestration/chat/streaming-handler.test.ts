@@ -1892,12 +1892,27 @@ describe('StreamingChatHandler', () => {
       usedSlug: 'anthropic',
     });
 
+    // What the problem log is handed (`lib/problem-log/capture.ts`, t-1269).
+    const capture = vi.fn();
+    vi.stubGlobal('sunriseCaptureFailure', capture);
+
     // collect() must return without throwing
-    const events = await collect(streamChat(baseRequest));
+    const events = await collect(streamChat(baseRequest)).finally(() => vi.unstubAllGlobals());
 
     const types = (events as Array<{ type: string }>).map((e) => e.type);
     expect(types).toContain('start');
     expect(types).toContain('error');
+
+    const start = events.find((e) => (e as { type: string }).type === 'start') as {
+      conversationId: string;
+    };
+    expect(capture).toHaveBeenCalledOnce();
+    expect(capture.mock.calls[0]?.[0]).toMatchObject({
+      problem: {
+        code: 'CHAT_FAILED',
+        related: { kind: 'conversation', id: start.conversationId },
+      },
+    });
 
     const err = events.find((e) => (e as { type: string }).type === 'error') as {
       type: 'error';

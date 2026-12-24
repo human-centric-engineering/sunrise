@@ -89,6 +89,18 @@ export async function requestOrg(): Promise<string | null> {
 }
 
 /**
+ * {@link requestOrg} for headers kept from a request that may be over, where
+ * `next/headers` has nothing to read: the problem log, working out whose
+ * failure it was. The host's org wins here too, and the answer is verified the
+ * same way. Throws as {@link getRequestHostOrg} does.
+ */
+export async function requestOrgOf(requestHeaders: Headers): Promise<string | null> {
+  const host = await hostOrgOf(requestHeaders.get('host'));
+  if (host) return host.orgId;
+  return requestHeaders.get(TENANT_HEADER_NAME) || null;
+}
+
+/**
  * Whether a credential that entered `credentialOrgId` may act on this host. A
  * key is bound to the org it was minted in, so org B's key on org A's host
  * would act in B while the address says A. Always true off an org host.

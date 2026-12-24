@@ -34,6 +34,9 @@ export function recordRequestError(
   recordFailure('Request failed on the server', error, {
     requestId: Array.isArray(header) ? header[0] : header,
     reference: digest ? errorReferenceFromDigest(digest) : undefined,
+    problem: { code: context.routeType === 'render' ? 'PAGE_FAILED' : 'REQUEST_FAILED' },
+    // No guard runs for a page, so the org comes from the session.
+    sessionHeaders: request.headers,
     meta: {
       errorType: 'request',
       // The route's pattern (`/orders/[id]`), never the path: a path can hold

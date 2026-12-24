@@ -1,10 +1,10 @@
 # Fork Init Seams
 
-Thirty-one `initApp*()` functions, in thirty of the `lib/app/*` scaffolds Sunrise
+Thirty-two `initApp*()` functions, in thirty-one of the `lib/app/*` scaffolds Sunrise
 ships (`evaluations.ts` holds two), are reached the same way: a core registry runs
 the fork's function **once, lazily, before its first read**. (Most of `lib/app/`
 is not this — the majority of those files are value and config scaffolds with no
-init function at all, and two of the thirty-three `initApp*` exports are different
+init function at all, and two of the thirty-four `initApp*` exports are different
 shapes; see below.)
 That lets a fork accumulate registrations at module-import time without a startup
 hook, and without core needing to know which bundle realm got there first.
@@ -76,6 +76,7 @@ Three properties come with it:
 | `owner-classification.ts`          | `initAppOwnerClassification`         | `lib/db/owner-classification.ts`                            | roll back, log, degrade        |
 | `platform-agents.ts`               | `initAppPlatformAgents`              | `lib/orchestration/agents/platform-agents.ts`               | roll back, log, degrade        |
 | `privacy-adapters.ts`              | `initAppPrivacyAdapters`             | `lib/privacy/adapters/registry.ts`                          | roll back, log, **refuse**     |
+| `problem-log.ts`                   | `initAppProblemLog`                  | `lib/problem-log/registry.ts`                               | roll back, log, degrade        |
 | `provider-credentials.ts`          | `initAppProviderCredentials`         | `lib/orchestration/llm/provider-credentials.ts`             | roll back, log, **refuse**     |
 | `sealed-stores.ts`                 | `initAppSealedStores`                | `lib/security/sealed-stores.ts`                             | roll back, log, **refuse**     |
 | `signup-org.ts`                    | `initAppSignupOrgResolver`           | `lib/tenancy/signup-org.ts`                                 | roll back, log, degrade        |

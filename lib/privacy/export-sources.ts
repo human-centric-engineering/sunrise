@@ -611,6 +611,33 @@ export const SUBJECT_DATA_SOURCES: SubjectDataSource[] = [
     },
   },
   {
+    // `SetNull`: the entry is the org's (t-1269). What the subject receives is
+    // that something failed for them, and the reference they were shown.
+    model: 'OrgProblem',
+    section: 'problems',
+    disposition: 'attribution',
+    description:
+      'Failures the subject ran into while signed in: the reference they were shown, when, and in which organisation.',
+    fetch: async ({ userId }: SubjectQuery): Promise<AttributionRow[]> => {
+      const rows = await prisma.orgProblem.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          reference: true,
+          code: true,
+          createdAt: true,
+          org: { select: { name: true } },
+        },
+        orderBy: byCreatedAt,
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        label: `Failure ${row.reference} (${row.code}) in ${row.org.name}`,
+        createdAt: row.createdAt,
+      }));
+    },
+  },
+  {
     // `SetNull`: the name is the org's (§140 t-1136). What the subject
     // receives is that they claimed or reviewed it.
     model: 'OrgSubdomain',

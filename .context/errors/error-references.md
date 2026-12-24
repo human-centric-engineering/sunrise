@@ -1,6 +1,6 @@
 # Error References
 
-**Related**: [Error Handling Overview](./overview.md) | [Request Context](../logging/request-context.md)
+**Related**: [Problem Log](./problem-log.md) | [Error Handling Overview](./overview.md) | [Request Context](../logging/request-context.md)
 
 Every server failure shows the person a short code, such as `K7QM-3XTP`. The
 same code is on the failure's log line. Someone reports the code, and whoever
@@ -22,6 +22,10 @@ supports them finds the failure by searching for it.
 Search the logs for the reference, or type it into the search box at
 `/admin/logs`. The line it is on has the real error, its stack, and the
 `requestId`. Search for that ID to see the rest of what the request logged.
+
+A failure that happened in an org is in that org's [problem log](./problem-log.md)
+too. Platform staff can find it, with its request ID, at
+`GET /api/v1/admin/problems?reference=…`.
 
 `/admin/logs` holds the last 1,000 lines of one server process. For anything
 older, or more than one instance, search your log service.
@@ -133,6 +137,7 @@ O, no 1, I or L, no Z, S or B. There are about 110 billion references.
 
 ## See Also
 
+- [Problem Log](./problem-log.md) - What an org's admins can read about its failures
 - `lib/errors/reference.ts` - Making and checking a reference
 - `lib/errors/failure.ts` - `recordFailure()`
 - `lib/errors/request-error.ts` - Failures Next catches

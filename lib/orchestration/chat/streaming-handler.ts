@@ -3672,6 +3672,10 @@ export class StreamingChatHandler {
         log,
         requestId: request.requestId,
         meta: { agentSlug: request.agentSlug, userId: request.userId, conversationId },
+        problem: {
+          code: 'CHAT_FAILED',
+          ...(conversationId ? { related: { kind: 'conversation', id: conversationId } } : {}),
+        },
       });
 
       await persistErrorMarker('internal_error');
