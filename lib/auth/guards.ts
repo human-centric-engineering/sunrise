@@ -137,7 +137,7 @@ export interface AuthSession {
  * `administersEverything()` branches on `credential` and `scopes`: an
  * `api-key` principal is judged by `hasScope(scopes, 'admin')` together with
  * its owner's platform role (#746), a `session` principal by the role alone.
- * `withAuth` accepts a key of any scope, so assuming `credential: 'session'`
+ * `withAuth` accepts a key of any core scope, so assuming `credential: 'session'`
  * means a `chat`-scoped key held by a user whose role is `ADMIN` is judged by
  * the role — `subjectScope` answers `{}` (every subject) where it should
  * answer `{ userId }`. That is the credential

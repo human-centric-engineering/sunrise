@@ -88,8 +88,6 @@ export function hasScope(scopes: string[], required: ApiKeyScope): boolean {
   return scopes.includes(required) || scopes.includes('admin');
 }
 
-const CORE_SCOPES: ReadonlySet<string> = new Set(CORE_API_KEY_SCOPES);
-
 /**
  * Whether a key holds at least one scope Sunrise itself defines.
  *
@@ -99,5 +97,5 @@ const CORE_SCOPES: ReadonlySet<string> = new Set(CORE_API_KEY_SCOPES);
  * narrow.
  */
 export function holdsCoreScope(scopes: string[]): boolean {
-  return scopes.some((s) => CORE_SCOPES.has(s));
+  return CORE_API_KEY_SCOPES.some((core) => scopes.includes(core));
 }
