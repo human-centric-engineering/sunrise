@@ -10,8 +10,9 @@
  * What keeps it safe to leave open: the policy table caps it per IP, the body
  * is refused past 1 KB, and the shape takes only listed values
  * (`lib/validations/client-error.ts`), so the body cannot put a caller's own
- * words in the log. An `x-request-id` header is kept only when it looks like an
- * id (`lib/logging/request-id.ts`). The user on the line is read from the
+ * words in the log. Of the headers, `x-request-id` is kept only when it looks
+ * like an id (`lib/logging/request-id.ts`); `User-Agent` is logged as sent,
+ * wherever personal data is not redacted. The user on the line is read from the
  * session, not the body, and so is the org whose problem log gets an entry.
  */
 

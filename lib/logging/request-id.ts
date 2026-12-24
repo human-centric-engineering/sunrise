@@ -14,8 +14,7 @@
 
 /**
  * What UUIDs, nanoids, hex ids and trace ids (`Root=1-67891233-abc`) are made
- * of. No spaces, quotes or markup, and no `/`, so an id cannot hold a sentence
- * or a link.
+ * of. No spaces, quotes, markup or `/`, so an id cannot hold prose or a link.
  */
 const REQUEST_ID = /^[A-Za-z0-9._:=+-]{1,128}$/;
 

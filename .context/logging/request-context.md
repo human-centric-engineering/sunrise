@@ -159,8 +159,9 @@ has its own ID, and lines logged in the browser have none.
 
 **What counts as an ID:** 1 to 128 letters, digits and `. _ : = + -`, which covers
 UUIDs, nanoids and trace IDs, so one your gateway sets is kept. Anything else is
-treated as missing, so a caller cannot put its own text on your log lines. The
-check is `acceptRequestId()` (`lib/logging/request-id.ts`). Use it, or
+treated as missing, so this header cannot put sentences, markup or very long text
+on your log lines. (`userAgent` is still logged as sent, wherever personal data is
+not redacted.) The check is `acceptRequestId()` (`lib/logging/request-id.ts`). Use it, or
 `getRequestId()`, wherever you read the header yourself: a path the proxy's
 matcher skips, such as a page path ending `.png`, arrives with whatever the
 caller sent.
