@@ -435,6 +435,12 @@ release process.
 
 ### Fixed
 
+- **A trailing slash on `NEXT_PUBLIC_APP_URL` no longer doubles the slash in
+  sitemap URLs** (sunrise#1462, t-1272): with `https://app.example/`,
+  `app/sitemap.ts` listed `https://app.example//about`, for Sunrise's pages and
+  for those an app adds through `appSitemapEntries()`, and `app/robots.ts` gave
+  the sitemap's own address the same way. Both now drop trailing slashes from
+  the app URL. A fork that edited either file to do this can drop the edit.
 - **`/admin/logs` shows every line of its server process in production** (t-1268):
   pages, route handlers and `instrumentation.ts` each kept a buffer of their own
   in a production build, so the page missed lines the others logged. They share
