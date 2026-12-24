@@ -14,6 +14,7 @@ import { auth } from '@/lib/auth/config';
 import { sessionPrincipal } from '@/lib/auth/session-principal';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
+import { acceptRequestId } from '@/lib/logging/request-id';
 import type { PendingProblem, StoredEntry } from '@/lib/problem-log/capture';
 import {
   browserCrashesPerHour,
@@ -35,8 +36,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const FULL_FOR_MS = 60_000;
 /** Shorter than the ten seconds `capture.ts` allows, so the connection is given back first. */
 const TRANSACTION_LIMITS = { maxWait: 2_000, timeout: 5_000 };
-/** The proxy keeps an id a request arrives with, so it is stored only when it looks like one. */
-const REQUEST_ID = /^[A-Za-z0-9_:-]{1,64}$/;
 
 const BROWSER_CRASHED: CoreProblemCode = 'BROWSER_CRASHED';
 
@@ -238,8 +237,8 @@ export async function storeProblem(
   if (!mayWrite()) return null;
 
   const record = relatedRecordOf(related);
-  const requestId =
-    problem.requestId && REQUEST_ID.test(problem.requestId) ? problem.requestId : null;
+  // Checked again here: a fork can pass `recordFailure()` an id of its own.
+  const requestId = acceptRequestId(problem.requestId) ?? null;
   const add = (userId: string | null): Promise<StoredEntry | null> =>
     runAsOrg(orgId, () =>
       prisma.$transaction(async (tx) => {

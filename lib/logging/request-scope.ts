@@ -21,6 +21,8 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { acceptRequestId } from '@/lib/logging/request-id';
+
 export interface RequestScope {
   /** The request's `x-request-id`, as the proxy forwarded it. */
   requestId?: string;
@@ -46,7 +48,7 @@ export function runInRequestScope<T>(
 ): Promise<T> {
   // Read loosely: tests call a guarded route with a stand-in request that has
   // no headers, and a missing id is no reason to refuse a request.
-  const requestId = request?.headers?.get('x-request-id') ?? undefined;
+  const requestId = acceptRequestId(request?.headers?.get('x-request-id'));
   return requestScope.run({ requestId }, fn);
 }
 

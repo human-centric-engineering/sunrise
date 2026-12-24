@@ -370,6 +370,13 @@ release process.
 
 ### Changed
 
+- **An inbound `x-request-id` is kept only when it looks like an ID** (sunrise#1563,
+  t-1270): 1 to 128 letters, digits and `. _ : = + -`. Anything else counts as
+  missing and gets a new ID, so a caller cannot put its own text on your log lines.
+  UUIDs, nanoids and trace IDs still pass. If your gateway sends an ID with other
+  characters, it no longer appears in Sunrise's logs or the response. Code that
+  reads the header itself should use `getRequestId()`, or `acceptRequestId()`
+  (`lib/logging/request-id.ts`).
 - **`withAuth` refuses a key holding only fork scopes on a route that declares
   no `scope`** (#1255, t-1267). Such a key was minted for one narrow job but
   reached every core route that asks for no scope, as its owner; it now gets a

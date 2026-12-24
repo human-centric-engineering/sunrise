@@ -142,7 +142,8 @@ on the log fields — see `tests/unit/lib/api/context.redaction.test.ts`.
 
 ### How It Works
 
-1. `proxy.ts` keeps the `x-request-id` a request arrived with, or generates one
+1. `proxy.ts` keeps the `x-request-id` a request arrived with if it looks like an
+   ID, or generates one
 2. It passes the ID on to the app in the request's `x-request-id` header, and
    returns it in the response's
 3. `getRouteLogger()` and the other context helpers read it, so every line one
@@ -154,9 +155,19 @@ on the log fields — see `tests/unit/lib/api/context.redaction.test.ts`.
    `runInRequestScope()`
 
 Sunrise's own browser code does not send the header. Each request from a page
-has its own ID, and lines logged in the browser have none. A caller can send
-any value it likes, so never show the ID to a person or trust it to be unique:
-that is what the [error reference](../errors/error-references.md) is for.
+has its own ID, and lines logged in the browser have none.
+
+**What counts as an ID:** 1 to 128 letters, digits and `. _ : = + -`, which covers
+UUIDs, nanoids and trace IDs, so one your gateway sets is kept. Anything else is
+treated as missing, so a caller cannot put its own text on your log lines. The
+check is `acceptRequestId()` (`lib/logging/request-id.ts`). Use it, or
+`getRequestId()`, wherever you read the header yourself: a path the proxy's
+matcher skips, such as a page path ending `.png`, arrives with whatever the
+caller sent.
+
+A caller can still send an ID it made up or used before, so never show the ID to
+a person or trust it to be unique: that is what the
+[error reference](../errors/error-references.md) is for.
 
 ### Example Flow
 

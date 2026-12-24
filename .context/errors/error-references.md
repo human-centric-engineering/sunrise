@@ -124,7 +124,7 @@ ID, and the stack is there.
 - **Never make a reference yourself, or in the browser.** `recordFailure()` is
   the one place a failure gets one, because it is also what logs it.
 - **Never show the request ID instead.** A caller can choose its own
-  `x-request-id`, so it can repeat and it can say anything.
+  `x-request-id`, so it can repeat.
 - **Never pass a value a caller sent as `reference`.**
 - Production responses say nothing else about the error: no stack, no exception
   text.

@@ -21,6 +21,18 @@ const requestWith = (id: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe('recordFailure', () => {
+  it('leaves out a request id that does not look like one, passed or in scope', async () => {
+    const request = requestWith('words a caller sent');
+    recordFailure('Export failed', new Error('boom'), { request });
+    await runInRequestScope(request, async () => {
+      recordFailure('Export failed', new Error('boom'));
+    });
+
+    const metas = vi.mocked(logger.error).mock.calls.map((call) => call[2]);
+    expect(metas).toHaveLength(2);
+    for (const meta of metas) expect(meta).not.toHaveProperty('requestId');
+  });
+
   it('logs the failure with the reference it returns, beside the request id', () => {
     const error = new Error('boom');
     const reference = recordFailure('Export failed', error, {

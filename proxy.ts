@@ -4,6 +4,7 @@ import { generateRequestId } from '@/lib/logging/context';
 import { recordFailure } from '@/lib/errors/failure';
 import { logger } from '@/lib/logging';
 import { collapseDynamicSegments } from '@/lib/logging/redact-path';
+import { acceptRequestId } from '@/lib/logging/request-id';
 import {
   VISITOR_COOKIE_NAME,
   VISITOR_HEADER_NAME,
@@ -175,9 +176,9 @@ function validateOrigin(request: NextRequest): boolean {
 export async function proxy(request: NextRequest): Promise<NextResponse | Response> {
   const { pathname } = request.nextUrl;
 
-  // Generate or extract request ID for distributed tracing
-  // Check if request already has an ID (from client propagation)
-  const requestId = request.headers.get('x-request-id') || generateRequestId();
+  // The ID a gateway or client sent, when it looks like one, so its logs and
+  // ours join up; otherwise a new one. It goes on every line this request logs.
+  const requestId = acceptRequestId(request.headers.get('x-request-id')) ?? generateRequestId();
 
   // Generate a per-request nonce for CSP inline script allowlisting.
   // Forwarded to layouts via x-nonce request header so server components
