@@ -460,6 +460,24 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: 'Carries the membership — and so the org id — a signup will write, and whether it redeemed an invitation and which one (#1136), between three better-auth hooks on one request; the handles are module-level, the payload is per request, which is the same shape as `invitedSignupContext` beside it. Per module graph on purpose, for the same reason as that row.',
   },
   {
+    file: 'lib/logging/request-scope.ts',
+    holders: ['globalForRequestScope', 'requestScope'],
+    posture: 'async-local',
+    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing and holds no tenant data.',
+  },
+  {
+    file: 'lib/errors/browser-crash.ts',
+    holders: ['reports'],
+    posture: 'no-tenant-data',
+    why: 'Runs in the browser only: a WeakMap from a crash to the reference the server gave it, so one crash is reported once.',
+  },
+  {
+    file: 'lib/errors/failure.ts',
+    holders: ['globalForRequestScope', 'recorded'],
+    posture: 'no-tenant-data',
+    why: 'A handle on the store above, and a WeakMap from an error object to the reference and request id it was logged under, so one error thrown on through several handlers keeps one reference. Used only for the same request, and an entry goes when its error does.',
+  },
+  {
     file: 'lib/auth/signup-mode.ts',
     holders: ['invitedSignupContext'],
     posture: 'async-local',

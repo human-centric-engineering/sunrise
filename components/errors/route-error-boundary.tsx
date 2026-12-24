@@ -5,7 +5,7 @@
  *
  * Shared body for every `app/**\/error.tsx` file. Next.js still requires the
  * per-segment file, but the body is a single delegating render — the logging,
- * Sentry reporting, optional session-expiry detection, and fallback UI all live
+ * Sentry reporting, the error's reference, optional session-expiry detection, and fallback UI all live
  * here, so a fork adding a route group writes a ~10-line wrapper instead of a
  * fourth near-identical boundary.
  *
@@ -22,6 +22,7 @@ import { ErrorCard } from '@/components/ui/error-card';
 import { logger } from '@/lib/logging';
 import { authClient } from '@/lib/auth/client';
 import { trackError, ErrorSeverity } from '@/lib/errors/sentry';
+import { useErrorReference } from '@/lib/hooks/use-error-reference';
 
 export interface RouteErrorFallbackAction {
   /** Button label, e.g. "Dashboard" */
@@ -89,6 +90,7 @@ export function RouteErrorBoundary({
   const router = useRouter();
   const t = useTranslations('errors');
   const [isSessionExpired, setIsSessionExpired] = useState(false);
+  const { reference, report } = useErrorReference(error);
 
   // Log and report exactly once per error. `isSessionExpired` is deliberately
   // NOT a dependency: this effect is what sets it, so tracking it would make
@@ -101,7 +103,7 @@ export function RouteErrorBoundary({
       digest: error.digest,
     });
 
-    trackError(error, {
+    const eventId = trackError(error, {
       tags: {
         boundary: tag,
         errorType: 'boundary',
@@ -112,6 +114,8 @@ export function RouteErrorBoundary({
       },
       level: ErrorSeverity.Error,
     });
+
+    report('route', eventId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one report per error; see comment above
   }, [error]);
 
@@ -184,6 +188,7 @@ export function RouteErrorBoundary({
       title={title}
       description={description}
       error={error}
+      reference={reference}
       containerClassName={containerClassName}
       actions={[
         { label: t('generic.tryAgain'), onClick: retry },

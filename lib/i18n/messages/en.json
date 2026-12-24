@@ -934,6 +934,7 @@
     "toggle": "Toggle theme"
   },
   "errors": {
+    "reference": "Reference: <code>{reference}</code>",
     "generic": {
       "title": "Something went wrong",
       "description": "An unexpected error occurred. This has been logged and we'll look into it.",

@@ -387,14 +387,15 @@ describe('rate-limit-policy', () => {
       expect(RATE_LIMIT_POLICY[10]).toMatchObject({ tier: 'api', key: 'ip' }); // billing webhook
       expect(RATE_LIMIT_POLICY[11]).toMatchObject({ tier: 'api', key: 'ip' }); // contact
       expect(RATE_LIMIT_POLICY[12]).toMatchObject({ tier: 'api', key: 'ip' }); // waitlist
+      expect(RATE_LIMIT_POLICY[13]).toMatchObject({ tier: 'api', key: 'ip' }); // client-errors
       // Catch-all — must remain LAST so the consumer rules above it have a chance to match.
-      expect(RATE_LIMIT_POLICY[13]).toMatchObject({ tier: 'api', key: 'session-user' });
+      expect(RATE_LIMIT_POLICY[14]).toMatchObject({ tier: 'api', key: 'session-user' });
     });
 
-    it('has exactly 14 rules (catches unintended additions or deletions)', () => {
+    it('has exactly 15 rules (catches unintended additions or deletions)', () => {
       // A length change is a signal that the policy changed. This test surfaces
       // that signal without being prescriptive about what was added/removed.
-      expect(RATE_LIMIT_POLICY).toHaveLength(14);
+      expect(RATE_LIMIT_POLICY).toHaveLength(15);
     });
   });
 
