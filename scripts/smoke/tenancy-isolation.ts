@@ -111,6 +111,10 @@
  *   - an org's admin history (t-1005): a support row and a member's row
  *     made in B both name B, B's `listOrgAuditLog` reads both back and A's
  *     reads neither, and after B's erasure both still name B;
+ *   - the problem log (t-1269): a failure recorded inside a transaction that
+ *     rolls back is kept, in its own org's log only; A finds B's neither by
+ *     reference nor with no filter at all; the staff lookup names B; and a
+ *     failure with no org is stored nowhere;
  *   - the org export and erasure (§106 t-735, t-730): B's export, asked
  *     from inside A (an admin's session) and from no org (an admin API key),
  *     holds B's rows and none of A's; B, holding a knowledge base with
@@ -146,6 +150,9 @@ import '@/prisma/load-env';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
+import { recordFailure } from '@/lib/errors/failure';
+import { installProblemCapture } from '@/lib/problem-log/capture';
+import { findProblemsByReference, listProblems } from '@/lib/problem-log/read';
 import {
   forEachOrg,
   getTenantContext,
@@ -4078,6 +4085,59 @@ async function main(): Promise<void> {
         !aHistory.entries.some((e) => e.id === supportRow?.id || e.id === memberRow?.id),
       `A’s history holds neither of B’s rows (${aHistory.total} rows of its own)`
     );
+
+    // ── [19f] The problem log: written past a rollback, read by its own org only (t-1269)
+    console.log('\n[19f] problem log: a failure is its org’s, and only staff look across');
+    installProblemCapture();
+    const fail = (orgId: string, code?: string) =>
+      runAsOrg(orgId, async () => {
+        let shown = '';
+        await prisma
+          .$transaction(async (tx) => {
+            await tx.org.count();
+            const error = new Error('smoke: the words of an exception');
+            shown = recordFailure('Smoke failure', error, code ? { problem: { code } } : {});
+            throw error;
+          })
+          .catch(() => undefined);
+        return shown;
+      });
+    const aProblem = await fail(a.orgId);
+    const bProblem = await fail(b.orgId, 'CHAT_FAILED');
+    const nobodys = recordFailure('Smoke failure with no org', new Error('smoke: no org'));
+    const lookUp = (reference: string) =>
+      findProblemsByReference({ reference, page: 1, limit: 10 });
+    const written = async () =>
+      (await lookUp(aProblem)).total > 0 && (await lookUp(bProblem)).total > 0;
+    for (let tries = 0; tries < 50 && !(await written()); tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const problemsOf = (orgId: string, reference?: string) =>
+      runAsOrg(orgId, () => listProblems({ page: 1, limit: 100, reference }));
+    const [aProblems, bProblems] = [await problemsOf(a.orgId), await problemsOf(b.orgId)];
+    check(
+      aProblems.problems.map((p) => p.reference).join() === aProblem &&
+        bProblems.problems.map((p) => p.reference).join() === bProblem,
+      `each org lists its own failure and not the other’s, though its transaction rolled back (${aProblems.total}, ${bProblems.total})`
+    );
+    check(
+      (await problemsOf(a.orgId, bProblem)).total === 0,
+      'A asking for B’s reference by name finds nothing'
+    );
+    const { bare, bareCount } = await runAsOrg(a.orgId, async () => ({
+      bare: await prisma.orgProblem.findMany({ select: { orgId: true } }),
+      bareCount: await prisma.orgProblem.count({ where: { orgId: b.orgId } }),
+    }));
+    check(
+      bare.length === 1 && bare[0]?.orgId === a.orgId && bareCount === 0,
+      'the policy alone holds A to its own entries, with no filter in the query'
+    );
+    const staffFound = await lookUp(bProblem);
+    check(
+      staffFound.total === 1 && staffFound.problems[0]?.org.id === b.orgId,
+      'the staff lookup finds B’s failure and names B'
+    );
+    check((await lookUp(nobodys)).total === 0, 'a failure with no org is in no org’s log');
 
     // ── [20] Org erasure: from inside another org, with knowledge documents ─
     // `ai_knowledge_document.knowledgeBaseId` is ON DELETE RESTRICT, and both
