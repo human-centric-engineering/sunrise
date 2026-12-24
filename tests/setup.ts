@@ -535,6 +535,16 @@ vi.mock('@/lib/app/subdomains', async (importOriginal) => ({
   },
 }));
 
+// Pinned when the seam was added (t-1269): a filled one registers codes, moves
+// the hourly limit and changes how long entries are kept, all of which the
+// problem log's own tests assert.
+vi.mock('@/lib/app/problem-log', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  initAppProblemLog: () => {
+    // Registers no area, code or setting: Sunrise's shipped default.
+  },
+}));
+
 /**
  * Mock Analytics
  *

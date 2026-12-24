@@ -2331,6 +2331,21 @@
         "orgBudgetExceeded": "Your organisation has reached its AI budget for this period.",
         "confidentialMovedLocal": "This conversation includes confidential information, so it is now answered by an AI model your organisation runs itself.",
         "confidentialMovedTrusted": "This conversation includes confidential information, so it is now answered by an AI provider your organisation trusts with it."
+      },
+      "problemLog": {
+        "general": "Something went wrong.",
+        "areas": {
+          "requests": "Requests",
+          "chat": "Chat",
+          "pages": "Pages"
+        },
+        "codes": {
+          "REQUEST_FAILED": "Something went wrong while handling a request.",
+          "STREAM_FAILED": "An answer stopped before it was finished.",
+          "CHAT_FAILED": "A chat reply could not be finished.",
+          "PAGE_FAILED": "A page could not be shown.",
+          "BROWSER_CRASHED": "A page stopped working in the browser."
+        }
       }
     },
     "orchestration": {

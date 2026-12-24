@@ -141,6 +141,15 @@ import {
 import { allMeters } from '@/lib/tenancy/meters';
 import { appReservedSubdomains } from '@/lib/app/subdomains';
 import {
+  __resetProblemRegistryForTests,
+  CORE_PROBLEM_CODES,
+  DEFAULT_PROBLEM_RETENTION_DAYS,
+  DEFAULT_PROBLEMS_PER_HOUR,
+  listProblemAreas,
+  problemRetentionDays,
+  problemsPerHour,
+} from '@/lib/problem-log/registry';
+import {
   registeredSubdomainNameCheckCount,
   runSubdomainNameChecks,
   __resetSubdomainNamesForTests,
@@ -214,6 +223,7 @@ vi.mock('@/lib/app/billing', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/authorization', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/sealed-stores', (importOriginal) => importOriginal());
 vi.mock('@/lib/app/subdomains', (importOriginal) => importOriginal());
+vi.mock('@/lib/app/problem-log', (importOriginal) => importOriginal());
 
 /**
  * One row per `lib/app/*` seam.
@@ -738,6 +748,20 @@ const SEAM_DEFAULTS: SeamDefault[] = [
     },
   },
   {
+    seam: 'lib/app/problem-log.ts',
+    risk: 'a stray retention period would delete every org’s problem log sooner than the 90 days Sunrise keeps it, a stray limit would drop entries, and a stray area or code would appear in every org’s log and take the name from a fork that wants it',
+    assert: () => {
+      __resetProblemRegistryForTests();
+      // The read triggers the lazy init, so this exercises the REAL seam.
+      expect(listProblemAreas().map((area) => area.key)).toEqual(['requests', 'chat', 'pages']);
+      expect(listProblemAreas().flatMap((area) => area.codes)).toEqual(
+        Object.keys(CORE_PROBLEM_CODES)
+      );
+      expect(problemRetentionDays()).toBe(DEFAULT_PROBLEM_RETENTION_DAYS);
+      expect(problemsPerHour()).toBe(DEFAULT_PROBLEMS_PER_HOUR);
+    },
+  },
+  {
     seam: 'lib/app/billing.ts',
     risk: 'a stray plan would appear on every org page at multi, and assigning it would rewrite that org’s switches, limits and AI budget; a stray fallback plan would be applied to every org whose paid subscription ended; a stray setAiCharging() would start charging every org but the install org for AI use, and a stray pricing rule would price their calls (§144 t-1215); a stray setBillingTax() choosing provider would add tax to every checkout, or refuse every checkout through a provider that cannot calculate it (t-1210); stray display settings beside setAiCharging() would hide what every org’s balance is worth or a grant’s reason, move when its balance reads as low, or drop sections from every org’s billing page (t-1219); a stray topUpPriceRise of charge beside setAiCharging() would charge every org’s automatic top-up a price above the one its owner agreed to, under terms saying so (t-1229); a stray waitingChargeAlertMinutes beside setAiCharging() would move when staff are warned that an org’s AI charge is waiting, past the hour Sunrise promises (t-1233); a stray setFinancialRecordRetention() would delete every erased org’s financial records sooner than the seven years Sunrise keeps them, or keep them longer (t-1230); a stray setWhoMayBuy() would let someone other than each org’s OWNER commit it to paying, or stop its OWNER from doing so (t-1225)',
     assert: () => {
@@ -946,6 +970,7 @@ describe('lib/app/ seams ship empty', () => {
     ['authorization', 'authorization', [PINS]],
     ['sealed-stores', 'sealed-stores', [PINS]],
     ['subdomains', 'subdomains', [PINS]],
+    ['problem-log', 'problem-log', [PINS]],
     ['erasure', 'erasure', [STALE, PINS]],
   ])('nothing but its readers escapes the suite-wide %s-seam pin', (seam, label, readers) => {
     // tests/setup.ts mocks `@/lib/app/brand` to null for EVERY test file, so

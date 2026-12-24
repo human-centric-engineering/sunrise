@@ -36,6 +36,7 @@ const PINNED_INITS = [
   ['@/lib/app/authorization', 'initAppAuthorizationPolicy'],
   ['@/lib/app/sealed-stores', 'initAppSealedStores'],
   ['@/lib/app/subdomains', 'initAppSubdomains'],
+  ['@/lib/app/problem-log', 'initAppProblemLog'],
 ] as const;
 
 describe('tests/setup.ts seam pins', () => {
