@@ -48,16 +48,42 @@ function toHeaders(from: NonNullable<PendingProblem['sessionHeaders']>): Headers
   const headers = new Headers();
   for (const [name, value] of Object.entries(from)) {
     for (const one of Array.isArray(value) ? value : [value]) {
-      if (one !== undefined) headers.append(name, one);
+      if (one === undefined) continue;
+      try {
+        headers.append(name, one);
+      } catch {
+        // Not one `Headers` takes, such as HTTP/2's `:authority`. The rest still count.
+      }
     }
   }
   return headers;
 }
 
-/** The signed-in person behind these headers, and the org a guard would enter for them. */
+interface SignedIn {
+  userId: string;
+  orgId: string | null;
+}
+
+/**
+ * The signed-in person behind these headers, and the org a guard would enter for
+ * them. A session that cannot be read is nobody's: the headers are a caller's,
+ * and better-auth throws on a damaged cookie.
+ */
 async function fromSession(
-  headers: Headers
-): Promise<{ userId: string; orgId: string | null } | null> {
+  from: NonNullable<PendingProblem['sessionHeaders']>
+): Promise<SignedIn | null> {
+  try {
+    return await readSession(toHeaders(from));
+  } catch (error) {
+    // The kind of error only: its message can quote the cookie.
+    logger.debug('problem-log: could not read the session', {
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
+    return null;
+  }
+}
+
+async function readSession(headers: Headers): Promise<SignedIn | null> {
   // Only a read: no guard asked, so nothing here should lengthen the session.
   const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
   if (!session) return null;
@@ -76,7 +102,7 @@ async function fromSession(
 async function ownerOf(problem: PendingProblem): Promise<Owner | null> {
   const { sessionHeaders, sessionRequired } = problem;
   if (problem.orgId === null && sessionHeaders) {
-    const session = await fromSession(toHeaders(sessionHeaders));
+    const session = await fromSession(sessionHeaders);
     if (session?.orgId) return { orgId: session.orgId, userId: session.userId };
     if (sessionRequired) return null;
   }
@@ -108,11 +134,11 @@ async function hasRoom(tx: Prisma.TransactionClient, orgId: string): Promise<boo
 async function renameEntry(
   { id, orgId }: StoredEntry,
   problem: PendingProblem,
-  what: { area: string; code: string }
+  what: { area: string; code: string },
+  mayWrite: () => boolean
 ): Promise<void> {
-  const session = problem.sessionHeaders
-    ? await fromSession(toHeaders(problem.sessionHeaders))
-    : null;
+  const session = problem.sessionHeaders ? await fromSession(problem.sessionHeaders) : null;
+  if (!mayWrite()) return;
   await runAsOrg(orgId, async () => {
     const entry = await prisma.orgProblem.findFirst({
       where: { id, orgId },
@@ -137,17 +163,21 @@ function isMissingReference(error: unknown): boolean {
 /**
  * Store a failure, or change the entry it already has to the reference the
  * person was shown. `null` when there is no org to store it for, or no room.
+ *
+ * `mayWrite` is asked once whose entry it is has been settled, before the table
+ * is touched: `capture.ts` answers `false` when it has given up by then.
  */
 export async function storeProblem(
   problem: PendingProblem,
-  earlier: StoredEntry | null
+  earlier: StoredEntry | null,
+  mayWrite: () => boolean = () => true
 ): Promise<StoredEntry | null> {
   const { code: named, related } = problem.problem ?? {};
   if (named !== undefined && !isProblemCode(named)) warnUnknownProblemCode(String(named));
   const what = classifyProblem(named, [problem.errorCode, problem.responseCode]);
 
   if (earlier) {
-    await renameEntry(earlier, problem, what);
+    await renameEntry(earlier, problem, what, mayWrite);
     return earlier;
   }
 
@@ -159,6 +189,7 @@ export async function storeProblem(
     if (Date.now() < full) return null;
     fullUntil.delete(orgId);
   }
+  if (!mayWrite()) return null;
 
   const record = relatedRecordOf(related);
   const requestId =

@@ -177,6 +177,37 @@ describe('whose entry it is', () => {
     expect(store.rows).toEqual([]);
   });
 
+  it('is as if signed out when the session cannot be read, whatever was sent', async () => {
+    getSession.mockRejectedValue(new SyntaxError('Unexpected token in the secret cookie'));
+    const problem = pending({ orgId: null, sessionHeaders });
+    await expect(storeProblem(problem, null)).resolves.toBeNull();
+    expect(JSON.stringify(logger.debug.mock.calls)).not.toContain('secret');
+
+    env.TENANCY_MODE = 'single';
+    await storeProblem(problem, null);
+    expect(store.rows).toMatchObject([{ orgId: 'install', userId: null }]);
+    await expect(storeProblem({ ...problem, sessionRequired: true }, null)).resolves.toBeNull();
+  });
+
+  it('comes from the headers that can be read, past one that cannot', async () => {
+    signedIn('org-b');
+    await storeProblem(
+      pending({ orgId: null, sessionHeaders: { ':authority': 'x.test', ...sessionHeaders } }),
+      null
+    );
+    expect(store.rows).toMatchObject([{ orgId: 'org-b', userId: 'user-1' }]);
+  });
+
+  it('is settled before the table is touched, which then may be refused', async () => {
+    const mayWrite = vi.fn(() => false);
+    await expect(storeProblem(pending(), null, mayWrite)).resolves.toBeNull();
+    store.rows.push(problemRow({ id: 'p1', orgId: 'org-a', reference: '2222-2222' }));
+    await storeProblem(pending(), { id: 'p1', orgId: 'org-a' }, mayWrite);
+    expect(mayWrite).toHaveBeenCalledTimes(2);
+    expect(writtenIn).toEqual([]);
+    expect(store.rows[0].reference).toBe('2222-2222');
+  });
+
   it('never asks the session when a guard already entered an org', async () => {
     signedIn('org-b');
     await storeProblem(pending({ orgId: 'org-a', sessionHeaders }), null);

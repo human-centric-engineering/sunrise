@@ -42,7 +42,7 @@ import {
 import { holdsCoreScope } from '@/lib/auth/api-key-scopes';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { logger } from '@/lib/logging';
-import { runInRequestScope, setRequestUser } from '@/lib/logging/request-scope';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
 import { loggablePath } from '@/lib/logging/redact-path';
 import {
   canAdminister,
@@ -1107,6 +1107,7 @@ function orgScope(entry: OrgEntry | null): { org?: string } {
  * which at `single` still resolves to the install org for whatever asks.
  */
 function inTenantScope<T>(entry: OrgEntry | null, fn: () => Promise<T>): Promise<T> {
+  if (entry) setRequestOrg(entry.orgId);
   return entry
     ? runAsOrg(entry.orgId, fn, {
         source: entry.source,

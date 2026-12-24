@@ -18,7 +18,7 @@ vi.mock('@/lib/problem-log/store', () => ({ storeProblem }));
 
 import { recordFailure } from '@/lib/errors/failure';
 import { isErrorReference } from '@/lib/errors/reference';
-import { runInRequestScope, setRequestUser } from '@/lib/logging/request-scope';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
 import {
   __resetProblemCaptureForTests,
   captureFailure,
@@ -27,6 +27,22 @@ import {
   type StoredEntry,
 } from '@/lib/problem-log/capture';
 import { runAsOrg } from '@/lib/tenancy/context';
+
+const REFERENCE = 'K7QM-3XTP';
+type MayWrite = () => boolean;
+
+/** What Prisma throws when there is no database to reach. */
+function unreachable(): Error {
+  return Object.assign(new Error('Can’t reach database server'), { code: 'P1001' });
+}
+
+/** A write that got as far as the table, and then did this. */
+function atTheTable(then: () => Promise<StoredEntry | null>) {
+  return (_problem: unknown, _earlier: unknown, mayWrite: MayWrite) => {
+    mayWrite();
+    return then();
+  };
+}
 
 const request = new Request('http://x.test', { headers: { 'x-request-id': 'req-1' } });
 
@@ -54,10 +70,12 @@ describe('what is captured', () => {
     let reference = '';
     await runInRequestScope(request, async () => {
       setRequestUser('user-1');
-      await runAsOrg('org-a', async () => {
+      setRequestOrg('org-a');
+      const fail = async () => {
         const error = Object.assign(new Error('secret words'), { code: 'EXPORT_FAILED' });
         reference = recordFailure('Failed', error, { responseCode: 'X', meta: { note: 'meta' } });
-      });
+      };
+      await runAsOrg('org-a', fail, { source: 'session' });
     });
     vi.setSystemTime(at.getTime() + 5_000);
     await settle();
@@ -167,7 +185,7 @@ describe('an outage', () => {
   });
 
   it('stores nothing for half a minute after a failure, then tries again', async () => {
-    storeProblem.mockRejectedValueOnce(new Error('down'));
+    storeProblem.mockImplementationOnce(atTheTable(() => Promise.reject(unreachable())));
     recordFailure('first');
     await settle();
     recordFailure('second');
@@ -180,8 +198,18 @@ describe('an outage', () => {
     expect(storeProblem).toHaveBeenCalledTimes(2);
   });
 
+  it('is also what the driver says in words of its own', async () => {
+    const error = new Error('called from: x\n\nConnection terminated unexpectedly');
+    storeProblem.mockImplementationOnce(atTheTable(() => Promise.reject(error)));
+    recordFailure('first');
+    await settle();
+    recordFailure('second');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledOnce();
+  });
+
   it('gives up on a database that hangs, and never holds more than two connections to it', async () => {
-    storeProblem.mockReturnValue(new Promise(() => {}));
+    storeProblem.mockImplementation(atTheTable(() => new Promise(() => {})));
     const handles = [1, 2, 3].map(() => captureFailure({ reference: 'K7QM-3XTP' }));
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(Promise.all(handles.map(async (h) => h?.stored))).resolves.toEqual([
@@ -197,6 +225,74 @@ describe('an outage', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(later?.stored).resolves.toBeNull();
     expect(storeProblem).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('one entry that goes wrong', () => {
+  it.each([
+    ['an error of its own', () => Promise.reject(new Error('Value too long for column'))],
+    [
+      'code that mentions a connection, in an error that does not',
+      () => Promise.reject(new Error('→ 12 // connection terminated\nUnknown argument')),
+    ],
+    ['something that is no error', vi.fn().mockRejectedValue('words')],
+    ['nothing at all', vi.fn().mockRejectedValue(null)],
+  ])('costs that entry only: %s', async (_name, outcome) => {
+    storeProblem.mockImplementationOnce(atTheTable(outcome));
+    recordFailure('first');
+    recordFailure('second');
+    await settle();
+    recordFailure('third');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(3);
+    expect(logger.warn).toHaveBeenCalledOnce();
+  });
+
+  it('does not stop the others when it never got as far as the table', async () => {
+    // A session or host lookup that hangs, which a caller's headers may cause.
+    let mayWrite: MayWrite | undefined;
+    storeProblem.mockImplementationOnce((_problem, _earlier, ask: MayWrite) => {
+      mayWrite = ask;
+      return new Promise(() => {});
+    });
+    const stuck = captureFailure({ reference: REFERENCE });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(stuck?.stored).resolves.toBeNull();
+    recordFailure('second');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+    // Given up on, it may no longer write: its failure may be stored again by now.
+    expect(mayWrite?.()).toBe(false);
+  });
+});
+
+describe('a queue that is slow', () => {
+  it('drops what waited ten seconds and stores the rest, with no pause', async () => {
+    // Each write takes four seconds, which is slow and not an outage.
+    storeProblem.mockImplementation(
+      atTheTable(() => new Promise((resolve) => setTimeout(() => resolve(null), 4_000)))
+    );
+    for (let i = 0; i < 20; i += 1) recordFailure('Failed');
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Two at once, begun at 0, 4 and 8 seconds. Those begun at 8 still had their time.
+    expect(storeProblem).toHaveBeenCalledTimes(6);
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    recordFailure('later');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(7);
+  });
+
+  it('gives a write its full time however long it waited', async () => {
+    storeProblem.mockImplementation(
+      atTheTable(
+        () => new Promise((resolve) => setTimeout(() => resolve({ id: 'p', orgId: 'o' }), 7_000))
+      )
+    );
+    const handles = [1, 2, 3].map(() => captureFailure({ reference: REFERENCE }));
+    await vi.advanceTimersByTimeAsync(14_000);
+    await expect(handles[2]?.stored).resolves.toEqual({ id: 'p', orgId: 'o' });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });
 

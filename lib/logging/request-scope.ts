@@ -11,10 +11,12 @@
  * On `globalThis` for the reason `lib/tenancy/context.ts` gives, too: Next
  * evaluates a module once per module graph.
  *
- * It also carries who is signed in, for the problem log: the guards set it once
- * they know, and it is read only to say whose failure it was.
+ * It also carries who is signed in and the org they were let into, for the
+ * problem log: the guards set both once they know, and they are read only to say
+ * whose failure it was. A failure in another org is not theirs, though their
+ * request caused the work: see `personIn()` in `lib/problem-log/capture.ts`.
  *
- * Tenancy posture: async-local — holds a request id and a user id, and decides nothing
+ * Tenancy posture: async-local — holds a request id, a user id and an org id, and decides nothing
  * (lib/tenancy/process-state.ts).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -24,6 +26,8 @@ export interface RequestScope {
   requestId?: string;
   /** Who the guard admitted: the session's user, or an API key's owner. */
   userId?: string;
+  /** The org the guard entered for them. Not set for a credential that enters none. */
+  orgId?: string;
 }
 
 const globalForRequestScope = globalThis as unknown as {
@@ -50,4 +54,10 @@ export function runInRequestScope<T>(
 export function setRequestUser(userId: string): void {
   const scope = requestScope.getStore();
   if (scope) scope.userId = userId;
+}
+
+/** Say which org the guard let them into. Does nothing outside {@link runInRequestScope}. */
+export function setRequestOrg(orgId: string): void {
+  const scope = requestScope.getStore();
+  if (scope) scope.orgId = orgId;
 }

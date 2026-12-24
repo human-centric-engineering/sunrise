@@ -32,6 +32,7 @@ import { onRequestError } from '@/instrumentation';
 import { APIError } from '@/lib/api/errors';
 import { errorResponse } from '@/lib/api/responses';
 import { sseResponse } from '@/lib/api/sse';
+import { resolveApiKey } from '@/lib/auth/api-keys';
 import { withAdminAuth, withAuth } from '@/lib/auth/guards';
 import { recordFailure } from '@/lib/errors/failure';
 import { errorReferenceFromDigest } from '@/lib/errors/reference';
@@ -41,6 +42,8 @@ import {
   type PendingProblem,
 } from '@/lib/problem-log/capture';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { runAsOrg, runAsSystem } from '@/lib/tenancy/context';
+import { runInTargetOrg } from '@/lib/tenancy/target-org';
 import { createMockAuthSession } from '@/tests/helpers/auth';
 
 const ORG = 'cmorg000000000000000other';
@@ -139,6 +142,58 @@ describe('a guarded route', () => {
     )(request());
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(storeProblem).not.toHaveBeenCalled();
+  });
+});
+
+describe('work for an org on somebody’s request', () => {
+  const OTHER = 'cmorg000000000000000third';
+  const fail = async () => {
+    recordFailure('Failed', new Error('x'));
+  };
+  /** Runs `work` in an admin route, for an admin acting in the install org. */
+  async function inAdminRoute(work: () => Promise<unknown>): Promise<PendingProblem> {
+    signIn('ADMIN', INSTALL_ORG_ID);
+    await withAdminAuth(async () => {
+      await work();
+      return new Response();
+    }, NOT_ABOUT_OWNERSHIP)(request());
+    return captured();
+  }
+
+  it('names nobody in a job, whichever org it runs for', async () => {
+    const job = await inAdminRoute(() => runAsOrg(OTHER, fail, { source: 'job' }));
+    expect(job).toMatchObject({ orgId: OTHER, requestId: 'req-1' });
+    expect(job.userId).toBeUndefined();
+
+    storeProblem.mockClear();
+    const own = await inAdminRoute(() => runAsOrg(INSTALL_ORG_ID, fail, { source: 'job' }));
+    expect(own.orgId).toBe(INSTALL_ORG_ID);
+    expect(own.userId).toBeUndefined();
+  });
+
+  it('names nobody in the system scope', async () => {
+    expect((await inAdminRoute(() => runAsSystem('test', fail))).userId).toBeUndefined();
+  });
+
+  it('names nobody in an org they administer from outside, though the session is kept', async () => {
+    const problem = await inAdminRoute(() => runInTargetOrg(OTHER, fail));
+    expect(problem.orgId).toBe(OTHER);
+    expect(problem.userId).toBeUndefined();
+  });
+
+  it('names nobody when an admin’s API key set it off, which enters no org', async () => {
+    signIn('ADMIN', INSTALL_ORG_ID);
+    vi.mocked(resolveApiKey).mockResolvedValueOnce({
+      session: await getSession(),
+      scopes: ['admin'],
+    } as Awaited<ReturnType<typeof resolveApiKey>>);
+    await withAdminAuth(async () => {
+      await runAsOrg(OTHER, fail);
+      return new Response();
+    }, NOT_ABOUT_OWNERSHIP)(request());
+    const problem = await captured();
+    expect(problem.orgId).toBe(OTHER);
+    expect(problem.userId).toBeUndefined();
   });
 });
 

@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { recordFailure, type CapturedFailure } from '@/lib/errors/failure';
-import { runInRequestScope, setRequestUser } from '@/lib/logging/request-scope';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
 
 vi.mock('@/lib/logging', () => ({ logger: { error: vi.fn() } }));
 
@@ -31,6 +31,7 @@ describe('setRequestUser', () => {
     const capture = vi.fn((_failure: CapturedFailure) => undefined);
     vi.stubGlobal('sunriseCaptureFailure', capture);
     setRequestUser('ada');
+    setRequestOrg('org-a');
     recordFailure('A job failed');
     vi.unstubAllGlobals();
     expect(currentUser()).toBeUndefined();

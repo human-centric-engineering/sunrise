@@ -477,7 +477,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     file: 'lib/logging/request-scope.ts',
     holders: ['globalForRequestScope', 'requestScope'],
     posture: 'async-local',
-    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line, and the user id the guard admitted, read by the problem log to say whose failure it was. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing.',
+    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line, and the user id and org the guard admitted, read by the problem log to say whose failure it was. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing.',
   },
   {
     file: 'lib/errors/browser-crash.ts',
