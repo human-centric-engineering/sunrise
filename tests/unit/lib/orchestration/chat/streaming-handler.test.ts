@@ -1903,6 +1903,7 @@ describe('StreamingChatHandler', () => {
       type: 'error';
       code: string;
       message: string;
+      reference: string;
     };
     expect(err.code).toBe('internal_error');
     // Sanitization: the catch-all must emit a generic message — NOT the
@@ -1913,7 +1914,13 @@ describe('StreamingChatHandler', () => {
     expect(err.message).not.toContain('network down');
 
     // The detailed error is still captured in server logs.
-    expect(logger.error).toHaveBeenCalled();
+    // Under the reference the event carries, so whoever is shown it can find this.
+    expect(err.reference).toMatch(/^\w{4}-\w{4}$/);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Error),
+      expect.objectContaining({ reference: err.reference })
+    );
   });
 
   // 12 ----------------------------------------------------------------------

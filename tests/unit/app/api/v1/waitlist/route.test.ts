@@ -99,6 +99,8 @@ async function snapshot(res: Response) {
   };
 }
 
+const get = () => new Request('http://localhost:3000/api/v1/waitlist') as unknown as NextRequest;
+
 const STORED = {
   id: 'entry-1',
   name: 'Ada',
@@ -143,7 +145,7 @@ describe('with the shipped (empty) config', () => {
 
   it('GET answers 404', async () => {
     const { GET } = await loadRoute(null);
-    expect((await GET()).status).toBe(404);
+    expect((await GET(get())).status).toBe(404);
   });
 
   it('an invalid config is the same as none: 404, nothing written', async () => {
@@ -503,7 +505,7 @@ describe('GET /api/v1/waitlist', () => {
     });
 
     // Act
-    const res = await GET();
+    const res = await GET(get());
 
     // Assert
     expect(await res.json()).toEqual({

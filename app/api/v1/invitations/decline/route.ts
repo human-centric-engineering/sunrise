@@ -40,6 +40,6 @@ export async function POST(request: NextRequest): Promise<Response> {
     return successResponse({ message: 'Invitation declined' });
   } catch (error) {
     log.error('Failed to decline invitation', error);
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

@@ -70,7 +70,7 @@ function hitHoneypot(body: Record<string, unknown>): boolean {
  * list's open state, so a page can show a closed list as closed before anyone
  * types into it, and the form's fields (`<Waitlist />` renders from this).
  */
-export async function GET(): Promise<Response> {
+export async function GET(request: NextRequest): Promise<Response> {
   try {
     const config = getWaitlistConfig();
     if (!config) return notFound();
@@ -79,7 +79,7 @@ export async function GET(): Promise<Response> {
     });
     return successResponse({ lists, fields: config.fields.map(toWaitlistFieldShape) });
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }
 
@@ -178,6 +178,6 @@ export async function POST(request: NextRequest): Promise<Response> {
     log.info('Waitlist join handled', { list: body.list, outcome: result.outcome });
     return joined();
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

@@ -134,13 +134,14 @@ export async function GET(
     return errorResponse('Storage is not configured for this deployment', {
       code: 'STORAGE_NOT_CONFIGURED',
       status: 503,
+      request,
     });
   }
 
   if (!getStorageCapabilities(storage).download || typeof storage.download !== 'function') {
     return errorResponse(
       `The configured storage provider (${storage.name}) cannot read objects back`,
-      { code: 'DOWNLOAD_NOT_SUPPORTED', status: 501 }
+      { code: 'DOWNLOAD_NOT_SUPPORTED', status: 501, request }
     );
   }
 

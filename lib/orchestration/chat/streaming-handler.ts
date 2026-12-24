@@ -25,6 +25,7 @@ import type { AiAgent, AiAgentProfile, AiConversation, AiMessage } from '@/types
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
+import { recordFailure } from '@/lib/errors/failure';
 import type {
   ChatEvent,
   Citation,
@@ -3667,18 +3668,18 @@ export class StreamingChatHandler {
       if (resolvedProviderSlug && !isClientAbort(err, request.signal)) {
         getBreaker(resolvedBreakerKey ?? resolvedProviderSlug).recordFailure();
       }
-      log.error('Streaming chat handler crashed', err, {
-        agentSlug: request.agentSlug,
-        userId: request.userId,
-        conversationId,
+      const reference = recordFailure('Streaming chat handler crashed', err, {
+        log,
+        requestId: request.requestId,
+        meta: { agentSlug: request.agentSlug, userId: request.userId, conversationId },
       });
 
       await persistErrorMarker('internal_error');
 
       // Do NOT forward raw err.message — it can leak Prisma internals,
       // provider SDK details, and internal hostnames to the client. The
-      // detailed error has already been logged via logger.error above.
-      yield errorEvent('internal_error', 'An unexpected error occurred');
+      // detailed error has already been logged above, under the reference.
+      yield errorEvent('internal_error', 'An unexpected error occurred', reference);
     } finally {
       // `withSpanGenerator` opts out of auto-status via `manualStatus: true`
       // and handles `safeEnd` itself. Map captured `chatSpanError` (the
@@ -4428,8 +4429,8 @@ function turnLogger(request: ChatRequest): typeof logger {
     : logger;
 }
 
-function errorEvent(code: string, message: string): ChatEvent {
-  return { type: 'error', code, message };
+function errorEvent(code: string, message: string, reference?: string): ChatEvent {
+  return { type: 'error', code, message, ...(reference && { reference }) };
 }
 
 /**

@@ -115,6 +115,6 @@ export async function POST(request: NextRequest): Promise<Response> {
     });
   } catch (error) {
     log.error('Failed to process verification email request', error);
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

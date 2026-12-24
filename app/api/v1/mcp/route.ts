@@ -121,7 +121,7 @@ async function withMcpKey(
         logger.error('MCP transport: unhandled error', {
           error: error instanceof Error ? error.message : String(error),
         });
-        return handleAPIError(error);
+        return handleAPIError(error, { request });
       }
     },
     { source: 'mcp-key' }
@@ -165,7 +165,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     logger.error('MCP transport: unhandled error', {
       error: error instanceof Error ? error.message : String(error),
     });
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }
 

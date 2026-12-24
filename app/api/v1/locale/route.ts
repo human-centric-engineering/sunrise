@@ -44,6 +44,6 @@ export async function PUT(request: NextRequest): Promise<Response> {
     }
     return successResponse({ locale });
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }
