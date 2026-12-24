@@ -35,7 +35,7 @@ The scope vocabulary lives in its own module, separate from `lib/auth/api-keys.t
 
 ### Enforcing a scope
 
-`withAuth` accepts an API key of **any** scope by default. A scope only means something when a route requires one:
+A route that declares no `scope` accepts a key holding any **core** scope, and refuses (403) a key holding only fork scopes: that key was minted for one narrow job, so it reaches only the routes that name it (#1255). A route meant for a fork-scoped key must declare the scope:
 
 ```ts
 export const POST = withAuth(handler, { scope: 'capture' });
@@ -46,7 +46,7 @@ export const POST = withAuth(handler, { scope: 'capture' });
 - The 403 names the scope the route wants and never the ones the key holds — a 403 should not be a scope-enumeration oracle.
 - **Opt-in per route, and no core route sets it yet.** Adding a requirement to a shipped endpoint would revoke access from keys that work today. Set it on new routes and on your own.
 
-Without both halves the seam is cosmetic: a wider scope list on its own is just labels, because the key still reaches every authenticated route as its owner.
+A key that holds a core scope beside a fork one is as wide as the core scope makes it, and still reaches every route that declares none, as its owner. For a narrow key, mint it with the fork scope alone.
 
 ## User Endpoints
 

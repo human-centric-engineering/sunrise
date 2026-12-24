@@ -39,6 +39,7 @@ import {
   listValidApiKeyScopes,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys';
+import { holdsCoreScope } from '@/lib/auth/api-key-scopes';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { logger } from '@/lib/logging';
 import { loggablePath } from '@/lib/logging/redact-path';
@@ -136,7 +137,7 @@ export interface AuthSession {
  * `administersEverything()` branches on `credential` and `scopes`: an
  * `api-key` principal is judged by `hasScope(scopes, 'admin')` together with
  * its owner's platform role (#746), a `session` principal by the role alone.
- * `withAuth` accepts a key of any scope, so assuming `credential: 'session'`
+ * `withAuth` accepts a key of any core scope, so assuming `credential: 'session'`
  * means a `chat`-scoped key held by a user whose role is `ADMIN` is judged by
  * the role — `subjectScope` answers `{}` (every subject) where it should
  * answer `{ userId }`. That is the credential
@@ -334,10 +335,10 @@ export interface WithAuthOptions<TParams = Record<string, string>> {
    * is the full user, and scopes exist to make a *credential* narrower than the
    * user it belongs to.
    *
-   * Without this, `withAuth` accepted a key of any scope, so a key minted for
-   * one narrow job also reached every other authenticated route as its owner
-   * (#542). A wider scope list without this option would just be labels: the
-   * two together are what make a scope mean something.
+   * Without this, `withAuth` accepts a key holding any **core** scope, and
+   * refuses one holding only scopes a fork added: that key was minted for a
+   * narrow job, so it reaches only the routes that name its scope (#542, #1255).
+   * A fork route meant for such a key must therefore declare the scope.
    *
    * Opt-in per route. Core routes deliberately do NOT set it yet — adding a
    * requirement to a shipped endpoint would revoke access from keys that work
@@ -868,7 +869,7 @@ function warnOnContradictoryOwnership(
  * - Retrieves the session from better-auth
  * - Throws UnauthorizedError (401) if no session
  * - Throws ForbiddenError (403) if `options.scope` is set and an API-key
- *   caller lacks it
+ *   caller lacks it, or if it is not set and the key holds no core scope
  * - Asks the authorization policy `canRead(principal, target)`, where the target
  *   comes from `options.resource` — or `{ kind: 'nothing' }` when the route
  *   named none, which the default policy allows. Every core route but
@@ -955,8 +956,9 @@ export function withAuth(
       // API-key fallback (Phase 4): if a valid `Authorization: Bearer sk_...`
       // header resolves to an active key, treat its owner as the session.
       // The CI eval-gate flow uses this so headless callers don't need a
-      // browser cookie. Any scope is accepted unless the route asked for one
-      // via `options.scope`.
+      // browser cookie. Any core scope is accepted unless the route asked for
+      // one via `options.scope`; a key with only fork scopes needs the route to
+      // ask for one of them.
       const apiKey = await resolveApiKey(request as NextRequest);
       let session: AuthSession;
       let principal: AuthorizationPrincipal;
@@ -972,6 +974,9 @@ export function withAuth(
           // Names the scope the route wants, never the ones the key holds —
           // a 403 should not be a scope-enumeration oracle.
           throw new ForbiddenError(`API key scope '${options.scope}' required`);
+        }
+        if (!options?.scope && !holdsCoreScope(apiKey.scopes)) {
+          throw new ForbiddenError("This API key's scopes do not cover this route");
         }
         session = apiKey.session;
         const keyEntry = await enterApiKeyOrg({
