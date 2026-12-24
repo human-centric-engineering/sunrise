@@ -157,6 +157,18 @@ describe('what is captured', () => {
       await last(plain, new Request('http://x.test', { headers: { 'x-request-id': '2' } }))
     ).toBe(null);
 
+    // However often that later request records it, and in whatever it wraps it.
+    const later = new Request('http://x.test', { headers: { 'x-request-id': '3' } });
+    expect(await last(plain, later)).toBeNull();
+    expect(await last(plain, later)).toBeNull();
+    expect(await last(new Error('wrapped again', { cause: plain }), later)).toBeNull();
+
+    // The same when the first request recorded only what it was wrapped in.
+    const inner = new Error('e');
+    await thrown(inner, 'org-a');
+    expect(await last(new Error('first', { cause: inner }))).toBe('org-a');
+    expect(await last(new Error('second', { cause: inner }), later)).toBeNull();
+
     const shared = new Error('b');
     await thrown(shared, 'org-a');
     await thrown(shared, 'org-b');
@@ -263,8 +275,28 @@ describe('an outage', () => {
     expect(storeProblem).toHaveBeenCalledTimes(2);
   });
 
-  it('is also what the driver says in words of its own', async () => {
-    const error = new Error('called from: x\n\nConnection terminated unexpectedly');
+  it.each([
+    [
+      'what the driver says in words of its own',
+      new Error('called from: x\n\nConnection terminated unexpectedly'),
+    ],
+    [
+      'a refusal from both addresses of a host, which has no message',
+      Object.assign(new AggregateError([new Error('::1'), new Error('127.0.0.1')]), {
+        code: 'ECONNREFUSED',
+      }),
+    ],
+    [
+      'a server shutting down, as Prisma reports it',
+      Object.assign(new Error('Database error. Code: `57P01`. Message: `terminating`'), {
+        code: 'P2039',
+      }),
+    ],
+    [
+      'a server shutting down, as the driver does',
+      Object.assign(new Error('terminating'), { code: '57P01' }),
+    ],
+  ])('is also %s', async (_name, error) => {
     storeProblem.mockImplementationOnce(atTheTable(() => Promise.reject(error)));
     recordFailure('first');
     await settle();
@@ -282,7 +314,11 @@ describe('an outage', () => {
       null,
       null,
     ]);
-    expect(logger.warn).toHaveBeenCalledOnce();
+    // The one that waited was dropped, and then the pause.
+    expect(logger.warn.mock.calls.map((call) => String(call[0]))).toEqual([
+      expect.stringContaining('not keeping up'),
+      expect.stringContaining('did not answer'),
+    ]);
 
     // The pause is over and both are still stuck: a new one waits, then goes.
     await vi.advanceTimersByTimeAsync(30_000);
@@ -341,11 +377,40 @@ describe('a queue that is slow', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     // Two at once, begun at 0, 4 and 8 seconds. Those begun at 8 still had their time.
     expect(storeProblem).toHaveBeenCalledTimes(6);
-    expect(logger.warn).not.toHaveBeenCalled();
+    // Fourteen were dropped, and one line says so.
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not keeping up'), {
+      reference: expect.any(String) as string,
+    });
 
     recordFailure('later');
     await settle();
     expect(storeProblem).toHaveBeenCalledTimes(7);
+  });
+
+  it('says that entries are dropped while two calls never return, every half minute', async () => {
+    // Never got to the table, so there is no pause and no line about one.
+    storeProblem.mockReturnValue(new Promise(() => {}));
+    captureFailure({ reference: REFERENCE });
+    captureFailure({ reference: REFERENCE });
+    await vi.advanceTimersByTimeAsync(10_000);
+    logger.warn.mockClear();
+
+    for (let i = 0; i < 4; i += 1) {
+      recordFailure('Failed');
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so when there is no room to wait', async () => {
+    storeProblem.mockReturnValue(new Promise(() => {}));
+    for (let i = 0; i < 102; i += 1) recordFailure('Failed');
+    await settle();
+    expect(logger.warn).not.toHaveBeenCalled();
+    recordFailure('One too many');
+    recordFailure('And another');
+    expect(logger.warn).toHaveBeenCalledOnce();
   });
 
   it('gives a write its full time however long it waited', async () => {

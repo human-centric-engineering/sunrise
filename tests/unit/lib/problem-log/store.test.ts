@@ -41,6 +41,7 @@ import {
 } from '@/lib/problem-log/registry';
 import { __resetProblemStoreForTests, storeProblem } from '@/lib/problem-log/store';
 import { getTenantContext } from '@/lib/tenancy/context';
+import { HostLookupError } from '@/lib/tenancy/host-routing';
 import { createProblemStore, problemRow } from '@/tests/helpers/problem-store';
 
 let store: ReturnType<typeof createProblemStore>;
@@ -181,12 +182,43 @@ describe('whose entry it is', () => {
     getSession.mockRejectedValue(new SyntaxError('Unexpected token in the secret cookie'));
     const problem = pending({ orgId: null, sessionHeaders });
     await expect(storeProblem(problem, null)).resolves.toBeNull();
-    expect(JSON.stringify(logger.debug.mock.calls)).not.toContain('secret');
+    // The log says an entry may be missing, and does not quote the cookie.
+    expect(logger.warn).toHaveBeenCalledOnce();
+    expect(logger.warn.mock.calls[0]?.[1]).toEqual({
+      reference: problem.reference,
+      errorName: 'SyntaxError',
+    });
 
     env.TENANCY_MODE = 'single';
     await storeProblem(problem, null);
     expect(store.rows).toMatchObject([{ orgId: 'install', userId: null }]);
     await expect(storeProblem({ ...problem, sessionRequired: true }, null)).resolves.toBeNull();
+  });
+
+  it('has one line a half minute for sessions that cannot be read, however many', async () => {
+    vi.useFakeTimers();
+    try {
+      getSession.mockRejectedValue(new Error('damaged'));
+      const problem = pending({ orgId: null, sessionHeaders });
+      for (let i = 0; i < 20; i += 1) await storeProblem(problem, null);
+      expect(logger.warn).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(30_000);
+      await storeProblem(problem, null);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is said to be missing when the host could not be looked up, not when it names no org', async () => {
+    signedIn('org-b');
+    const problem = pending({ orgId: null, sessionHeaders });
+    requestOrgOf.mockRejectedValueOnce(new Error('unknown host'));
+    expect(await storeProblem(problem, null)).toBeNull();
+    expect(logger.warn).not.toHaveBeenCalled();
+    requestOrgOf.mockRejectedValueOnce(new HostLookupError('b.x.test', 'timeout'));
+    expect(await storeProblem(problem, null)).toBeNull();
+    expect(logger.warn).toHaveBeenCalledOnce();
   });
 
   it('comes from the headers that can be read, past one that cannot', async () => {

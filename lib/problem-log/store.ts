@@ -27,6 +27,7 @@ import {
 } from '@/lib/problem-log/registry';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { isMultiTenant, runAsOrg } from '@/lib/tenancy/context';
+import { HostLookupError } from '@/lib/tenancy/host-routing';
 import { requestOrgOf } from '@/lib/tenancy/request-org';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -39,6 +40,10 @@ const REQUEST_ID = /^[A-Za-z0-9_:-]{1,64}$/;
 
 const BROWSER_CRASHED: CoreProblemCode = 'BROWSER_CRASHED';
 
+/** How often the log may say that a session could not be read. */
+const WARN_EVERY_MS = 30_000;
+
+let quietUntil = 0;
 const fullUntil = new Map<string, number>();
 /** Its key for an org's share of browser crashes, which fills before the whole. */
 const browserKey = (orgId: string): string => `${orgId}:browser`;
@@ -74,17 +79,23 @@ interface SignedIn {
  * The signed-in person behind these headers, and the org a guard would enter for
  * them. A session that cannot be read is nobody's: the headers are a caller's,
  * and better-auth throws on a damaged cookie.
+ *
+ * That may cost the entry, so the log says so. At most once in a while for the
+ * whole process, as anyone can send a damaged cookie as often as they like.
  */
-async function fromSession(
-  from: NonNullable<PendingProblem['sessionHeaders']>
-): Promise<SignedIn | null> {
+async function fromSession(problem: PendingProblem): Promise<SignedIn | null> {
+  if (!problem.sessionHeaders) return null;
   try {
-    return await readSession(toHeaders(from));
+    return await readSession(toHeaders(problem.sessionHeaders));
   } catch (error) {
-    // The kind of error only: its message can quote the cookie.
-    logger.debug('problem-log: could not read the session', {
-      errorName: error instanceof Error ? error.name : typeof error,
-    });
+    if (Date.now() >= quietUntil) {
+      quietUntil = Date.now() + WARN_EVERY_MS;
+      logger.warn('problem-log: could not read who was signed in; an entry may be missing', {
+        reference: problem.reference,
+        // The kind of error only: its message can quote the cookie.
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+    }
     return null;
   }
 }
@@ -96,8 +107,9 @@ async function readSession(headers: Headers): Promise<SignedIn | null> {
   let named: string | null;
   try {
     named = await requestOrgOf(headers);
-  } catch {
-    // A host that names no org, or could not be looked up.
+  } catch (error) {
+    if (error instanceof HostLookupError) throw error;
+    // A host that names no org.
     return { userId: session.user.id, orgId: null };
   }
   const { principal } = await sessionPrincipal(session, named);
@@ -112,12 +124,12 @@ async function readSession(headers: Headers): Promise<SignedIn | null> {
  * wrong org is worse than none. Only then the visitor's session.
  */
 async function ownerOf(problem: PendingProblem): Promise<Owner | null> {
-  const { orgId: entered, thrownIn, sessionHeaders, sessionRequired, userId } = problem;
+  const { orgId: entered, thrownIn, sessionRequired, userId } = problem;
   if (entered !== null) return { orgId: entered, userId };
   const multi = isMultiTenant();
   if (multi && thrownIn === null) return null;
 
-  const session = sessionHeaders ? await fromSession(sessionHeaders) : null;
+  const session = await fromSession(problem);
   if (sessionRequired && !session?.orgId) return null;
   const orgId = thrownIn ?? session?.orgId ?? (multi ? null : INSTALL_ORG_ID);
   if (orgId === null) return null;
@@ -175,7 +187,7 @@ async function renameEntry(
   what: { area: string; code: string },
   mayWrite: () => boolean
 ): Promise<void> {
-  const session = problem.sessionHeaders ? await fromSession(problem.sessionHeaders) : null;
+  const session = await fromSession(problem);
   if (!mayWrite()) return;
   await runAsOrg(orgId, async () => {
     const entry = await prisma.orgProblem.findFirst({
@@ -267,4 +279,5 @@ export async function storeProblem(
 /** Test-only: forget which orgs are at their limit. */
 export function __resetProblemStoreForTests(): void {
   fullUntil.clear();
+  quietUntil = 0;
 }

@@ -133,19 +133,41 @@ const globalForErrorOrgs = globalThis as unknown as {
   sunriseErrorOrgs?: WeakMap<object, string | null>;
 };
 
-/** The org an error, or the error it was made from, was thrown in: `undefined` for none. */
-function orgThrownIn(error: object | null): string | null | undefined {
+/**
+ * The first request each error, or cause of one, was recorded in. The first and
+ * not the last: an error kept and thrown again later still has the org note of
+ * the request it came from, however often the later one records it.
+ */
+const globalForErrorRequests = globalThis as unknown as {
+  sunriseErrorRequests?: WeakMap<object, string>;
+};
+const errorRequests = (globalForErrorRequests.sunriseErrorRequests ??= new WeakMap());
+
+/**
+ * The org an error, or the error it was made from, was thrown in: `undefined`
+ * for none, and `null` when the note is from another request.
+ */
+function orgThrownIn(
+  error: object | null,
+  requestId: string | undefined
+): string | null | undefined {
+  let thrownIn: string | null | undefined;
   try {
     let at: unknown = error;
     for (let depth = 0; depth < 5 && typeof at === 'object' && at !== null; depth += 1) {
-      const orgId = globalForErrorOrgs.sunriseErrorOrgs?.get(at);
-      if (orgId !== undefined) return orgId;
+      const first = errorRequests.get(at);
+      if (first === undefined && requestId) errorRequests.set(at, requestId);
+      if (thrownIn === undefined) {
+        const orgId = globalForErrorOrgs.sunriseErrorOrgs?.get(at);
+        const kept = first !== undefined && first !== requestId;
+        thrownIn = orgId !== undefined && kept ? null : orgId;
+      }
       at = 'cause' in at ? at.cause : null;
     }
   } catch {
     // A `cause` that cannot be read.
   }
-  return undefined;
+  return thrownIn;
 }
 
 /** An error's `code`, if it has one that can be read. */
@@ -222,7 +244,6 @@ export function recordFailure(
 
   // Handed over even when it was logged before: the first time there may have
   // been no org to keep it for. The log makes one entry of the two.
-  const thrownIn = orgThrownIn(key);
   const entry = capture({
     reference,
     requestId,
@@ -231,8 +252,7 @@ export function recordFailure(
     sessionHeaders: options.sessionHeaders,
     sessionRequired: options.sessionRequired,
     errorCode: codeOf(key),
-    // An error object kept from another request says where that one was.
-    thrownIn: thrownIn !== undefined && before && !earlier ? null : thrownIn,
+    thrownIn: orgThrownIn(key, requestId),
     earlier: earlier?.entry,
   });
   if (entry) remember(entry);

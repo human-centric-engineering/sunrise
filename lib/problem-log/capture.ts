@@ -39,12 +39,19 @@ const MAX_WAITING = 100;
 const WAIT_AT_MOST_MS = 10_000;
 const GIVE_UP_AFTER_MS = 10_000;
 const PAUSE_AFTER_FAILURE_MS = 30_000;
+/** How often the log may say that entries are being dropped. */
+const WARN_EVERY_MS = 30_000;
 
-/** Prisma's codes for a database that cannot be reached, is out of connections, or is too slow. */
-const UNREACHABLE = /^(P1000|P1001|P1002|P1003|P1008|P1010|P1011|P1017|P2024|P2028|P2037)$/;
-/** The same from the driver, which has no such code. */
+/**
+ * Prisma's codes for a database that cannot be reached, is out of connections, or
+ * is too slow, and Node's and Postgres's own. Node's comes with no message when a
+ * host has two addresses; Postgres's is for a server shutting down or starting.
+ */
+const UNREACHABLE =
+  /^(P1000|P1001|P1002|P1003|P1008|P1010|P1011|P1017|P2024|P2028|P2037|ECONNREFUSED|ECONNRESET|ETIMEDOUT|57P0[123])$/;
+/** The same in a message, where the code is a general one or missing. */
 const UNREACHABLE_WORDS =
-  /ECONN|ETIMEDOUT|connection (terminated|timeout)|connect(ing)? to|closed the connection|timeout exceeded|timed out/i;
+  /ECONN|\b57P0[123]\b|ETIMEDOUT|connection (terminated|timeout)|connect(ing)? to|closed the connection|timeout exceeded|timed out/i;
 
 /** Where a stored entry is, for the same failure recorded again under another reference. */
 export interface StoredEntry {
@@ -83,9 +90,19 @@ let running = 0;
 /** Told `true` when a slot is theirs, `false` when nothing is being stored for now. */
 const waiting: ((mine: boolean) => void)[] = [];
 let pausedUntil = 0;
+let quietUntil = 0;
 
 function paused(): boolean {
   return Date.now() < pausedUntil;
+}
+
+/** Say, at most once in a while, that an entry was dropped because the queue is not moving. */
+function warnDropped(reference: string): void {
+  if (Date.now() < quietUntil) return;
+  quietUntil = Date.now() + WARN_EVERY_MS;
+  logger.warn('problem-log: the queue is not keeping up; some failures are only logged', {
+    reference,
+  });
 }
 
 /**
@@ -93,7 +110,7 @@ function paused(): boolean {
  * time, or nothing is being stored for now. That is a busy queue, not a broken
  * database, so it drops this entry and pauses nobody.
  */
-async function takeSlot(): Promise<boolean> {
+async function takeSlot(reference: string): Promise<boolean> {
   if (paused()) return false;
   if (running < MAX_RUNNING) {
     running += 1;
@@ -107,6 +124,7 @@ async function takeSlot(): Promise<boolean> {
     const timer = setTimeout(() => {
       const at = waiting.indexOf(turn);
       if (at !== -1) waiting.splice(at, 1);
+      warnDropped(reference);
       resolve(false);
     }, WAIT_AT_MOST_MS);
     waiting.push(turn);
@@ -151,7 +169,7 @@ async function write(problem: PendingProblem, earlier?: Capture): Promise<Stored
   const entry = earlier ? await earlier.stored : null;
   // Recorded again under the same reference, and kept the first time.
   if (entry && earlier?.reference === problem.reference) return entry;
-  if (!(await takeSlot())) return null;
+  if (!(await takeSlot(problem.reference))) return null;
 
   let atTable = false;
   let givenUp = false;
@@ -176,7 +194,9 @@ async function write(problem: PendingProblem, earlier?: Capture): Promise<Stored
   };
   /**
    * Keeps its slot until the database has really answered, even once given up
-   * on, so a database that hangs holds two connections and never a third.
+   * on, so a database that hangs holds two connections and never a third. A
+   * lookup that never answers keeps its slot for good, and two stop the log until
+   * the process restarts: letting go would add a connection each time instead.
    */
   const store = async (): Promise<StoredEntry | null> => {
     try {
@@ -229,7 +249,9 @@ function isCapture(value: unknown): value is Capture {
  */
 export function captureFailure(failure: CapturedFailure): Capture | undefined {
   const { earlier, ...rest } = failure;
-  if (paused() || waiting.length >= MAX_WAITING || !isErrorReference(failure.reference)) {
+  if (paused() || !isErrorReference(failure.reference)) return undefined;
+  if (waiting.length >= MAX_WAITING) {
+    warnDropped(failure.reference);
     return undefined;
   }
   const entered = globalStores.sunriseTenantContext?.getStore();
@@ -257,5 +279,6 @@ export function __resetProblemCaptureForTests(): void {
   running = 0;
   for (const turn of waiting.splice(0)) turn(false);
   pausedUntil = 0;
+  quietUntil = 0;
   delete globalStores.sunriseCaptureFailure;
 }
