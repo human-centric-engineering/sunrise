@@ -237,6 +237,9 @@ on its log line, beside the request ID. See
 [Error References](../errors/error-references.md).
 
 1. Search the logs, or `/admin/logs`, for the reference. That finds the failure.
+   At `TENANCY_MODE=multi`, `/admin/logs` leaves out lines logged outside the
+   reader's org, which includes every page that failed to render: search your log
+   service instead ([why](../errors/error-references.md#looking-one-up)).
 2. Take the `requestId` from that line and search for it. That finds everything
    else the request logged.
 

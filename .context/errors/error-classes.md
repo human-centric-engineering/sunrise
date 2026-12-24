@@ -166,7 +166,9 @@ export async function POST(request: NextRequest) {
 ```
 
 `{ request }` puts the request ID on the log line. Leave it out inside `withAuth` /
-`withAdminAuth`, which put the ID in scope.
+`withAdminAuth`, which put the ID in scope. To log with the route's own logger and
+message, pass `log` and `logMessage` as well; do not log first, or one failure is
+two lines.
 
 **What it handles**:
 

@@ -26,7 +26,8 @@ release process.
   `recordFailure(message, error, options)` (`lib/errors/failure.ts`) logs a
   failure and returns its reference; `errorResponse()` takes `reference` and
   `request`; `handleAPIError(error, { request })` and `sseResponse()`'s
-  `request` put the request ID on the line in a route with no guard. In the
+  `request` put the request ID on the line in a route with no guard. `handleAPIError`
+  also takes `log` and `logMessage`, for a route that logged before calling it. In the
   browser: `APIClientError.reference`, `SaveFailure.reference`,
   `<ErrorReference>`, `ErrorCard`'s `reference` prop and `useErrorReference()`.
   An `errorResponse()` with a 5xx status and no `reference` now logs a line of
@@ -36,6 +37,11 @@ release process.
 - **`onRequestError` in `instrumentation.ts`** (t-1268): pages that fail while
   rendering on the server are now logged through `logger`, with the route
   pattern and the reference their error page shows.
+  **Upgrade note:** if your `instrumentation.ts` already exports
+  `onRequestError`, as Sentry's setup does, keep one export that calls both.
+  Keeping only Sunrise's stops Sentry receiving errors from server rendering;
+  keeping only Sentry's shows references that are in no log. The code is in
+  `.context/monitoring/sentry-setup.md`.
 - **`POST /api/v1/client-errors`** (t-1268): where the error pages report a crash
   in the browser. Public, capped per IP by a new rule in `RATE_LIMIT_POLICY`,
   1 KB at most, and it takes only listed values.
@@ -392,6 +398,10 @@ release process.
 
 ### Fixed
 
+- **`/admin/logs` shows every line of its server process in production** (t-1268):
+  pages, route handlers and `instrumentation.ts` each kept a buffer of their own
+  in a production build, so the page missed lines the others logged. They share
+  one now. Who can see which org's lines has not changed.
 - **The request ID now reaches the app** (t-1268): `proxy.ts` returned the ID it
   made in the response but did not pass it on, so each logger in a request made
   up its own. All lines from one request now share the ID in the response's

@@ -26,6 +26,19 @@ Search the logs for the reference, or type it into the search box at
 `/admin/logs` holds the last 1,000 lines of one server process. For anything
 older, or more than one instance, search your log service.
 
+**At `TENANCY_MODE=multi`, search your log service, not `/admin/logs`.** The page
+shows a reader only the lines logged inside their own org. These are logged
+outside any org, so nobody using the page in a browser sees them:
+
+- a page that failed to render on the server
+- a crash in the browser, even for someone signed in
+- a failure in a route with no auth guard, unless the route enters an org itself
+- a failure before the guard has settled which org the request is for
+
+A platform-admin API key with no org can read them through
+`GET /api/v1/admin/logs`, and then sees only lines logged outside an org. At
+`single` everyone who can open the page sees every line.
+
 ## Which failures have one
 
 Any response with a 5xx status, including 501, 502, 503 and "not configured"
@@ -64,7 +77,9 @@ error, so that the line with the reference is the one that says what went wrong:
 ```
 
 Use `recordFailure()` **instead of** `log.error()`, not after it. With both, one
-failure is two log lines. In a route with no auth guard, add `request` to the
+failure is two log lines. The same goes for `handleAPIError()`: to log with the
+route's own logger and message, pass them,
+`handleAPIError(error, { request, log, logMessage: 'Failed to export' })`. In a route with no auth guard, add `request` to the
 options so the line has the request ID.
 
 In a stream that sends its own error events, put the returned value on the event:
@@ -73,7 +88,11 @@ In a stream that sends its own error events, put the returned value on the event
 yield { type: 'error', code: 'export_failed', reference: recordFailure('Export failed', err) };
 ```
 
-An error recorded and then thrown on keeps its reference and is logged once.
+An error recorded in a route or a stream and then thrown on keeps its reference
+and is logged once, as long as the request ID is known both times: behind an auth
+guard, or with `request` passed. With no request ID, the same error object could
+belong to another person's request, so each `recordFailure()` logs its own line
+with its own reference. The person sees the last one, and every one can be found.
 
 ## Pages that fail
 
@@ -83,6 +102,10 @@ line, once by the error page. The digest is made from the error's message and
 stack, so the same fault at the same place gives **the same reference each
 time**. The time and the request ID tell two of them apart. Every other
 reference is new for each failure.
+
+A page does not need to call `recordFailure()` before it throws. If it does, there
+are two lines: its own, with a reference nobody is shown, and the one from
+`onRequestError`, with the reference on the page.
 
 **In the browser.** The error page tells the server which kind of error it was,
 and shows the reference that comes back. If the report does not get through
