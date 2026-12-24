@@ -95,6 +95,27 @@ describe('handleAPIError', () => {
     expect(error).not.toHaveProperty('reference');
   });
 
+  it('puts the request id on the line of an error the person can fix', () => {
+    handleAPIError(new NotFoundError(), { request });
+    expect(loggedMeta()).toMatchObject({ requestId: 'req-77' });
+    expect(loggedMeta()).not.toHaveProperty('reference');
+  });
+
+  it.each([
+    ['a failure', new Error('x'), true],
+    ['an error the person can fix', new NotFoundError(), false],
+  ])('writes one line for %s, with the route’s own logger and message', (_what, thrown, failed) => {
+    const log = { error: vi.fn() };
+    handleAPIError(thrown, { request, log, logMessage: 'Failed to decline' });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(log.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to decline',
+      thrown,
+      expect.anything()
+    );
+    expect('reference' in log.error.mock.calls[0][2]).toBe(failed);
+  });
+
   it('says nothing of the error itself in production', async () => {
     const thrown = new Error('SECRET at host db-1');
     const text = await handleAPIError(thrown, { request }).text();

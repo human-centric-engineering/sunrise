@@ -898,7 +898,8 @@ describe('POST /api/auth/accept-invite', () => {
       const mockLogger = await vi.mocked(getRouteLogger).mock.results[0]?.value;
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to accept invitation',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
     });
 
@@ -967,7 +968,8 @@ describe('POST /api/auth/accept-invite', () => {
       const mockLogger = await vi.mocked(getRouteLogger).mock.results[0]?.value;
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to accept invitation',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
     });
 

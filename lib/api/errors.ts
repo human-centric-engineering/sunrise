@@ -12,7 +12,12 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { errorResponse } from '@/lib/api/responses';
 import { env } from '@/lib/env';
-import { isServerFailure, recordFailure, type RecordFailureOptions } from '@/lib/errors/failure';
+import {
+  isServerFailure,
+  recordFailure,
+  requestIdFor,
+  type RecordFailureOptions,
+} from '@/lib/errors/failure';
 import { logger } from '@/lib/logging';
 import { OwnerReadRefusedError } from '@/lib/db/owner-extension';
 import { isUniqueViolationOn, UNIQUE_CONSTRAINTS } from '@/lib/db/unique-violation';
@@ -350,6 +355,12 @@ export interface HandleAPIErrorOptions {
    * only a route without one needs to pass it.
    */
   request?: RecordFailureOptions['request'];
+  /**
+   * The route's own logger and message for the line. Pass these instead of
+   * logging before the call, which would make one failure two lines.
+   */
+  log?: RecordFailureOptions['log'];
+  logMessage?: string;
 }
 
 /**
@@ -363,7 +374,7 @@ export interface HandleAPIErrorOptions {
  * logged and answered without one.
  *
  * @param error - Any error thrown in an API route
- * @param options - The request, for a route with no guard
+ * @param options - The request, for a route with no guard, and how to log it
  * @returns Response object with formatted error
  *
  * @example
@@ -379,13 +390,15 @@ export interface HandleAPIErrorOptions {
  */
 export function handleAPIError(error: unknown, options: HandleAPIErrorOptions = {}): Response {
   const { message, ...response } = describeAPIError(error);
+  const { request, log, logMessage = 'API Error' } = options;
   const meta = { errorType: 'api', isDevelopment: env.NODE_ENV === 'development' };
 
   if (!isServerFailure(response.status)) {
-    logger.error('API Error', error, meta);
+    const requestId = requestIdFor({ request });
+    (log ?? logger).error(logMessage, error, { ...meta, ...(requestId && { requestId }) });
     return errorResponse(message, response);
   }
 
-  const reference = recordFailure('API Error', error, { request: options.request, meta });
+  const reference = recordFailure(logMessage, error, { request, log, meta });
   return errorResponse(message, { ...response, reference });
 }

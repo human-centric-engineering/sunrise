@@ -274,7 +274,6 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     return response;
   } catch (error) {
-    log.error('Failed to accept invitation', error);
-    return handleAPIError(error, { request });
+    return handleAPIError(error, { request, log, logMessage: 'Failed to accept invitation' });
   }
 }

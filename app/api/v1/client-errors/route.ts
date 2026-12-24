@@ -9,8 +9,10 @@
  *
  * What keeps it safe to leave open: the policy table caps it per IP, the body
  * is refused past 1 KB, and the shape takes only listed values
- * (`lib/validations/client-error.ts`), so a caller cannot put words of its own
- * in the log. The user on the line is read from the session, not the body.
+ * (`lib/validations/client-error.ts`), so the body cannot put a caller's own
+ * words in the log. The `x-request-id` header still can, as on every route: the
+ * proxy keeps the one a request arrives with. The user on the line is read from
+ * the session, not the body.
  */
 
 import type { NextRequest } from 'next/server';

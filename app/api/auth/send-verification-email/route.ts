@@ -114,7 +114,10 @@ export async function POST(request: NextRequest): Promise<Response> {
       headers: getRateLimitHeaders(rateLimitResult),
     });
   } catch (error) {
-    log.error('Failed to process verification email request', error);
-    return handleAPIError(error, { request });
+    return handleAPIError(error, {
+      request,
+      log,
+      logMessage: 'Failed to process verification email request',
+    });
   }
 }
