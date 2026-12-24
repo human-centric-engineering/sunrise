@@ -62,6 +62,8 @@ export function initAppProblemLog(): void {
 }
 ```
 
+`retentionDays` is from 1 to 3650 and `maxPerHour` from 1 to 10,000.
+
 A route that already throws `new APIError('…', 'EXPORT_FAILED', 502)`, or answers
 `errorResponse('…', { code: 'EXPORT_FAILED', status: 502 })`, needs nothing else:
 the code is found on the error or the answer. To point at a record, or in a
@@ -86,25 +88,64 @@ the retention period is not known.
 
 Every failure `recordFailure()` logs, when an org can be named:
 
-| Failure                                                                  | Which org                                                       |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| A guarded route or stream, a chat turn                                   | The org the guard entered                                       |
-| A job run with `runAsOrg()`                                              | That org                                                        |
-| A page, a server action, or a route with no guard that lets an error out | The org of the person's session, checked as a guard would       |
-| A crash in the browser                                                   | The same, and only for someone signed in: anyone can report one |
-| Any of these with no org, at `single`                                    | The install org (not a browser crash)                           |
-| Any of these with no org, at `multi`                                     | None. It is logged only                                         |
+| Failure                                                                     | Which org                                                       |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| A guarded route or stream, a chat turn                                      | The org the guard entered                                       |
+| Anything recorded inside `runAsOrg()`, a job included                       | That org                                                        |
+| An error that left `runAsOrg()` and was recorded, or caught by Next, after  | The org it was thrown in, whoever the visitor is                |
+| Any other page, server action or route with no guard that lets an error out | The org of the person's session, checked as a guard would       |
+| A crash in the browser                                                      | The same, and only for someone signed in: anyone can report one |
+| Any of these with no org, at `single`                                       | The install org (not a browser crash)                           |
+| Any of these with no org, at `multi`                                        | None. It is logged only                                         |
 
 So at `multi` these are in the log and in no org's problem log: a failure for
-someone signed out, one before the guard has settled the org, one with a platform
-admin's API key, and a route that enters an org only for part of its work and
-fails outside it (the approval-token routes). Failures that have no reference
-(better-auth's own routes, MCP's JSON-RPC errors, and Sunrise's own background
-jobs and workflow runs, which keep their own records) have no entry either.
+someone signed out where no org was entered, one before the guard has settled the
+org, one in a platform admin's API key request outside any org, and a 5xx that a
+route answers with `errorResponse()` after leaving the org it entered for part of
+its work. Failures that have no reference (better-auth's own routes, MCP's
+JSON-RPC errors, and Sunrise's own background jobs and workflow runs, which keep
+their own records) have no entry either.
+
+An entry in the wrong org is worse than none, so there is none when an error came
+out of an org and it cannot be told which: the same error object left two orgs, or
+was kept and thrown again in a later request. Throw `Error` objects: a thrown
+string carries nothing to remember it by, so once it has left `runAsOrg()` it is
+taken for the visitor's own org's.
+
+### Someone who is not signed in
+
+A public page or route that works for an org enters it itself. Record the failure
+**inside** `runAsOrg()`, so an answer you write yourself is kept too:
+
+```typescript
+export async function POST(request: NextRequest): Promise<Response> {
+  const orgId = await orgOfTheForm(request);
+  return runAsOrg(orgId, async () => {
+    try {
+      return successResponse(await submit(request));
+    } catch (error) {
+      return handleAPIError(error, { request }); // or recordFailure()
+    }
+  });
+}
+```
+
+### Who is named
+
+A person is named only for a failure in the org they were acting in: the one the
+guard let them into, or their session's where no guard ran. **Work done for an org
+on somebody else's request names nobody.** That covers every job, whoever set the
+maintenance tick off, an admin route acting in another org, and your own
+`runAsOrg()`, whose source is `job` unless you say otherwise. An org's admins never
+see the name of the platform's staff that way. Staff who entered the org through
+support access were acting in it, and are named.
 
 One failure is one entry, though several places may handle it. A page that
 records an error and then throws it logs two references; its entry has the one
-the person sees. A page and an API call that both fail are two failures.
+the person sees. An error recorded where there was no org to keep it for is kept
+if it is recorded again, in the same request, where there is one: under the first
+reference, and logged once. A page and an API call that both fail are two
+failures.
 
 ## How it is written
 
@@ -118,8 +159,10 @@ the person sees. A page and an API call that both fail are two failures.
   the reference and the log still has its line, and the log says the entry is
   missing. A failed write is never recorded as a failure.
 - **In an outage it stops.** Each server process writes two at a time and lets a
-  hundred wait. After one fails or takes 10 seconds, it stores none for 30
-  seconds.
+  hundred wait, for up to 10 seconds. When the database cannot be reached, or a
+  write takes 10 seconds, it stores none for 30 seconds.
+- **One entry cannot stop the others.** A damaged session cookie counts as nobody
+  signed in, and an entry the database refuses is only itself lost.
 
 `instrumentation.ts` turns it on, for the server only. Tests and scripts do not
 write entries unless they call `installProblemCapture()`.
@@ -133,7 +176,12 @@ connections per server process.
 An org may gain **200 entries an hour** (`maxPerHour`). Past that its failures
 are only logged, and one line says so. The count is read from the table, so it
 holds across servers, but two writing at the same moment can each go one over:
-at most the limit plus the writes in progress. The hundred waiting places are
+at most the limit plus the writes in progress.
+
+**A quarter of them, 50, may be crashes in the browser.** Any member can report
+one, so they cannot use up the room for the server's own failures.
+
+The hundred waiting places are
 shared by every org in the process, so a burst in one can crowd out another's.
 
 ## Reading it

@@ -42,10 +42,13 @@ release process.
   - **A new fork seam, `lib/app/problem-log.ts`**, ships empty:
     `initAppProblemLog()`, for `registerProblemArea()` (codes, each with a plain
     message) and `configureProblemLog({ retentionDays, maxPerHour })`. Defaults:
-    90 days, 200 entries an org an hour.
+    90 days, 200 entries an org an hour, of which browser crashes may be a
+    quarter. At most 3650 days and 10,000 entries.
   - `recordFailure()` takes `problem: { code, related }`, and a code on a thrown
     `APIError` or in `errorResponse()` is found by itself. `sessionHeaders` and
-    `sessionRequired` are for a failure no guard handled.
+    `sessionRequired` are for a failure no guard handled. An error that leaves
+    `runAsOrg()` is kept in that org, and a person is named only in the org they
+    were acting in, never on a job's failure.
   - `GET /api/v1/orgs/[id]/problems` lists the org's own for its admins (policy
     kind `org.problems`); `listProblems()` does the same for a fork's page. There
     is no page in Sunrise.

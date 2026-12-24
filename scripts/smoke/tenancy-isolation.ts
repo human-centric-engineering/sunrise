@@ -146,11 +146,16 @@
  * killed before it can put the pin back leaves the next run to do it; a pin
  * set while the smoke holds it is left as the operator set it.
  */
+import { createHmac } from 'node:crypto';
 import '@/prisma/load-env';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
+import { auth } from '@/lib/auth/config';
 import { recordFailure } from '@/lib/errors/failure';
+import { errorReferenceFromDigest } from '@/lib/errors/reference';
+import { recordRequestError } from '@/lib/errors/request-error';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
 import { installProblemCapture } from '@/lib/problem-log/capture';
 import { findProblemsByReference, listProblems } from '@/lib/problem-log/read';
 import {
@@ -4138,6 +4143,81 @@ async function main(): Promise<void> {
       'the staff lookup finds B’s failure and names B'
     );
     check((await lookUp(nobodys)).total === 0, 'a failure with no org is in no org’s log');
+
+    // Whose it is, with a real session: B's owner, signed in to B.
+    const authContext = await auth.$context;
+    const { sessionToken, sessionData } = authContext.authCookies;
+    const token = `${PREFIX}-problem-${stamp}`;
+    await prisma.session.create({
+      data: {
+        userId: b.ownerId,
+        token,
+        expiresAt: new Date(Date.now() + 600_000),
+        activeOrgId: b.orgId,
+      },
+    });
+    const signed = createHmac('sha256', authContext.secret).update(token).digest('base64');
+    const cookie = `${sessionToken.name}=${encodeURIComponent(`${token}.${signed}`)}`;
+    /** What Next does with an error nothing caught. Answers the reference the page shows. */
+    const uncaught = (error: Error, cookies: string, id: string): string => {
+      const digest = `${stamp}-${id}`;
+      recordRequestError(
+        Object.assign(error, { digest }),
+        { method: 'GET', headers: { ':authority': 'x', cookie: cookies, 'x-request-id': id } },
+        { routePath: '/smoke', routeType: 'render', renderSource: 'react-server-components' }
+      );
+      return errorReferenceFromDigest(digest);
+    };
+    const entryOf = async (reference: string) => {
+      for (let tries = 0; tries < 50; tries += 1) {
+        const entry = await runAsSystem('smoke: read an entry whichever org it is in', () =>
+          prisma.orgProblem.findFirst({
+            where: { reference },
+            select: { orgId: true, userId: true },
+          })
+        );
+        if (entry) return entry;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return null;
+    };
+    const ownPage = await entryOf(uncaught(new Error('smoke: B’s own page'), cookie, 'own'));
+    check(
+      ownPage?.orgId === b.orgId && ownPage.userId === b.ownerId,
+      'a page that fails for B’s signed-in owner is in B’s log, with their name'
+    );
+    const thrownInA = new Error('smoke: thrown in A');
+    await runAsOrg(a.orgId, () => Promise.reject(thrownInA)).catch(() => undefined);
+    const fromA = await entryOf(uncaught(thrownInA, cookie, 'crossed'));
+    check(
+      fromA?.orgId === a.orgId && fromA.userId === null,
+      'an error thrown in A, on a page B’s owner opened, is in A’s log and names nobody'
+    );
+    const damaged = `${cookie}; ${sessionData.name}=not!base64`;
+    const unread = await auth.api
+      .getSession({ headers: new Headers({ cookie: damaged }) })
+      .then(() => false)
+      .catch(() => true);
+    uncaught(new Error('smoke: a damaged cookie'), damaged, 'damaged');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    check(
+      unread && (await entryOf(await fail(a.orgId)))?.orgId === a.orgId,
+      'a session cookie better-auth throws on does not stop other failures being stored'
+    );
+    let jobProblem = '';
+    await runInRequestScope({ headers: new Headers() }, async () => {
+      setRequestUser(b.ownerId);
+      setRequestOrg(b.orgId);
+      await forEachOrg((orgId) => {
+        if (orgId === a.orgId) jobProblem = recordFailure('Smoke job failed', new Error('smoke'));
+        return Promise.resolve();
+      });
+    });
+    const job = await entryOf(jobProblem);
+    check(
+      job?.orgId === a.orgId && job.userId === null,
+      'a job that fails for A names nobody, though B’s owner set it off'
+    );
 
     // ── [20] Org erasure: from inside another org, with knowledge documents ─
     // `ai_knowledge_document.knowledgeBaseId` is ON DELETE RESTRICT, and both
