@@ -165,7 +165,7 @@ API Request -> Route Handler Error
 
 ```
 1. Request enters proxy.ts
-   +-- Generate request ID: abc123def456...
+   +-- Keep an inbound request ID that looks like one, or generate: abc123def456...
    +-- Set x-request-id header in response
 
 2. Proxy passes the ID on to the app in the request headers

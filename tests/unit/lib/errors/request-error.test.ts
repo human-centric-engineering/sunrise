@@ -76,4 +76,10 @@ describe('onRequestError', () => {
     await onRequestError('text', { ...request, headers: { 'x-request-id': ['a', 'b'] } }, context);
     expect(logged()).toMatchObject({ requestId: 'a' });
   });
+
+  it('leaves out a request id that does not look like one', async () => {
+    const headers = { 'x-request-id': 'words a caller sent' };
+    await onRequestError(new Error('boom'), { ...request, headers }, context);
+    expect(logged()).not.toHaveProperty('requestId');
+  });
 });

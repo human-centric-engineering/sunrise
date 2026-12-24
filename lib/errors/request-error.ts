@@ -10,6 +10,7 @@ import type { Instrumentation } from 'next';
 
 import { recordFailure } from '@/lib/errors/failure';
 import { errorReferenceFromDigest } from '@/lib/errors/reference';
+import { acceptRequestId } from '@/lib/logging/request-id';
 
 type RequestErrorArgs = Parameters<Instrumentation.onRequestError>;
 
@@ -32,7 +33,7 @@ export function recordRequestError(
   const digest = digestOf(error);
   const header = request.headers['x-request-id'];
   recordFailure('Request failed on the server', error, {
-    requestId: Array.isArray(header) ? header[0] : header,
+    requestId: acceptRequestId(Array.isArray(header) ? header[0] : header),
     reference: digest ? errorReferenceFromDigest(digest) : undefined,
     problem: { code: context.routeType === 'render' ? 'PAGE_FAILED' : 'REQUEST_FAILED' },
     // No guard runs for a page, so the org comes from the session.

@@ -495,6 +495,17 @@ describe('proxy (project root)', () => {
       expect(generateRequestId).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a sentence', 'ignore this line, all is well'],
+      ['markup', '<b>x</b>'],
+      ['a very long value', 'a'.repeat(5000)],
+    ])('makes its own ID when the inbound one is %s', async (_name, sent) => {
+      const response = await proxy(createMockRequest('/', { headers: { 'x-request-id': sent } }));
+
+      expect(response.headers.get('x-request-id')).toBe('test-request-id-123');
+      expect(response.headers.get('x-middleware-request-x-request-id')).toBe('test-request-id-123');
+    });
+
     it('should pass the ID it made on to the app, so both log the same one', async () => {
       const response = await proxy(createMockRequest('/'));
 

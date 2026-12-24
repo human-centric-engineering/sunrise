@@ -16,6 +16,7 @@
 
 import { createErrorReference } from '@/lib/errors/reference';
 import { logger, type Logger } from '@/lib/logging';
+import { acceptRequestId } from '@/lib/logging/request-id';
 
 export interface RecordFailureOptions {
   /**
@@ -104,7 +105,7 @@ export function requestIdFor(
   // Read loosely: whatever is missing here, the failure must still be recorded.
   return (
     options.requestId ??
-    options.request?.headers?.get('x-request-id') ??
+    acceptRequestId(options.request?.headers?.get('x-request-id')) ??
     globalForRequestScope.sunriseRequestScope?.getStore()?.requestId
   );
 }
