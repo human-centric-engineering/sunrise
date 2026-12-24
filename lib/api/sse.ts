@@ -123,6 +123,7 @@ export function sseResponse<T extends { type: string }>(
           const reference = recordFailure('Stream failed', error, {
             request: options.request,
             meta: { errorType: 'stream' },
+            problem: { code: 'STREAM_FAILED' },
           });
           try {
             controller.enqueue(encoder.encode(terminalErrorFrame(reference)));

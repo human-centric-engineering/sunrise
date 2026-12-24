@@ -11,7 +11,10 @@
  * On `globalThis` for the reason `lib/tenancy/context.ts` gives, too: Next
  * evaluates a module once per module graph.
  *
- * Tenancy posture: async-local — holds a request id, no tenant data
+ * It also carries who is signed in, for the problem log: the guards set it once
+ * they know, and it is read only to say whose failure it was.
+ *
+ * Tenancy posture: async-local — holds a request id and a user id, and decides nothing
  * (lib/tenancy/process-state.ts).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -19,6 +22,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface RequestScope {
   /** The request's `x-request-id`, as the proxy forwarded it. */
   requestId?: string;
+  /** Who the guard admitted: the session's user, or an API key's owner. */
+  userId?: string;
 }
 
 const globalForRequestScope = globalThis as unknown as {
@@ -39,4 +44,10 @@ export function runInRequestScope<T>(
   // no headers, and a missing id is no reason to refuse a request.
   const requestId = request?.headers?.get('x-request-id') ?? undefined;
   return requestScope.run({ requestId }, fn);
+}
+
+/** Say who the current request is for. Does nothing outside {@link runInRequestScope}. */
+export function setRequestUser(userId: string): void {
+  const scope = requestScope.getStore();
+  if (scope) scope.userId = userId;
 }

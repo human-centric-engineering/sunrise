@@ -152,6 +152,7 @@ export function errorResponse(
     ? (options?.reference ??
       recordFailure('Request failed', undefined, {
         request: options?.request,
+        responseCode: options?.code,
         meta: { errorType: 'api', code: options?.code, status, responseMessage: message },
       }))
     : undefined;

@@ -1,0 +1,205 @@
+/**
+ * Writing one entry to an org's problem log. Loaded and called only by
+ * `lib/problem-log/capture.ts`, which bounds it and catches what it throws.
+ *
+ * Tenancy posture: row-keyed — `fullUntil` by org id, and it says only that the
+ * org reached its hourly limit.
+ *
+ * @see .context/errors/problem-log.md
+ */
+
+import { Prisma } from '@prisma/client';
+
+import { auth } from '@/lib/auth/config';
+import { sessionPrincipal } from '@/lib/auth/session-principal';
+import { prisma } from '@/lib/db/client';
+import { logger } from '@/lib/logging';
+import type { PendingProblem, StoredEntry } from '@/lib/problem-log/capture';
+import {
+  classifyProblem,
+  isGeneralProblemCode,
+  isProblemCode,
+  problemsPerHour,
+  relatedRecordOf,
+  warnUnknownProblemCode,
+} from '@/lib/problem-log/registry';
+import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
+import { isMultiTenant, runAsOrg } from '@/lib/tenancy/context';
+import { requestOrgOf } from '@/lib/tenancy/request-org';
+
+const HOUR_MS = 60 * 60 * 1000;
+/** How long an org that reached its limit is not asked about again. */
+const FULL_FOR_MS = 60_000;
+/** Shorter than the ten seconds `capture.ts` allows, so the connection is given back first. */
+const TRANSACTION_LIMITS = { maxWait: 2_000, timeout: 5_000 };
+/** The proxy keeps an id a request arrives with, so it is stored only when it looks like one. */
+const REQUEST_ID = /^[A-Za-z0-9_:-]{1,64}$/;
+
+const fullUntil = new Map<string, number>();
+
+interface Owner {
+  orgId: string;
+  userId?: string;
+}
+
+/** Headers as Next hands them to `onRequestError`, or as a request has them. */
+function toHeaders(from: NonNullable<PendingProblem['sessionHeaders']>): Headers {
+  if (from instanceof Headers) return from;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(from)) {
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== undefined) headers.append(name, one);
+    }
+  }
+  return headers;
+}
+
+/** The signed-in person behind these headers, and the org a guard would enter for them. */
+async function fromSession(
+  headers: Headers
+): Promise<{ userId: string; orgId: string | null } | null> {
+  // Only a read: no guard asked, so nothing here should lengthen the session.
+  const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
+  if (!session) return null;
+  let named: string | null;
+  try {
+    named = await requestOrgOf(headers);
+  } catch {
+    // A host that names no org, or could not be looked up.
+    return { userId: session.user.id, orgId: null };
+  }
+  const { principal } = await sessionPrincipal(session, named);
+  return { userId: session.user.id, orgId: principal.orgId ?? null };
+}
+
+/** Whose log this goes in, or `null` when no org can be named. */
+async function ownerOf(problem: PendingProblem): Promise<Owner | null> {
+  const { sessionHeaders, sessionRequired } = problem;
+  if (problem.orgId === null && sessionHeaders) {
+    const session = await fromSession(toHeaders(sessionHeaders));
+    if (session?.orgId) return { orgId: session.orgId, userId: session.userId };
+    if (sessionRequired) return null;
+  }
+  const orgId = problem.orgId ?? (isMultiTenant() ? null : INSTALL_ORG_ID);
+  return orgId === null ? null : { orgId, userId: problem.userId };
+}
+
+/** Whether the org may gain another entry now. Two servers asking at once can each add one over. */
+async function hasRoom(tx: Prisma.TransactionClient, orgId: string): Promise<boolean> {
+  const limit = problemsPerHour();
+  const lastHour = await tx.orgProblem.count({
+    where: { orgId, createdAt: { gte: new Date(Date.now() - HOUR_MS) } },
+    take: limit,
+  });
+  if (lastHour < limit) return true;
+  fullUntil.set(orgId, Date.now() + FULL_FOR_MS);
+  logger.warn('problem-log: an org reached its hourly limit; its failures are only logged', {
+    orgId,
+    limit,
+  });
+  return false;
+}
+
+/**
+ * The failure behind an entry reached the person under another reference: a page
+ * recorded an error and then threw it. The entry takes that reference, and what
+ * the first recording did not know.
+ */
+async function renameEntry(
+  { id, orgId }: StoredEntry,
+  problem: PendingProblem,
+  what: { area: string; code: string }
+): Promise<void> {
+  const session = problem.sessionHeaders
+    ? await fromSession(toHeaders(problem.sessionHeaders))
+    : null;
+  await runAsOrg(orgId, async () => {
+    const entry = await prisma.orgProblem.findFirst({
+      where: { id, orgId },
+      select: { code: true, userId: true },
+    });
+    if (!entry) return;
+    await prisma.orgProblem.updateMany({
+      where: { id, orgId },
+      data: {
+        reference: problem.reference,
+        ...(isGeneralProblemCode(entry.code) ? what : {}),
+        ...(entry.userId === null && session?.orgId === orgId ? { userId: session.userId } : {}),
+      },
+    });
+  });
+}
+
+function isMissingReference(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003';
+}
+
+/**
+ * Store a failure, or change the entry it already has to the reference the
+ * person was shown. `null` when there is no org to store it for, or no room.
+ */
+export async function storeProblem(
+  problem: PendingProblem,
+  earlier: StoredEntry | null
+): Promise<StoredEntry | null> {
+  const { code: named, related } = problem.problem ?? {};
+  if (named !== undefined && !isProblemCode(named)) warnUnknownProblemCode(String(named));
+  const what = classifyProblem(named, [problem.errorCode, problem.responseCode]);
+
+  if (earlier) {
+    await renameEntry(earlier, problem, what);
+    return earlier;
+  }
+
+  const owner = await ownerOf(problem);
+  if (!owner) return null;
+  const { orgId } = owner;
+  const full = fullUntil.get(orgId);
+  if (full !== undefined) {
+    if (Date.now() < full) return null;
+    fullUntil.delete(orgId);
+  }
+
+  const record = relatedRecordOf(related);
+  const requestId =
+    problem.requestId && REQUEST_ID.test(problem.requestId) ? problem.requestId : null;
+  const add = (userId: string | null): Promise<StoredEntry | null> =>
+    runAsOrg(orgId, () =>
+      prisma.$transaction(async (tx) => {
+        if (!(await hasRoom(tx, orgId))) return null;
+        const { id } = await tx.orgProblem.create({
+          data: {
+            orgId,
+            userId,
+            reference: problem.reference,
+            ...what,
+            relatedKind: record?.kind ?? null,
+            relatedId: record?.id ?? null,
+            requestId,
+            createdAt: problem.at,
+          },
+          select: { id: true },
+        });
+        return { id, orgId };
+      }, TRANSACTION_LIMITS)
+    );
+
+  try {
+    return await add(owner.userId ?? null);
+  } catch (error) {
+    // The person, or the org, was erased by the very request that failed.
+    if (!isMissingReference(error)) throw error;
+    if (owner.userId === undefined) return null;
+  }
+  try {
+    return await add(null);
+  } catch (error) {
+    if (isMissingReference(error)) return null;
+    throw error;
+  }
+}
+
+/** Test-only: forget which orgs are at their limit. */
+export function __resetProblemStoreForTests(): void {
+  fullUntil.clear();
+}

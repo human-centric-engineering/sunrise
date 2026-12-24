@@ -12,7 +12,7 @@
  * (`lib/validations/client-error.ts`), so the body cannot put a caller's own
  * words in the log. The `x-request-id` header still can, as on every route: the
  * proxy keeps the one a request arrives with. The user on the line is read from
- * the session, not the body.
+ * the session, not the body, and so is the org whose problem log gets an entry.
  */
 
 import type { NextRequest } from 'next/server';
@@ -65,6 +65,10 @@ export async function POST(request: NextRequest): Promise<Response> {
       log: await getRouteLogger(request),
       request,
       meta: { errorType: 'browser', ...report },
+      problem: { code: 'BROWSER_CRASHED' },
+      sessionHeaders: request.headers,
+      // Anyone can post here, so only someone signed in reaches an org's log.
+      sessionRequired: true,
     });
     return successResponse({ reference }, undefined, { status: 201 });
   } catch (error) {

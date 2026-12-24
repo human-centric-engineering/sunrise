@@ -15,8 +15,8 @@ export const onRequestError: Instrumentation.onRequestError = async (error, requ
 };
 
 /**
- * Runs once per server process on startup: error tracking, the app's boot
- * seam, and an in-process maintenance ticker in **development only**.
+ * Runs once per server process on startup: error tracking, the problem log, the
+ * app's boot seam, and an in-process maintenance ticker in **development only**.
  *
  * Why the ticker is dev-only:
  *   - Production deployments run the maintenance tick via an external
@@ -43,6 +43,19 @@ export async function register(): Promise<void> {
   } catch (err) {
     const { logger } = await import('@/lib/logging');
     logger.error('instrumentation: error tracking init failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  // Turn on the problem log (t-1269): from here on, a failure in an org is kept
+  // for its admins as well as logged. Light: what writes an entry is loaded on
+  // the first failure.
+  try {
+    const { installProblemCapture } = await import('@/lib/problem-log/capture');
+    installProblemCapture();
+  } catch (err) {
+    const { logger } = await import('@/lib/logging');
+    logger.error('instrumentation: the problem log could not be turned on', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

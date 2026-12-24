@@ -42,7 +42,7 @@ import {
 import { holdsCoreScope } from '@/lib/auth/api-key-scopes';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { logger } from '@/lib/logging';
-import { runInRequestScope } from '@/lib/logging/request-scope';
+import { runInRequestScope, setRequestUser } from '@/lib/logging/request-scope';
 import { loggablePath } from '@/lib/logging/redact-path';
 import {
   canAdminister,
@@ -979,6 +979,7 @@ export function withAuth(
           throw new ForbiddenError("This API key's scopes do not cover this route");
         }
         session = apiKey.session;
+        setRequestUser(session.user.id);
         const keyEntry = await enterApiKeyOrg({
           userId: session.user.id,
           scopes: apiKey.scopes,
@@ -1007,6 +1008,7 @@ export function withAuth(
           throw new UnauthorizedError();
         }
         session = cookieSession;
+        setRequestUser(session.user.id);
         entry = await sessionEntryFor(
           'withAuth',
           request as NextRequest,
@@ -1406,6 +1408,7 @@ export function withAdminAuth(
           throw new ForbiddenError('Admin access required');
         }
         session = apiKey.session;
+        setRequestUser(session.user.id);
         // An admin key is a platform credential: no org is entered (§106,
         // finding 13). `enterApiKeyOrg` answers null for it by the same rule.
         entry = null;
@@ -1420,6 +1423,7 @@ export function withAdminAuth(
           throw new UnauthorizedError();
         }
         session = cookieSession;
+        setRequestUser(session.user.id);
         entry = await sessionEntryFor('withAdminAuth', request as NextRequest, session, undefined);
         principal = principalOf(session, 'session', undefined, entry);
       }

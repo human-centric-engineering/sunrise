@@ -239,6 +239,20 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: "Each org's spendable prepaid balance as the reserve check reads it (§144 t-1216), filled by a `findUnique` and an `aggregate` on that org id run as that org, so an entry is that org's whatever scope filled it. Each balance change this process commits moves it; the 10-second TTL is how long another process's debit or grant can go unseen, the trade the spend caps make. `ratedEntries` holds, per org, which models the org's price list version rates in its balance key (§144 t-1224), filled from that org's pricing terms and account read as that org and the install-wide published version; its 10-second TTL is how long a new version or term can go unseen by the unrated-model check.",
   },
   {
+    file: 'lib/problem-log/store.ts',
+    holders: ['fullUntil'],
+    posture: 'row-keyed',
+    keyedBy: 'org id',
+    why: 'Until when an org that reached its hourly problem log limit is not asked about again (t-1269), filled by a count filtered on that org id. An entry goes the first time the org is asked about after its minute; there is at most one per org.',
+  },
+  {
+    file: 'lib/problem-log/capture.ts',
+    holders: ['globalStores', 'running', 'waiting', 'pausedUntil'],
+    posture: 'shared-by-decision',
+    keyedBy: 'nothing: one queue for the process',
+    why: 'The queue of problem log writes and the pause after one fails (t-1269), one per process because the database they protect is one. Each waiting entry carries its own org and is written inside it. An org with a burst of failures can fill the hundred places, and another org’s failure is then only logged; revisit it if one org’s outage is seen to hide another’s. `globalStores` is a handle on the async-local stores the guards enter.',
+  },
+  {
     file: 'lib/security/org-request-cap.ts',
     holders: ['globalForOrgCaps', 'capEntries', 'memberships', 'windows'],
     posture: 'row-keyed',
@@ -463,7 +477,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     file: 'lib/logging/request-scope.ts',
     holders: ['globalForRequestScope', 'requestScope'],
     posture: 'async-local',
-    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing and holds no tenant data.',
+    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line, and the user id the guard admitted, read by the problem log to say whose failure it was. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing.',
   },
   {
     file: 'lib/errors/browser-crash.ts',
@@ -473,9 +487,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/errors/failure.ts',
-    holders: ['globalForRequestScope', 'globalForFailures', 'recorded'],
+    holders: ['globalForProblemLog', 'globalForRequestScope', 'globalForFailures', 'recorded'],
     posture: 'no-tenant-data',
-    why: 'A handle on the store above, and a WeakMap from an error object to the reference and request id it was logged under, so one error thrown on through several handlers keeps one reference. On globalThis so it also holds between a route and `instrumentation.ts`, which are separate module graphs. Used only for the same request, and an entry goes when its error does.',
+    why: 'A handle on the store above and on the problem log’s capture function, and a WeakMap from an error object to the reference, request id and problem log entry it was recorded under, so one error thrown on through several handlers keeps one reference. On globalThis so it also holds between a route and `instrumentation.ts`, which are separate module graphs. Used only for the same request, and an entry goes when its error does.',
   },
   {
     file: 'lib/auth/signup-mode.ts',
@@ -1017,6 +1031,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['switches', 'meters', 'budgetWindow', 'appInit'],
     posture: 'no-tenant-data',
     why: 'The entitlement switches, meters and org budget window function an app registers from code (§135 t-1033, t-1035; t-1150), the same for every org. Which switches an org has, its meter limits, its counts and its budget window are worked out on every call and never held here.',
+  },
+  {
+    file: 'lib/problem-log/registry.ts',
+    holders: ['areas', 'codes', 'relatedKinds', 'settings', 'initFailed', 'appInit', 'warned'],
+    posture: 'no-tenant-data',
+    why: 'The problem areas, codes, related kinds and settings an app registers from code (t-1269), the same for every org, and which unregistered codes have been logged as such.',
   },
   {
     file: 'lib/tenancy/subdomain-names.ts',
