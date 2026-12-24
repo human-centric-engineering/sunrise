@@ -10,7 +10,7 @@
  * What holds whatever goes wrong here:
  *
  * - **It never throws and is never waited for.** The write starts at once, and
- *   `after()` keeps a serverless function alive until it ends.
+ *   `keepRunningAfterResponse()` keeps a serverless function alive until it ends.
  * - **It is its own connection and transaction**, so the failing transaction
  *   rolling back leaves it alone.
  * - **It does not add to an outage.** Two writes at a time and a hundred waiting
@@ -28,8 +28,7 @@
  * @see .context/errors/problem-log.md
  */
 
-import { after } from 'next/server';
-
+import { keepRunningAfterResponse } from '@/lib/api/after-response';
 import type { CapturedFailure } from '@/lib/errors/failure';
 import { isErrorReference } from '@/lib/errors/reference';
 import { describeThrown } from '@/lib/fork-init';
@@ -220,15 +219,6 @@ function personIn(entered: Entered | undefined): string | undefined {
   return entered.orgId === request?.orgId ? request?.userId : undefined;
 }
 
-/** Keep a serverless function alive for the write. Outside a request there is none to keep. */
-function keepAlive(work: Promise<unknown>): void {
-  try {
-    after(work);
-  } catch {
-    // A job, a script, or a host with no `waitUntil`: the process itself lives on.
-  }
-}
-
 function isCapture(value: unknown): value is Capture {
   return typeof value === 'object' && value !== null && 'stored' in value && 'reference' in value;
 }
@@ -250,7 +240,7 @@ export function captureFailure(failure: CapturedFailure): Capture | undefined {
     userId: personIn(entered),
   };
   const stored = write(problem, isCapture(earlier) ? earlier : undefined);
-  keepAlive(stored);
+  keepRunningAfterResponse(stored, 'Problem log write');
   return { reference: failure.reference, stored };
 }
 

@@ -243,7 +243,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['fullUntil'],
     posture: 'row-keyed',
     keyedBy: 'org id',
-    why: 'Until when an org that reached its hourly problem log limit is not asked about again (t-1269), filled by a count filtered on that org id. An entry goes the first time the org is asked about after its minute; there is at most one per org.',
+    why: 'Until when an org that reached its hourly problem log limit is not asked about again (t-1269), filled by a count filtered on that org id. An entry goes the first time the org is asked about after its minute; there are at most two per org: the limit, and the share of it browser crashes may use.',
   },
   {
     file: 'lib/problem-log/capture.ts',

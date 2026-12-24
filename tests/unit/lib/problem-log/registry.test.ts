@@ -155,6 +155,16 @@ describe('a mistake in the app’s init', () => {
     expect(() => configureProblemLog({ retentionDays })).toThrow(TypeError);
   });
 
+  it('refuses a number the database could not use, and says what it may be', () => {
+    configureProblemLog({ retentionDays: 3650, maxPerHour: 10_000 });
+    expect(() => configureProblemLog({ retentionDays: 800_000 })).toThrow(
+      'retentionDays must be a whole number from 1 to 3650'
+    );
+    expect(() => configureProblemLog({ maxPerHour: 1e20 })).toThrow(
+      'maxPerHour must be a whole number from 1 to 10000'
+    );
+  });
+
   it('leaves the retention period unknown, not Sunrise’s shorter one', () => {
     app.init = () => {
       configureProblemLog({ retentionDays: 3650 });

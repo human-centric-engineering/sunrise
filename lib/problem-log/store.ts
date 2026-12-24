@@ -3,7 +3,7 @@
  * `lib/problem-log/capture.ts`, which bounds it and catches what it throws.
  *
  * Tenancy posture: row-keyed — `fullUntil` by org id, and it says only that the
- * org reached its hourly limit.
+ * org reached its hourly limit, or its share of browser crashes.
  *
  * @see .context/errors/problem-log.md
  */
@@ -16,12 +16,14 @@ import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import type { PendingProblem, StoredEntry } from '@/lib/problem-log/capture';
 import {
+  browserCrashesPerHour,
   classifyProblem,
   isGeneralProblemCode,
   isProblemCode,
   problemsPerHour,
   relatedRecordOf,
   warnUnknownProblemCode,
+  type CoreProblemCode,
 } from '@/lib/problem-log/registry';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { isMultiTenant, runAsOrg } from '@/lib/tenancy/context';
@@ -35,7 +37,11 @@ const TRANSACTION_LIMITS = { maxWait: 2_000, timeout: 5_000 };
 /** The proxy keeps an id a request arrives with, so it is stored only when it looks like one. */
 const REQUEST_ID = /^[A-Za-z0-9_:-]{1,64}$/;
 
+const BROWSER_CRASHED: CoreProblemCode = 'BROWSER_CRASHED';
+
 const fullUntil = new Map<string, number>();
+/** Its key for an org's share of browser crashes, which fills before the whole. */
+const browserKey = (orgId: string): string => `${orgId}:browser`;
 
 interface Owner {
   orgId: string;
@@ -120,20 +126,42 @@ async function ownerOf(problem: PendingProblem): Promise<Owner | null> {
   return { orgId, userId: multi ? undefined : userId };
 }
 
+/** Whether the org was found full in the last minute, for this code. */
+function knownFull(orgId: string, code: string): boolean {
+  const keys = code === BROWSER_CRASHED ? [orgId, browserKey(orgId)] : [orgId];
+  return keys.some((key) => {
+    const until = fullUntil.get(key);
+    if (until === undefined) return false;
+    if (Date.now() < until) return true;
+    fullUntil.delete(key);
+    return false;
+  });
+}
+
 /** Whether the org may gain another entry now. Two servers asking at once can each add one over. */
-async function hasRoom(tx: Prisma.TransactionClient, orgId: string): Promise<boolean> {
-  const limit = problemsPerHour();
-  const lastHour = await tx.orgProblem.count({
-    where: { orgId, createdAt: { gte: new Date(Date.now() - HOUR_MS) } },
-    take: limit,
-  });
-  if (lastHour < limit) return true;
-  fullUntil.set(orgId, Date.now() + FULL_FOR_MS);
-  logger.warn('problem-log: an org reached its hourly limit; its failures are only logged', {
-    orgId,
-    limit,
-  });
-  return false;
+async function hasRoom(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  code: string
+): Promise<boolean> {
+  const since = new Date(Date.now() - HOUR_MS);
+  const under = async (limit: number, key: string, of: { code?: string }): Promise<boolean> => {
+    const lastHour = await tx.orgProblem.count({
+      where: { orgId, ...of, createdAt: { gte: since } },
+      take: limit,
+    });
+    if (lastHour < limit) return true;
+    fullUntil.set(key, Date.now() + FULL_FOR_MS);
+    logger.warn('problem-log: an org reached its hourly limit; its failures are only logged', {
+      orgId,
+      limit,
+      ...of,
+    });
+    return false;
+  };
+  if (!(await under(problemsPerHour(), orgId, {}))) return false;
+  if (code !== BROWSER_CRASHED) return true;
+  return under(browserCrashesPerHour(), browserKey(orgId), { code });
 }
 
 /**
@@ -194,11 +222,7 @@ export async function storeProblem(
   const owner = await ownerOf(problem);
   if (!owner) return null;
   const { orgId } = owner;
-  const full = fullUntil.get(orgId);
-  if (full !== undefined) {
-    if (Date.now() < full) return null;
-    fullUntil.delete(orgId);
-  }
+  if (knownFull(orgId, what.code)) return null;
   if (!mayWrite()) return null;
 
   const record = relatedRecordOf(related);
@@ -207,7 +231,7 @@ export async function storeProblem(
   const add = (userId: string | null): Promise<StoredEntry | null> =>
     runAsOrg(orgId, () =>
       prisma.$transaction(async (tx) => {
-        if (!(await hasRoom(tx, orgId))) return null;
+        if (!(await hasRoom(tx, orgId, what.code))) return null;
         const { id } = await tx.orgProblem.create({
           data: {
             orgId,

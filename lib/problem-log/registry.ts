@@ -23,6 +23,16 @@ export const DEFAULT_PROBLEM_RETENTION_DAYS = 90;
 /** How many entries an org may gain in an hour unless the app says otherwise. */
 export const DEFAULT_PROBLEMS_PER_HOUR = 200;
 
+/**
+ * The most each setting may be. Ten years, as for every other retention period.
+ * A limit past ten thousand an hour is no limit, and one larger than the
+ * database can count to would fail every write.
+ */
+const MOST: Readonly<Record<keyof ProblemLogSettings, number>> = {
+  retentionDays: 3650,
+  maxPerHour: 10_000,
+};
+
 /** Sunrise's own areas and codes. Their words are in `englishOnly.api.problemLog`. */
 export const CORE_PROBLEM_CODES = {
   REQUEST_FAILED: 'requests',
@@ -71,9 +81,9 @@ export interface RelatedRecord {
 }
 
 export interface ProblemLogSettings {
-  /** Whole days an entry is kept. At least 1. */
+  /** Whole days an entry is kept. From 1 to 3650. */
   retentionDays?: number;
-  /** Entries an org may gain in any hour. At least 1. */
+  /** Entries an org may gain in any hour. From 1 to 10000. A quarter may be browser crashes. */
   maxPerHour?: number;
 }
 
@@ -166,8 +176,10 @@ export function configureProblemLog(changes: ProblemLogSettings): void {
   for (const key of ['retentionDays', 'maxPerHour'] as const) {
     const value = changes[key];
     if (value === undefined) continue;
-    if (!Number.isInteger(value) || value < 1) {
-      throw new TypeError(`configureProblemLog: ${key} must be a whole number of at least 1`);
+    if (!Number.isInteger(value) || value < 1 || value > MOST[key]) {
+      throw new TypeError(
+        `configureProblemLog: ${key} must be a whole number from 1 to ${MOST[key]}`
+      );
     }
     settings.set(key, value);
   }
@@ -177,6 +189,14 @@ export function configureProblemLog(changes: ProblemLogSettings): void {
 export function problemsPerHour(): number {
   appInit.ensure();
   return settings.get('maxPerHour') ?? DEFAULT_PROBLEMS_PER_HOUR;
+}
+
+/**
+ * How many of those may be crashes in the browser: a quarter. Any member can
+ * report one, so they may not use up the room for the server's own failures.
+ */
+export function browserCrashesPerHour(): number {
+  return Math.max(1, Math.floor(problemsPerHour() / 4));
 }
 
 /**

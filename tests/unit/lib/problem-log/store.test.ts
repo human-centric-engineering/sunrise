@@ -267,6 +267,29 @@ describe('the hourly limit', () => {
     expect(store.rows.filter((row) => row.orgId === 'org-b')).toHaveLength(1);
   });
 
+  it('leaves browser crashes a quarter, so they cannot crowd out the server’s failures', async () => {
+    app.init = () => configureProblemLog({ maxPerHour: 8 });
+    __resetProblemRegistryForTests();
+    const crash = pending({ problem: { code: 'BROWSER_CRASHED' } });
+    for (let i = 0; i < 6; i += 1) await storeProblem(crash, null);
+    expect(store.rows).toHaveLength(2);
+    // Two stored, one refused by a count, and then not asked about again.
+    expect(writtenIn).toHaveLength(3);
+    expect(logger.warn).toHaveBeenCalledOnce();
+
+    for (let i = 0; i < 8; i += 1) await storeProblem(pending(), null);
+    expect(store.rows.filter((row) => row.code === 'REQUEST_FAILED')).toHaveLength(6);
+    await storeProblem({ ...crash, orgId: 'org-b' }, null);
+    expect(store.rows.at(-1)).toMatchObject({ orgId: 'org-b', code: 'BROWSER_CRASHED' });
+  });
+
+  it('always leaves room for one browser crash', async () => {
+    app.init = () => configureProblemLog({ maxPerHour: 1 });
+    __resetProblemRegistryForTests();
+    await storeProblem(pending({ problem: { code: 'BROWSER_CRASHED' } }), null);
+    expect(store.rows).toHaveLength(1);
+  });
+
   it('counts what other servers wrote, and only the last hour', async () => {
     const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
     store.rows.push(
