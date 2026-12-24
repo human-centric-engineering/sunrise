@@ -184,6 +184,44 @@ The email is **awaited** but non-fatal — failures are caught and logged withou
 
 **Note**: Submissions are always stored in the database regardless of email configuration.
 
+## Browser Crash Reports
+
+**Implemented in:** `app/api/v1/client-errors/route.ts`
+
+**Purpose**: Log a crash in the browser, and give the error page a reference to show for it. The error pages call it themselves. See [Error References](../errors/error-references.md).
+
+```
+POST /api/v1/client-errors
+```
+
+**Authentication**: None (public endpoint)
+
+**Rate Limit**: 100 requests per minute per IP, from the policy table
+
+**Request Body** (at most 1 KB, no other fields accepted):
+
+```json
+{ "boundary": "route", "name": "TypeError", "eventId": "0123456789abcdef0123456789abcdef" }
+```
+
+- `boundary`: `route` (an `error.tsx`) or `global` (`app/global-error.tsx`)
+- `name`: one of `CLIENT_ERROR_NAMES` in `lib/validations/client-error.ts`; anything else is `other`
+- `eventId`: optional, the Sentry event for the same crash
+
+There is no field for a message, a stack or a page address, because anyone can call this and what it takes ends up in the log.
+
+**Response** (201 Created):
+
+```json
+{ "success": true, "data": { "reference": "K7QM-3XTP" } }
+```
+
+**Error Responses**:
+
+- **400 Validation Error**: Invalid request body
+- **413 Payload Too Large**: More than 1 KB
+- **429 Rate Limit Exceeded**: Too many requests
+
 ## Related Documentation
 
 - [API Overview](./endpoints.md) - API design principles and common patterns

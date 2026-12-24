@@ -142,10 +142,21 @@ on the log fields — see `tests/unit/lib/api/context.redaction.test.ts`.
 
 ### How It Works
 
-1. `proxy.ts` generates unique request ID for each request
-2. Stored in `x-request-id` response header
-3. Client includes it in subsequent requests
-4. Logs across client and server share same request ID
+1. `proxy.ts` keeps the `x-request-id` a request arrived with, or generates one
+2. It passes the ID on to the app in the request's `x-request-id` header, and
+   returns it in the response's
+3. `getRouteLogger()` and the other context helpers read it, so every line one
+   request logs has the same ID
+4. `withAuth` / `withAdminAuth` also put it in scope
+   (`lib/logging/request-scope.ts`), so a failure logged deep inside a route
+   carries it. A route with no guard passes `{ request }` to `handleAPIError`,
+   `errorResponse`, `sseResponse` or `recordFailure`, or wraps itself in
+   `runInRequestScope()`
+
+Sunrise's own browser code does not send the header. Each request from a page
+has its own ID, and lines logged in the browser have none. A caller can send
+any value it likes, so never show the ID to a person or trust it to be unique:
+that is what the [error reference](../errors/error-references.md) is for.
 
 ### Example Flow
 
@@ -220,7 +231,17 @@ Request context tracing enables powerful debugging and monitoring capabilities.
 
 ### Debugging with Request IDs
 
-When a user reports an issue, ask for their request ID (shown in error messages or browser dev tools under `x-request-id` response header).
+When a user reports an issue, ask for the **reference** on the error they saw,
+such as `K7QM-3XTP`. Every server failure shows one, and the same reference is
+on its log line, beside the request ID. See
+[Error References](../errors/error-references.md).
+
+1. Search the logs, or `/admin/logs`, for the reference. That finds the failure.
+2. Take the `requestId` from that line and search for it. That finds everything
+   else the request logged.
+
+The request ID itself is never shown on screen. A developer can read it from the
+`x-request-id` response header in the browser's dev tools.
 
 **Find all logs for a specific request:**
 
@@ -304,11 +325,16 @@ try {
 }
 ```
 
+To show a person something to quote, use the error's reference, not the request
+ID. It is in the response body, and on the error `apiClient` throws:
+
 ```typescript
-// Frontend: Show requestId in error messages for support
-if (!response.ok) {
-  const requestId = response.headers.get('x-request-id');
-  showError(`Something went wrong. Reference: ${requestId}`);
+// Frontend: show the reference for support
+try {
+  await apiClient.post('/api/v1/orders', { body });
+} catch (error) {
+  // <SaveError> does this for a form. Undefined for an error the person can fix.
+  const reference = error instanceof APIClientError ? error.reference : undefined;
 }
 ```
 
@@ -404,10 +430,12 @@ Example alert rules:
 
 - [Logging Overview](./overview.md) - Fundamentals and log levels
 - [Best Practices](./best-practices.md) - Patterns and performance
+- [Error References](../errors/error-references.md) - The code a person quotes
 - [API Endpoints](../api/endpoints.md) - API logging patterns
 
 ## See Also
 
 - `lib/logging/context.ts` - Context utilities (getFullContext, getRequestId, etc.)
 - `lib/api/context.ts` - Route logger helper (getRouteLogger)
-- `proxy.ts` - Request ID generation
+- `lib/logging/request-scope.ts` - The request ID in scope behind the guards
+- `proxy.ts` - Request ID generation and forwarding

@@ -18,6 +18,27 @@ release process.
 
 ### Added
 
+- **A reference on every server failure** (sunrise#1559, t-1268): a 5xx answer
+  carries `error.reference`, a short code such as `K7QM-3XTP` that is also on
+  the failure's log line, beside the request ID. `<SaveError>`,
+  `RouteErrorBoundary` and `app/global-error.tsx` show it. Failures the person
+  can fix (4xx) have none. For a fork's own routes and streams:
+  `recordFailure(message, error, options)` (`lib/errors/failure.ts`) logs a
+  failure and returns its reference; `errorResponse()` takes `reference` and
+  `request`; `handleAPIError(error, { request })` and `sseResponse()`'s
+  `request` put the request ID on the line in a route with no guard. In the
+  browser: `APIClientError.reference`, `SaveFailure.reference`,
+  `<ErrorReference>`, `ErrorCard`'s `reference` prop and `useErrorReference()`.
+  An `errorResponse()` with a 5xx status and no `reference` now logs a line of
+  its own, so a route that logs first gets two until it uses `recordFailure()`.
+  A test that compares a whole 5xx body needs the new field. Guide:
+  `.context/errors/error-references.md`.
+- **`onRequestError` in `instrumentation.ts`** (t-1268): pages that fail while
+  rendering on the server are now logged through `logger`, with the route
+  pattern and the reference their error page shows.
+- **`POST /api/v1/client-errors`** (t-1268): where the error pages report a crash
+  in the browser. Public, capped per IP by a new rule in `RATE_LIMIT_POLICY`,
+  1 KB at most, and it takes only listed values.
 - **`BaseCapability.storedResult(args, result)`** (sunrise#1540, t-1265): a
   capability can choose the copy of its result that a chat conversation keeps.
   The chat handler stores what it returns on the tool message
@@ -371,6 +392,10 @@ release process.
 
 ### Fixed
 
+- **The request ID now reaches the app** (t-1268): `proxy.ts` returned the ID it
+  made in the response but did not pass it on, so each logger in a request made
+  up its own. All lines from one request now share the ID in the response's
+  `x-request-id` header.
 - **An erased org's top-up consents are deleted with its other financial records** (§144 t-1236). The `financialRecordRetention` job (`pruneDetachedFinancialRecords()`, `lib/billing/balance/expiry.ts`) also deletes detached `TopUpConsent` rows once the app's retention period has passed since each ended (since it was agreed, for one with no end); until now they were kept for good. A live org's consents are never touched, and a run after a failed billing init deletes none. `FinancialRecordPruneResult` gains `consentsDeleted`, and the run's log line carries it.
 - **AI use made while an org was exempt, or before the app turned charging on, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
 - **AI use made while a process's billing setup was broken is charged once it is fixed, unless the org is exempt** (§144 t-1240). Until now such calls were marked not chargeable and never charged. `AiCostLog.chargeable` is now nullable (migration `20261213120000_chargeable_unknown`, with the partial index `ai_cost_log_chargeable_unknown`): `chargeableAtCall()` answers `null`, not known, when billing init failed in the process or reading the app's charging threw (its return type is now `boolean | null`; an app that does not charge for AI use still gets `false`). A new system maintenance job `aiChargeSettle` (every tick, appended to `PLATFORM_JOBS`; `settleUnknownCharges()` in `lib/billing/balance/settle-unknown.ts`, `settleUnknownCostRow()` in `charge.ts`) decides those rows in a healthy process by the app's `exempt()` then, whatever their age, and charges the chargeable ones once.

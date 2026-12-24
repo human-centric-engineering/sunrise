@@ -732,17 +732,17 @@ In all modes, unflagged input proceeds normally. The mode is read from the cache
 
 Every terminal `error` event carries one of these stable `code` values:
 
-| Code                     | Source                                                            | Meaning                                                                                                                  |
-| ------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `agent_not_found`        | `loadAgent` — no active `AiAgent` with that slug                  | Resolve the slug or activate the agent                                                                                   |
-| `conversation_not_found` | Supplied `conversationId` doesn't match userId/agentId/isActive   | Caller sent a stale or cross-user conversation id                                                                        |
-| `budget_exceeded`        | `checkBudget` returns `withinBudget: false` (initial or mid-loop) | Agent has spent more than `monthlyBudgetUsd` this calendar month                                                         |
-| `org_budget_exceeded`    | Same, with `orgCapExceeded: true`                                 | The agent's org has spent its `Org.settings.quotas.monthlyBudgetUsd` this calendar month                                 |
-| `global_budget_exceeded` | Same, with `globalCapExceeded: true` (checked first)              | Every org together has spent the install's `globalMonthlyBudgetUsd` this calendar month                                  |
-| `output_blocked`         | Output guard in `block` mode flagged the response                 | Admin has configured strict output filtering — response rejected by content policy                                       |
-| `tool_loop_cap`          | Tool loop exhausted `MAX_TOOL_ITERATIONS`                         | A confused model or broken capability is spinning                                                                        |
-| `input_blocked`          | Input guard in `block` mode flagged the message                   | Admin has configured strict input filtering — message rejected by security policy                                        |
-| `internal_error`         | Any other thrown exception                                        | Provider failure, DB outage, etc. `message` is a **generic** sanitized string — the raw error is logged server-side only |
+| Code                     | Source                                                            | Meaning                                                                                                                                                                              |
+| ------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent_not_found`        | `loadAgent` — no active `AiAgent` with that slug                  | Resolve the slug or activate the agent                                                                                                                                               |
+| `conversation_not_found` | Supplied `conversationId` doesn't match userId/agentId/isActive   | Caller sent a stale or cross-user conversation id                                                                                                                                    |
+| `budget_exceeded`        | `checkBudget` returns `withinBudget: false` (initial or mid-loop) | Agent has spent more than `monthlyBudgetUsd` this calendar month                                                                                                                     |
+| `org_budget_exceeded`    | Same, with `orgCapExceeded: true`                                 | The agent's org has spent its `Org.settings.quotas.monthlyBudgetUsd` this calendar month                                                                                             |
+| `global_budget_exceeded` | Same, with `globalCapExceeded: true` (checked first)              | Every org together has spent the install's `globalMonthlyBudgetUsd` this calendar month                                                                                              |
+| `output_blocked`         | Output guard in `block` mode flagged the response                 | Admin has configured strict output filtering — response rejected by content policy                                                                                                   |
+| `tool_loop_cap`          | Tool loop exhausted `MAX_TOOL_ITERATIONS`                         | A confused model or broken capability is spinning                                                                                                                                    |
+| `input_blocked`          | Input guard in `block` mode flagged the message                   | Admin has configured strict input filtering — message rejected by security policy                                                                                                    |
+| `internal_error`         | Any other thrown exception                                        | Provider failure, DB outage, etc. `message` is a **generic** sanitized string — the raw error is logged server-side only. A crash also carries `reference`, the code on its log line |
 
 **A reached budget does not stop a local model.** When the agent's primary provider is local, the three budget codes are held rather than emitted: the turn answers on the local provider. `run()` wraps the turn in `withPaidCallHold`, and the handler sets the hold, so the provider manager's spend gate refuses every paid call the turn would make (a fallback, a failover mid-stream, the summarizer, embeddings, a tool) with the held code. Failover passes over a refused paid candidate without a `provider_retry` warning. If nothing local is left, the turn ends on the code with a `content_reset`, an error marker and the `budget_exceeded` webhook, as a refusal before the turn would. In the other direction, a paid primary the org or global cap refuses part way through fails over to a local fallback, and no circuit breaker hears of it. The org and global caps are enforced by the same gate on every paid call, chat or not; see [LLM providers → The spend gate](./llm-providers.md#the-spend-gate).
 
@@ -810,13 +810,13 @@ The catch-all `internal_error` event **no longer forwards `err.message`**. Befor
 ```typescript
 // Do NOT forward raw err.message — it can leak Prisma internals,
 // provider SDK details, and internal hostnames to the client. The
-// detailed error has already been logged via logger.error above.
-yield errorEvent('internal_error', 'An unexpected error occurred');
+// detailed error has already been logged above, under the reference.
+yield errorEvent('internal_error', 'An unexpected error occurred', reference);
 ```
 
-Detailed errors are logged server-side via `logger.error` immediately before the yield (`streaming-handler.ts` — search for the catch-all around the end of `run()`). That's the only place to debug a specific `internal_error` — the client gets the generic string, the server gets the full error context.
+Detailed errors are logged server-side by `recordFailure()` immediately before the yield (`streaming-handler.ts` — search for the catch-all around the end of `run()`). The event's `reference` is on that log line, so a client that shows it gives support something to search for ([Error References](../errors/error-references.md)). Sunrise's own chat screens do not show it yet.
 
-The SSE bridge in `lib/api/sse.ts` has a second sanitization layer for the pathological case where the iterator itself throws (rather than yielding a domain `error` event): it emits a generic `{ code: 'stream_error', message: 'Stream terminated unexpectedly' }` frame and closes. Belt and braces — neither layer ever leaks raw error text.
+The SSE bridge in `lib/api/sse.ts` has a second sanitization layer for the pathological case where the iterator itself throws (rather than yielding a domain `error` event): it emits a generic `{ code: 'stream_error', message: 'Stream terminated unexpectedly', reference }` frame and closes. Belt and braces — neither layer ever leaks raw error text.
 
 Typed domain errors (`ChatError` — `agent_not_found`, `conversation_not_found`, `budget_exceeded`, `tool_loop_cap`) still pass through with their original stable codes and messages because they're yielded as events, not thrown.
 

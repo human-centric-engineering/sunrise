@@ -161,16 +161,17 @@ A reusable UI component for displaying errors consistently across error boundari
 
 ### Props
 
-| Prop                 | Type                          | Default             | Description                |
-| -------------------- | ----------------------------- | ------------------- | -------------------------- |
-| `title`              | `string`                      | (required)          | Card title                 |
-| `description`        | `string`                      | (required)          | Card description           |
-| `icon`               | `ReactNode`                   | `<AlertTriangle />` | Icon next to title         |
-| `iconClassName`      | `string`                      | `"text-red-500"`    | Icon color class           |
-| `error`              | `Error & { digest?: string }` | -                   | Error for dev-only details |
-| `actions`            | `ErrorCardAction[]`           | -                   | Action buttons             |
-| `footer`             | `ReactNode`                   | -                   | Optional footer content    |
-| `containerClassName` | `string`                      | `"min-h-[400px]"`   | Container min-height class |
+| Prop                 | Type                          | Default             | Description                   |
+| -------------------- | ----------------------------- | ------------------- | ----------------------------- |
+| `title`              | `string`                      | (required)          | Card title                    |
+| `description`        | `string`                      | (required)          | Card description              |
+| `icon`               | `ReactNode`                   | `<AlertTriangle />` | Icon next to title            |
+| `iconClassName`      | `string`                      | `"text-red-500"`    | Icon color class              |
+| `error`              | `Error & { digest?: string }` | -                   | Error for dev-only details    |
+| `reference`          | `string \| null`              | -                   | Shown for the person to quote |
+| `actions`            | `ErrorCardAction[]`           | -                   | Action buttons                |
+| `footer`             | `ReactNode`                   | -                   | Optional footer content       |
+| `containerClassName` | `string`                      | `"min-h-[400px]"`   | Container min-height class    |
 
 ### ErrorCardAction Interface
 
@@ -242,6 +243,9 @@ import { ErrorCard } from '@/components/ui/error-card';
 
 - Consistent styling using shadcn/ui Card components
 - Dev-only error details (message and digest shown only in development)
+- The error's reference, in production too. `RouteErrorBoundary` and
+  `app/global-error.tsx` get it from `useErrorReference()`, which reports a crash
+  in the browser to the server. See [Error References](./error-references.md)
 - Flexible action buttons with optional icons
 - Customizable container height for full-page or inline usage
 
@@ -362,6 +366,7 @@ export default function ProtectedError({
 ## Related Documentation
 
 - **[Error Handling Overview](./overview.md)** - Architecture and flow diagrams
+- **[Error References](./error-references.md)** - What the page shows, and how to look it up
 - **[User-Friendly Messages](./user-messages.md)** - Error code to message mapping
 - **[Error Classes](./error-classes.md)** - API error classes
 
