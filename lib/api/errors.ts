@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { errorResponse } from '@/lib/api/responses';
 import { env } from '@/lib/env';
+import { isServerFailure, recordFailure, type RecordFailureOptions } from '@/lib/errors/failure';
 import { logger } from '@/lib/logging';
 import { OwnerReadRefusedError } from '@/lib/db/owner-extension';
 import { isUniqueViolationOn, UNIQUE_CONSTRAINTS } from '@/lib/db/unique-violation';
@@ -207,53 +208,37 @@ export class PreconditionRequiredError extends APIError {
   }
 }
 
-/**
- * Centralized error handler for API routes
- *
- * Handles APIError instances, Zod validation errors, Prisma errors,
- * and unknown errors with appropriate HTTP status codes and error messages
- *
- * @param error - Any error thrown in an API route
- * @returns Response object with formatted error
- *
- * @example
- * ```typescript
- * export async function GET(request: NextRequest) {
- *   try {
- *     // ... route logic
- *   } catch (error) {
- *     return handleAPIError(error)
- *   }
- * }
- * ```
- */
-export function handleAPIError(error: unknown): Response {
-  // Log all API errors with structured logger
-  // In production: JSON format for log aggregation
-  // In development: human-readable format for debugging
-  logger.error('API Error', error, {
-    errorType: 'api',
-    isDevelopment: env.NODE_ENV === 'development',
-  });
+/** An error as the API answers it: the message, and `errorResponse`'s options. */
+interface DescribedError {
+  message: string;
+  code?: string;
+  status: number;
+  details?: Record<string, unknown>;
+  headers?: Record<string, string>;
+}
 
+/** What to answer for `error`. Decides nothing about logging. */
+function describeAPIError(error: unknown): DescribedError {
   // Handle custom APIError instances
   if (error instanceof APIError) {
-    return errorResponse(error.message, {
+    return {
+      message: error.message,
       code: error.code,
-      status: error.status,
+      status: error.status || 500,
       details: error.details,
       ...(error.headers ? { headers: error.headers } : {}),
-    });
+    };
   }
 
   // A narrowed caller's read of another member's rows (§115). Answered as the
   // 404 a missing row gets, so the refusal does not confirm the row exists;
-  // the log line above carries the model and operation for whoever debugs it.
+  // the log line carries the model and operation for whoever debugs it.
   if (error instanceof OwnerReadRefusedError) {
-    return errorResponse('Resource not found', {
+    return {
+      message: 'Resource not found',
       code: ErrorCodes.NOT_FOUND,
       status: 404,
-    });
+    };
   }
 
   // Handle Zod validation errors
@@ -269,11 +254,12 @@ export function handleAPIError(error: unknown): Response {
       details[path].push(err.message);
     });
 
-    return errorResponse('Validation failed', {
+    return {
+      message: 'Validation failed',
       code: ErrorCodes.VALIDATION_ERROR,
       status: 400,
       details,
-    });
+    };
   }
 
   // Handle Prisma errors
@@ -287,53 +273,59 @@ export function handleAPIError(error: unknown): Response {
     // the knowledge section editor reads any 409 as an edit conflict (t-796).
     if (error.code === 'P2002') {
       if (isUniqueViolationOn(error, UNIQUE_CONSTRAINTS.userEmail)) {
-        return errorResponse('Email already exists', {
+        return {
+          message: 'Email already exists',
           code: ErrorCodes.EMAIL_TAKEN,
           status: 400,
           details: { field: 'email', constraint: 'unique' },
-        });
+        };
       }
       // No `details`: a VALIDATION_ERROR's details are a field → messages
       // map, and the error does not say which field collided.
-      return errorResponse('A record with that value already exists', {
+      return {
+        message: 'A record with that value already exists',
         code: ErrorCodes.VALIDATION_ERROR,
         status: 400,
-      });
+      };
     }
 
     // Record not found
     if (error.code === 'P2025') {
-      return errorResponse('Record not found', {
+      return {
+        message: 'Record not found',
         code: ErrorCodes.NOT_FOUND,
         status: 404,
-      });
+      };
     }
 
     // Foreign key constraint violation
     if (error.code === 'P2003') {
-      return errorResponse('Invalid reference', {
+      return {
+        message: 'Invalid reference',
         code: ErrorCodes.VALIDATION_ERROR,
         status: 400,
         details: { constraint: 'foreign_key' },
-      });
+      };
     }
 
     // Generic Prisma error
-    return errorResponse('Database error', {
+    return {
+      message: 'Database error',
       code: ErrorCodes.INTERNAL_ERROR,
       status: 500,
       details:
         env.NODE_ENV === 'development' ? { code: error.code, message: error.message } : undefined,
-    });
+    };
   }
 
   // Handle Prisma validation errors
   if (error instanceof Prisma.PrismaClientValidationError) {
-    return errorResponse('Invalid data format', {
+    return {
+      message: 'Invalid data format',
       code: ErrorCodes.VALIDATION_ERROR,
       status: 400,
       details: env.NODE_ENV === 'development' ? { message: error.message } : undefined,
-    });
+    };
   }
 
   // Handle unknown errors — use generic message in production to avoid leaking
@@ -343,10 +335,57 @@ export function handleAPIError(error: unknown): Response {
       ? error.message
       : 'An unexpected error occurred';
 
-  return errorResponse(message, {
+  return {
+    message,
     code: ErrorCodes.INTERNAL_ERROR,
     status: 500,
     details:
       env.NODE_ENV === 'development' && error instanceof Error ? { stack: error.stack } : undefined,
-  });
+  };
+}
+
+export interface HandleAPIErrorOptions {
+  /**
+   * The request, for the id on the log line. The guards put the id in scope, so
+   * only a route without one needs to pass it.
+   */
+  request?: RecordFailureOptions['request'];
+}
+
+/**
+ * Centralized error handler for API routes
+ *
+ * Handles APIError instances, Zod validation errors, Prisma errors,
+ * and unknown errors with appropriate HTTP status codes and error messages.
+ *
+ * A server failure (any 5xx) is logged with a reference beside the request id,
+ * and the response carries the same reference. An error the caller can fix is
+ * logged and answered without one.
+ *
+ * @param error - Any error thrown in an API route
+ * @param options - The request, for a route with no guard
+ * @returns Response object with formatted error
+ *
+ * @example
+ * ```typescript
+ * export async function GET(request: NextRequest) {
+ *   try {
+ *     // ... route logic
+ *   } catch (error) {
+ *     return handleAPIError(error, { request })
+ *   }
+ * }
+ * ```
+ */
+export function handleAPIError(error: unknown, options: HandleAPIErrorOptions = {}): Response {
+  const { message, ...response } = describeAPIError(error);
+  const meta = { errorType: 'api', isDevelopment: env.NODE_ENV === 'development' };
+
+  if (!isServerFailure(response.status)) {
+    logger.error('API Error', error, meta);
+    return errorResponse(message, response);
+  }
+
+  const reference = recordFailure('API Error', error, { request: options.request, meta });
+  return errorResponse(message, { ...response, reference });
 }

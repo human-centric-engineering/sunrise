@@ -5,6 +5,7 @@
  * All API routes should use these functions instead of manually constructing responses.
  */
 
+import { isServerFailure, recordFailure, type RecordFailureOptions } from '@/lib/errors/failure';
 import type { PaginationMeta } from '@/types/api';
 
 /**
@@ -93,8 +94,14 @@ export function successResponse<T>(
  *
  * Returns a properly formatted error response with message, code, and optional details
  *
+ * A server failure (any 5xx) also carries `error.reference`, the code the
+ * person quotes and support searches the logs for. Pass the one
+ * `recordFailure()` returned when the route logged the failure itself. Without
+ * one, this records the failure, so a reference is never shown that no log line
+ * holds.
+ *
  * @param message - Human-readable error message
- * @param options - Error code, HTTP status, details, and headers
+ * @param options - Error code, HTTP status, details, headers, and the reference
  * @returns Response object with JSON content-type
  *
  * @example
@@ -114,6 +121,14 @@ export function successResponse<T>(
  *     password: ['Password too short']
  *   }
  * })
+ *
+ * // A failure the route caught: the log line and the response share a reference
+ * const reference = recordFailure('Transcription failed', err, { log });
+ * return errorResponse('Transcription failed', {
+ *   code: 'TRANSCRIPTION_FAILED',
+ *   status: 502,
+ *   reference,
+ * })
  * ```
  */
 export function errorResponse(
@@ -123,19 +138,36 @@ export function errorResponse(
     status?: number;
     details?: Record<string, unknown>;
     headers?: HeadersInit;
+    /** What `recordFailure()` returned. Only a 5xx response carries it. */
+    reference?: string;
+    /**
+     * The request, for the id on the line this logs when a server failure comes
+     * with no `reference`. Not needed behind a guard.
+     */
+    request?: RecordFailureOptions['request'];
   }
 ): Response {
+  const status = options?.status || 500;
+  const reference = isServerFailure(status)
+    ? (options?.reference ??
+      recordFailure('Request failed', undefined, {
+        request: options?.request,
+        meta: { errorType: 'api', code: options?.code, status, responseMessage: message },
+      }))
+    : undefined;
+
   const body = {
     success: false,
     error: {
       message,
       ...(options?.code && { code: options.code }),
       ...(options?.details && { details: options.details }),
+      ...(reference && { reference }),
     },
   };
 
   return Response.json(body, {
-    status: options?.status || 500,
+    status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': DEFAULT_CACHE_CONTROL,

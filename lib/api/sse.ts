@@ -12,7 +12,8 @@
  * - Never forwards a raw error message to the client. If the source
  *   iterator throws, we emit one terminal sanitized error frame before
  *   closing. This is defense-in-depth on top of any upstream handler
- *   sanitization (e.g. `streaming-handler.ts`'s catch-all).
+ *   sanitization (e.g. `streaming-handler.ts`'s catch-all). The error is
+ *   logged under a reference, and the frame carries the same reference.
  * - Honours an optional external `AbortSignal`. When aborted, the
  *   stream is closed cleanly — no further frames are emitted.
  *
@@ -20,6 +21,8 @@
  * objects. `type` becomes the SSE `event:` line; the entire object
  * (including `type`) is JSON-encoded as the `data:` payload.
  */
+
+import { recordFailure, type RecordFailureOptions } from '@/lib/errors/failure';
 
 const DEFAULT_KEEPALIVE_MS = 15_000;
 const SSE_HEADERS: HeadersInit = {
@@ -30,11 +33,15 @@ const SSE_HEADERS: HeadersInit = {
   'X-Accel-Buffering': 'no',
 };
 
-const TERMINAL_ERROR_FRAME = formatFrame({
-  type: 'error',
-  code: 'stream_error',
-  message: 'Stream terminated unexpectedly',
-});
+/** The last frame of a stream whose source threw. */
+function terminalErrorFrame(reference: string): string {
+  return formatFrame({
+    type: 'error',
+    code: 'stream_error',
+    message: 'Stream terminated unexpectedly',
+    reference,
+  });
+}
 
 export interface SseResponseOptions {
   /** Interval for `: keepalive` comment frames in ms. Default 15_000. */
@@ -43,6 +50,11 @@ export interface SseResponseOptions {
   signal?: AbortSignal;
   /** Extra headers merged into the SSE response (e.g. CORS headers). */
   headers?: Record<string, string>;
+  /**
+   * The request, for the id on the log line if the stream fails. The guards put
+   * the id in scope, so only a route without one needs to pass it.
+   */
+  request?: RecordFailureOptions['request'];
 }
 
 export function sseResponse<T extends { type: string }>(
@@ -103,13 +115,17 @@ export function sseResponse<T extends { type: string }>(
           if (closed) break;
           controller.enqueue(encoder.encode(formatFrame(event)));
         }
-      } catch {
+      } catch (error) {
         // Source iterator threw. Emit a sanitized terminal frame — we
-        // NEVER forward the raw error message to the client. Upstream
-        // handlers are expected to log their own errors before throwing.
+        // NEVER forward the raw error message to the client. An error the
+        // handler already recorded keeps its reference and is not logged twice.
         if (!closed) {
+          const reference = recordFailure('Stream failed', error, {
+            request: options.request,
+            meta: { errorType: 'stream' },
+          });
           try {
-            controller.enqueue(encoder.encode(TERMINAL_ERROR_FRAME));
+            controller.enqueue(encoder.encode(terminalErrorFrame(reference)));
           } catch {
             // controller unusable; fall through to close()
           }

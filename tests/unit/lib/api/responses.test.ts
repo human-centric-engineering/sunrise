@@ -371,6 +371,8 @@ describe('errorResponse', () => {
         success: false,
         error: {
           message: 'Not found',
+          // The default status is 500, a server failure, so it has a reference.
+          reference: expect.any(String),
         },
       });
     });
@@ -439,7 +441,7 @@ describe('errorResponse', () => {
       const message = 'Error occurred';
 
       // Act
-      const response = errorResponse(message);
+      const response = errorResponse(message, { status: 400 });
       const json = (await response.json()) as ErrorResponseBody;
 
       // Assert
