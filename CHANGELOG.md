@@ -441,6 +441,11 @@ release process.
   for those an app adds through `appSitemapEntries()`, and `app/robots.ts` gave
   the sitemap's own address the same way. Both now drop trailing slashes from
   the app URL. A fork that edited either file to do this can drop the edit.
+- **A footer line annotated `FooterCopyright` no longer fails lint in Sunrise's
+  `lib/footer/copyright.ts`** (sunrise#1461, t-1273): the documented way to link
+  the line made a cast there unnecessary, which ESLint reports as an error. A
+  fork that worked around it, for example by typing `footerCopyright` as the
+  list alone, can now use the documented annotation.
 - **`/admin/logs` shows every line of its server process in production** (t-1268):
   pages, route handlers and `instrumentation.ts` each kept a buffer of their own
   in a production build, so the page missed lines the others logged. They share
