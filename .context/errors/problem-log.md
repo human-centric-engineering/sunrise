@@ -156,13 +156,21 @@ failures.
 - **It has its own transaction**, so a failing one that rolls back takes nothing
   with it.
 - **Nothing here can fail a request.** If the write fails, the person still has
-  the reference and the log still has its line, and the log says the entry is
-  missing. A failed write is never recorded as a failure.
+  the reference and the log still has its line, and a warning says the entry is
+  missing. A warning that could repeat for every failure (nothing stored during an
+  outage, a queue that is not keeping up, a session that cannot be read) comes at
+  most every 30 seconds, so it stands for more than one. A failed write is never
+  recorded as a failure.
 - **In an outage it stops.** Each server process writes two at a time and lets a
   hundred wait, for up to 10 seconds. When the database cannot be reached, or a
   write takes 10 seconds, it stores none for 30 seconds.
 - **One entry cannot stop the others.** A damaged session cookie counts as nobody
   signed in, and an entry the database refuses is only itself lost.
+- **A call that never returns keeps its place.** Each of the two writes holds its
+  place until its session lookup, host lookup and database calls have answered, so
+  that a database that hangs is not sent more and more connections. If two never
+  answer, that process stores nothing until it restarts, and the log says that the
+  queue is not keeping up.
 
 `instrumentation.ts` turns it on, for the server only. Tests and scripts do not
 write entries unless they call `installProblemCapture()`.
