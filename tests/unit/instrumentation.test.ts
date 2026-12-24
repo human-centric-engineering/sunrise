@@ -15,17 +15,24 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { initApp, initErrorTracking, loggerInfo, loggerError, runMaintenanceTick } = vi.hoisted(
-  () => ({
-    initApp: vi.fn(),
-    initErrorTracking: vi.fn(),
-    loggerInfo: vi.fn(),
-    loggerError: vi.fn(),
-    runMaintenanceTick: vi.fn(),
-  })
-);
+const {
+  initApp,
+  installProblemCapture,
+  initErrorTracking,
+  loggerInfo,
+  loggerError,
+  runMaintenanceTick,
+} = vi.hoisted(() => ({
+  initApp: vi.fn(),
+  installProblemCapture: vi.fn(),
+  initErrorTracking: vi.fn(),
+  loggerInfo: vi.fn(),
+  loggerError: vi.fn(),
+  runMaintenanceTick: vi.fn(),
+}));
 
 vi.mock('@/lib/app/bootstrap', () => ({ initApp }));
+vi.mock('@/lib/problem-log/capture', () => ({ installProblemCapture }));
 vi.mock('@/lib/errors/sentry', () => ({ initErrorTracking }));
 vi.mock('@/lib/logging', () => ({
   logger: { info: loggerInfo, error: loggerError, warn: vi.fn(), debug: vi.fn() },
@@ -65,6 +72,31 @@ afterEach(() => {
   (process.env as Record<string, string | undefined>).NODE_ENV = savedEnv.NODE_ENV;
   (process.env as Record<string, string | undefined>).SUNRISE_DISABLE_DEV_TICK =
     savedEnv.SUNRISE_DISABLE_DEV_TICK;
+});
+
+describe('register() — the problem log', () => {
+  it('turns it on in production, on the nodejs runtime only', async () => {
+    setEnv({ runtime: 'nodejs', node: 'production' });
+    await register();
+    expect(installProblemCapture).toHaveBeenCalledOnce();
+
+    setEnv({ runtime: 'edge', node: 'production' });
+    await register();
+    expect(installProblemCapture).toHaveBeenCalledOnce();
+  });
+
+  it('logs and carries on when that throws', async () => {
+    setEnv({ runtime: 'nodejs', node: 'production' });
+    installProblemCapture.mockImplementationOnce(() => {
+      throw new Error('broken');
+    });
+    await register();
+    expect(loggerError).toHaveBeenCalledWith(
+      'instrumentation: the problem log could not be turned on',
+      { error: 'broken' }
+    );
+    expect(initApp).toHaveBeenCalledOnce();
+  });
 });
 
 describe('register() — error tracking', () => {

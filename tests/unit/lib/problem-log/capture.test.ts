@@ -1,0 +1,208 @@
+/**
+ * Capture: never throws, never waited for, bounded, and quiet in an outage.
+ * Driven through `recordFailure()`, which is how every caller reaches it.
+ *
+ * @see lib/problem-log/capture.ts
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { logger, after, storeProblem } = vi.hoisted(() => ({
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  after: vi.fn(),
+  storeProblem: vi.fn(),
+}));
+vi.mock('@/lib/logging', () => ({ logger }));
+vi.mock('next/server', () => ({ after }));
+vi.mock('@/lib/problem-log/store', () => ({ storeProblem }));
+
+import { recordFailure } from '@/lib/errors/failure';
+import { isErrorReference } from '@/lib/errors/reference';
+import { runInRequestScope, setRequestUser } from '@/lib/logging/request-scope';
+import {
+  __resetProblemCaptureForTests,
+  captureFailure,
+  installProblemCapture,
+  type PendingProblem,
+  type StoredEntry,
+} from '@/lib/problem-log/capture';
+import { runAsOrg } from '@/lib/tenancy/context';
+
+const request = new Request('http://x.test', { headers: { 'x-request-id': 'req-1' } });
+
+function storedProblems(): PendingProblem[] {
+  return storeProblem.mock.calls.map((call) => call[0] as PendingProblem);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  storeProblem.mockResolvedValue({ id: 'p1', orgId: 'org-a' });
+  installProblemCapture();
+});
+afterEach(() => {
+  __resetProblemCaptureForTests();
+  vi.useRealTimers();
+});
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+describe('what is captured', () => {
+  it('is the org, the person and the time of the failure, not of the write', async () => {
+    const at = new Date('2026-12-24T10:00:00Z');
+    vi.setSystemTime(at);
+    let reference = '';
+    await runInRequestScope(request, async () => {
+      setRequestUser('user-1');
+      await runAsOrg('org-a', async () => {
+        const error = Object.assign(new Error('secret words'), { code: 'EXPORT_FAILED' });
+        reference = recordFailure('Failed', error, { responseCode: 'X', meta: { note: 'meta' } });
+      });
+    });
+    vi.setSystemTime(at.getTime() + 5_000);
+    await settle();
+
+    expect(storeProblem).toHaveBeenCalledOnce();
+    expect(storedProblems()[0]).toMatchObject({
+      reference,
+      orgId: 'org-a',
+      userId: 'user-1',
+      requestId: 'req-1',
+      errorCode: 'EXPORT_FAILED',
+      responseCode: 'X',
+      at,
+    });
+    // Neither the error, its words, nor what was logged beside it.
+    expect(JSON.stringify(storedProblems()[0])).not.toMatch(/secret words|meta|Failed"/);
+  });
+
+  it('has no org when none is in context', async () => {
+    recordFailure('Failed');
+    await settle();
+    expect(storedProblems()[0].orgId).toBeNull();
+  });
+
+  it('is one entry for one failure recorded twice', async () => {
+    const error = new Error('boom');
+    const first = recordFailure('caught', error, { request });
+    expect(recordFailure('thrown on', error, { request })).toBe(first);
+    await settle();
+    expect(storeProblem).toHaveBeenCalledOnce();
+  });
+
+  it('hands the first entry on when the person is shown another reference', async () => {
+    const entry: StoredEntry = { id: 'p1', orgId: 'org-a' };
+    const error = new Error('boom');
+    recordFailure('recorded by the page', error, { request });
+    recordFailure('then thrown', error, { request, reference: 'K7QM-3XTP' });
+    await settle();
+    expect(storeProblem.mock.calls.map((call) => call[1] as unknown)).toEqual([null, entry]);
+    expect(storedProblems()[1].reference).toBe('K7QM-3XTP');
+  });
+
+  it('is nothing for a reference that is not one', async () => {
+    recordFailure('Failed', undefined, { reference: 'words a caller sent' });
+    await settle();
+    expect(storeProblem).not.toHaveBeenCalled();
+  });
+});
+
+describe('the caller', () => {
+  it('has its reference before the write starts, and never waits for it', async () => {
+    storeProblem.mockReturnValue(new Promise(() => {}));
+    expect(isErrorReference(recordFailure('Failed'))).toBe(true);
+    expect(storeProblem).not.toHaveBeenCalled();
+    await settle();
+    expect(storeProblem).toHaveBeenCalledOnce();
+  });
+
+  it('gets a reference, and the log its line, when the write fails', async () => {
+    storeProblem.mockRejectedValue(new Error('database is down'));
+    const error = new Error('boom');
+    const reference = recordFailure('Failed', error);
+    await settle();
+    expect(isErrorReference(reference)).toBe(true);
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith('Failed', error, { reference });
+    // A warning, never a failure of its own, which would be captured in turn.
+    expect(logger.warn).toHaveBeenCalledOnce();
+    expect(storeProblem).toHaveBeenCalledOnce();
+  });
+
+  it('gets a reference when the capture itself throws', () => {
+    (globalThis as { sunriseCaptureFailure?: unknown }).sunriseCaptureFailure = () => {
+      throw new Error('broken');
+    };
+    expect(isErrorReference(recordFailure('Failed'))).toBe(true);
+  });
+
+  it('keeps a serverless function alive for the write, and does without where it cannot', async () => {
+    recordFailure('Failed');
+    expect(after).toHaveBeenCalledExactlyOnceWith(expect.any(Promise));
+
+    after.mockImplementation(() => {
+      throw new Error('`after` was called outside a request scope');
+    });
+    recordFailure('Failed in a job');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('an outage', () => {
+  it('writes two at a time, and drops what a hundred waiting cannot hold', async () => {
+    const finish: (() => void)[] = [];
+    storeProblem.mockImplementation(
+      () => new Promise((resolve) => finish.push(() => resolve(null)))
+    );
+    for (let i = 0; i < 300; i += 1) recordFailure('Failed');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+
+    while (finish.length > 0) {
+      finish.shift()?.();
+      await settle();
+    }
+    expect(storeProblem).toHaveBeenCalledTimes(102);
+    expect(logger.error).toHaveBeenCalledTimes(300);
+  });
+
+  it('stores nothing for half a minute after a failure, then tries again', async () => {
+    storeProblem.mockRejectedValueOnce(new Error('down'));
+    recordFailure('first');
+    await settle();
+    recordFailure('second');
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(storeProblem).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    recordFailure('third');
+    await settle();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a database that hangs, and never holds more than two connections to it', async () => {
+    storeProblem.mockReturnValue(new Promise(() => {}));
+    const handles = [1, 2, 3].map(() => captureFailure({ reference: 'K7QM-3XTP' }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(Promise.all(handles.map(async (h) => h?.stored))).resolves.toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(logger.warn).toHaveBeenCalledOnce();
+
+    // The pause is over and both are still stuck: a new one waits, then goes.
+    await vi.advanceTimersByTimeAsync(30_000);
+    const later = captureFailure({ reference: 'K7QM-3XTP' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(later?.stored).resolves.toBeNull();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('is off until a server turns it on', async () => {
+  __resetProblemCaptureForTests();
+  recordFailure('Failed');
+  await settle();
+  expect(storeProblem).not.toHaveBeenCalled();
+});
