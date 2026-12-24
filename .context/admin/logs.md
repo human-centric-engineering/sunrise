@@ -133,11 +133,11 @@ Useful for dashboards or alerts when the buffer approaches capacity.
 ### Buffer Behavior
 
 - **Ring buffer**: Oldest entries removed when capacity reached
-- **Development persistence**: Uses `globalThis` to survive hot reloads
+- **One per process**: On `globalThis`, so a line logged by a page, a route or `instrumentation.ts` is in the same buffer, though Next builds them into separate copies of the module. In development it also survives hot reloads
 - **Production reset**: Buffer clears on server restart
 
 ```typescript
-// Global storage for development persistence
+// One buffer for the whole server process
 const globalForLogs = globalThis as unknown as {
   logBuffer: LogEntry[] | undefined;
 };
