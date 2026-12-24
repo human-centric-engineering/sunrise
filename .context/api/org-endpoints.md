@@ -32,6 +32,7 @@ the per-admin export sub-cap noted below.
 | `PATCH/DELETE …/members/[userId]`             | `withAuth`      | As above. Granting `OWNER`, or changing / removing an `OWNER`, needs an OWNER (or platform admin).                                                                                                          |
 | `PUT …/members/[userId]/tiers`                | `withAuth`      | As above. A MEMBER's named-tier grant (t-1123); an ADMIN may set it.                                                                                                                                        |
 | `PUT /api/v1/orgs/[id]/locale`                | `withAuth`      | The org's OWNER/ADMIN **while acting in it**. Browser session only; not a support session.                                                                                                                  |
+| `GET /api/v1/orgs/[id]/problems`              | `withAuth`      | The policy, about `org.problems`: by default the org's OWNER/ADMIN. Acting in the org, browser session only.                                                                                                |
 | `GET /api/v1/orgs/[id]/audit-log`             | `withAuth`      | As the roster: the org's OWNER/ADMIN while acting in it, or a platform admin. Browser session only (every row names a person).                                                                              |
 | `POST /api/v1/orgs/[id]/invitations`          | `withAuth`      | As above. Inviting as `OWNER` needs an OWNER (or platform admin). Not the install org. Per-IP invite sub-cap.                                                                                               |
 | `GET /api/v1/orgs/[id]/invitations`           | `withAuth`      | As above. The org's own pending invitations; platform invitations are left out. Browser session only.                                                                                                       |
@@ -514,6 +515,19 @@ null once the grant has gone), and `null` otherwise.
 
 **Error Responses**: `403` for an API key, a MEMBER, a caller acting in another
 org, or no such org.
+
+### The org's problem log
+
+```
+GET /api/v1/orgs/[id]/problems?page=&limit=&area=&code=&userId=&reference=&from=&to=
+```
+
+What failed in the org, newest first (t-1269). Each entry has the `reference` the
+person was shown, `area` (`{ key, label }`), `code`, `message`, `createdAt`,
+`person` (`{ id, name }` or `null`) and `related` (`{ kind, id }` or `null`).
+Never the request ID, which platform staff get from
+`GET /api/v1/admin/problems?reference=…`. `limit` is 50 by default, 100 at most.
+See [the problem log](../errors/problem-log.md).
 
 ## Platform view
 

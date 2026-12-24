@@ -34,6 +34,32 @@ release process.
   its own, so a route that logs first gets two until it uses `recordFailure()`.
   A test that compares a whole 5xx body needs the new field. Guide:
   `.context/errors/error-references.md`.
+- **A problem log for each org** (sunrise#1560, t-1269): every failure that has a
+  reference and happened in an org is also kept in the org's log, in a new
+  tenant-owned table, `org_problem` (`OrgProblem`). An entry has the reference,
+  an area and a code from a fixed list, when, who, and optionally a record's kind
+  and id; never exception text or anything a caller wrote.
+  - **A new fork seam, `lib/app/problem-log.ts`**, ships empty:
+    `initAppProblemLog()`, for `registerProblemArea()` (codes, each with a plain
+    message) and `configureProblemLog({ retentionDays, maxPerHour })`. Defaults:
+    90 days, 200 entries an org an hour.
+  - `recordFailure()` takes `problem: { code, related }`, and a code on a thrown
+    `APIError` or in `errorResponse()` is found by itself. `sessionHeaders` and
+    `sessionRequired` are for a failure no guard handled.
+  - `GET /api/v1/orgs/[id]/problems` lists the org's own for its admins (policy
+    kind `org.problems`); `listProblems()` does the same for a fork's page. There
+    is no page in Sunrise.
+  - `GET /api/v1/admin/problems?reference=` finds a reference in every org, with
+    its request ID, for platform staff.
+  - A maintenance job, `problemLogRetention`. A test that lists every platform
+    job needs it.
+  - **Upgrade note:** run the migration. It only adds a table, with its
+    `org_isolation` policy, switched on when your other tenant tables are. If you
+    keep your own `instrumentation.ts`, call `installProblemCapture()`
+    (`lib/problem-log/capture.ts`) from `register()`, or nothing is stored. Allow
+    for up to two more database connections per server process.
+
+  Guide: `.context/errors/problem-log.md`.
 - **`onRequestError` in `instrumentation.ts`** (t-1268): pages that fail while
   rendering on the server are now logged through `logger`, with the route
   pattern and the reference their error page shows.

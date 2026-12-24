@@ -166,6 +166,19 @@ GET /api/v1/admin/logs?level=error&search=database&page=1&limit=50
 - **403 Forbidden**: User does not have ADMIN role
 - **400 Validation Error**: Invalid query parameters
 
+## Find a Failure by Its Reference
+
+```
+GET /api/v1/admin/problems?reference=K7QM-3XTP&page=1&limit=50
+```
+
+**Authentication**: platform staff only
+
+Every entry under that reference in every org's
+[problem log](../errors/problem-log.md), newest first, each with its `org`,
+`createdAt` and `requestId`. `reference` is required; case and the hyphen do not
+matter. It is a list, because a page that fails the same way repeats its reference.
+
 ## Feature Flags
 
 ### List Feature Flags

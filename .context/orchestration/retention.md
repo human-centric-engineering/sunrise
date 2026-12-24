@@ -36,6 +36,10 @@ subject erasure is separate — see
 | Admin audit logs _(system sweep)_                                                            | `auditLogRetentionDays`              | global settings | Max 3650 days (10y) for compliance regimes.     |
 | MCP audit logs _(system sweep)_                                                              | `McpServerConfig.auditRetentionDays` | MCP config      | **Always on** (default 90) — see below.         |
 
+The [problem log](../errors/problem-log.md#keeping-and-deleting) is not in this
+table: its period is set in code (`configureProblemLog()`, 90 days by default)
+and its own job deletes it.
+
 Every global window is **nullable: `null` = keep forever** (skip that prune),
 except `webhookDlqRetentionDays`, where `null` means "use `webhookRetentionDays`".
 All six global window columns live on `AiOrchestrationSettings` and are editable in the
