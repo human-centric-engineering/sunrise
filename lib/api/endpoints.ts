@@ -92,6 +92,8 @@ export const API = {
     billingTopUp: (id: string): string => `/api/v1/orgs/${id}/billing/top-up`,
     /** Start a checkout for a prepaid pack, as the org's owner (§144) */
     billingPackCheckout: (id: string): string => `/api/v1/orgs/${id}/billing/packs/checkout`,
+    /** What failed in the org, for its admins (t-1269) */
+    problems: (id: string): string => `/api/v1/orgs/${id}/problems`,
     /** The org's subdomains, its released names and its limit; claim (POST) (§140) */
     subdomains: (id: string): string => `/api/v1/orgs/${id}/subdomains`,
     /** One of the org's subdomains: make it primary (PATCH), release it (DELETE) */
@@ -156,6 +158,8 @@ export const API = {
     priceBookVersion: (id: string): string => `/api/v1/admin/billing/price-book/${id}`,
     /** Publish the price book draft */
     priceBookPublish: (id: string): string => `/api/v1/admin/billing/price-book/${id}/publish`,
+    /** Find a failure by its reference in every org, for platform staff (t-1269) */
+    PROBLEMS: '/api/v1/admin/problems',
     /** Every org's subdomains in one status; the review queue by default (§140) */
     SUBDOMAINS: '/api/v1/admin/subdomains',
     /** Approve a name awaiting review */

@@ -73,6 +73,10 @@ const SWITCH_IDLE = {
   skipped: 'no_switch',
 };
 const mockSwitchJob = vi.hoisted(() => vi.fn());
+// The problem log's retention job (t-1269): its own module, mocked idle.
+vi.mock('@/lib/problem-log/retention', () => ({
+  pruneProblems: vi.fn(async () => ({ deleted: 0 })),
+}));
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
   runEmbeddingSwitchJob: mockSwitchJob,
 }));
@@ -247,10 +251,11 @@ describe('PLATFORM_JOB_NAMES', () => {
       'balanceTopUps',
       'aiChargeSettle',
       'embeddingSwitch',
+      'problemLogRetention',
     ]);
   });
 
-  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep, the usage-report and usage-notice jobs, the financial-record prune and the not-known settle run as system (§108)', () => {
+  it('declares a scope on every task, and only the audit-table prune, the pending-erasure retrier, the org-created retry, the abandoned signup-org sweep, the signup-plan sweep, the usage-report and usage-notice jobs, the financial-record prune, the not-known settle, the embedding switch and the problem log prune run as system (§108)', () => {
     // Every task that touches a tenant-owned table is per-org: under the
     // system scope nothing is stamped, and the reaper, recovery, the scheduler
     // and the evaluation worker all CREATE rows. The system tasks are the
@@ -291,6 +296,8 @@ describe('PLATFORM_JOB_NAMES', () => {
       // It enters each org's scope itself, through forEachOrg, after taking
       // the one switch's lease (§132 t-1252).
       ['embeddingSwitch', { system: expect.stringContaining('embeddingSwitch') }],
+      // One delete over every org's expired entries, a suspended org's too (t-1269).
+      ['problemLogRetention', { system: expect.stringContaining('problemLogRetention') }],
     ]);
   });
 
