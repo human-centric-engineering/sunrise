@@ -86,6 +86,8 @@ model User {
   subdomainsClaimed     OrgSubdomain[]            @relation("OrgSubdomainClaimedBy")
   subdomainsReviewed    OrgSubdomain[]            @relation("OrgSubdomainReviewedBy")
   subdomainNamesBlocked OrgSubdomainBlockedName[] @relation("OrgSubdomainBlockedNameBlockedBy")
+  // Failures this user ran into (t-1269). SetNull: the entry is the org's.
+  orgProblems           OrgProblem[]              @relation("OrgProblemUser")
 
   // Waitlist (§125)
   waitlistEntries          WaitlistEntry[]     @relation("WaitlistEntryUser")

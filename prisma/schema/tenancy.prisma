@@ -106,6 +106,7 @@ model Org {
   embeddingSwitchOrgs               AiEmbeddingSwitchOrg[]
   embeddingSwitchFailures           AiEmbeddingSwitchFailure[]
   knowledgeChunkSwitchVectors       AiKnowledgeChunkSwitchVector[]
+  problems                          OrgProblem[]
 
   // Fork zones (sunrise#859). Prisma relations are two-sided, so a fork model
   // with an `org` relation needs its back-relation line here. Each tier writes
@@ -305,6 +306,50 @@ model OrgSubdomainBlockedName {
 
   @@index([blockedById])
   @@map("org_subdomain_blocked_name")
+}
+
+/// One failure that happened to someone, or something, acting in an org
+/// (sunrise#1560, t-1269): what the org's admins are shown, and what they and
+/// platform staff quote to each other. See `.context/errors/problem-log.md`.
+///
+/// Written for `recordFailure()` (`lib/errors/failure.ts`) without holding up the
+/// response, and never read to decide anything. It holds no exception text, stack,
+/// request body or words a caller chose: `area`, `code` and `relatedKind` come
+/// from registered lists (`lib/problem-log/registry.ts`), and the words shown
+/// for a code are looked up when it is read.
+///
+/// `reference` is not unique: a page that fails the same way twice has the
+/// same reference both times. Rows are deleted after the app's retention
+/// period (the `problemLogRetention` job) and with their org.
+model OrgProblem {
+  id          String   @id @default(cuid())
+  orgId       String
+  /// The code the person was shown, such as `K7QM-3XTP`.
+  reference   String
+  area        String
+  code        String
+  /// Who was signed in. `SetNull`: erasing them keeps the entry and drops who.
+  userId      String?
+  /// The record it was about, by kind and id. No FK: any table, and the entry
+  /// outlives the record.
+  relatedKind String?
+  relatedId   String?
+  /// For platform staff only, to find the log lines. Never in an org's own read.
+  requestId   String?
+  /// When it failed, not when the row was written.
+  createdAt   DateTime @default(now())
+
+  org  Org   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User? @relation("OrgProblemUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  /// The org's list, newest first, and the hourly limit's count.
+  @@index([orgId, createdAt])
+  /// The staff lookup, across orgs.
+  @@index([reference, createdAt])
+  @@index([userId])
+  /// The retention job, across orgs.
+  @@index([createdAt])
+  @@map("org_problem")
 }
 
 /// What a support grant lets the vendor's staff do in the org (§121 ruling 2).
