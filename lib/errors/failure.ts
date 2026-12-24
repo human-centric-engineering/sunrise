@@ -61,7 +61,12 @@ export interface CapturedFailure extends Pick<
   requestId?: string;
   /** The error's own `code`, whatever it is. */
   errorCode?: unknown;
-  /** What the hook returned for this error before, when it is recorded again under another reference. */
+  /**
+   * The org the error was thrown in, when it has left `runAsOrg()` since. `null`
+   * when there was one and it cannot be told which.
+   */
+  thrownIn?: string | null;
+  /** What the hook returned for this error before, when it is recorded again in the same request. */
   earlier?: unknown;
 }
 
@@ -113,10 +118,35 @@ export function requestIdFor(
 const globalForFailures = globalThis as unknown as {
   sunriseRecordedFailures?: WeakMap<
     object,
-    { reference: string; requestId: string; entry?: unknown }
+    {
+      reference: string;
+      requestId: string;
+      problem?: RecordFailureOptions['problem'];
+      entry?: unknown;
+    }
   >;
 };
 const recorded = (globalForFailures.sunriseRecordedFailures ??= new WeakMap());
+
+/** What `lib/tenancy/context.ts` notes of errors that leave an org, read without importing it. */
+const globalForErrorOrgs = globalThis as unknown as {
+  sunriseErrorOrgs?: WeakMap<object, string | null>;
+};
+
+/** The org an error, or the error it was made from, was thrown in: `undefined` for none. */
+function orgThrownIn(error: object | null): string | null | undefined {
+  try {
+    let at: unknown = error;
+    for (let depth = 0; depth < 5 && typeof at === 'object' && at !== null; depth += 1) {
+      const orgId = globalForErrorOrgs.sunriseErrorOrgs?.get(at);
+      if (orgId !== undefined) return orgId;
+      at = 'cause' in at ? at.cause : null;
+    }
+  } catch {
+    // A `cause` that cannot be read.
+  }
+  return undefined;
+}
 
 /** An error's `code`, if it has one that can be read. */
 function codeOf(error: object | null): unknown {
@@ -162,42 +192,49 @@ export function recordFailure(
   const requestId = requestIdFor(options);
 
   const key = typeof error === 'object' && error !== null ? error : null;
-  const earlier = key && requestId ? recorded.get(key) : undefined;
+  const before = key ? recorded.get(key) : undefined;
   // Only for a request known to be the same one. An error object kept and
   // thrown again later (a cached rejected promise) is a new failure for the
   // next person, and with no request id the two cannot be told apart. Logging
   // twice is the safe answer: both references can be found.
+  const earlier = requestId && before?.requestId === requestId ? before : undefined;
   // And never against a reference passed in: the browser has worked that one out
   // already, so it is the one that must be in the log.
-  if (
-    earlier &&
-    earlier.requestId === requestId &&
-    (options.reference === undefined || options.reference === earlier.reference)
-  ) {
-    return earlier.reference;
+  const logged =
+    earlier !== undefined &&
+    (options.reference === undefined || options.reference === earlier.reference);
+
+  const reference = logged ? earlier.reference : (options.reference ?? createErrorReference());
+  // The place nearest the failure knows most about it, so what it said stands.
+  const problem = earlier?.problem ? { ...options.problem, ...earlier.problem } : options.problem;
+  const remember = (entry: unknown): void => {
+    if (key && requestId) recorded.set(key, { reference, requestId, problem, entry });
+  };
+  remember(earlier?.entry);
+
+  if (!logged) {
+    (options.log ?? logger).error(message, error, {
+      ...options.meta,
+      reference,
+      ...(requestId ? { requestId } : {}),
+    });
   }
 
-  const reference = options.reference ?? createErrorReference();
-  if (key && requestId) recorded.set(key, { reference, requestId });
-
-  (options.log ?? logger).error(message, error, {
-    ...options.meta,
-    reference,
-    ...(requestId ? { requestId } : {}),
-  });
-
+  // Handed over even when it was logged before: the first time there may have
+  // been no org to keep it for. The log makes one entry of the two.
+  const thrownIn = orgThrownIn(key);
   const entry = capture({
     reference,
     requestId,
-    problem: options.problem,
+    problem,
     responseCode: options.responseCode,
     sessionHeaders: options.sessionHeaders,
     sessionRequired: options.sessionRequired,
     errorCode: codeOf(key),
-    // The same failure in the same request, now under the reference the person
-    // sees: the problem log keeps one entry for it, not two.
-    earlier: earlier?.requestId === requestId ? earlier?.entry : undefined,
+    // An error object kept from another request says where that one was.
+    thrownIn: thrownIn !== undefined && before && !earlier ? null : thrownIn,
+    earlier: earlier?.entry,
   });
-  if (key && requestId && entry) recorded.set(key, { reference, requestId, entry });
+  if (entry) remember(entry);
   return reference;
 }

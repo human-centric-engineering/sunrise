@@ -133,9 +133,19 @@ export interface SupportEntry {
  */
 const globalForTenancy = globalThis as unknown as {
   sunriseTenantContext?: AsyncLocalStorage<TenantContext>;
+  sunriseErrorOrgs?: WeakMap<object, string | null>;
 };
 const tenantContext = (globalForTenancy.sunriseTenantContext ??=
   new AsyncLocalStorage<TenantContext>());
+
+/**
+ * The org an error was thrown in, kept once it has left the scope: `null` when
+ * the same error left more than one. Read only by `recordFailure()`
+ * (`lib/errors/failure.ts`, through `globalThis`), so a failure that nobody
+ * caught inside `runAsOrg` is never put in the problem log of the visitor's own
+ * org instead (t-1269).
+ */
+const errorOrgs = (globalForTenancy.sunriseErrorOrgs ??= new WeakMap<object, string | null>());
 
 /** True when this install runs more than one org. Read once per call, not cached. */
 export function isMultiTenant(): boolean {
@@ -247,6 +257,19 @@ async function settleInside<T>(fn: () => Promise<T>): Promise<T> {
   return await fn();
 }
 
+/** {@link settleInside}, noting which org an error came out of. The error itself is not touched. */
+async function settleInOrg<T>(orgId: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (typeof error === 'object' && error !== null) {
+      const same = !errorOrgs.has(error) || errorOrgs.get(error) === orgId;
+      errorOrgs.set(error, same ? orgId : null);
+    }
+    throw error;
+  }
+}
+
 /**
  * Run `fn` as `orgId`. The guards call this for every admitted request;
  * non-request code (a job iterating orgs, a script) calls it directly.
@@ -264,6 +287,8 @@ export function runAsOrg<T>(
     support?: SupportEntry;
   } = {}
 ): Promise<T> {
+  // Only the outermost org: an error leaving an inner one is still inside this.
+  const outermost = !tenantContext.getStore()?.orgId;
   return tenantContext.run(
     {
       orgId,
@@ -271,7 +296,7 @@ export function runAsOrg<T>(
       role: options.role,
       ...(options.support ? { support: options.support } : {}),
     },
-    () => settleInside(fn)
+    () => (outermost ? settleInOrg(orgId, fn) : settleInside(fn))
   );
 }
 

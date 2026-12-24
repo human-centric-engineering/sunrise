@@ -63,6 +63,7 @@ export interface PendingProblem extends Omit<CapturedFailure, 'earlier'> {
 }
 
 interface Capture {
+  reference: string;
   stored: Promise<StoredEntry | null>;
 }
 
@@ -149,6 +150,8 @@ function isUnreachable(error: unknown): boolean {
 async function write(problem: PendingProblem, earlier?: Capture): Promise<StoredEntry | null> {
   // Before taking a slot: the earlier write may be waiting for one too.
   const entry = earlier ? await earlier.stored : null;
+  // Recorded again under the same reference, and kept the first time.
+  if (entry && earlier?.reference === problem.reference) return entry;
   if (!(await takeSlot())) return null;
 
   let atTable = false;
@@ -227,7 +230,7 @@ function keepAlive(work: Promise<unknown>): void {
 }
 
 function isCapture(value: unknown): value is Capture {
-  return typeof value === 'object' && value !== null && 'stored' in value;
+  return typeof value === 'object' && value !== null && 'stored' in value && 'reference' in value;
 }
 
 /**
@@ -248,7 +251,7 @@ export function captureFailure(failure: CapturedFailure): Capture | undefined {
   };
   const stored = write(problem, isCapture(earlier) ? earlier : undefined);
   keepAlive(stored);
-  return { stored };
+  return { reference: failure.reference, stored };
 }
 
 /**

@@ -487,7 +487,13 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/errors/failure.ts',
-    holders: ['globalForProblemLog', 'globalForRequestScope', 'globalForFailures', 'recorded'],
+    holders: [
+      'globalForProblemLog',
+      'globalForRequestScope',
+      'globalForFailures',
+      'globalForErrorOrgs',
+      'recorded',
+    ],
     posture: 'no-tenant-data',
     why: 'A handle on the store above and on the problem log’s capture function, and a WeakMap from an error object to the reference, request id and problem log entry it was recorded under, so one error thrown on through several handlers keeps one reference. On globalThis so it also holds between a route and `instrumentation.ts`, which are separate module graphs. Used only for the same request, and an entry goes when its error does.',
   },
@@ -529,9 +535,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/tenancy/context.ts',
-    holders: ['globalForTenancy', 'tenantContext'],
+    holders: ['globalForTenancy', 'tenantContext', 'errorOrgs'],
     posture: 'async-local',
-    why: 'The tenant context itself: the store every other posture in this file is ultimately defined against. The handle is on globalThis (#1138) so every module graph shares one store (a singleton built in the instrumentation graph must see the org a route entered); the contents are still per call stack.',
+    why: '`errorOrgs` is a WeakMap from an error object to the org it was thrown in (t-1269), read only to choose whose problem log a failure goes in; an entry goes when its error does, and an error that left two orgs names neither. The rest is the tenant context itself: the store every other posture in this file is ultimately defined against. The handle is on globalThis (#1138) so every module graph shares one store (a singleton built in the instrumentation graph must see the org a route entered); the contents are still per call stack.',
   },
 
   // ───────────────────────────────────────────────────────────────────────

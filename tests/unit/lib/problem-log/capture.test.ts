@@ -26,7 +26,7 @@ import {
   type PendingProblem,
   type StoredEntry,
 } from '@/lib/problem-log/capture';
-import { runAsOrg } from '@/lib/tenancy/context';
+import { runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 
 const REFERENCE = 'K7QM-3XTP';
 type MayWrite = () => boolean;
@@ -116,6 +116,71 @@ describe('what is captured', () => {
     await settle();
     expect(storeProblem.mock.calls.map((call) => call[1] as unknown)).toEqual([null, entry]);
     expect(storedProblems()[1].reference).toBe('K7QM-3XTP');
+  });
+
+  it('is kept at last when it was first recorded where there was no org to keep it for', async () => {
+    storeProblem.mockResolvedValueOnce(null);
+    const error = new Error('boom');
+    const problem = { code: 'EXPORT_FAILED', related: { kind: 'export', id: 'e1' } };
+    const reference = recordFailure('caught', error, { request, problem });
+    await runAsOrg('org-a', async () => {
+      const again = { request, problem: { code: 'REQUEST_FAILED' } };
+      expect(recordFailure('thrown on', error, again)).toBe(reference);
+      // Whichever is first to be kept is the last.
+      expect(recordFailure('and on', error, again)).toBe(reference);
+    });
+    await settle();
+    expect(logger.error).toHaveBeenCalledOnce();
+    expect(storeProblem).toHaveBeenCalledTimes(2);
+    // Under the first reference, with what was said nearest the failure.
+    expect(storedProblems()[1]).toMatchObject({ reference, orgId: 'org-a', problem });
+    expect(storeProblem.mock.calls[1]?.[1]).toBeNull();
+  });
+
+  it('says which org the error was thrown in, once it is out of it', async () => {
+    const thrown = async (error: unknown, orgId: string) => {
+      const escaped = runAsOrg(orgId, () => Promise.reject(error as Error));
+      // The very same value comes out.
+      await expect(escaped.catch((e: unknown) => e === error)).resolves.toBe(true);
+    };
+    const last = async (error: unknown, from: Request = request) => {
+      recordFailure('Failed', error, { request: from });
+      await settle();
+      return storedProblems().at(-1)?.thrownIn;
+    };
+    const plain = new Error('a');
+    await thrown(plain, 'org-a');
+    expect(await last(plain)).toBe('org-a');
+    expect(await last(new Error('wrapped', { cause: plain }))).toBe('org-a');
+    // Kept by a module and thrown to the next person, who was in no org.
+    expect(
+      await last(plain, new Request('http://x.test', { headers: { 'x-request-id': '2' } }))
+    ).toBe(null);
+
+    const shared = new Error('b');
+    await thrown(shared, 'org-a');
+    await thrown(shared, 'org-b');
+    expect(await last(shared)).toBeNull();
+
+    const nested = new Error('c');
+    await runAsOrg('org-a', () => thrown(nested, 'org-b').then(() => Promise.reject(nested))).catch(
+      () => undefined
+    );
+    expect(await last(nested)).toBe('org-a');
+
+    const viaSystem = new Error('d');
+    await runAsSystem('test', () => thrown(viaSystem, 'org-b'));
+    expect(await last(viaSystem)).toBe('org-b');
+
+    await thrown('a string', 'org-a');
+    expect(await last('a string')).toBeUndefined();
+    const awkward = Object.defineProperty({}, 'cause', {
+      get: () => {
+        throw new Error('no');
+      },
+    });
+    expect(await last(awkward)).toBeUndefined();
+    expect(await last(new Error('never in an org'))).toBeUndefined();
   });
 
   it('is nothing for a reference that is not one', async () => {

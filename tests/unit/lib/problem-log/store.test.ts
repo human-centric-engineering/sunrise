@@ -208,6 +208,31 @@ describe('whose entry it is', () => {
     expect(store.rows[0].reference).toBe('2222-2222');
   });
 
+  it('is the org the error was thrown in, not the visitor’s own, and not theirs by name', async () => {
+    signedIn('org-b');
+    const problem = pending({ orgId: null, sessionHeaders, userId: 'staff' });
+    await storeProblem({ ...problem, thrownIn: 'org-a' }, null);
+    expect(store.rows).toMatchObject([{ orgId: 'org-a', userId: null }]);
+    expect(writtenIn).toEqual(['org-a']);
+
+    // Their own org: then it is theirs. And with no session it is still the org's.
+    await storeProblem({ ...problem, thrownIn: 'org-b' }, null);
+    await storeProblem(pending({ orgId: null, thrownIn: 'org-a' }), null);
+    expect(store.rows.slice(1)).toMatchObject([
+      { orgId: 'org-b', userId: 'user-1' },
+      { orgId: 'org-a', userId: null },
+    ]);
+  });
+
+  it('is nobody’s when the error came out of an org and it cannot be told which', async () => {
+    signedIn('org-b');
+    const problem = pending({ orgId: null, sessionHeaders, thrownIn: null });
+    expect(await storeProblem(problem, null)).toBeNull();
+    env.TENANCY_MODE = 'single';
+    expect(await storeProblem(pending({ orgId: null, thrownIn: null }), null)).not.toBeNull();
+    expect(store.rows).toMatchObject([{ orgId: 'install' }]);
+  });
+
   it('never asks the session when a guard already entered an org', async () => {
     signedIn('org-b');
     await storeProblem(pending({ orgId: 'org-a', sessionHeaders }), null);

@@ -98,16 +98,26 @@ async function readSession(headers: Headers): Promise<SignedIn | null> {
   return { userId: session.user.id, orgId: principal.orgId ?? null };
 }
 
-/** Whose log this goes in, or `null` when no org can be named. */
+/**
+ * Whose log this goes in, or `null` when no org can be named.
+ *
+ * The org in context first. With none, the org the error was thrown in, if it
+ * came out of one: the visitor's own org may be another, and an entry in the
+ * wrong org is worse than none. Only then the visitor's session.
+ */
 async function ownerOf(problem: PendingProblem): Promise<Owner | null> {
-  const { sessionHeaders, sessionRequired } = problem;
-  if (problem.orgId === null && sessionHeaders) {
-    const session = await fromSession(sessionHeaders);
-    if (session?.orgId) return { orgId: session.orgId, userId: session.userId };
-    if (sessionRequired) return null;
-  }
-  const orgId = problem.orgId ?? (isMultiTenant() ? null : INSTALL_ORG_ID);
-  return orgId === null ? null : { orgId, userId: problem.userId };
+  const { orgId: entered, thrownIn, sessionHeaders, sessionRequired, userId } = problem;
+  if (entered !== null) return { orgId: entered, userId };
+  const multi = isMultiTenant();
+  if (multi && thrownIn === null) return null;
+
+  const session = sessionHeaders ? await fromSession(sessionHeaders) : null;
+  if (sessionRequired && !session?.orgId) return null;
+  const orgId = thrownIn ?? session?.orgId ?? (multi ? null : INSTALL_ORG_ID);
+  if (orgId === null) return null;
+  // Named only when it is the org they are in.
+  if (session?.orgId === orgId) return { orgId, userId: session.userId };
+  return { orgId, userId: multi ? undefined : userId };
 }
 
 /** Whether the org may gain another entry now. Two servers asking at once can each add one over. */
