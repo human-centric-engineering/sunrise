@@ -41,10 +41,30 @@ const globalForRequestScope = globalThis as unknown as {
 };
 
 /**
- * Errors already recorded, so one that is recorded where it is caught and then
- * thrown on to a guard or a stream keeps its reference and is logged once.
+ * The id of the request being served, for a log line: the one passed, else the
+ * one in scope, else `undefined`.
  */
-const recorded = new WeakMap<object, { reference: string; requestId?: string }>();
+export function requestIdFor(
+  options: Pick<RecordFailureOptions, 'request' | 'requestId'> = {}
+): string | undefined {
+  // Read loosely: whatever is missing here, the failure must still be recorded.
+  return (
+    options.requestId ??
+    options.request?.headers?.get('x-request-id') ??
+    globalForRequestScope.sunriseRequestScope?.getStore()?.requestId
+  );
+}
+
+/**
+ * Errors already recorded, so one that is recorded where it is caught and then
+ * thrown on to a guard or a stream keeps its reference and is logged once. On
+ * `globalThis` because a route and `instrumentation.ts` are built into separate
+ * copies of this module, and an error crosses from one to the other.
+ */
+const globalForFailures = globalThis as unknown as {
+  sunriseRecordedFailures?: WeakMap<object, { reference: string; requestId: string }>;
+};
+const recorded = (globalForFailures.sunriseRecordedFailures ??= new WeakMap());
 
 /**
  * Whether a response status is a server failure: any 5xx.
@@ -76,20 +96,26 @@ export function recordFailure(
   error?: unknown,
   options: RecordFailureOptions = {}
 ): string {
-  // Read loosely: whatever is missing here, the failure must still be recorded.
-  const requestId =
-    options.requestId ??
-    options.request?.headers?.get('x-request-id') ??
-    globalForRequestScope.sunriseRequestScope?.getStore()?.requestId;
+  const requestId = requestIdFor(options);
 
   const key = typeof error === 'object' && error !== null ? error : null;
-  const earlier = key ? recorded.get(key) : undefined;
-  // The same request only: an error object kept and thrown again later (a
-  // cached rejected promise) is a new failure for the next person.
-  if (earlier && earlier.requestId === requestId) return earlier.reference;
+  const earlier = key && requestId ? recorded.get(key) : undefined;
+  // Only for a request known to be the same one. An error object kept and
+  // thrown again later (a cached rejected promise) is a new failure for the
+  // next person, and with no request id the two cannot be told apart. Logging
+  // twice is the safe answer: both references can be found.
+  // And never against a reference passed in: the browser has worked that one out
+  // already, so it is the one that must be in the log.
+  if (
+    earlier &&
+    earlier.requestId === requestId &&
+    (options.reference === undefined || options.reference === earlier.reference)
+  ) {
+    return earlier.reference;
+  }
 
   const reference = options.reference ?? createErrorReference();
-  if (key) recorded.set(key, { reference, requestId });
+  if (key && requestId) recorded.set(key, { reference, requestId });
 
   (options.log ?? logger).error(message, error, {
     ...options.meta,

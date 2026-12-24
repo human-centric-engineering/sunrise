@@ -473,9 +473,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/errors/failure.ts',
-    holders: ['globalForRequestScope', 'recorded'],
+    holders: ['globalForRequestScope', 'globalForFailures', 'recorded'],
     posture: 'no-tenant-data',
-    why: 'A handle on the store above, and a WeakMap from an error object to the reference and request id it was logged under, so one error thrown on through several handlers keeps one reference. Used only for the same request, and an entry goes when its error does.',
+    why: 'A handle on the store above, and a WeakMap from an error object to the reference and request id it was logged under, so one error thrown on through several handlers keeps one reference. On globalThis so it also holds between a route and `instrumentation.ts`, which are separate module graphs. Used only for the same request, and an entry goes when its error does.',
   },
   {
     file: 'lib/auth/signup-mode.ts',

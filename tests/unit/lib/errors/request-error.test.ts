@@ -12,6 +12,7 @@ vi.mock('@/lib/logging', () => ({
 }));
 
 import { onRequestError } from '@/instrumentation';
+import { recordFailure } from '@/lib/errors/failure';
 import { errorReferenceFromDigest, isErrorReference } from '@/lib/errors/reference';
 import { logger } from '@/lib/logging';
 
@@ -59,6 +60,16 @@ describe('onRequestError', () => {
   it('makes a reference for an error with no digest', async () => {
     await onRequestError(new Error('boom'), request, { ...context, routeType: 'route' });
     expect(isErrorReference(logged().reference)).toBe(true);
+  });
+
+  it('logs the reference the page shows, for an error the page recorded first', async () => {
+    const error = Object.assign(new Error('boom'), { digest: '2338915123' });
+    const headers = new Headers({ 'x-request-id': 'req-9' });
+    recordFailure('caught in the page', error, { request: { headers } });
+    vi.mocked(logger.error).mockClear();
+
+    await onRequestError(error, request, context);
+    expect(logged()).toMatchObject({ reference: errorReferenceFromDigest('2338915123') });
   });
 
   it('takes a thrown value that is not an error, and a repeated header', async () => {
