@@ -29,6 +29,7 @@ import { withAdminAuth, withAuth } from '@/lib/auth/guards';
 import { recordFailure } from '@/lib/errors/failure';
 import { isErrorReference } from '@/lib/errors/reference';
 import { logger } from '@/lib/logging';
+import { runInRequestScope } from '@/lib/logging/request-scope';
 
 const request = new NextRequest('http://localhost:3000/api/v1/x', {
   headers: { 'x-request-id': 'req-77' },
@@ -133,6 +134,17 @@ describe('the auth guards', () => {
     const { error } = await response.json();
     expect(response.status).toBe(500);
     expect(loggedMeta()).toMatchObject({ reference: error.reference, requestId: 'req-77' });
+  });
+
+  it('keep the request id in scope for a stream that fails after the route returned', async () => {
+    async function* events(): AsyncIterable<{ type: string }> {
+      yield { type: 'start' };
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      throw new Error('late');
+    }
+    const response = await runInRequestScope(request, () => Promise.resolve(sseResponse(events())));
+    await response.text();
+    expect(loggedMeta()).toMatchObject({ requestId: 'req-77' });
   });
 });
 
