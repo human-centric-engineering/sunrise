@@ -54,6 +54,11 @@ export interface APIError {
   code?: string;
   /** Additional context about the error (validation errors, stack traces in dev, etc.) */
   details?: Record<string, unknown>;
+  /**
+   * On a server failure (5xx): the code to show the person, which is on the
+   * failure's log line too. Absent on an error the caller can fix.
+   */
+  reference?: string;
 }
 
 /**

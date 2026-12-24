@@ -42,6 +42,7 @@ import {
 import { holdsCoreScope } from '@/lib/auth/api-key-scopes';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { logger } from '@/lib/logging';
+import { runInRequestScope } from '@/lib/logging/request-scope';
 import { loggablePath } from '@/lib/logging/redact-path';
 import {
   canAdminister,
@@ -913,7 +914,7 @@ export function withAuth(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (...args: any[]) => Response | Promise<Response>,
   options?: WithAuthOptions
-) {
+): GuardedRoute {
   // Opening `ApiKeyScope` to `CoreApiKeyScope | (string & {})` is what lets a
   // fork name its own scope — and it also means `{ scope: 'knowlege' }`
   // type-checks. No user can ever hold a scope nothing declared, so the route
@@ -941,8 +942,7 @@ export function withAuth(
   // One per route, because this factory runs once per route module.
   const ownershipReportState: OwnershipReportState = { reported: false };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return async (...args: any[]): Promise<Response> => {
+  const guarded: GuardedRoute = async (...args) => {
     // Declared outside the try so the catch can log inside the org the
     // request entered (§108 t-714): `handleAPIError` runs in that catch, and a
     // 500 logged outside the scope is stamped with no org, which at `multi`
@@ -1076,6 +1076,21 @@ export function withAuth(
       return await inTenantScope(entry, () => Promise.resolve(handleAPIError(error)));
     }
   };
+  return inRequestScope(guarded);
+}
+
+/** What both guards return, before their overloads say which arguments it takes. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type GuardedRoute = (...args: any[]) => Promise<Response>;
+
+/**
+ * Run a guarded route with its request id in scope, so a failure logged
+ * anywhere inside it, the guard's own catch and a stream's later events
+ * included, carries the id (`lib/logging/request-scope.ts`).
+ */
+function inRequestScope(guarded: GuardedRoute): GuardedRoute {
+  return (...args) =>
+    runInRequestScope(args[0] as NextRequest, () => guarded(...(args as unknown[])));
 }
 
 /** The `scope` the policy is asked with: the entered org, when there is one. */
@@ -1335,14 +1350,13 @@ export function withAdminAuth(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (...args: any[]) => Response | Promise<Response>,
   options?: WithAdminAuthOptions
-) {
+): GuardedRoute {
   warnOnContradictoryOwnership('withAdminAuth', options);
 
   // One per route, because this factory runs once per route module.
   const ownershipReportState: OwnershipReportState = { reported: false };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return async (...args: any[]): Promise<Response> => {
+  const guarded: GuardedRoute = async (...args) => {
     // Declared outside the try so the catch can log inside the org the
     // request entered (§108 t-714): `handleAPIError` runs in that catch, and a
     // 500 logged outside the scope is stamped with no org, which at `multi`
@@ -1534,4 +1548,5 @@ export function withAdminAuth(
       return await inTenantScope(entry, () => Promise.resolve(handleAPIError(error)));
     }
   };
+  return inRequestScope(guarded);
 }

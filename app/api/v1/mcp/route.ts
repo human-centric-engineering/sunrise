@@ -24,7 +24,6 @@
 import { NextRequest } from 'next/server';
 import { handleAPIError } from '@/lib/api/errors';
 import { getClientIP } from '@/lib/security/ip';
-import { logger } from '@/lib/logging';
 import {
   authenticateMcpRequest,
   getMcpServerConfig,
@@ -118,10 +117,7 @@ async function withMcpKey(
       try {
         return await handler(auth);
       } catch (error) {
-        logger.error('MCP transport: unhandled error', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return handleAPIError(error);
+        return handleAPIError(error, { request, logMessage: 'MCP transport: unhandled error' });
       }
     },
     { source: 'mcp-key' }
@@ -162,10 +158,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     return await withMcpKey(request, (auth) => handlePost(request, auth));
   } catch (error) {
-    logger.error('MCP transport: unhandled error', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return handleAPIError(error);
+    return handleAPIError(error, { request, logMessage: 'MCP transport: unhandled error' });
   }
 }
 

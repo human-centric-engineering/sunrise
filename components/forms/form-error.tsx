@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { AlertCircle, Copy, RotateCw } from 'lucide-react';
 
+import { ErrorReference } from '@/components/errors/error-reference';
 import { Button } from '@/components/ui/button';
 import { getUserFriendlyMessage } from '@/lib/errors/messages';
 import type { SaveFailure } from '@/lib/errors/save-error';
@@ -157,6 +158,9 @@ function focusField(el: HTMLElement): boolean {
  * is what needs fixing; this summary stays by Save saying how many. Otherwise,
  * or when that field cannot take focus, the summary takes it.
  *
+ * A server failure shows its reference under the message, for the person to
+ * quote when they ask for help.
+ *
  * It decides nothing about placement: the form puts it where its Save is.
  *
  * @see .context/ui/form-errors.md
@@ -298,7 +302,10 @@ export function SaveError<TField extends string>({
       {failure.stale && stale ? (
         <StaleBody {...stale} />
       ) : (
-        <p className="flex-1 font-medium">{failure.message}</p>
+        <div className="flex-1 space-y-1">
+          <p className="font-medium">{failure.message}</p>
+          {failure.reference && <ErrorReference reference={failure.reference} />}
+        </div>
       )}
     </div>
   );

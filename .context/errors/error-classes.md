@@ -160,10 +160,15 @@ export async function POST(request: NextRequest) {
   try {
     // ... route logic
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }
 ```
+
+`{ request }` puts the request ID on the log line. Leave it out inside `withAuth` /
+`withAdminAuth`, which put the ID in scope. To log with the route's own logger and
+message, pass `log` and `logMessage` as well; do not log first, or one failure is
+two lines.
 
 **What it handles**:
 
@@ -172,6 +177,9 @@ export async function POST(request: NextRequest) {
 3. `Prisma.PrismaClientKnownRequestError` - Translates Prisma codes
 4. `Prisma.PrismaClientValidationError` - Returns VALIDATION_ERROR
 5. Unknown errors - Returns INTERNAL_ERROR (generic message in production)
+
+A 5xx answer also carries `error.reference`, and the error's log line carries the
+same one. A 4xx never does. See [Error References](./error-references.md).
 
 ## Prisma Error Translation
 

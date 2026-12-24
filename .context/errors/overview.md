@@ -74,6 +74,8 @@ Centralizes error catching and processing across client and server.
 | ---------------- | ------------------------------- | ------------------------------------------------ |
 | Global Client    | `lib/errors/handler.ts`         | Catches unhandled promises and runtime errors    |
 | API Handler      | `lib/api/errors.ts`             | Handles API route errors, Prisma/Zod translation |
+| Failure Record   | `lib/errors/failure.ts`         | Gives a server failure its reference and logs it |
+| Next's Own Hook  | `instrumentation.ts`            | `onRequestError`: pages that fail to render      |
 | Error Boundaries | `components/error-boundary.tsx` | React component error catching                   |
 
 See [Error Classes](./error-classes.md) and [Error Boundaries](./error-boundaries.md) for details.
@@ -166,24 +168,17 @@ API Request -> Route Handler Error
    +-- Generate request ID: abc123def456...
    +-- Set x-request-id header in response
 
-2. Client receives request ID
-   +-- Store for subsequent requests
+2. Proxy passes the ID on to the app in the request headers
+   +-- getRouteLogger(request) puts it on every line the route logs
 
-3. Client makes API call
-   +-- Include x-request-id in request headers
+3. The server fails
+   +-- recordFailure() makes a reference: K7QM-3XTP
+   +-- Logs the error with { reference: "K7QM-3XTP", requestId: "abc123..." }
+   +-- The response body carries the reference, and the screen shows it
 
-4. Server receives request
-   +-- Extract request ID from headers
-   +-- Create logger with context: logger.withContext({ requestId })
-
-5. All logs include request ID
-   +-- Client: { requestId: "abc123...", action: "click-delete" }
-   +-- Server: { requestId: "abc123...", endpoint: "/api/v1/users/:id" }
-   +-- Database: { requestId: "abc123...", query: "DELETE FROM users" }
-
-6. Error occurs
-   +-- All logs/errors share same requestId
-   +-- Search logs by requestId -> See complete flow
+4. Someone reports "K7QM-3XTP"
+   +-- Search logs by reference -> The failure
+   +-- Search logs by its requestId -> Everything else that request logged
 ```
 
 ## Quick Start
@@ -286,6 +281,7 @@ try {
 
 ### Error Handling
 
+- **[Error References](./error-references.md)** - The code shown on every server failure, and how to look one up
 - **[Error Classes](./error-classes.md)** - API error classes and Prisma/Zod integration
 - **[Error Boundaries](./error-boundaries.md)** - React error boundaries and ErrorCard
 - **[User-Friendly Messages](./user-messages.md)** - Error code mappings and form errors
@@ -301,6 +297,7 @@ try {
 
 - `lib/logging/index.ts` - Logger implementation
 - `lib/logging/context.ts` - Request context utilities
+- `lib/errors/failure.ts` - `recordFailure()`: one failure, one reference, one log line
 - `lib/errors/handler.ts` - Global error handler
 - `lib/errors/messages.ts` - User-friendly messages
 - `lib/errors/sentry.ts` - Error tracking abstraction

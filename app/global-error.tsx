@@ -17,6 +17,7 @@ import { useEffect } from 'react';
 import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 import { logger } from '@/lib/logging';
 import { trackError, ErrorSeverity } from '@/lib/errors/sentry';
+import { useErrorReference } from '@/lib/hooks/use-error-reference';
 
 export default function GlobalError({
   error,
@@ -25,6 +26,8 @@ export default function GlobalError({
   error: Error & { digest?: string };
   retry: () => void;
 }) {
+  const { reference, report } = useErrorReference(error);
+
   useEffect(() => {
     logger.error('Global error boundary triggered', error, {
       boundaryName: 'GlobalError',
@@ -32,7 +35,7 @@ export default function GlobalError({
       digest: error.digest,
     });
 
-    trackError(error, {
+    const eventId = trackError(error, {
       tags: {
         boundary: 'global',
         errorType: 'boundary',
@@ -43,7 +46,9 @@ export default function GlobalError({
       },
       level: ErrorSeverity.Fatal,
     });
-  }, [error]);
+
+    report('global', eventId);
+  }, [error, report]);
 
   return (
     <html lang="en">
@@ -60,6 +65,14 @@ export default function GlobalError({
             <p className="mt-4 text-gray-600 dark:text-gray-400">
               A critical error occurred. This has been logged and we&apos;ll look into it.
             </p>
+
+            {/* Literal English, like the rest of this page: the layout that
+                provides translations is what failed. */}
+            {reference && (
+              <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                Reference: <span className="font-mono select-all">{reference}</span>
+              </p>
+            )}
 
             {/* Dev-only error details */}
             {process.env.NODE_ENV === 'development' && (

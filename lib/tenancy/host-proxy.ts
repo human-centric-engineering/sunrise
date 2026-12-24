@@ -72,9 +72,15 @@ export function isApiPath(pathname: string): boolean {
   return under(pathname, '/api');
 }
 
-function jsonError(status: number, code: string, message: string, requestId: string): NextResponse {
+function jsonError(
+  status: number,
+  code: string,
+  message: string,
+  requestId: string,
+  reference?: string
+): NextResponse {
   return NextResponse.json(
-    { success: false, error: { code, message } },
+    { success: false, error: { code, message, ...(reference && { reference }) } },
     { status, headers: { 'x-request-id': requestId } }
   );
 }
@@ -183,13 +189,17 @@ export function hostNotFoundApiResponse(requestId: string): NextResponse {
 /**
  * The lookup could not be made: 503 with `Retry-After`, JSON for an API path
  * and a line of text for a page. Never the install's pages, never the
- * session's org.
+ * session's org. `reference` is what the failed lookup was logged under.
  */
-export function hostUnavailableResponse(pathname: string, requestId: string): NextResponse {
+export function hostUnavailableResponse(
+  pathname: string,
+  requestId: string,
+  reference?: string
+): NextResponse {
   const message = 'This address could not be checked just now. Try again in a few seconds.';
   const response = isApiPath(pathname)
-    ? jsonError(503, 'HOST_UNAVAILABLE', message, requestId)
-    : new NextResponse(message, {
+    ? jsonError(503, 'HOST_UNAVAILABLE', message, requestId, reference)
+    : new NextResponse(reference ? `${message} Reference: ${reference}` : message, {
         status: 503,
         headers: { 'content-type': 'text/plain; charset=utf-8', 'x-request-id': requestId },
       });

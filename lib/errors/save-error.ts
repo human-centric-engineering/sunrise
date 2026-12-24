@@ -29,6 +29,11 @@ export interface SaveFailure<TField extends string = string> {
   message: string;
   /** The server's error code, when it sent one. */
   code?: string;
+  /**
+   * The reference the server logged the failure under, when it was a server
+   * failure. `<SaveError>` shows it.
+   */
+  reference?: string;
   /** Refused because the record changed since the page loaded it (412 `STALE_RECORD`). */
   stale: boolean;
   /** Form field → its messages, joined, for each field the server named, in the order sent. */
@@ -258,6 +263,7 @@ export function readSaveError<TField extends string>(
   return {
     message,
     code: err.code,
+    ...(err.reference ? { reference: err.reference } : {}),
     stale: isStaleSave(err),
     fields,
   };

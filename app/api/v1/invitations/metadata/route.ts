@@ -141,7 +141,10 @@ export async function GET(request: NextRequest): Promise<Response> {
         status: 400,
       });
     }
-    log.error('Error retrieving invitation metadata', error);
-    return handleAPIError(error);
+    return handleAPIError(error, {
+      request,
+      log,
+      logMessage: 'Error retrieving invitation metadata',
+    });
   }
 }

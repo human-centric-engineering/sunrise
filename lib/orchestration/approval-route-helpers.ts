@@ -35,6 +35,7 @@ import { verifyApprovalToken } from '@/lib/orchestration/approval-tokens';
 import { executeApproval, executeRejection } from '@/lib/orchestration/approval-actions';
 import { resumeApprovedExecution } from '@/lib/orchestration/scheduling';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
+import { recordFailure } from '@/lib/errors/failure';
 import { cuidSchema } from '@/lib/validations/common';
 import { logger } from '@/lib/logging';
 import { prisma } from '@/lib/db/client';
@@ -154,7 +155,7 @@ export async function handleApproveRequest(
     });
     return wrap(successResponse(result));
   } catch (err) {
-    return wrap(mapActionError(err, 'approve'));
+    return wrap(mapActionError(err, 'approve', request));
   }
 }
 
@@ -238,7 +239,7 @@ export async function handleRejectRequest(
     );
     return wrap(successResponse(result));
   } catch (err) {
-    return wrap(mapActionError(err, 'reject'));
+    return wrap(mapActionError(err, 'reject', request));
   }
 }
 
@@ -277,7 +278,7 @@ export async function runAsExecutionOrg<T>(executionId: string, fn: () => Promis
   return runAsOrg(entry.orgId, fn, { source: entry.source });
 }
 
-function mapActionError(err: unknown, kind: 'approve' | 'reject'): Response {
+function mapActionError(err: unknown, kind: 'approve' | 'reject', request: Request): Response {
   const error = err as Error & { code?: string };
   switch (error.code) {
     case 'NOT_FOUND':
@@ -299,8 +300,11 @@ function mapActionError(err: unknown, kind: 'approve' | 'reject'): Response {
     case 'CONFLICT':
       return errorResponse(error.message, { code: 'CONFLICT', status: 409 });
     default:
-      logger.error(`token ${kind} failed`, err);
-      return errorResponse('Unexpected error', { code: 'INTERNAL_ERROR', status: 500 });
+      return errorResponse('Unexpected error', {
+        code: 'INTERNAL_ERROR',
+        status: 500,
+        reference: recordFailure(`token ${kind} failed`, err, { request }),
+      });
   }
 }
 

@@ -512,5 +512,7 @@ export const API = {
     /** A visitor's own choice of interface language, kept in a cookie (§138) */
     LOCALE: '/api/v1/locale',
     CSP_REPORT: '/api/csp-report',
+    /** A crash in the browser, reported by an error page */
+    CLIENT_ERRORS: '/api/v1/client-errors',
   },
 } as const;

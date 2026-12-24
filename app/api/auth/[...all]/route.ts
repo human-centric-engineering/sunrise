@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { auth } from '@/lib/auth/config';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { getRouteLogger } from '@/lib/api/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { collapseDynamicSegments } from '@/lib/logging/redact-path';
 
 /**
@@ -30,7 +31,8 @@ export async function POST(request: NextRequest): Promise<Response> {
     log.info('Auth POST completed', { authPath, status: response.status });
     return response;
   } catch (error) {
-    log.error('Auth POST failed', error, { authPath });
+    // Next logs what is thrown on (`onRequestError`), and skips one recorded here.
+    recordFailure('Auth POST failed', error, { request, log, meta: { authPath } });
     throw error;
   }
 }
@@ -45,7 +47,8 @@ export async function GET(request: NextRequest): Promise<Response> {
     log.info('Auth GET completed', { authPath, status: response.status });
     return response;
   } catch (error) {
-    log.error('Auth GET failed', error, { authPath });
+    // Next logs what is thrown on (`onRequestError`), and skips one recorded here.
+    recordFailure('Auth GET failed', error, { request, log, meta: { authPath } });
     throw error;
   }
 }

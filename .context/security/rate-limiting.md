@@ -71,9 +71,10 @@ Single source of truth. First match wins; rules are evaluated top to bottom.
 | 10  | `/api/v1/billing/webhook/`                                           | `api`            | `ip`           | 100/min — the payment provider's webhook (§139)               |
 | 11  | `/api/v1/contact`                                                    | `api`            | `ip`           | 100/min — unauthenticated public submission                   |
 | 12  | `/api/v1/waitlist`                                                   | `api`            | `ip`           | 100/min — the public waitlist routes (§125)                   |
-| 13  | `/api/v1/` (catch-all)                                               | `api`            | `session-user` | 100/min — everything else                                     |
+| 13  | `/api/v1/client-errors`                                              | `api`            | `ip`           | 100/min — browser crash reports, unauthenticated              |
+| 14  | `/api/v1/` (catch-all)                                               | `api`            | `session-user` | 100/min — everything else                                     |
 
-**Order matters.** The orchestration rule (1) and the org-page rule (2) must come before the broader admin rule (3) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (6) and the consumer-specific rules (7–12) must come before the catch-all (13) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
+**Order matters.** The orchestration rule (1) and the org-page rule (2) must come before the broader admin rule (3) — otherwise `/api/v1/admin/orchestration/agents` would match `/api/v1/admin/` first and land on the tighter 30/min admin tier. The MCP rule (6) and the consumer-specific rules (7–13) must come before the catch-all (14) — otherwise MCP would key on session-user (and fall back to IP, defeating the api-key keying), webhooks would key on session-user, and so on.
 
 Tests in `tests/unit/lib/security/rate-limit-policy.test.ts` lock the order in place.
 

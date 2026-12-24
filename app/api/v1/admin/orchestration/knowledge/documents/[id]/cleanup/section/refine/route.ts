@@ -23,7 +23,7 @@ import { errorResponse, successResponse } from '@/lib/api/responses';
 import { ValidationError } from '@/lib/api/errors';
 import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
-import { logger } from '@/lib/logging';
+import { recordFailure } from '@/lib/errors/failure';
 import { estimateTokens } from '@/lib/orchestration/chat/token-estimator';
 import { getEditLockState } from '@/lib/orchestration/knowledge/edit-lock';
 import { detectSections } from '@/lib/orchestration/knowledge/section-detection';
@@ -116,12 +116,11 @@ export const POST = withAdminAuth<{ id: string }>(
     try {
       binding = await resolveAgentProviderAndModel(agent, 'chat');
     } catch (err) {
-      log.error('cleanup-refine: no usable provider binding', {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const reference = recordFailure('cleanup-refine: no usable provider binding', err, { log });
       return errorResponse('No LLM provider is configured for this install', {
         code: 'AGENT_MISCONFIGURED',
         status: 500,
+        reference,
       });
     }
 
@@ -172,10 +171,14 @@ export const POST = withAdminAuth<{ id: string }>(
     try {
       provider = await getProvider(binding.providerSlug, primaryCallContext(binding.provenance));
     } catch (err) {
-      logger.error('cleanup-refine: provider load failed', { err, slug: binding.providerSlug });
+      const reference = recordFailure('cleanup-refine: provider load failed', err, {
+        log,
+        meta: { slug: binding.providerSlug },
+      });
       return errorResponse(`Provider "${binding.providerSlug}" unavailable`, {
         code: 'PROVIDER_UNAVAILABLE',
         status: 502,
+        reference,
       });
     }
 

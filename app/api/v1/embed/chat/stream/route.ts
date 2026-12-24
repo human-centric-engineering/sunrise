@@ -11,6 +11,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api/responses';
 import { z } from 'zod';
 import { sseResponse } from '@/lib/api/sse';
 import { getClientIP } from '@/lib/security/ip';
@@ -101,13 +102,12 @@ export async function POST(request: NextRequest): Promise<Response> {
   // An org host serves only its own org's tokens (§140 t-1138).
   const hostRefusal = await credentialHostRefusal(request, ctx.orgId);
   if (hostRefusal) {
-    return NextResponse.json(
-      { success: false, error: { code: hostRefusal.code, message: hostRefusal.message } },
-      {
-        status: hostRefusal.status,
-        headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
-      }
-    );
+    return errorResponse(hostRefusal.message, {
+      code: hostRefusal.code,
+      status: hostRefusal.status,
+      headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
+      request,
+    });
   }
 
   // Rate limit per verified token + IP. `ctx.userId` is derived from the
@@ -253,5 +253,9 @@ async function streamForToken(
     signal: request.signal,
   });
 
-  return sseResponse(events, { signal: request.signal, headers: corsResponseHeaders });
+  return sseResponse(events, {
+    signal: request.signal,
+    headers: corsResponseHeaders,
+    request,
+  });
 }

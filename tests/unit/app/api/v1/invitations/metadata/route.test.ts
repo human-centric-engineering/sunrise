@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GET } from '@/app/api/v1/invitations/metadata/route';
 import type { NextRequest } from 'next/server';
+import { logger } from '@/lib/logging';
 import type { InvitationMetadataResult } from '@/lib/utils/invitation-token';
 
 /**
@@ -850,6 +851,24 @@ describe('GET /api/v1/invitations/metadata', () => {
 
       // Assert
       expect(data).not.toHaveProperty('meta');
+    });
+
+    it('should log a server failure once, under the reference it answers with', async () => {
+      const globalError = vi.spyOn(logger, 'error');
+      mockLogger.error.mockClear();
+      vi.mocked(getInvitationMetadata).mockRejectedValue(new Error('database down'));
+
+      const response = await GET(createMockRequest({ token: 'tok', email: 'user@example.com' }));
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      // One line for the failure, and it is the one with the reference.
+      expect(mockLogger.error).toHaveBeenCalledExactlyOnceWith(
+        'Error retrieving invitation metadata',
+        expect.any(Error),
+        expect.objectContaining({ reference: body.error.reference })
+      );
+      expect(globalError).not.toHaveBeenCalled();
     });
 
     it('should not include details field in validation error', async () => {

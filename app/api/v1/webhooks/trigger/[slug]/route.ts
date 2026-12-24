@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { successResponse, errorResponse } from '@/lib/api/responses';
+import { recordFailure } from '@/lib/errors/failure';
 import { apiKeyChatLimiter, createRateLimitResponse } from '@/lib/security/rate-limit';
 import { getClientIP } from '@/lib/security/ip';
 import { resolveApiKey, hasScope } from '@/lib/auth/api-keys';
@@ -177,12 +178,14 @@ async function triggerWorkflow(
       { status: 201 }
     );
   } catch (err) {
-    logger.error('Webhook trigger failed', err instanceof Error ? err : new Error(String(err)), {
-      workflowSlug: slug,
+    const reference = recordFailure('Webhook trigger failed', err, {
+      request,
+      meta: { workflowSlug: slug },
     });
     return errorResponse('Failed to create workflow execution', {
       code: 'INTERNAL_ERROR',
       status: 500,
+      reference,
     });
   }
 }
