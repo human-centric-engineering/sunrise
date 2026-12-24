@@ -320,8 +320,8 @@ export const POST = withAuth(handler, { scope: 'capture' });
 
 Without `scope`, `withAuth` accepts an API key holding any **core** scope, so a
 route that means to be narrower has to say so. It refuses a key holding only
-fork scopes, so a route meant for one must declare that scope (#1255). The option applies to API-key callers only — a
-cookie session is the full user, and scopes exist to make a _credential_
+fork scopes, so a route meant for one must declare that scope (#1255). The
+option applies to API-key callers only — a cookie session is the full user, and scopes exist to make a _credential_
 narrower than the person it belongs to. `admin` satisfies any scope. It is
 opt-in and no core route sets it yet: adding a requirement to a shipped endpoint
 would revoke access from keys that work today. Scope names come from

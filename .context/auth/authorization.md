@@ -1106,8 +1106,8 @@ credential kind and an API key's scopes are known only inside the guard, and
 `AuthSession` carries neither. The plausible reconstruction —
 `credential: 'session'`, taken from the session object you were handed — is a
 **widening bug**: `withAuth` accepts a key of any core scope, so a `chat`-scoped
-key held by a user whose role is `ADMIN` gets judged by the role, and a policy that
-should answer `{ userId }` answers `{}` — every subject.
+key held by a user whose role is `ADMIN` gets judged by the role, and a policy
+that should answer `{ userId }` answers `{}` — every subject.
 
 It is also invisible to `checkAuthorizationParity`, which is why the fix is one
 object rather than a documented convention. The guard asks `canRead` with the
