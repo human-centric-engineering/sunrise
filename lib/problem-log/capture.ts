@@ -14,8 +14,8 @@
  * - **It is its own connection and transaction**, so the failing transaction
  *   rolling back leaves it alone.
  * - **It does not add to an outage.** Two writes at a time, a hundred waiting at
- *   most, each given up on after ten seconds, and none for half a minute after
- *   one fails. What is not stored is still in the server log.
+ *   most, each given up on after ten seconds, and none started for half a minute
+ *   after one fails. What is not stored is still in the server log.
  * - **It cannot record itself.** A failed write is a warning in the log, never
  *   a `recordFailure()`.
  *
@@ -63,60 +63,70 @@ const globalStores = globalThis as unknown as {
 };
 
 let running = 0;
-const waiting: (() => void)[] = [];
+/** Told `true` when a slot is theirs, `false` when nothing is being stored for now. */
+const waiting: ((mine: boolean) => void)[] = [];
 let pausedUntil = 0;
 
 function paused(): boolean {
   return Date.now() < pausedUntil;
 }
 
-/** Take one of the slots, or wait for one. */
-async function slot(): Promise<void> {
-  if (running >= MAX_RUNNING) {
-    // The slot is handed over by `release`, so `running` does not move.
-    await new Promise<void>((resolve) => waiting.push(resolve));
-    return;
-  }
+/** Take one of the slots, waiting for one if need be. */
+async function takeSlot(): Promise<boolean> {
+  // `releaseSlot` hands its slot straight on, so `running` does not move.
+  if (running >= MAX_RUNNING) return new Promise((resolve) => waiting.push(resolve));
   running += 1;
+  return true;
 }
 
-function release(): void {
+function releaseSlot(): void {
   const next = waiting.shift();
-  if (next) next();
+  if (next) next(true);
   else running -= 1;
 }
 
-function giveUp(): { expired: Promise<never>; cancel: () => void } {
+/** Store nothing for a while, and send away whoever is waiting to. */
+function pause(reference: string, reason: string): void {
+  const already = paused();
+  pausedUntil = Date.now() + PAUSE_AFTER_FAILURE_MS;
+  for (const resolve of waiting.splice(0)) resolve(false);
+  if (already) return;
+  logger.warn('problem-log: could not store an entry; storing none for 30 seconds', {
+    reference,
+    reason,
+  });
+}
+
+/**
+ * The write itself. It keeps its slot until the database has really answered,
+ * even once {@link write} has given up on it, so a database that hangs holds
+ * two connections and never a third.
+ */
+async function store(problem: PendingProblem, earlier?: Capture): Promise<StoredEntry | null> {
+  // Before taking a slot: the earlier write may be waiting for one too.
+  const entry = earlier ? await earlier.stored : null;
+  if (!(await takeSlot())) return null;
+  try {
+    const { storeProblem } = await import('@/lib/problem-log/store');
+    return await storeProblem(problem, entry);
+  } finally {
+    releaseSlot();
+  }
+}
+
+/** {@link store}, given up on after a while. Never rejects. */
+async function write(problem: PendingProblem, earlier?: Capture): Promise<StoredEntry | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error('Timed out')), GIVE_UP_AFTER_MS);
   });
-  return { expired, cancel: () => clearTimeout(timer) };
-}
-
-async function write(problem: PendingProblem, earlier?: Capture): Promise<StoredEntry | null> {
-  // Before taking a slot: the earlier write may be waiting for one too.
-  const entry = earlier ? await earlier.stored : null;
-  await slot();
-  const { expired, cancel } = giveUp();
   try {
-    if (paused()) return null;
-    const work = import('@/lib/problem-log/store').then(({ storeProblem }) =>
-      storeProblem(problem, entry)
-    );
-    // Given up on, it may still fail later, with nobody left to catch it.
-    work.catch(() => undefined);
-    return await Promise.race([work, expired]);
+    return await Promise.race([store(problem, earlier), expired]);
   } catch (error) {
-    pausedUntil = Date.now() + PAUSE_AFTER_FAILURE_MS;
-    logger.warn('problem-log: could not store an entry; storing none for 30 seconds', {
-      reference: problem.reference,
-      reason: describeThrown(error),
-    });
+    pause(problem.reference, describeThrown(error));
     return null;
   } finally {
-    cancel();
-    release();
+    clearTimeout(timer);
   }
 }
 
