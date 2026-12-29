@@ -101,7 +101,7 @@ describe('the englishOnly namespace', () => {
     const keys = (missing[0][1] as { keys: string[]; count: number }).keys;
     expect(keys.some((k) => k.startsWith(`${ENGLISH_ONLY_NAMESPACE}.`))).toBe(false);
     // The count is of translatable keys only.
-    const translatable = leaves(en as unknown as MessageTree).filter(
+    const translatable = leaves(en).filter(
       ([k]) => !k.startsWith(`${ENGLISH_ONLY_NAMESPACE}.`)
     ).length;
     expect((missing[0][1] as { count: number }).count).toBe(translatable - 1);

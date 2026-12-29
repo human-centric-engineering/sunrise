@@ -56,7 +56,7 @@ describe('subscriptionVersion', () => {
 
   it.each(Object.keys(SUBSCRIPTION_VERSION_SELECT))('changes when %s changes', (field) => {
     const changed = { ...SUBSCRIPTION, [field]: field === 'isActive' ? false : ['changed'] };
-    expect(subscriptionVersion(changed as never)).not.toBe(subscriptionVersion(SUBSCRIPTION));
+    expect(subscriptionVersion(changed)).not.toBe(subscriptionVersion(SUBSCRIPTION));
   });
 
   it('ignores fields outside its select (the secret, timestamps)', () => {
@@ -74,7 +74,7 @@ describe('scheduleVersion', () => {
 
   it.each(Object.keys(SCHEDULE_VERSION_SELECT))('changes when %s changes', (field) => {
     const changed = { ...SCHEDULE, [field]: field === 'isEnabled' ? false : 'changed' };
-    expect(scheduleVersion(changed as never)).not.toBe(scheduleVersion(SCHEDULE));
+    expect(scheduleVersion(changed)).not.toBe(scheduleVersion(SCHEDULE));
   });
 
   it('ignores what the tick moves on every firing', () => {
