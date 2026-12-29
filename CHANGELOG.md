@@ -460,6 +460,22 @@ release process.
 
 ### Security
 
+- **`next` moves from 16.4.6 to 16.5.3, which fixes eight advisories in every
+  version from 16.0.0 to 16.5.1** (t-1275). Take this even if you take nothing
+  else. GitHub raised no Dependabot alert for them here.
+  - **High:** GHSA-4f2j-f7g9-g3gf (platform credentials sent to another site
+    through a chain of Server Action redirects, on Vercel), GHSA-88fg-wmqf-r2vf
+    (an unauthenticated `HEAD` request to a streaming `GET` route exhausts
+    memory), GHSA-8887-pcm3-cj28 and GHSA-7v27-pfr2-q832 (a crafted image kills a
+    self-hosted server through `/_next/image`), GHSA-rq6j-fh97-5944 (a `distDir`
+    inside `public/`).
+  - **Moderate:** GHSA-v7pf-f7p7-pj9g (script injection through a `<Link>` whose
+    `href` an attacker can influence), GHSA-v3w4-h9c5-whmh (a `proxy` matcher
+    with query conditions), GHSA-ccxq-p9j9-rxm5 (Google font downloads at build).
+  - **What a fork checks:** Sunrise ships no Server Actions, no
+    `images.remotePatterns`, no custom `distDir` and no TIFF uploads, and its one
+    streaming `GET` route is for admins only. If yours adds any of these, or
+    renders links people type in, you were exposed until you upgrade.
 - **Five of the seven open Dependabot alerts are cleared, and the open
   Dependabot PRs are taken** (t-1275).
   - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
@@ -479,8 +495,8 @@ release process.
   - `jsdom` stays at 26. The reason in `.github/dependabot.yml` is corrected:
     newer versions fail where Node does not allow `require()` of an ES module,
     which CI and a local production build do not show.
-  - `better-auth` and the exact `@better-auth/core` pin both move to 1.7.32, and
-    `next` to 16.5.3. `stripe` stays at 23.1.0 and is now left out of
+  - `better-auth` and the exact `@better-auth/core` pin both move to 1.7.32.
+    `stripe` stays at 23.1.0 and is now left out of
     Dependabot's version updates (t-1195), because each release accepts only its
     own Stripe API version.
 
