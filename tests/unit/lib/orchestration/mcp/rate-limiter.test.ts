@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Rate limiter uses the real createRateLimiter — no mock needed.
 // We test only the McpRateLimiter wrapper behaviour.
@@ -79,6 +79,35 @@ describe('McpRateLimiter', () => {
       const maxRequests = 5;
       const result = limiter.check('key-1', maxRequests);
       expect(result.remaining).toBe(maxRequests - 1);
+    });
+  });
+
+  describe('what it holds on to (t-1278)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps a busy id its count, then starts again a minute after its last call', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'performance'] });
+      const fresh = new McpRateLimiter();
+      fresh.check('key:tool', 2);
+      vi.advanceTimersByTime(40_000);
+      fresh.check('key:tool', 2);
+      // 80s in: the first call has left the window, the second has not.
+      vi.advanceTimersByTime(40_000);
+      expect(fresh.check('key:tool', 2).success).toBe(true);
+      expect(fresh.check('key:tool', 2).success).toBe(false);
+      vi.advanceTimersByTime(61_000);
+      expect(fresh.check('key:tool', 2).remaining).toBe(1);
+    });
+
+    it('is bounded, so keys and tools cannot fill the memory of a long-lived server', () => {
+      const fresh = new McpRateLimiter();
+      fresh.check('first', 1);
+      for (let i = 0; i < 10_000; i++) fresh.check(`key-${i}:tool`, 1);
+      // Let go: the least recently used of more than the most it counts.
+      expect(fresh.check('first', 1).success).toBe(true);
+      expect(fresh.check('key-9999:tool', 1).success).toBe(false);
     });
   });
 

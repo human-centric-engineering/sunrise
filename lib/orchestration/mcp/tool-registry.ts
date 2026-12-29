@@ -32,8 +32,22 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes, matching dispatcher
 /** Slug of the system agent used for MCP tool calls */
 const MCP_SYSTEM_AGENT_SLUG = 'mcp-system';
 
-let cachedTools: McpToolDefinition[] | null = null;
+/**
+ * An exposed tool and the two settings the server holds a key to (t-1278).
+ * Beside the definition, not in it: they are not for clients.
+ */
+interface ExposedTool {
+  definition: McpToolDefinition;
+  /** A scope the key must hold to see or call it; null for none. */
+  requiresScope: string | null;
+  /** Calls a minute one key may make to it; null for no limit of its own. */
+  rateLimitPerKey: number | null;
+}
+
+let cachedTools: ExposedTool[] | null = null;
 let cachedAt = 0;
+/** Bumped by a clear, so a read that began before it is not kept. */
+let cacheGeneration = 0;
 /**
  * The `mcp-system` agent's id, per org. Slugs are unique per org (§107
  * t-708), so each org can hold its own `mcp-system` and a process-wide
@@ -57,12 +71,18 @@ const mcpSystemAgentIdByOrg = new Map<string, string>();
  * opt-out semantics. Unscoped keys (`scopedAgentId` null/undefined) get the
  * full global list, unchanged.
  *
+ * A tool that requires a scope is dropped unless `scopes`, what the key holds,
+ * includes it (t-1278). A caller that passes no scopes sees none of them.
+ *
  * The global list is cached (5-min TTL); the per-agent disable filter is a
  * small live query (`tools/list` is low-frequency and this keeps the filter
  * coherent with admin binding changes without a second cache to invalidate).
  */
-export async function listMcpTools(scopedAgentId?: string | null): Promise<McpToolDefinition[]> {
-  const tools = await loadGlobalTools();
+export async function listMcpTools(
+  scopedAgentId?: string | null,
+  scopes: readonly string[] = []
+): Promise<McpToolDefinition[]> {
+  const tools = toolsForScopes(await loadGlobalTools(), scopes).map((t) => t.definition);
 
   if (!scopedAgentId) return tools;
 
@@ -72,12 +92,18 @@ export async function listMcpTools(scopedAgentId?: string | null): Promise<McpTo
   return tools.filter((t) => !disabledSlugs.has(t.slug));
 }
 
+/** The tools a key holding `scopes` may know about. */
+function toolsForScopes(tools: ExposedTool[], scopes: readonly string[]): ExposedTool[] {
+  return tools.filter((t) => t.requiresScope === null || scopes.includes(t.requiresScope));
+}
+
 /** Build (or return the cached) global list of MCP-exposed, active tools. */
-async function loadGlobalTools(): Promise<McpToolDefinition[]> {
+async function loadGlobalTools(): Promise<ExposedTool[]> {
   const now = Date.now();
   if (cachedTools && now - cachedAt < CACHE_TTL_MS) {
     return cachedTools;
   }
+  const generation = cacheGeneration;
 
   const rows = await prisma.mcpExposedTool.findMany({
     where: { isEnabled: true },
@@ -86,7 +112,7 @@ async function loadGlobalTools(): Promise<McpToolDefinition[]> {
     },
   });
 
-  const tools: McpToolDefinition[] = [];
+  const tools: ExposedTool[] = [];
 
   for (const row of rows) {
     if (!row.capability.isActive) continue;
@@ -102,11 +128,16 @@ async function loadGlobalTools(): Promise<McpToolDefinition[]> {
     const annotations = buildAnnotations(row, row.capability.isIdempotent);
 
     tools.push({
-      slug: row.capability.slug,
-      name: row.customName ?? parsed.data.name,
-      description: row.customDescription ?? parsed.data.description,
-      inputSchema: parsed.data.parameters,
-      ...(annotations ? { annotations } : {}),
+      definition: {
+        slug: row.capability.slug,
+        name: row.customName ?? parsed.data.name,
+        description: row.customDescription ?? parsed.data.description,
+        inputSchema: parsed.data.parameters,
+        ...(annotations ? { annotations } : {}),
+      },
+      // A row saved before the scope was checked may hold spaces, or only them.
+      requiresScope: row.requiresScope?.trim() || null,
+      rateLimitPerKey: row.rateLimitPerKey,
     });
   }
 
@@ -115,10 +146,14 @@ async function loadGlobalTools(): Promise<McpToolDefinition[]> {
   // model requests: a reorder changes that client's prompt-cache prefix. Sort
   // by code unit on the unique slug, so the order does not depend on the
   // database's collation.
-  tools.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  tools.sort(({ definition: a }, { definition: b }) =>
+    a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
+  );
 
-  cachedTools = tools;
-  cachedAt = Date.now();
+  if (generation === cacheGeneration) {
+    cachedTools = tools;
+    cachedAt = Date.now();
+  }
   return tools;
 }
 
@@ -189,30 +224,42 @@ async function getMcpSystemAgentId(): Promise<string | null> {
  * `onResolved`, when given, is told the capability slug the name resolved to,
  * before anything runs. The audit log decides from it (see
  * {@link toolArgumentsAuditable}), so it judges the tool this call ran rather
- * than whatever the name resolves to by the time the call returns.
+ * than whatever the name resolves to by the time the call returns. It is also
+ * told the tool's `rateLimitPerKey`; what it throws refuses the call.
+ *
+ * `caller.scopes` is what the key holds. A tool that requires a scope outside
+ * it is answered exactly as one that does not exist (t-1278), so the call does
+ * not say the tool is there.
  */
 export async function callMcpTool(
   toolName: string,
   args: Record<string, unknown> | undefined,
-  caller: { userId: string | null; scopedAgentId?: string | null; scope?: Record<string, string> },
-  onResolved?: (slug: string) => void
+  caller: {
+    userId: string | null;
+    scopedAgentId?: string | null;
+    scope?: Record<string, string>;
+    scopes?: readonly string[];
+  },
+  onResolved?: (slug: string, rateLimitPerKey: number | null) => void
 ): Promise<McpToolCallResult> {
   // Resolve the actual capability slug from tool name (custom names are
-  // supported, so we look up by either). Resolve against the UNSCOPED global
-  // list on purpose: a direct call to a tool disabled for the scoped agent
+  // supported, so we look up by either). Resolve against the list for no
+  // particular agent on purpose: a direct call to a tool disabled for the scoped agent
   // should reach the dispatcher and return `capability_disabled_for_agent`, not
   // a misleading "Unknown tool". `tools/list` hides it from discovery; dispatch
   // still enforces the disable.
-  const tools = await listMcpTools();
-  const tool = tools.find((t) => t.name === toolName);
+  const exposed = toolsForScopes(await loadGlobalTools(), caller.scopes ?? []).find(
+    (t) => t.definition.name === toolName
+  );
 
-  if (!tool) {
+  if (!exposed) {
     return {
       content: [{ type: 'text', text: `Unknown tool: ${toolName}` }],
       isError: true,
     };
   }
-  onResolved?.(tool.slug);
+  const tool = exposed.definition;
+  onResolved?.(tool.slug, exposed.rateLimitPerKey);
 
   // Honour the key's scoped agent when bound; otherwise fall back to the
   // shared mcp-system agent (which every backend caller can dispatch under).
@@ -320,6 +367,7 @@ export function toolArgumentsAuditable(slug: string): boolean {
 export function clearMcpToolCache(): void {
   cachedTools = null;
   cachedAt = 0;
+  cacheGeneration++;
   mcpSystemAgentIdByOrg.clear();
 }
 

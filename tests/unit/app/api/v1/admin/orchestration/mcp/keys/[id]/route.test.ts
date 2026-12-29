@@ -40,6 +40,12 @@ vi.mock('@/lib/db/client', () => ({
   },
 }));
 
+// Whether the caller is the platform; an org admin where a test says not.
+vi.mock('@/lib/auth/admin-viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/admin-viewer')>()),
+  administersPlatform: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('@/lib/security/ip', () => ({
   getClientIP: vi.fn(() => '127.0.0.1'),
 }));
@@ -57,6 +63,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth/config';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
 import {
   mockAdminUser,
@@ -64,6 +71,7 @@ import {
   mockAuthenticatedUser,
 } from '@/tests/helpers/auth';
 import { PATCH, DELETE } from '@/app/api/v1/admin/orchestration/mcp/keys/[id]/route';
+import { keyScopesVersion } from '@/lib/orchestration/mcp/key-scopes';
 import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
@@ -91,10 +99,13 @@ function makeApiKey(overrides: Record<string, unknown> = {}) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function makePatchRequest(body: Record<string, unknown>): NextRequest {
+function makePatchRequest(
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {}
+): NextRequest {
   return new NextRequest(`http://localhost:3000/api/v1/admin/orchestration/mcp/keys/${KEY_ID}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -177,6 +188,141 @@ describe('PATCH /mcp/keys/:id', () => {
         data: expect.objectContaining({ name: 'Updated Key' }),
       })
     );
+  });
+
+  it('gives a key a custom scope for a platform admin, and refuses anyone else (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey() as never);
+    const scopes = ['tools:list', 'billing:write'];
+    const loaded = { 'If-Match': keyScopesVersion({ scopes: ['tools:list'] }) };
+
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    const refused = await PATCH(makePatchRequest({ scopes }, loaded), makeParams(KEY_ID));
+    expect(refused.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+
+    const saved = await PATCH(makePatchRequest({ scopes }, loaded), makeParams(KEY_ID));
+    expect(saved.status).toBe(200);
+    expect(prisma.mcpApiKey.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // Conditional: a change made since the read above misses.
+        where: {
+          id: KEY_ID,
+          scopes: { equals: ['tools:list'] },
+          isActive: true,
+          expiresAt: null,
+        },
+        data: { scopes },
+      })
+    );
+  });
+
+  it('refuses an org admin who brings back a key that holds a custom scope (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:list', 'billing:write'], isActive: false }) as never
+    );
+
+    const response = await PATCH(makePatchRequest({ isActive: true }), makeParams(KEY_ID));
+
+    expect(response.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses scopes saved from a page that is out of date, and writes nothing (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:list', 'billing:write'] }) as never
+    );
+    const scopes = ['tools:list', 'resources:read'];
+
+    const stale = { 'If-Match': keyScopesVersion({ scopes: ['tools:list'] }) };
+    const refused = await PATCH(makePatchRequest({ scopes }, stale), makeParams(KEY_ID));
+    expect(refused.status).toBe(412);
+    const unsaid = await PATCH(makePatchRequest({ scopes }), makeParams(KEY_ID));
+    expect(unsaid.status).toBe(428);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+  });
+
+  it('answers 412 when the scopes change between the check and the save (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    const missed = new Prisma.PrismaClientKnownRequestError('No record', {
+      code: 'P2025',
+      clientVersion: '7',
+    });
+    vi.mocked(prisma.mcpApiKey.update).mockRejectedValue(missed);
+
+    const loaded = { 'If-Match': keyScopesVersion({ scopes: ['tools:list'] }) };
+    const raced = await PATCH(
+      makePatchRequest({ scopes: ['tools:execute'] }, loaded),
+      makeParams(KEY_ID)
+    );
+    expect(raced.status).toBe(412);
+
+    // With no scopes in the save, a miss is still a key that is gone.
+    const gone = await PATCH(makePatchRequest({ name: 'New' }), makeParams(KEY_ID));
+    expect(gone.status).toBe(404);
+  });
+
+  it('reactivates a key only while it is as it was judged, but always lets a revoke through (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    const missed = new Prisma.PrismaClientKnownRequestError('No record', {
+      code: 'P2025',
+      clientVersion: '7',
+    });
+    vi.mocked(prisma.mcpApiKey.update).mockRejectedValueOnce(missed);
+
+    const raced = await PATCH(makePatchRequest({ isActive: true }), makeParams(KEY_ID));
+    expect(raced.status).toBe(412);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      expiresAt: null,
+    });
+
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey({ isActive: false }) as never);
+    const revoked = await PATCH(makePatchRequest({ isActive: false }), makeParams(KEY_ID));
+    expect(revoked.status).toBe(200);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[1][0].where).toEqual({ id: KEY_ID });
+  });
+
+  it('answers with the new version, for the next save (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:execute'] }) as never
+    );
+    const loaded = { 'If-Match': keyScopesVersion({ scopes: ['tools:list'] }) };
+
+    const response = await PATCH(
+      makePatchRequest({ scopes: ['tools:execute'] }, loaded),
+      makeParams(KEY_ID)
+    );
+
+    const body = await parseJson<{ data: { version: string } }>(response);
+    expect(body.data.version).toBe(keyScopesVersion({ scopes: ['tools:execute'] }));
+  });
+
+  it('lets an org admin keep the custom scope their key holds (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(administersPlatform).mockResolvedValue(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:list', 'billing:write'] }) as never
+    );
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey() as never);
+
+    const response = await PATCH(
+      makePatchRequest(
+        { scopes: ['tools:execute', 'billing:write'] },
+        { 'If-Match': keyScopesVersion({ scopes: ['tools:list', 'billing:write'] }) }
+      ),
+      makeParams(KEY_ID)
+    );
+
+    expect(response.status).toBe(200);
   });
 
   it('audits through a projection that omits keyHash/scopedAgentId/createdBy and ignores updatedAt (#388)', async () => {

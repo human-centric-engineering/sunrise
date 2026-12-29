@@ -435,6 +435,46 @@ release process.
 
 ### Fixed
 
+- **An MCP tool's required scope and per-key rate limit are now enforced
+  (t-1278, #1556).** Both could be set on an exposed tool and neither did
+  anything. A key without the tool's `requiresScope` no longer sees the tool in
+  `tools/list`, and calling it answers as for a tool that does not exist. Past
+  `rateLimitPerKey` calls a minute, that key gets `-32004` for that tool alone.
+  - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
+    one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`, with the
+    key's `version` from the list as `If-Match`. Only a platform admin can give
+    a key a custom one, or reactivate, extend or take over a key that holds one. The API
+    Keys page has both.
+  - Creating, changing or removing an exposed tool is now in the admin audit log
+    (`mcp_exposed_tool.*`).
+  - **What a fork checks before upgrading:** a tool that already has a required
+    scope **stops working for every key until you give the keys that scope**,
+    because no key could hold one before. A tool that has a limit starts
+    refusing calls past it. This lists both:
+
+    ```sql
+    SELECT c.slug, t."requiresScope", t."rateLimitPerKey"
+    FROM mcp_exposed_tool t JOIN ai_capability c ON c.id = t."capabilityId"
+    WHERE t."isEnabled"
+      AND (trim(t."requiresScope") <> '' OR t."rateLimitPerKey" IS NOT NULL);
+    ```
+
+    Give the scope to its keys on the API Keys page after the upgrade, or clear
+    it from the tool before, which keeps the tool working as it does now. **At
+    `TENANCY_MODE=multi`, clear it from any tool that customers' keys use:** only
+    the install org's keys can be given a custom scope for now. A scope with a
+    space or a comma in it has to be renamed on the tool, since a key cannot
+    hold one.
+  - **What a fork's code checks:** `callMcpTool()` and `listMcpTools()` take the
+    key's `scopes`, and leave out tools that require one when given none.
+    `createApiKeySchema` and `updateApiKeySchema` still refuse or drop custom
+    scopes, so an app's own route for making keys is unchanged. One that takes
+    them parses with `createApiKeyWithCustomScopesSchema` or
+    `updateApiKeyWithScopesSchema` and **must** call `assertKeyScopesAllowed()`
+    (`lib/orchestration/mcp/key-scopes.ts`), or customers can give themselves
+    access to a restricted tool. One that reactivates, extends or rotates a key
+    calls `assertKeyLifeAllowed()`, or they can bring back one you revoked. `ApiKeyRow` gains `version`.
+
 - **Stored chat messages no longer block a change of embedding model
   (t-1256).** `PATCH /api/v1/admin/orchestration/settings` refused a new
   `activeEmbeddingModelId` while any message vector was stored, and an install

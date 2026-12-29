@@ -128,7 +128,7 @@ export async function handleMcpRequest(
       toolSlug: audit.toolSlug,
       resourceUri: extractResourceUri(request),
       requestParams: auditParamsOf(request, audit),
-      responseCode: 'error',
+      responseCode: errorCode === JsonRpcErrorCode.RATE_LIMITED ? 'rate_limited' : 'error',
       errorMessage: errorMsg,
       durationMs: Date.now() - startedAt,
       clientIp: auth.clientIp,
@@ -164,7 +164,7 @@ async function dispatchMethod(
 
     case 'tools/call':
       requireScope(auth, McpScope.TOOLS_EXECUTE);
-      return handleToolsCall(request.params, auth, audit);
+      return handleToolsCall(request.params, context, audit);
 
     case 'resources/list':
       requireScope(auth, McpScope.RESOURCES_READ);
@@ -264,8 +264,9 @@ async function handleToolsList(
 ): Promise<{ tools: unknown[]; nextCursor?: string }> {
   // Scope the catalogue to the key's agent so discovery matches dispatch: a
   // tool disabled for the scoped agent (which `tools/call` would refuse) is
-  // hidden here. Unscoped keys see the full list. See listMcpTools (#381).
-  const allTools = await listMcpTools(auth.scopedAgentId);
+  // hidden here, as is one that requires a scope the key does not hold
+  // (t-1278). See listMcpTools (#381).
+  const allTools = await listMcpTools(auth.scopedAgentId, auth.scopes);
   const { offset, limit } = decodeCursor(params?.cursor, DEFAULT_PAGE_SIZE);
   const page = allTools.slice(offset, offset + limit);
   const nextCursor = offset + limit < allTools.length ? encodeCursor(offset + limit) : undefined;
@@ -292,7 +293,7 @@ async function handleToolsList(
 
 async function handleToolsCall(
   params: Record<string, unknown> | undefined,
-  auth: McpAuthContext,
+  { auth, rateLimiter }: HandlerContext,
   audit: AuditFacts
 ): Promise<unknown> {
   const parsed = mcpToolCallParamsSchema.safeParse(params);
@@ -309,10 +310,22 @@ async function handleToolsCall(
     {
       userId: auth.createdBy,
       scopedAgentId: auth.scopedAgentId,
+      scopes: auth.scopes,
       ...(auth.scope ? { scope: auth.scope } : {}),
     },
-    (slug) => {
+    (slug, rateLimitPerKey) => {
       audit.toolSlug = slug;
+      // The tool's own limit for this key (t-1278), counted apart from the
+      // key's and from other tools'. The key's was counted already.
+      if (
+        rateLimitPerKey !== null &&
+        !rateLimiter.check(`${auth.apiKeyId}:${slug}`, rateLimitPerKey).success
+      ) {
+        throw new McpProtocolError(
+          JsonRpcErrorCode.RATE_LIMITED,
+          'Rate limit exceeded for this tool'
+        );
+      }
     }
   );
 

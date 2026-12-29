@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 
 import { McpKeysList } from '@/components/admin/orchestration/mcp/mcp-keys-list';
 import { API } from '@/lib/api/endpoints';
+import type { ApiKeyRow } from '@/lib/validations/mcp';
+import { requestAdministersPlatform } from '@/lib/auth/admin-page-viewer';
 import { requireServerData } from '@/lib/api/server-load';
 import { PageHeader } from '@/components/admin/page-parts/page-header';
 
@@ -9,19 +11,6 @@ export const metadata: Metadata = {
   title: 'MCP API Keys · AI Orchestration',
   description: 'Manage API keys for MCP client authentication.',
 };
-
-interface ApiKeyRow {
-  id: string;
-  name: string;
-  keyPrefix: string;
-  scopes: string[];
-  isActive: boolean;
-  expiresAt: string | null;
-  lastUsedAt: string | null;
-  rateLimitOverride: number | null;
-  createdAt: string;
-  creator: { name: string; email: string };
-}
 
 /** A failed load throws to the admin error boundary rather than an empty list (#518). */
 async function getKeys(): Promise<ApiKeyRow[]> {
@@ -32,7 +21,7 @@ async function getKeys(): Promise<ApiKeyRow[]> {
 }
 
 export default async function McpKeysPage() {
-  const keys = await getKeys();
+  const [keys, canSetCustomScopes] = await Promise.all([getKeys(), requestAdministersPlatform()]);
 
   return (
     <div className="space-y-6">
@@ -66,6 +55,10 @@ export default async function McpKeysPage() {
                   <code className="text-xs">prompts:read</code> — access prompt templates
                 </li>
               </ul>
+              <p className="mt-2">
+                A tool can also require a custom scope, set on the Exposed Tools page. A key without
+                it cannot see or call that tool. Only a platform admin can give a key one.
+              </p>
               <p className="text-foreground mt-2 font-medium">Security</p>
               <p>
                 Keys are shown once at creation — store them securely. Revoke immediately if
@@ -76,7 +69,7 @@ export default async function McpKeysPage() {
         }}
       />
 
-      <McpKeysList initialKeys={keys} />
+      <McpKeysList initialKeys={keys} canSetCustomScopes={canSetCustomScopes} />
     </div>
   );
 }

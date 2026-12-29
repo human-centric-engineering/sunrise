@@ -32,6 +32,12 @@ vi.mock('next/headers', () => ({
   headers: vi.fn(() => Promise.resolve(new Headers())),
 }));
 
+// Whether the caller is the platform; an org admin where a test says not.
+vi.mock('@/lib/auth/admin-viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/admin-viewer')>()),
+  administersPlatform: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('@/lib/security/ip', () => ({
   getClientIP: vi.fn(() => '127.0.0.1'),
 }));
@@ -67,7 +73,9 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 // ─── Imports ────────────────────────────────────────────────────────────────
 
+import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth/config';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
 import { generateApiKey } from '@/lib/orchestration/mcp/auth';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -167,6 +175,66 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
     expect(body.success).toBe(true);
     expect(body.data.plaintextKey).toBe('smcp_newkey123456789');
     expect(body.data.keyPrefix).toBe('smcp_newkey1');
+  });
+
+  it('refuses an org admin a later expiry for a key that holds a custom scope (t-1278)', async () => {
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+      ...EXISTING_KEY,
+      scopes: ['tools:list', 'billing:write'],
+      expiresAt: new Date('2030-01-01'),
+    } as never);
+
+    const response = await POST(makeRequest({ expiresAt: null }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses an org admin who takes over a dead key that holds a custom scope (t-1278)', async () => {
+    // The creator can no longer use it; the admin rotating it can.
+    usable.all = false;
+    usable.ids = new Set([mockAdminUser().user.id]);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+      ...EXISTING_KEY,
+      createdBy: 'someone-who-left',
+      orgId: 'install',
+      scopes: ['tools:list', 'billing:write'],
+    } as never);
+    const rotate = () => POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
+
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    expect((await rotate()).status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+
+    // A platform admin may, and only while the key is as it was judged.
+    expect((await rotate()).status).toBe(200);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      scopes: { equals: ['tools:list', 'billing:write'] },
+    });
+  });
+
+  it('answers 412, with no new key, when the key changes between the check and a new expiry (t-1278)', async () => {
+    vi.mocked(prisma.mcpApiKey.update).mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('No record', { code: 'P2025', clientVersion: '7' })
+    );
+
+    const response = await POST(makeRequest({ expiresAt: '2031-01-01T00:00:00.000Z' }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+
+    expect(response.status).toBe(412);
+    expect(await response.text()).not.toContain('smcp_newkey');
+    expect(logAdminAction).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toEqual({
+      id: VALID_ID,
+      scopes: { equals: ['admin'] },
+      isActive: true,
+      expiresAt: null,
+    });
   });
 
   it('calls generateApiKey to create new key material', async () => {

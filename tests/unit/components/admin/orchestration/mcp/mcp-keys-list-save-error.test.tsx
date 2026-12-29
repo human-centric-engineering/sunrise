@@ -35,6 +35,7 @@ const KEY = {
   rateLimitOverride: null,
   createdAt: '2026-04-01T00:00:00.000Z',
   creator: { name: 'Admin', email: 'admin@test.com' },
+  version: '"v1"',
 };
 
 describe('McpKeysList — failed saves', () => {

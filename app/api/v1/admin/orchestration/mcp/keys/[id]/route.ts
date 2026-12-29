@@ -1,7 +1,7 @@
 /**
  * Admin MCP — API Key by ID
  *
- * PATCH  /api/v1/admin/orchestration/mcp/keys/:id — update (revoke, rename, change expiry)
+ * PATCH  /api/v1/admin/orchestration/mcp/keys/:id — update (revoke, rename, change scopes or expiry)
  * DELETE /api/v1/admin/orchestration/mcp/keys/:id — permanently delete key
  */
 
@@ -10,11 +10,19 @@ import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
 import { NotFoundError } from '@/lib/api/errors';
+import { assertCurrentVersion, requireIfMatch } from '@/lib/api/record-version';
 import { validateRequestBody } from '@/lib/api/validation';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
+import {
+  assertKeyLifeAllowed,
+  assertKeyScopesAllowed,
+  keyLifeUnchanged,
+  keyScopesVersion,
+  staleIfMissed,
+} from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
-import { updateApiKeySchema } from '@/lib/validations/mcp';
+import { updateApiKeyWithScopesSchema } from '@/lib/validations/mcp';
 import { cuidSchema } from '@/lib/validations/common';
 import { computeChanges, logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 
@@ -26,7 +34,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
     const clientIP = getClientIP(request);
 
     const log = await getRouteLogger(request);
-    const body = await validateRequestBody(request, updateApiKeySchema);
+    const body = await validateRequestBody(request, updateApiKeyWithScopesSchema);
     await assertKeyRateLimitAllowed(session.principal, body.rateLimitOverride);
 
     // Audited + client-facing projection. Deliberately excludes `keyHash` (a
@@ -52,6 +60,11 @@ export const PATCH = withAdminAuth<{ id: string }>(
 
     const existing = await prisma.mcpApiKey.findUnique({ where: { id }, select: keySelect });
     if (!existing) throw new NotFoundError('API key not found');
+    if (body.scopes) {
+      assertCurrentVersion(requireIfMatch(request), keyScopesVersion(existing));
+      await assertKeyScopesAllowed(session.principal, body.scopes, existing.scopes);
+    }
+    await assertKeyLifeAllowed(session.principal, existing, body);
 
     // `scope` is a `Json?` column: JS `null` can't clear it (Prisma requires the
     // `DbNull` sentinel), and `undefined` must leave it untouched. Everything else
@@ -62,11 +75,20 @@ export const PATCH = withAdminAuth<{ id: string }>(
       ...(scope !== undefined ? { scope: scope === null ? Prisma.DbNull : scope } : {}),
     };
 
-    const updated = await prisma.mcpApiKey.update({
-      where: { id },
-      data,
-      select: keySelect,
-    });
+    // Anything but a rename or a revoke was judged on the key as it was read, so
+    // it is saved only while the key is still that. A revoke always goes through.
+    const judged =
+      body.scopes !== undefined || body.isActive === true || body.expiresAt !== undefined;
+    const updated = await prisma.mcpApiKey
+      .update({
+        where: { id, ...(judged ? keyLifeUnchanged(existing) : {}) },
+        data,
+        select: keySelect,
+      })
+      .catch((err: unknown) => {
+        if (judged) staleIfMissed(err);
+        throw err;
+      });
 
     log.info('MCP API key updated', {
       adminId: session.user.id,
@@ -88,7 +110,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
       clientIp: clientIP,
     });
 
-    return successResponse(updated);
+    return successResponse({ ...updated, version: keyScopesVersion(updated) });
   },
   {
     tier: 'org',

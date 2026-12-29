@@ -49,6 +49,12 @@ vi.mock('@/lib/api/context', () => ({
   getRouteLogger: vi.fn(() => Promise.resolve({ info: vi.fn(), warn: vi.fn(), error: vi.fn() })),
 }));
 
+// Only the write is faked: the real computeChanges says what changed.
+vi.mock('@/lib/orchestration/audit/admin-audit-logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/orchestration/audit/admin-audit-logger')>()),
+  logAdminAction: vi.fn(),
+}));
+
 vi.mock('@/lib/orchestration/mcp', () => ({
   clearMcpToolCache: vi.fn(),
 }));
@@ -57,6 +63,7 @@ vi.mock('@/lib/orchestration/mcp', () => ({
 
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
+import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { clearMcpToolCache } from '@/lib/orchestration/mcp';
 import {
   mockAdminUser,
@@ -191,6 +198,26 @@ describe('PATCH /mcp/tools/:id', () => {
     );
   });
 
+  it('audits a change of the required scope, with what it was (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpExposedTool.findUnique).mockResolvedValue(
+      makeTool({ requiresScope: 'billing:write' }) as never
+    );
+    vi.mocked(prisma.mcpExposedTool.update).mockResolvedValue(makeTool() as never);
+
+    await PATCH(makePatchRequest({ requiresScope: null }), makeParams(TOOL_ID));
+
+    expect(logAdminAction).toHaveBeenCalledTimes(1);
+    expect(logAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'mcp_exposed_tool.update',
+        entityId: TOOL_ID,
+        entityName: 'search_knowledge',
+        changes: { requiresScope: { from: 'billing:write', to: null } },
+      })
+    );
+  });
+
   it('updates customName', async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
     vi.mocked(prisma.mcpExposedTool.findUnique).mockResolvedValue(makeTool() as never);
@@ -282,6 +309,21 @@ describe('DELETE /mcp/tools/:id', () => {
     expect(body.data.id).toBe(TOOL_ID);
     // test-review:accept tobe_true — structural boolean assertion on API response field
     expect(body.data.deleted).toBe(true);
+  });
+
+  it('audits the removal (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpExposedTool.findUnique).mockResolvedValue(makeTool() as never);
+    vi.mocked(prisma.mcpExposedTool.delete).mockResolvedValue(makeTool() as never);
+
+    await DELETE(makeDeleteRequest(), makeParams(TOOL_ID));
+
+    expect(logAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'mcp_exposed_tool.delete',
+        entityName: 'search_knowledge',
+      })
+    );
   });
 
   it('clears cache and broadcasts change after deletion', async () => {

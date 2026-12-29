@@ -297,7 +297,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     file: 'lib/orchestration/mcp/singletons.ts',
     holders: ['rateLimiter'],
     posture: 'row-keyed',
-    keyedBy: 'MCP API key id, inside McpRateLimiter',
+    keyedBy: 'MCP API key id, or that and a tool slug, inside McpRateLimiter',
     why: "Key ids are unique across orgs and the read is keyed by the CALLER's own key — protocol-handler.ts asks check(auth.apiKeyId), so no caller can reach another org's counter. It is the only holder left in that file. A session manager sat beside it with the same lazy-singleton shape and needed a different answer (org-keyed, §108 t-716) until §39 t-718 deleted the stateful MCP transport — which is why the posture question is asked per holder rather than per file.",
   },
 
@@ -452,7 +452,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/mcp/tool-registry.ts',
-    holders: ['cachedTools', 'cachedAt'],
+    holders: ['cachedTools', 'cachedAt', 'cacheGeneration'],
     posture: 'global-config',
     why: 'McpExposedTool joined to AiCapability, both global config; the per-agent disable filter is deliberately a live query so it stays coherent with admin changes without a second cache.',
   },
