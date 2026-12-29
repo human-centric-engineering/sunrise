@@ -441,8 +441,9 @@ release process.
   `tools/list`, and calling it answers as for a tool that does not exist. Past
   `rateLimitPerKey` calls a minute, that key gets `-32004` for that tool alone.
   - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
-    one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`. Only a
-    platform admin can give a key a custom one. The API Keys page has both.
+    one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`, with the
+    key's `version` from the list as `If-Match`. Only a platform admin can give
+    a key a custom one. The API Keys page has both.
   - **What a fork checks before upgrading:** a tool that already has a required
     scope **stops working for every key until you give the keys that scope**,
     because no key could hold one before. A tool that has a limit starts
@@ -458,12 +459,17 @@ release process.
     Give the scope to its keys on the API Keys page after the upgrade, or clear
     it from the tool before, which keeps the tool working as it does now. **At
     `TENANCY_MODE=multi`, clear it from any tool that customers' keys use:** only
-    the install org's keys can be given a custom scope for now. A scope with a space in it has to be renamed on the
-    tool, since a key cannot hold one.
+    the install org's keys can be given a custom scope for now. A scope with a
+    space or a comma in it has to be renamed on the tool, since a key cannot
+    hold one.
   - **What a fork's code checks:** `callMcpTool()` and `listMcpTools()` take the
-    key's `scopes`, and leave out tools that require one when given none. An app
-    with its own route for making keys calls `assertKeyScopesAllowed()`
-    (`lib/orchestration/mcp/key-scopes.ts`) to keep the same rule.
+    key's `scopes`, and leave out tools that require one when given none.
+    `createApiKeySchema` and `updateApiKeySchema` still refuse or drop custom
+    scopes, so an app's own route for making keys is unchanged. One that takes
+    them parses with `createApiKeyWithCustomScopesSchema` or
+    `updateApiKeyWithScopesSchema` and **must** call `assertKeyScopesAllowed()`
+    (`lib/orchestration/mcp/key-scopes.ts`), or customers can give themselves
+    access to a restricted tool. `ApiKeyRow` gains `version`.
 
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's

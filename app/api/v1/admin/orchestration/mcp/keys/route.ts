@@ -14,11 +14,11 @@ import { getClientIP } from '@/lib/security/ip';
 import { generateApiKey } from '@/lib/orchestration/mcp';
 import { mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
 import { ConflictError } from '@/lib/api/errors';
-import { createApiKeySchema, listApiKeysQuerySchema } from '@/lib/validations/mcp';
+import { createApiKeyWithCustomScopesSchema, listApiKeysQuerySchema } from '@/lib/validations/mcp';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { orgForMint } from '@/lib/tenancy/entry';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
-import { assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
+import { assertKeyScopesAllowed, keyScopesVersion } from '@/lib/orchestration/mcp/key-scopes';
 
 export const GET = withAdminAuth(
   async (request) => {
@@ -60,7 +60,8 @@ export const GET = withAdminAuth(
     ]);
 
     log.info('MCP API keys listed', { count: items.length, total });
-    return paginatedResponse(items, { page, limit, total });
+    const rows = items.map((key) => ({ ...key, version: keyScopesVersion(key) }));
+    return paginatedResponse(rows, { page, limit, total });
   },
   {
     tier: 'org',
@@ -77,7 +78,7 @@ export const POST = withAdminAuth(
     const clientIP = getClientIP(request);
 
     const log = await getRouteLogger(request);
-    const body = await validateRequestBody(request, createApiKeySchema);
+    const body = await validateRequestBody(request, createApiKeyWithCustomScopesSchema);
     await assertKeyRateLimitAllowed(session.principal, body.rateLimitOverride);
     await assertKeyScopesAllowed(session.principal, body.scopes);
 

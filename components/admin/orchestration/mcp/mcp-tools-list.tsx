@@ -348,7 +348,8 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
                   <code className="text-xs">tools:list</code> and{' '}
                   <code className="text-xs">tools:execute</code>. A key without it cannot see or
                   call the tool. Pick any name (e.g. <code className="text-xs">billing:write</code>)
-                  and give it to keys on the API Keys page.
+                  and give it to keys on the API Keys page. With several server processes, a change
+                  here reaches all of them within five minutes.
                 </FieldHelp>
               </Label>
               <Input

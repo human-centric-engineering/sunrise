@@ -876,6 +876,11 @@ registerAuthorizationPolicy({
 - A face that throws refuses the key, logged as any other face is, and safe
   mode refuses every key.
 - It runs on the MCP hot path: cache what you look up.
+- Your key route parses scopes with `createApiKeySchema`, which takes the
+  built-in ones only. If it takes custom scopes too
+  (`createApiKeyWithCustomScopesSchema`), it must call
+  `assertKeyScopesAllowed()`: without that, a customer can give their own key
+  the scope that opens a tool you restricted (t-1278).
 
 Do not instead recognise the standing check by the shape of its
 `canAdminister` question (a `'mcp-key'` source, no resource, `tier: 'org'`).

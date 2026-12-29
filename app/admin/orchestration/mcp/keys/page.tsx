@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 
 import { McpKeysList } from '@/components/admin/orchestration/mcp/mcp-keys-list';
 import { API } from '@/lib/api/endpoints';
+import type { ApiKeyRow } from '@/lib/validations/mcp';
 import { requestAdministersPlatform } from '@/lib/auth/admin-page-viewer';
 import { requireServerData } from '@/lib/api/server-load';
 import { PageHeader } from '@/components/admin/page-parts/page-header';
@@ -10,19 +11,6 @@ export const metadata: Metadata = {
   title: 'MCP API Keys · AI Orchestration',
   description: 'Manage API keys for MCP client authentication.',
 };
-
-interface ApiKeyRow {
-  id: string;
-  name: string;
-  keyPrefix: string;
-  scopes: string[];
-  isActive: boolean;
-  expiresAt: string | null;
-  lastUsedAt: string | null;
-  rateLimitOverride: number | null;
-  createdAt: string;
-  creator: { name: string; email: string };
-}
 
 /** A failed load throws to the admin error boundary rather than an empty list (#518). */
 async function getKeys(): Promise<ApiKeyRow[]> {

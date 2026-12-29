@@ -64,6 +64,9 @@ interface McpKeysListProps {
   canSetCustomScopes?: boolean;
 }
 
+/** What a save of a key's scopes answers with, as its row needs it. */
+const savedScopesSchema = apiKeyRowSchema.pick({ scopes: true, version: true });
+
 /** What a new key starts with: enough to use the server's tools. */
 const DEFAULT_SCOPES = draftOfScopes([McpScope.TOOLS_LIST, McpScope.TOOLS_EXECUTE]);
 
@@ -154,13 +157,18 @@ export function McpKeysList({ initialKeys, canSetCustomScopes = false }: McpKeys
 
   async function handleSaveScopes() {
     if (!editingKey) return;
-    const { id } = editingKey;
+    const { id, version } = editingKey;
     const scopes = scopesOfDraft(editScopes);
     setSavingScopes(true);
     scopesFailure.clear();
     try {
-      await apiClient.patch(API.ADMIN.ORCHESTRATION.mcpKeyById(id), { body: { scopes } });
-      setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, scopes } : k)));
+      const saved = savedScopesSchema.parse(
+        await apiClient.patch(API.ADMIN.ORCHESTRATION.mcpKeyById(id), {
+          body: { scopes },
+          options: { headers: { 'If-Match': version } },
+        })
+      );
+      setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, ...saved } : k)));
       setEditingKey(null);
     } catch (err) {
       scopesFailure.report(err);

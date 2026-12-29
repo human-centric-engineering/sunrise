@@ -10,7 +10,9 @@ import {
   createExposedToolSchema,
   updateExposedToolSchema,
   createApiKeySchema,
+  createApiKeyWithCustomScopesSchema,
   updateApiKeySchema,
+  updateApiKeyWithScopesSchema,
   mcpAuditQuerySchema,
   jsonRpcRequestSchema,
   mcpToolCallParamsSchema,
@@ -271,20 +273,12 @@ describe('createApiKeySchema', () => {
     expect(createApiKeySchema.safeParse({ name: 'Key', scopes: [] }).success).toBe(false);
   });
 
-  it('accepts a custom scope beside a built-in one (t-1278)', () => {
-    const parsed = createApiKeySchema.parse({
-      name: 'Key',
-      scopes: ['tools:list', 'billing:write'],
-    });
-    expect(parsed.scopes).toEqual(['tools:list', 'billing:write']);
+  // An app's own key route may parse with this one, and has no check on who may
+  // give a custom scope, so it must stay refused here (t-1278).
+  it('refuses a custom scope', () => {
+    const body = { name: 'Key', scopes: ['tools:list', 'billing:write'] };
+    expect(createApiKeySchema.safeParse(body).success).toBe(false);
   });
-
-  it.each(['', 'two words', 'quo"te', 'back\\slash', 'caf\u00e9', 'a'.repeat(101)])(
-    'rejects %j as a scope name',
-    (scope) => {
-      expect(createApiKeySchema.safeParse({ name: 'Key', scopes: [scope] }).success).toBe(false);
-    }
-  );
 
   it('rejects duplicate scopes', () => {
     expect(
@@ -315,6 +309,32 @@ describe('createApiKeySchema', () => {
 // updateApiKeySchema
 // ---------------------------------------------------------------------------
 
+describe('the schemas that take custom scopes (t-1278)', () => {
+  const create = (scopes: string[]) =>
+    createApiKeyWithCustomScopesSchema.safeParse({ name: 'Key', scopes });
+  const update = (scopes: string[]) => updateApiKeyWithScopesSchema.safeParse({ scopes });
+
+  it.each([
+    ['create', create],
+    ['update', update],
+  ])('%s takes one beside a built-in one, and refuses none or the same twice', (_name, parse) => {
+    expect(parse(['tools:list', 'billing:write']).data?.scopes).toEqual([
+      'tools:list',
+      'billing:write',
+    ]);
+    expect(parse([]).success).toBe(false);
+    expect(parse(['a', 'a']).success).toBe(false);
+  });
+
+  it.each(['', 'two words', 'a,b', 'quo"te', 'back\\slash', 'caf\u00e9', 'a'.repeat(101)])(
+    'refuse %j as a scope name',
+    (scope) => {
+      expect(create([scope]).success).toBe(false);
+      expect(update([scope]).success).toBe(false);
+    }
+  );
+});
+
 describe("a tool's requiresScope (t-1278)", () => {
   it.each([
     [' billing:write ', 'billing:write'],
@@ -325,8 +345,8 @@ describe("a tool's requiresScope (t-1278)", () => {
     expect(updateExposedToolSchema.parse({ requiresScope: sent }).requiresScope).toBe(saved);
   });
 
-  it('refuses a name no key could hold', () => {
-    expect(updateExposedToolSchema.safeParse({ requiresScope: 'two words' }).success).toBe(false);
+  it.each(['two words', 'a,b'])('refuses %j, which no key could hold', (requiresScope) => {
+    expect(updateExposedToolSchema.safeParse({ requiresScope }).success).toBe(false);
   });
 
   it('is left alone by an update that does not name it', () => {
@@ -335,13 +355,10 @@ describe("a tool's requiresScope (t-1278)", () => {
 });
 
 describe('updateApiKeySchema', () => {
-  it('takes new scopes under the rules a create has (t-1278)', () => {
-    expect(updateApiKeySchema.parse({ scopes: ['tools:list', 'billing:write'] }).scopes).toEqual([
-      'tools:list',
-      'billing:write',
-    ]);
-    expect(updateApiKeySchema.safeParse({ scopes: [] }).success).toBe(false);
-    expect(updateApiKeySchema.safeParse({ scopes: ['a', 'a'] }).success).toBe(false);
+  it('does not carry scopes, which need a check the route must make (t-1278)', () => {
+    expect(updateApiKeySchema.parse({ name: 'n', scopes: ['billing:write'] })).toEqual({
+      name: 'n',
+    });
   });
 
   it('accepts a valid name update', () => {

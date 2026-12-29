@@ -29,6 +29,7 @@ const KEY = {
   rateLimitOverride: null,
   createdAt: '2026-04-01T00:00:00.000Z',
   creator: { name: 'Admin', email: 'admin@test.com' },
+  version: '"v1"',
 };
 const HOLDER = { ...KEY, scopes: ['tools:list', 'billing:write'] };
 
@@ -65,7 +66,10 @@ describe('McpKeysList scopes', () => {
   });
 
   it("edits a key's scopes and shows them in its row", async () => {
-    vi.mocked(apiClient.patch).mockResolvedValue({});
+    vi.mocked(apiClient.patch).mockResolvedValue({
+      scopes: ['tools:execute', 'billing:write'],
+      version: '"v2"',
+    });
     const user = userEvent.setup();
     render(<McpKeysList initialKeys={[KEY]} canSetCustomScopes />);
 
@@ -77,9 +81,18 @@ describe('McpKeysList scopes', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(apiClient.patch).toHaveBeenCalledWith(API.ADMIN.ORCHESTRATION.mcpKeyById('key-1'), {
       body: { scopes: ['tools:execute', 'billing:write'] },
+      options: { headers: { 'If-Match': '"v1"' } },
     });
     expect(screen.getByText('billing:write')).toBeInTheDocument();
     expect(screen.queryByText('tools:list')).not.toBeInTheDocument();
+
+    // The next save is based on the version this one answered with.
+    const again = await openEditor(user);
+    await user.click(again.getByRole('button', { name: /save scopes/i }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiClient.patch).mock.calls[1][1]?.options?.headers).toEqual({
+      'If-Match': '"v2"',
+    });
   });
 
   it('keeps the dialog open with the reason when the save is refused', async () => {
@@ -106,7 +119,7 @@ describe('McpKeysList scopes', () => {
   });
 
   it('offers an org admin no custom scopes, but shows one the key holds and keeps it', async () => {
-    vi.mocked(apiClient.patch).mockResolvedValue({});
+    vi.mocked(apiClient.patch).mockResolvedValue({ scopes: HOLDER.scopes, version: '"v2"' });
     const user = userEvent.setup();
     const { unmount } = render(<McpKeysList initialKeys={[KEY]} />);
     const without = await openEditor(user);

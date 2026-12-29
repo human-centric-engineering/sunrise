@@ -9,13 +9,14 @@ import { Prisma } from '@prisma/client';
 import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
-import { NotFoundError } from '@/lib/api/errors';
+import { NotFoundError, StaleRecordError } from '@/lib/api/errors';
+import { assertCurrentVersion, requireIfMatch } from '@/lib/api/record-version';
 import { validateRequestBody } from '@/lib/api/validation';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
-import { assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
+import { assertKeyScopesAllowed, keyScopesVersion } from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
-import { updateApiKeySchema } from '@/lib/validations/mcp';
+import { updateApiKeyWithScopesSchema } from '@/lib/validations/mcp';
 import { cuidSchema } from '@/lib/validations/common';
 import { computeChanges, logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 
@@ -27,7 +28,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
     const clientIP = getClientIP(request);
 
     const log = await getRouteLogger(request);
-    const body = await validateRequestBody(request, updateApiKeySchema);
+    const body = await validateRequestBody(request, updateApiKeyWithScopesSchema);
     await assertKeyRateLimitAllowed(session.principal, body.rateLimitOverride);
 
     // Audited + client-facing projection. Deliberately excludes `keyHash` (a
@@ -53,7 +54,10 @@ export const PATCH = withAdminAuth<{ id: string }>(
 
     const existing = await prisma.mcpApiKey.findUnique({ where: { id }, select: keySelect });
     if (!existing) throw new NotFoundError('API key not found');
-    await assertKeyScopesAllowed(session.principal, body.scopes, existing.scopes);
+    if (body.scopes) {
+      assertCurrentVersion(requireIfMatch(request), keyScopesVersion(existing));
+      await assertKeyScopesAllowed(session.principal, body.scopes, existing.scopes);
+    }
 
     // `scope` is a `Json?` column: JS `null` can't clear it (Prisma requires the
     // `DbNull` sentinel), and `undefined` must leave it untouched. Everything else
@@ -64,11 +68,17 @@ export const PATCH = withAdminAuth<{ id: string }>(
       ...(scope !== undefined ? { scope: scope === null ? Prisma.DbNull : scope } : {}),
     };
 
-    const updated = await prisma.mcpApiKey.update({
-      where: { id },
-      data,
-      select: keySelect,
-    });
+    const updated = await prisma.mcpApiKey
+      .update({
+        // Only while the scopes are still the ones just judged.
+        where: { id, ...(body.scopes ? { scopes: { equals: existing.scopes } } : {}) },
+        data,
+        select: keySelect,
+      })
+      .catch((err: unknown) => {
+        const missed = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025';
+        throw missed && body.scopes ? new StaleRecordError() : err;
+      });
 
     log.info('MCP API key updated', {
       adminId: session.user.id,
@@ -90,7 +100,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
       clientIp: clientIP,
     });
 
-    return successResponse(updated);
+    return successResponse({ ...updated, version: keyScopesVersion(updated) });
   },
   {
     tier: 'org',

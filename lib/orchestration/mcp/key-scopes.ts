@@ -12,7 +12,17 @@
 import { ValidationError } from '@/lib/api/errors';
 import { administersPlatform } from '@/lib/auth/admin-viewer';
 import type { AuthorizationPrincipal } from '@/lib/auth/authorization';
+import { recordVersion } from '@/lib/api/record-version';
 import { customMcpScopes } from '@/types/mcp';
+
+/**
+ * The version of a key's scopes. A save replaces the whole list, so it names
+ * the one it was loaded at (`lib/api/record-version.ts`): without that, an
+ * open page would undo a scope given or taken away since.
+ */
+export function keyScopesVersion(key: { scopes: readonly string[] }): string {
+  return recordVersion({ scopes: key.scopes });
+}
 
 /**
  * Refuse scopes this caller may not give a key. `held` is what the key has
