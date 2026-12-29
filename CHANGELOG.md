@@ -479,7 +479,7 @@ release process.
 - **Five of the seven open Dependabot alerts are cleared, and the open
   Dependabot PRs are taken** (t-1275).
   - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
-    and 6.3.2, `minimatch` 11.0.30, and `mysql2` (GHSA-f763-mv98-7rv9, high).
+    and 6.3.2, `minimatch` 11.0.23, and `mysql2` (GHSA-f763-mv98-7rv9, high).
     `prisma` 7.10.1 pins `mysql2` to exactly 3.24.4, so a new `overrides` entry,
     `prisma` → `mysql2: "^3.25.0"`, moves it; its `overrideReasons` entry says
     when it can go. If your fork has its own `overrides` block, keep this entry
@@ -496,9 +496,13 @@ release process.
     newer versions fail where Node does not allow `require()` of an ES module,
     which CI and a local production build do not show.
   - `better-auth` and the exact `@better-auth/core` pin both move to 1.7.32.
-    `stripe` stays at 23.1.0 and is now left out of
-    Dependabot's version updates (t-1195), because each release accepts only its
-    own Stripe API version.
+    `stripe` stays at 23.1.0 and is now left out of Dependabot's version updates
+    (t-1195), because each release accepts only its own Stripe API version.
+  - `@hookform/resolvers` moves to 7.0.29. Since 7.0.27 it returns a form's
+    errors sorted by the length of the field's name, not in the form's order.
+    **What a fork checks:** any form of yours that lists its blocked fields from
+    `Object.keys(errors)`. `<SaveError>` is unaffected, as it focuses in page
+    order.
 
 ## [0.24.0] — 2026-12-05
 
