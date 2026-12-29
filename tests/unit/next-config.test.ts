@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { frameDenySource, frameablePrefixes } from '@/lib/security/frame-deny-source.cjs';
 import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match';
@@ -27,6 +28,34 @@ async function loadConfig(env: Record<string, string | undefined>) {
   const mod = await import('@/next.config.js');
   return (mod.default ?? mod) as { allowedDevOrigins: string[] };
 }
+
+describe('next.config type-check scope (t-1276)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function tsconfigPath(nodeEnv: string) {
+    vi.stubEnv('NODE_ENV', nodeEnv);
+    const mod = await import('@/next.config.js');
+    return ((mod.default ?? mod) as { typescript: { tsconfigPath: string } }).typescript
+      .tsconfigPath;
+  }
+
+  it('leaves the tests out of a production build only', async () => {
+    expect(await tsconfigPath('production')).toBe('tsconfig.build.json');
+    vi.resetModules();
+    expect(await tsconfigPath('development')).toBe('tsconfig.json');
+  });
+
+  it('changes nothing else about how the build is checked', () => {
+    const build: unknown = JSON.parse(readFileSync('tsconfig.build.json', 'utf8'));
+    expect(build).toEqual({ extends: './tsconfig.json', exclude: ['node_modules', 'tests'] });
+  });
+});
 
 describe('next.config allowedDevOrigins', () => {
   const saved = {
