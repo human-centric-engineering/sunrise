@@ -37,7 +37,9 @@ updates:
           - 'patch'
     # Temporarily held bumps. Each is blocked on an upstream/coordination issue,
     # not a decision to stay behind forever — remove the entry when its
-    # condition is met. Security updates still come through for ignored ranges.
+    # condition is met. A `versions` hold also stops the security update for
+    # that package when the fix is only in the held range, so watch the alerts;
+    # an `update-types` hold does not (dependabot-core, ignore_condition.rb).
     ignore:
       # eslint-plugin-react crashes under ESLint 10 (getFilename is not a
       # function). Remove once the React ESLint plugins support ESLint 10.

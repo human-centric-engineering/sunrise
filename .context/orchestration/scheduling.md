@@ -49,7 +49,7 @@ payload-dependent scope from `normalise()`, static winning on key conflicts).
 
 ### `getNextRunAt(cronExpression, from?)`
 
-Computes the next fire time using `cron-parser` v5 (`CronExpressionParser.parse`). Returns `null` for invalid expressions.
+Computes the next fire time using `cron-parser` v5 (`CronExpressionParser.parse`). Returns `null` for invalid expressions. A saved expression that a newer `cron-parser` rejects runs once more when due, then has no next run: the tick logs an error naming the schedule, which stays enabled but does not fire until its expression is edited.
 
 ### `isValidCron(cronExpression)`
 

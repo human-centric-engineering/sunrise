@@ -354,6 +354,16 @@ export async function processDueSchedules(): Promise<ScheduleProcessResult> {
     try {
       const nextRunAt = getNextRunAt(schedule.cronExpression, now);
       const originalNextRunAt = schedule.nextRunAt;
+      if (!nextRunAt) {
+        // Without a next run the due query never finds the schedule again,
+        // though it still reads as enabled. Saving checks the expression, so
+        // this is one an upgraded cron-parser no longer accepts (t-1275).
+        logger.error('Scheduler: schedule has no next run and will not fire again until edited', {
+          scheduleId: schedule.id,
+          workflowSlug: schedule.workflow.slug,
+          cronExpression: schedule.cronExpression,
+        });
+      }
 
       // Optimistic lock: only proceed if nextRunAt hasn't been claimed by
       // another concurrent tick. updateMany returns count = 0 if the row

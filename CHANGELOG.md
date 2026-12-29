@@ -473,9 +473,11 @@ release process.
     `href` an attacker can influence), GHSA-v3w4-h9c5-whmh (a `proxy` matcher
     with query conditions), GHSA-ccxq-p9j9-rxm5 (Google font downloads at build).
   - **What a fork checks:** Sunrise ships no Server Actions, no
-    `images.remotePatterns`, no custom `distDir` and no TIFF uploads, and its one
-    streaming `GET` route is for admins only. If yours adds any of these, or
-    renders links people type in, you were exposed until you upgrade.
+    `images.remotePatterns` and no custom `distDir`, and its one streaming `GET`
+    route is for admins only. If yours adds any of these, or renders links
+    people type in, you were exposed until you upgrade. The crafted-image crash
+    can also come from an agent: `upload_to_storage` stores any file type unless
+    its binding sets `allowedContentTypes`, so a TIFF can reach your own origin.
 - **Four of the seven open Dependabot alerts are cleared, and the open
   Dependabot PRs are taken, except `jsdom` and `stripe`** (t-1275).
   - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
@@ -503,6 +505,17 @@ release process.
     **What a fork checks:** any form of yours that lists its blocked fields from
     `Object.keys(errors)`. `<SaveError>` is unaffected, as it focuses in page
     order.
+  - `cron-parser` moves to 5.12.0, which rejects some day and month names that
+    5.10.6 let through, such as `MON/FRI`, `*/JAN` or `SUN6`. A saved schedule
+    using one runs once more and then stops; the tick now logs an error naming
+    it. The admin form never accepted names, but the API does. **What a fork
+    checks:** before upgrading, run this and rewrite what it finds with commas
+    or numbers. It also lists a few that are fine, such as `MONL` and `@daily`.
+
+    ```sql
+    SELECT id, name, "cronExpression" FROM ai_workflow_schedule
+    WHERE "cronExpression" ~* '/[a-z]|[0-9][a-z]{3}|[a-z]{3}[a-z0-9]';
+    ```
 
 ## [0.24.0] — 2026-12-05
 

@@ -475,6 +475,26 @@ describe('processDueSchedules', () => {
     );
   });
 
+  it('logs an error when a saved expression no longer gives a next run', async () => {
+    // cron-parser 5.10.6 accepted `MON/FRI`; 5.12.0 rejects it (t-1275).
+    const schedule = makeSchedule({ cronExpression: '0 9 * * MON/FRI' });
+    vi.mocked(prisma.aiWorkflowSchedule.findMany).mockResolvedValue([schedule] as never);
+    vi.mocked(prisma.aiWorkflowSchedule.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(prisma.aiWorkflowExecution.create).mockResolvedValue({ id: 'exec_1' } as never);
+
+    const result = await processDueSchedules();
+
+    // The run that was due still happens; it is the last one.
+    expect(result.succeeded).toBe(1);
+    expect(prisma.aiWorkflowSchedule.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ nextRunAt: null }) })
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      'Scheduler: schedule has no next run and will not fire again until edited',
+      expect.objectContaining({ scheduleId: 'sched_1', cronExpression: '0 9 * * MON/FRI' })
+    );
+  });
+
   it('skips schedule when optimistic lock fails (already claimed)', async () => {
     const schedule = makeSchedule();
     vi.mocked(prisma.aiWorkflowSchedule.findMany).mockResolvedValue([schedule] as never);
