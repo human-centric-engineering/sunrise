@@ -14,7 +14,6 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { embedText } from '@/lib/orchestration/knowledge/embedder';
-import { switchedOutModels } from '@/lib/orchestration/knowledge/embedding-switch/switched-out';
 import {
   isConfidentialRefusal,
   isLocalOnlyEmbeddingRefusal,
@@ -192,8 +191,8 @@ async function clearDeferral(messageId: string): Promise<void> {
 export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
 
 /**
- * After an embedding switch, remove message embeddings of the models switched
- * from (`switchedOutModels`), a batch at a time (ruling 4: messages are
+ * After an embedding switch's cut-over, remove message embeddings of the
+ * model it switched from, a batch at a time (ruling 4: messages are
  * re-embedded after the switch, not before). The backfill then finds those
  * messages with no embedding and embeds them with the model in use. Old
  * vectors are never searched in between: search reads only the model in use.
@@ -212,7 +211,8 @@ export async function removeSwitchedOutMessageEmbeddings(
     orderBy: { startedAt: 'desc' },
     select: {
       state: true,
-      toModelId: true,
+      fromModelId: true,
+      fromDimensions: true,
       toDimensions: true,
       toProviderModelId: true,
     },
@@ -227,14 +227,17 @@ export async function removeSwitchedOutMessageEmbeddings(
     select: { activeEmbeddingModelId: true },
   });
   if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
-  // The vectors of the models switched FROM (and legacy rows that record no
+  // The vectors of the model switched FROM (and legacy rows that record no
   // model: search reads those as the model in use, so left in place a
   // same-width switch would rank the new model's queries against them), never "anything
   // but the new model": should the embedder fall back to another model, the
   // backfill's own vectors would otherwise be removed and re-made every run.
   const stale = await prisma.aiMessageEmbedding.findMany({
     where: {
-      OR: [...(await switchedOutModels(latest)), { embeddingModel: null }],
+      OR: [
+        { embeddingModel: latest.fromModelId, embeddingDimension: latest.fromDimensions },
+        { embeddingModel: null },
+      ],
     },
     select: { id: true },
     take: limit,
@@ -245,7 +248,7 @@ export async function removeSwitchedOutMessageEmbeddings(
   });
   logger.info('Removed message embeddings of the model switched from', {
     removed: removed.count,
-    toModelId: latest.toModelId,
+    fromModelId: latest.fromModelId,
   });
   return removed.count;
 }
@@ -348,6 +351,13 @@ async function generateAndStoreEmbedding(
   // Truncate very long messages to save embedding costs
   const truncated = content.length > 8000 ? content.slice(0, 8000) : content;
 
+  // Read before embedding: a pick changed while this embeds makes the vector
+  // one no search would read, and the change has already removed its kind.
+  const settings = await prisma.aiOrchestrationSettings.findUnique({
+    where: { slug: 'global' },
+    select: { activeEmbeddingModelId: true },
+  });
+
   // Both ids are real rows when the chat handler supplies them; the backfill
   // path has neither in scope and passes nothing, which is the other safe
   // value. Never a placeholder — these are foreign keys (#654).
@@ -363,15 +373,22 @@ async function generateAndStoreEmbedding(
   // so the row's org comes from its parent message — always the same org,
   // and at TENANCY_MODE=multi the subselect sees only the current org's
   // message, so WITH CHECK holds (§107).
-  await prisma.$executeRawUnsafe(
+  //
+  // Stored only while the pick is still the one read above (t-1256). The share
+  // lock makes a save of another pick wait for this row, or this wait for the
+  // save, so the save's clean-up never misses it.
+  const stored = await prisma.$executeRawUnsafe(
     `INSERT INTO ai_message_embedding (
        id, "messageId", embedding,
        "embeddingModel", "embeddingProvider", "embeddingDimension", "orgId"
      )
-     VALUES (
-       gen_random_uuid(), $1, $2::vector, $3, $4, $5,
+     SELECT
+       gen_random_uuid(), $1::text, $2::vector, $3::text, $4::text, $5::int,
        (SELECT "orgId" FROM ai_message WHERE id = $1)
-     )
+     WHERE (
+       SELECT "activeEmbeddingModelId" FROM ai_orchestration_settings
+       WHERE slug = 'global' FOR SHARE
+     ) IS NOT DISTINCT FROM $6::text
      ON CONFLICT ("messageId") DO UPDATE
        SET embedding = $2::vector,
            "embeddingModel" = $3,
@@ -381,8 +398,16 @@ async function generateAndStoreEmbedding(
     embeddingStr,
     model,
     provider,
-    dimensions
+    dimensions,
+    settings?.activeEmbeddingModelId ?? null
   );
+  if (stored === 0) {
+    // The backfill embeds it with the new pick.
+    logger.info('Message embedding not stored: the embedding model changed meanwhile', {
+      messageId,
+    });
+    return;
+  }
 
   logger.debug('Message embedding stored', { messageId });
 }

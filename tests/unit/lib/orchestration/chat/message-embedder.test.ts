@@ -11,7 +11,7 @@ vi.mock('@/lib/db/client', () => ({
     $executeRawUnsafe: vi.fn(),
     $queryRaw: vi.fn(),
     aiMessage: { updateMany: vi.fn() },
-    aiEmbeddingSwitch: { findFirst: vi.fn(), findMany: vi.fn() },
+    aiEmbeddingSwitch: { findFirst: vi.fn() },
     aiOrchestrationSettings: { findUnique: vi.fn() },
     aiMessageEmbedding: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
@@ -145,7 +145,8 @@ describe('queueMessageEmbedding', () => {
         expect.stringContaining('['),
         FAKE_EMBED_RESULT.model,
         FAKE_EMBED_RESULT.provider,
-        FAKE_EMBED_RESULT.dimensions
+        FAKE_EMBED_RESULT.dimensions,
+        null
       );
       // A raw INSERT is the one create the tenancy chokepoint cannot stamp:
       // the embedding's org is its message's, read in the same statement (§107).
@@ -246,9 +247,37 @@ describe('queueMessageEmbedding', () => {
         expect.anything(),
         expect.anything(),
         expect.anything(),
-        expect.anything()
+        expect.anything(),
+        null
       );
     });
+  });
+
+  it('stores only while the pick is the one read before embedding (t-1256)', async () => {
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+      activeEmbeddingModelId: 'pm_old',
+    } as never);
+    // The database answers 0 rows: another pick was saved while this embedded.
+    vi.mocked(prisma.$executeRawUnsafe).mockResolvedValueOnce(0);
+
+    queueMessageEmbedding('msg-6', 'A reply embedded as the model changes');
+
+    await vi.waitFor(() =>
+      expect(logger.info).toHaveBeenCalledWith(
+        'Message embedding not stored: the embedding model changed meanwhile',
+        { messageId: 'msg-6' }
+      )
+    );
+    const [sql, ...params] = vi.mocked(prisma.$executeRawUnsafe).mock.calls[0];
+    expect(sql).toMatch(
+      /"activeEmbeddingModelId" FROM ai_orchestration_settings\s+WHERE slug = 'global' FOR SHARE\s+\) IS NOT DISTINCT FROM \$6::text/
+    );
+    expect(params[5]).toBe('pm_old');
+    const [readAt] = vi.mocked(prisma.aiOrchestrationSettings.findUnique).mock.invocationCallOrder;
+    const [embeddedAt] = vi.mocked(embedText).mock.invocationCallOrder;
+    expect(readAt).toBeLessThan(embeddedAt);
+    // Not a failure: the next backfill run takes it up at once.
+    expect(prisma.aiMessage.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -866,36 +895,6 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue({
       activeEmbeddingModelId: 'pm-nomic',
     } as never);
-    vi.mocked(prisma.aiEmbeddingSwitch.findMany).mockResolvedValue([DONE_SWITCH] as never);
-  });
-
-  it('also removes vectors of a model an earlier switch left, but never the one in use', async () => {
-    // small → large → nomic, before the first change's messages were re-made;
-    // and nomic itself was once switched from.
-    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
-    vi.mocked(prisma.aiEmbeddingSwitch.findMany).mockResolvedValue([
-      { fromModelId: 'text-embedding-3-large', fromDimensions: 1536 },
-      { fromModelId: 'text-embedding-3-small', fromDimensions: 1536 },
-      { fromModelId: 'nomic-embed-text', fromDimensions: 768 },
-    ] as never);
-    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([]);
-
-    await removeSwitchedOutMessageEmbeddings();
-
-    expect(prisma.aiEmbeddingSwitch.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { state: 'done' } })
-    );
-    expect(prisma.aiMessageEmbedding.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          OR: [
-            { embeddingModel: 'text-embedding-3-large', embeddingDimension: 1536 },
-            { embeddingModel: 'text-embedding-3-small', embeddingDimension: 1536 },
-            { embeddingModel: null },
-          ],
-        },
-      })
-    );
   });
 
   it.each(['switching', 'embedding', 'ready', 'failed'])(
@@ -1009,7 +1008,7 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     expect(removed).toBe(2);
     expect(logger.info).toHaveBeenCalledWith(
       'Removed message embeddings of the model switched from',
-      { removed: 2, toModelId: 'nomic-embed-text' }
+      { removed: 2, fromModelId: 'text-embedding-3-small' }
     );
   });
 

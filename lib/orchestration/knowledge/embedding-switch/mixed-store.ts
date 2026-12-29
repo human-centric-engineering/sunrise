@@ -16,7 +16,6 @@
 
 import { prisma } from '@/lib/db/client';
 import { currentEmbeddingModel } from '@/lib/orchestration/knowledge/embedding-switch/models';
-import { switchedOutModels } from '@/lib/orchestration/knowledge/embedding-switch/switched-out';
 import { RUNNING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { runAsSystem } from '@/lib/tenancy/context';
 
@@ -36,7 +35,7 @@ export async function vectorsOfAnotherModelWithNoSwitch(): Promise<boolean> {
     const latest = await prisma.aiEmbeddingSwitch.findFirst({
       where: { state: { not: 'cancelled' } },
       orderBy: { startedAt: 'desc' },
-      select: { state: true, toModelId: true, toDimensions: true },
+      select: { state: true, fromModelId: true, fromDimensions: true },
     });
     if (latest && RUNNING_STATES.some((s) => s === latest.state)) return false;
     const current = await currentEmbeddingModel();
@@ -44,12 +43,20 @@ export async function vectorsOfAnotherModelWithNoSwitch(): Promise<boolean> {
     const where = ofAnotherModel(current);
     const chunk = await prisma.aiKnowledgeChunk.findFirst({ where, select: { id: true } });
     if (chunk) return true;
-    // After a switch, the message vectors of the models switched from are the
+    // After a switch, the message vectors of the model it switched from are the
     // backfill's to remove, a batch at a time: those do not count; any other does.
     const messageWhere =
       latest?.state === 'done'
         ? {
-            AND: [where, { NOT: { OR: await switchedOutModels(latest) } }],
+            AND: [
+              where,
+              {
+                NOT: {
+                  embeddingModel: latest.fromModelId,
+                  embeddingDimension: latest.fromDimensions,
+                },
+              },
+            ],
           }
         : where;
     const message = await prisma.aiMessageEmbedding.findFirst({

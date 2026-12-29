@@ -4,8 +4,8 @@
  *
  * Prisma, the stored-vector read, the model in use and the settings read are
  * mocked. Pins: a different pick is refused while document vectors are stored,
- * unless it is the model already in use; message vectors alone hold it only
- * while a switch runs (t-1256); the same pick is no change; clearing the pick,
+ * or the last switch left documents to embed, unless it is the model already in
+ * use; message vectors alone hold it only while a switch runs (t-1256); the same pick is no change; clearing the pick,
  * and with nothing picked the legacy embeddings slot, are held by any vector;
  * with a pick the slot is not; with nothing stored everything goes.
  */
@@ -81,6 +81,35 @@ describe('refusedEmbeddingModelChange', () => {
     storedPick(null);
     mocks.currentEmbeddingModel.mockResolvedValue(null);
     mocks.hasStoredChunkVectors.mockResolvedValue(false);
+
+    await expect(
+      refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })
+    ).resolves.toBeNull();
+  });
+
+  it('refuses another pick while the last switch has documents left to embed', async () => {
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockImplementation(
+      async ({ where }: { where: { state: object } }) =>
+        'not' in where.state ? { failures: [{ id: 'f1' }] } : null
+    );
+
+    await expect(refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })).resolves.toBe(
+      'activeEmbeddingModelId'
+    );
+    expect(mockPrisma.aiEmbeddingSwitch.findFirst).toHaveBeenLastCalledWith({
+      where: { state: { not: 'cancelled' } },
+      orderBy: { startedAt: 'desc' },
+      select: { failures: { select: { id: true }, take: 1 } },
+    });
+  });
+
+  it('lets another pick through after a switch that left nothing', async () => {
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockImplementation(
+      async ({ where }: { where: { state: object } }) =>
+        'not' in where.state ? { failures: [] } : null
+    );
 
     await expect(
       refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })

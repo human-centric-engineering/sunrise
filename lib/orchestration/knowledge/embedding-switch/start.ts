@@ -57,21 +57,6 @@ function runningRefusal(id: string, state: string): EmbeddingSwitchError {
 /** How long a start may take to count every org's chunks and seed their rows. */
 const START_TIMEOUT_MS = 120_000;
 
-/**
- * Take the lock every new switch record is made under, for the rest of the
- * transaction, and refuse if a switch is running.
- */
-export async function lockAgainstRunningSwitch(
-  tx: Pick<typeof prisma, '$executeRaw' | 'aiEmbeddingSwitch'>
-): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${START_LOCK_KEY}::bigint)`;
-  const running = await tx.aiEmbeddingSwitch.findFirst({
-    where: { state: { in: [...RUNNING_STATES] } },
-    select: { id: true, state: true },
-  });
-  if (running) throw runningRefusal(running.id, running.state);
-}
-
 /** Each org's chunks and documents, the no-org group under `null`, through the start's transaction. */
 async function chunksByOrg(
   tx: Pick<typeof prisma, '$queryRaw'>
@@ -112,7 +97,12 @@ export async function startEmbeddingSwitch(
   const switchId = await runAsSystem('embedding switch: start, with every org’s progress', () =>
     prisma.$transaction(
       async (tx) => {
-        await lockAgainstRunningSwitch(tx);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${START_LOCK_KEY}::bigint)`;
+        const raced = await tx.aiEmbeddingSwitch.findFirst({
+          where: { state: { in: [...RUNNING_STATES] } },
+          select: { id: true, state: true },
+        });
+        if (raced) throw runningRefusal(raced.id, raced.state);
 
         const run = await tx.aiEmbeddingSwitch.create({
           data: {

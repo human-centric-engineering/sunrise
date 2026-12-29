@@ -441,14 +441,13 @@ release process.
   whose message vectors record no model could not start a switch either, so it
   could not change model at all. Only document vectors now answer 409
   `EMBEDDING_SWITCH_REQUIRED` (while a switch is running, message vectors still
-  do). The change is recorded as a finished switch with no documents, so the
-  `embeddingBackfill` job removes the old model's message vectors and re-embeds
-  those messages, 25 per org per run; conversation search finds fewer of them
-  until then. The new model is checked as a switch checks it, so one with an
-  inactive provider or an unindexed width answers 422. The job now also removes
-  message vectors left by earlier switches, not only the latest. Clearing the
-  pick, and `defaultModels.embeddings` with nothing picked, are refused as
-  before.
+  do), as does a document the last switch left to embed. The save removes the
+  other models' message vectors in every org, and the `embeddingBackfill` job
+  re-embeds those messages, 25 per org per run; conversation search finds fewer
+  of them until then. While messages hold vectors, a model with an inactive
+  provider or an unindexed width answers 422. Clearing the pick, and
+  `defaultModels.embeddings` with nothing picked, are refused as before. A pick
+  saved before the settings row exists is now kept.
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's
   own row, which a new message does not make, so a chat in daily use could be
