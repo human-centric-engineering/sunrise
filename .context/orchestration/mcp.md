@@ -300,6 +300,12 @@ Two settings on `McpExposedTool`, both off (`null`) by default, both enforced si
 | `requiresScope`   | A key without this scope does not see the tool in `tools/list`, and `tools/call` answers it exactly as it answers for a tool that does not exist. The name is yours to choose (`billing:write`): one word, up to 100 printable ASCII characters. It is needed as well as `tools:list` and `tools:execute` |
 | `rateLimitPerKey` | The most calls a minute one key may make to this tool. Past it the call answers `-32004 RATE_LIMITED`, audited as `rate_limited` with the tool's name. Each key and each tool is counted apart. The key's own limit still applies to everything it calls                                                  |
 
+**At `TENANCY_MODE=multi`, only the install org's keys can be given a custom scope.** A platform admin's role is withheld inside any other org and inside a support session (`withholdsPlatformRole()`), so there they are refused like anyone else, and from the install org they cannot reach another org's keys. Until staff have a way in, do not set a required scope on a tool that customers' own keys should use.
+
+A built-in name (`resources:read`) is accepted as a required scope but protects little: an org admin can give their own keys any built-in one.
+
+`requiresScope` guards the tool over MCP, not the capability behind it: an agent bound to that capability can still use it in chat or a workflow.
+
 `listMcpTools(scopedAgentId, scopes)` and `callMcpTool(name, args, { scopes, … })` take the scopes the key holds; a caller that passes none reaches no tool that requires one.
 
 > **A capability rename pins the advertised tool name rather than moving it (#509).** `tools/list` advertises `customName ?? functionDefinition.name`, and `tools/call` resolves an incoming call by that advertised name. Since #509 every write forces `functionDefinition.name` to equal the `slug`, which would have renamed the published tool of any capability created through the admin UI before that release (they diverged by default). The capability PATCH route therefore copies the displaced name into `customName` in the same transaction, so the external contract is pinned exactly where it was. Rows that already carry a `customName` are left alone — an operator's own choice wins. A displaced name that cannot satisfy `^[a-z][a-z0-9_]*$` is **not** pinned: it would fail validation the next time the MCP row was edited, so that rename proceeds and is logged instead.

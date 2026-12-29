@@ -245,6 +245,9 @@ the reasoning behind it.
 - **An org admin's MCP key may run slower than the server, never faster.**
   `rateLimitOverride` on a key they create or edit may lower the server's
   `globalRateLimit`, not raise it (`assertKeyRateLimitAllowed`).
+- **An org admin cannot give an MCP key a custom scope.** A custom scope is what
+  opens a tool with a `requiresScope`, so only a platform admin may add one
+  (`assertKeyScopesAllowed`); an org admin may keep or drop one the key holds.
 - **Each opened route declares its ownership.** Routes over a person's rows
   (conversations, evaluations, runs, datasets, experiments, executions, webhook
   subscriptions, the admin chat turn) are keyed on the caller: `'self'`. Routes

@@ -456,7 +456,9 @@ release process.
     ```
 
     Give the scope to its keys on the API Keys page after the upgrade, or clear
-    it from the tool before. A scope with a space in it has to be renamed on the
+    it from the tool before, which keeps the tool working as it does now. **At
+    `TENANCY_MODE=multi`, clear it from any tool that customers' keys use:** only
+    the install org's keys can be given a custom scope for now. A scope with a space in it has to be renamed on the
     tool, since a key cannot hold one.
   - **What a fork's code checks:** `callMcpTool()` and `listMcpTools()` take the
     key's `scopes`, and leave out tools that require one when given none. An app
