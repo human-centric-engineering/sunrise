@@ -92,7 +92,10 @@ async function vectorsHoldPick(pickId: string | null): Promise<boolean> {
     select: { id: true },
   });
   if (running) return hasStoredVectors();
-  return (await hasStoredChunkVectors()) || (await lastSwitchLeftDocuments());
+  if (await hasStoredChunkVectors()) return true;
+  // With no model in use no switch can start, so holding the pick would leave
+  // no way to choose a model at all.
+  return (await currentEmbeddingModel()) !== null && (await lastSwitchLeftDocuments());
 }
 
 /** Whether the latest switch (cancelled ones aside) still has documents to embed, in any org. */

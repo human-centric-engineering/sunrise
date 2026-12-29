@@ -104,6 +104,20 @@ describe('refusedEmbeddingModelChange', () => {
     });
   });
 
+  it('lets a pick through with no model in use, whatever the last switch left: none can start', async () => {
+    storedPick(null);
+    mocks.currentEmbeddingModel.mockResolvedValue(null);
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockImplementation(
+      async ({ where }: { where: { state: object } }) =>
+        'not' in where.state ? { failures: [{ id: 'f1' }] } : null
+    );
+
+    await expect(
+      refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })
+    ).resolves.toBeNull();
+  });
+
   it('lets another pick through after a switch that left nothing', async () => {
     mocks.hasStoredChunkVectors.mockResolvedValue(false);
     mockPrisma.aiEmbeddingSwitch.findFirst.mockImplementation(

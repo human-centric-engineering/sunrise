@@ -136,16 +136,16 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 `PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while vectors are stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). Which vectors count depends on the change:
 
-| Change                                                                         | Refused while there is                                                 |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector, or a document the last switch left to embed |
-| The same, while a switch is running                                            | any vector, a document's or a message's                                |
-| `activeEmbeddingModelId` to `null`                                             | any vector                                                             |
-| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead                                       |
+| Change                                                                         | Refused while there is                                                                         |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector, or a document the last switch left to embed while a model is in use |
+| The same, while a switch is running                                            | any vector, a document's or a message's                                                        |
+| `activeEmbeddingModelId` to `null`                                             | any vector                                                                                     |
+| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead                                                               |
 
 Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, all of them change as before.
 
-**Message vectors alone never hold a pick** (t-1256): a switch does not re-embed messages, so there is nothing for one to do. The save removes every message vector the new model did not make, in every org and in its own transaction (`direct-change.ts`), and the `embeddingBackfill` job re-embeds those messages at its own rate (25 per org per run). Until it has, conversation search finds fewer conversations. A reply being embedded with the old model as the pick changes is not stored: its insert checks that the pick is still the one it started with. While messages hold vectors, a model whose provider is not active or whose width no index serves is refused (422), as a switch refuses it.
+**Message vectors alone never hold a pick** (t-1256): a switch does not re-embed messages, so there is nothing for one to do. The save removes every message vector the new model did not make, in every org and in its own transaction (`direct-change.ts`; with more than 5,000 of them, the rest go in batches just before it, so saving again after a time-out carries on), clears the wait of replies that failed to embed, and the `embeddingBackfill` job re-embeds those messages at its own rate (25 per org per run). Until it has, conversation search finds fewer conversations. A reply being embedded with the old model as the pick changes is not stored: its insert checks that the pick is still the one it started with. While messages hold vectors, a model whose provider is not active or whose width no index serves is refused (422), as a switch refuses it.
 
 ## The cut-over
 

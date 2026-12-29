@@ -33,6 +33,8 @@ import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolv
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { getEmbeddingModels } from '@/lib/orchestration/llm/embedding-models';
 import {
+  clearMessageVectorsAhead,
+  forgetMessageEmbeddingFailures,
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
@@ -501,6 +503,16 @@ export const PATCH = withAdminAuth(
     // so the backfill re-embeds those messages (t-1256). Planned first: a
     // model that cannot be used is refused before anything changes.
     const embeddingChange = await planDirectEmbeddingChange(body.activeEmbeddingModelId);
+    if (embeddingChange) {
+      // Asked again in the save; asked here so a stale form clears nothing.
+      if (loadedAt) {
+        await prisma.$transaction(
+          (tx) => assertUnchangedSince(tx, { kind: 'escalation-list' }, loadedAt),
+          WRITER_TRANSACTION_OPTIONS
+        );
+      }
+      await clearMessageVectorsAhead(embeddingChange);
+    }
 
     // The form saves its whole escalation list, so one opened before a person
     // was erased would write their address back. Refused when the list has
@@ -563,6 +575,7 @@ export const PATCH = withAdminAuth(
     const row = embeddingChange
       ? await runAsSystem('embedding model picked: remove every org’s message vectors', save)
       : await save();
+    if (embeddingChange) await forgetMessageEmbeddingFailures();
 
     invalidateSettingsCache();
     // The singleton itself is cached for 30s now (#442) — clear it here so a save

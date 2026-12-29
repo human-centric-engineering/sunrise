@@ -24,6 +24,8 @@ import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-r
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
 import {
+  clearMessageVectorsAhead,
+  forgetMessageEmbeddingFailures,
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
@@ -113,7 +115,9 @@ vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => (
 // embedding-switch/direct-change.test.ts; here only what the route does with it.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/direct-change', () => ({
   planDirectEmbeddingChange: vi.fn(async () => null),
+  clearMessageVectorsAhead: vi.fn(async () => undefined),
   removeOtherModelsMessageVectors: vi.fn(async () => 0),
+  forgetMessageEmbeddingFailures: vi.fn(async () => undefined),
 }));
 
 // Whether a model can be the model for confidential messages (§130 t-1038)
@@ -970,6 +974,11 @@ describe('Admin Orchestration — /settings', () => {
         const [savedAt] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.invocationCallOrder;
         const [removedAt] = vi.mocked(removeOtherModelsMessageVectors).mock.invocationCallOrder;
         expect(savedAt).toBeLessThan(removedAt);
+        // The bulk before the save, the replies' waits after it.
+        const [aheadAt] = vi.mocked(clearMessageVectorsAhead).mock.invocationCallOrder;
+        const [forgotAt] = vi.mocked(forgetMessageEmbeddingFailures).mock.invocationCallOrder;
+        expect(aheadAt).toBeLessThan(savedAt);
+        expect(removedAt).toBeLessThan(forgotAt);
       });
 
       it('removes nothing for a save that changes no model', async () => {
@@ -977,6 +986,8 @@ describe('Admin Orchestration — /settings', () => {
 
         expect(res.status).toBe(200);
         expect(vi.mocked(removeOtherModelsMessageVectors)).not.toHaveBeenCalled();
+        expect(vi.mocked(clearMessageVectorsAhead)).not.toHaveBeenCalled();
+        expect(vi.mocked(forgetMessageEmbeddingFailures)).not.toHaveBeenCalled();
       });
 
       it('writes the pick when the save makes the settings row', async () => {
@@ -1729,6 +1740,33 @@ describe('Admin Orchestration — /settings', () => {
       expect(body.error.code).toBe('STALE_RECORD');
       expect(prisma.aiOrchestrationSettings.upsert).not.toHaveBeenCalled();
       expect(vi.mocked(invalidateSettingsCache)).not.toHaveBeenCalled();
+    });
+
+    it('clears no message vector for a stale form that also picks an embedding model (t-1256)', async () => {
+      vi.mocked(planDirectEmbeddingChange).mockResolvedValueOnce({
+        modelId: 'new',
+        dimensions: 768,
+      });
+      vi.mocked(prisma.aiProviderModel.findUnique).mockResolvedValueOnce({
+        id: 'cm_embed_new',
+        isActive: true,
+        capabilities: ['embedding'],
+        dimensions: 768,
+      } as never);
+      const loadedWithJane = {
+        emailAddresses: ['ops@example.com', 'jane@example.com'],
+        notifyOnPriority: 'all',
+      };
+
+      const res = await PATCH(
+        makePatch(
+          { escalationConfig: loadedWithJane, activeEmbeddingModelId: 'cm_embed_new' },
+          escalationVersion(loadedWithJane)
+        )
+      );
+
+      expect(res.status).toBe(412);
+      expect(vi.mocked(clearMessageVectorsAhead)).not.toHaveBeenCalled();
     });
 
     it('locks the row before reading the version it checks', async () => {
