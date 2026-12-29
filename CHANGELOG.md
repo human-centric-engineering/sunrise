@@ -435,6 +435,16 @@ release process.
 
 ### Fixed
 
+- **Stored chat messages no longer block a change of embedding model
+  (t-1256).** `PATCH /api/v1/admin/orchestration/settings` refused a new
+  `activeEmbeddingModelId` while any message vector was stored, and an install
+  whose message vectors record no model could not start a switch either, so it
+  could not change model at all. Only document vectors now answer 409
+  `EMBEDDING_SWITCH_REQUIRED` (while a switch is running, message vectors still
+  do). The change removes the old model's message vectors in every org, and the
+  `embeddingBackfill` job re-embeds those messages, 25 per org per run;
+  conversation search finds fewer of them until then. Clearing the pick, and
+  `defaultModels.embeddings` with nothing picked, are refused as before.
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's
   own row, which a new message does not make, so a chat in daily use could be

@@ -134,7 +134,18 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 ## The settings endpoint
 
-`PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while any chunk or message vector is stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). That is a change of `activeEmbeddingModelId` to another value, or of `defaultModels.embeddings` while nothing is picked (the fallback chain embeds with it). Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, both change as before.
+`PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while vectors are stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). Which vectors count depends on the change:
+
+| Change                                                                         | Refused while there is                  |
+| ------------------------------------------------------------------------------ | --------------------------------------- |
+| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector               |
+| The same, while a switch is running                                            | any vector, a document's or a message's |
+| `activeEmbeddingModelId` to `null`                                             | any vector                              |
+| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead        |
+
+Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, all of them change as before.
+
+**Message vectors alone never hold a pick** (t-1256): a switch does not re-embed messages, so there is nothing for one to do. The save removes the message vectors the new model did not make, in every org (`removeMessageVectorsForNewPick()`), and the `embeddingBackfill` job re-embeds those messages at its own rate (25 per org per run). Until it has, conversation search finds fewer conversations.
 
 ## The cut-over
 

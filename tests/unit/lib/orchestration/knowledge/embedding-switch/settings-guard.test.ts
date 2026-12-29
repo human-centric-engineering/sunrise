@@ -3,25 +3,31 @@
  * while vectors are stored (§132 t-1252)
  *
  * Prisma, the stored-vector read, the model in use and the settings read are
- * mocked. Pins: a different pick is refused while vectors are stored, unless
- * it is the model already in use; the same pick is no change; with nothing
- * picked the legacy embeddings slot is held the same way; with a pick it is
- * not; with nothing stored everything goes.
+ * mocked. Pins: a different pick is refused while document vectors are stored,
+ * unless it is the model already in use; message vectors alone hold it only
+ * while a switch runs (t-1256); the same pick is no change; clearing the pick,
+ * and with nothing picked the legacy embeddings slot, are held by any vector;
+ * with a pick the slot is not; with nothing stored everything goes. And: a new
+ * pick removes every message vector it did not make, in every org.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const mockPrisma = vi.hoisted(() => ({
   aiOrchestrationSettings: { findUnique: vi.fn() },
   aiProviderModel: { findUnique: vi.fn() },
+  aiEmbeddingSwitch: { findFirst: vi.fn() },
+  aiMessageEmbedding: { deleteMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
 
 const mocks = vi.hoisted(() => ({
+  hasStoredChunkVectors: vi.fn(),
   hasStoredVectors: vi.fn(),
   currentEmbeddingModel: vi.fn(),
   getOrchestrationSettings: vi.fn(),
 }));
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/estimate', () => ({
+  hasStoredChunkVectors: mocks.hasStoredChunkVectors,
   hasStoredVectors: mocks.hasStoredVectors,
 }));
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/models', () => ({
@@ -31,7 +37,11 @@ vi.mock('@/lib/orchestration/settings', () => ({
   getOrchestrationSettings: mocks.getOrchestrationSettings,
 }));
 
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  refusedEmbeddingModelChange,
+  removeMessageVectorsForNewPick,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import { getTenantContext } from '@/lib/tenancy/context';
 
 function storedPick(id: string | null) {
   mockPrisma.aiOrchestrationSettings.findUnique.mockResolvedValue({ activeEmbeddingModelId: id });
@@ -40,7 +50,10 @@ function storedPick(id: string | null) {
 beforeEach(() => {
   vi.clearAllMocks();
   storedPick('pm_old');
+  mocks.hasStoredChunkVectors.mockResolvedValue(true);
   mocks.hasStoredVectors.mockResolvedValue(true);
+  mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue(null);
+  mockPrisma.aiMessageEmbedding.deleteMany.mockResolvedValue({ count: 0 });
   mocks.currentEmbeddingModel.mockResolvedValue({
     modelId: 'text-embedding-3-small',
     provider: 'openai',
@@ -71,7 +84,39 @@ describe('refusedEmbeddingModelChange', () => {
     );
   });
 
+  it('lets another pick through when only messages hold vectors (t-1256)', async () => {
+    storedPick(null);
+    mocks.currentEmbeddingModel.mockResolvedValue(null);
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+
+    await expect(
+      refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })
+    ).resolves.toBeNull();
+  });
+
+  it('refuses another pick over message vectors while a switch is running', async () => {
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({ id: 'sw_1' });
+
+    await expect(refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_new' })).resolves.toBe(
+      'activeEmbeddingModelId'
+    );
+    expect(mockPrisma.aiEmbeddingSwitch.findFirst).toHaveBeenCalledWith({
+      where: { state: { in: ['embedding', 'ready', 'switching'] } },
+      select: { id: true },
+    });
+  });
+
+  it('refuses clearing the pick over message vectors alone', async () => {
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
+
+    await expect(refusedEmbeddingModelChange({ activeEmbeddingModelId: null })).resolves.toBe(
+      'activeEmbeddingModelId'
+    );
+  });
+
   it('lets another pick through with nothing stored', async () => {
+    mocks.hasStoredChunkVectors.mockResolvedValue(false);
     mocks.hasStoredVectors.mockResolvedValue(false);
 
     await expect(
@@ -83,6 +128,7 @@ describe('refusedEmbeddingModelChange', () => {
     await expect(
       refusedEmbeddingModelChange({ activeEmbeddingModelId: 'pm_old' })
     ).resolves.toBeNull();
+    expect(mocks.hasStoredChunkVectors).not.toHaveBeenCalled();
     expect(mocks.hasStoredVectors).not.toHaveBeenCalled();
   });
 
@@ -139,7 +185,7 @@ describe('refusedEmbeddingModelChange', () => {
 
     it('is not held when the same save picks a model', async () => {
       storedPick(null);
-      mocks.hasStoredVectors.mockResolvedValue(false);
+      mocks.hasStoredChunkVectors.mockResolvedValue(false);
 
       await expect(
         refusedEmbeddingModelChange({
@@ -159,4 +205,58 @@ describe('refusedEmbeddingModelChange', () => {
       ).resolves.toBeNull();
     });
   });
+});
+
+describe('removeMessageVectorsForNewPick', () => {
+  it('removes, in every org, each message vector the new model did not make', async () => {
+    let scope: unknown;
+    mockPrisma.aiMessageEmbedding.deleteMany.mockImplementation(async () => {
+      scope = getTenantContext()?.source;
+      return { count: 7 };
+    });
+
+    await expect(removeMessageVectorsForNewPick('pm_new')).resolves.toBe(7);
+    expect(scope).toBe('system');
+    // Null is named: `not` alone would leave the rows that record no model.
+    expect(mockPrisma.aiMessageEmbedding.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { embeddingModel: null },
+          { embeddingModel: { not: 'nomic' } },
+          { embeddingDimension: null },
+          { embeddingDimension: { not: 768 } },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['a save that names no model', undefined],
+    ['clearing the pick', null],
+    ['the pick already saved', 'pm_old'],
+  ])('removes nothing for %s', async (_case, pick) => {
+    await expect(removeMessageVectorsForNewPick(pick)).resolves.toBe(0);
+    expect(mockPrisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing when the pick pins the model already in use', async () => {
+    storedPick(null);
+    mockPrisma.aiProviderModel.findUnique.mockResolvedValue({
+      modelId: 'text-embedding-3-small',
+      dimensions: 1536,
+    });
+
+    await expect(removeMessageVectorsForNewPick('pm_te3s')).resolves.toBe(0);
+    expect(mockPrisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { modelId: 'nomic', dimensions: null }])(
+    'removes nothing for a row the save would refuse (%o)',
+    async (row) => {
+      mockPrisma.aiProviderModel.findUnique.mockResolvedValue(row);
+
+      await expect(removeMessageVectorsForNewPick('pm_x')).resolves.toBe(0);
+      expect(mockPrisma.aiMessageEmbedding.deleteMany).not.toHaveBeenCalled();
+    }
+  );
 });

@@ -23,7 +23,10 @@ import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  refusedEmbeddingModelChange,
+  removeMessageVectorsForNewPick,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -101,6 +104,7 @@ vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => (
 // route does with the answer. Allowed unless a test says otherwise.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
   refusedEmbeddingModelChange: vi.fn(async () => null),
+  removeMessageVectorsForNewPick: vi.fn(async () => 0),
 }));
 
 // Whether a model can be the model for confidential messages (§130 t-1038)
@@ -929,8 +933,19 @@ describe('Admin Orchestration — /settings', () => {
           switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
         });
         expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+        expect(vi.mocked(removeMessageVectorsForNewPick)).not.toHaveBeenCalled();
       }
     );
+
+    it('clears the old message vectors before it saves the pick (t-1256)', async () => {
+      const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(removeMessageVectorsForNewPick)).toHaveBeenCalledWith('cm_embed_new');
+      const [removedAt] = vi.mocked(removeMessageVectorsForNewPick).mock.invocationCallOrder;
+      const [savedAt] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.invocationCallOrder;
+      expect(removedAt).toBeLessThan(savedAt);
+    });
 
     it('asks the guard with the pick and the embeddings slot the save carries', async () => {
       const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));

@@ -32,7 +32,10 @@ import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { getEmbeddingModels } from '@/lib/orchestration/llm/embedding-models';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  refusedEmbeddingModelChange,
+  removeMessageVectorsForNewPick,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { parseAudioDefault } from '@/lib/orchestration/llm/audio-default';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
 import {
@@ -491,6 +494,9 @@ export const PATCH = withAdminAuth(
         ? { connect: { id: body.activeEmbeddingModelId } }
         : { disconnect: true };
     }
+
+    // Last thing before the save, and not after it: see the function (t-1256).
+    await removeMessageVectorsForNewPick(body.activeEmbeddingModelId);
 
     // The form saves its whole escalation list, so one opened before a person
     // was erased would write their address back. Refused when the list has
