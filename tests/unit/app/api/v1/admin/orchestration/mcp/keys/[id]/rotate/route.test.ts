@@ -32,6 +32,12 @@ vi.mock('next/headers', () => ({
   headers: vi.fn(() => Promise.resolve(new Headers())),
 }));
 
+// Whether the caller is the platform; an org admin where a test says not.
+vi.mock('@/lib/auth/admin-viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/admin-viewer')>()),
+  administersPlatform: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('@/lib/security/ip', () => ({
   getClientIP: vi.fn(() => '127.0.0.1'),
 }));
@@ -68,6 +74,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 // ─── Imports ────────────────────────────────────────────────────────────────
 
 import { auth } from '@/lib/auth/config';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
 import { generateApiKey } from '@/lib/orchestration/mcp/auth';
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
@@ -167,6 +174,22 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
     expect(body.success).toBe(true);
     expect(body.data.plaintextKey).toBe('smcp_newkey123456789');
     expect(body.data.keyPrefix).toBe('smcp_newkey1');
+  });
+
+  it('refuses an org admin a later expiry for a key that holds a custom scope (t-1278)', async () => {
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+      ...EXISTING_KEY,
+      scopes: ['tools:list', 'billing:write'],
+      expiresAt: new Date('2030-01-01'),
+    } as never);
+
+    const response = await POST(makeRequest({ expiresAt: null }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
   });
 
   it('calls generateApiKey to create new key material', async () => {

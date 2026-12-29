@@ -22,6 +22,7 @@ import { orgOfColumn } from '@/lib/tenancy/entry';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { isSupportEntry } from '@/lib/auth/support-principal';
 import { validateRequestBody } from '@/lib/api/validation';
+import { assertKeyLifeAllowed } from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { generateApiKey, mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
@@ -87,6 +88,7 @@ export const POST = withAdminAuth<{ id: string }>(
     const createdBy = creatorUsable ? existing.createdBy : session.user.id;
 
     const body = await validateRequestBody(request, mcpApiKeyRotateSchema);
+    await assertKeyLifeAllowed(session.principal, existing, body);
     const { plaintext, hash, prefix } = generateApiKey();
 
     const updateData: Prisma.McpApiKeyUpdateInput = {

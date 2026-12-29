@@ -10,6 +10,8 @@ import { prisma } from '@/lib/db/client';
 import { successResponse, paginatedResponse } from '@/lib/api/responses';
 import { validateRequestBody, validateQueryParams } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
+import { getClientIP } from '@/lib/security/ip';
+import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { clearMcpToolCache } from '@/lib/orchestration/mcp';
 import { createExposedToolSchema, listExposedToolsQuerySchema } from '@/lib/validations/mcp';
 
@@ -64,6 +66,20 @@ export const POST = withAdminAuth(
       toolId: tool.id,
       capabilitySlug: tool.capability.slug,
       isEnabled: tool.isEnabled,
+    });
+
+    logAdminAction({
+      userId: session.user.id,
+      action: 'mcp_exposed_tool.create',
+      entityType: 'mcp_exposed_tool',
+      entityId: tool.id,
+      entityName: tool.capability.slug,
+      metadata: {
+        isEnabled: tool.isEnabled,
+        requiresScope: tool.requiresScope,
+        rateLimitPerKey: tool.rateLimitPerKey,
+      },
+      clientIp: getClientIP(request),
     });
 
     return successResponse(tool, undefined, { status: 201 });

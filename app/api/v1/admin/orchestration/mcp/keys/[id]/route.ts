@@ -13,7 +13,11 @@ import { NotFoundError, StaleRecordError } from '@/lib/api/errors';
 import { assertCurrentVersion, requireIfMatch } from '@/lib/api/record-version';
 import { validateRequestBody } from '@/lib/api/validation';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
-import { assertKeyScopesAllowed, keyScopesVersion } from '@/lib/orchestration/mcp/key-scopes';
+import {
+  assertKeyLifeAllowed,
+  assertKeyScopesAllowed,
+  keyScopesVersion,
+} from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { updateApiKeyWithScopesSchema } from '@/lib/validations/mcp';
@@ -58,6 +62,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
       assertCurrentVersion(requireIfMatch(request), keyScopesVersion(existing));
       await assertKeyScopesAllowed(session.principal, body.scopes, existing.scopes);
     }
+    await assertKeyLifeAllowed(session.principal, existing, body);
 
     // `scope` is a `Json?` column: JS `null` can't clear it (Prisma requires the
     // `DbNull` sentinel), and `undefined` must leave it untouched. Everything else

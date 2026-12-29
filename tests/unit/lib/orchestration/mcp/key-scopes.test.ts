@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/auth/admin-viewer', () => ({ administersPlatform: vi.fn() }));
 
-import { assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
+import { assertKeyLifeAllowed, assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
 import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { ValidationError } from '@/lib/api/errors';
 import type { AuthorizationPrincipal } from '@/lib/auth/authorization';
@@ -49,5 +49,35 @@ describe('assertKeyScopesAllowed', () => {
   it('lets a platform admin add any', async () => {
     vi.mocked(administersPlatform).mockResolvedValue(true);
     await expect(assertKeyScopesAllowed(caller, ['billing:write'])).resolves.toBeUndefined();
+  });
+});
+
+describe('assertKeyLifeAllowed', () => {
+  const friday = new Date('2027-01-01');
+  const later = new Date('2027-02-01');
+  const sooner = new Date('2026-12-30');
+  const key = { scopes: ['tools:list', 'billing:write'], isActive: true, expiresAt: friday };
+
+  it.each([
+    ['reactivates a revoked key', { ...key, isActive: false }, { isActive: true }],
+    ['clears the expiry', key, { expiresAt: null }],
+    ['moves the expiry later', key, { expiresAt: later }],
+  ])('refuses an org admin who %s that holds a custom scope', async (_what, existing, change) => {
+    await expect(assertKeyLifeAllowed(caller, existing, change)).rejects.toThrow(/billing:write/);
+
+    vi.mocked(administersPlatform).mockResolvedValue(true);
+    await expect(assertKeyLifeAllowed(caller, existing, change)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['revokes it', key, { isActive: false }],
+    ['shortens it', key, { expiresAt: sooner }],
+    ['renames it', key, {}],
+    ['re-sends that it is active', key, { isActive: true }],
+    ['sets a first expiry', { ...key, expiresAt: null }, { expiresAt: later }],
+    ['drops the custom scope in the same save', key, { expiresAt: null, scopes: ['tools:list'] }],
+    ['extends one with built-in scopes', { ...key, scopes: ['tools:list'] }, { expiresAt: null }],
+  ])('lets an org admin who %s', async (_what, existing, change) => {
+    await expect(assertKeyLifeAllowed(caller, existing, change)).resolves.toBeUndefined();
   });
 });

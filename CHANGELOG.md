@@ -443,7 +443,10 @@ release process.
   - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
     one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`, with the
     key's `version` from the list as `If-Match`. Only a platform admin can give
-    a key a custom one. The API Keys page has both.
+    a key a custom one, or reactivate or extend a key that holds one. The API
+    Keys page has both.
+  - Creating, changing or removing an exposed tool is now in the admin audit log
+    (`mcp_exposed_tool.*`).
   - **What a fork checks before upgrading:** a tool that already has a required
     scope **stops working for every key until you give the keys that scope**,
     because no key could hold one before. A tool that has a limit starts

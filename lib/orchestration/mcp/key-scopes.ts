@@ -7,7 +7,8 @@
  * keys that were not given it. Org admins mint and edit their own keys, so
  * only someone who administers the platform may give one a custom scope;
  * otherwise a customer org could let itself in. An org admin may keep one its
- * key already holds, or take it away.
+ * key already holds, or take it away, but not make such a key last longer than
+ * it was given for ({@link assertKeyLifeAllowed}).
  */
 import { ValidationError } from '@/lib/api/errors';
 import { administersPlatform } from '@/lib/auth/admin-viewer';
@@ -39,5 +40,31 @@ export async function assertKeyScopesAllowed(
   throw new ValidationError(
     `Only a platform admin can give a key a custom scope (${added.join(', ')}).`,
     { scopes: ['Custom scopes are given by a platform admin'] }
+  );
+}
+
+/**
+ * Refuse to bring back, or to give longer, a key that holds a custom scope,
+ * unless the caller administers the platform: revoking the key and letting it
+ * expire are how the platform takes the scope back. `scopes` is what the key
+ * will hold after the save, so an admin who drops the custom ones may go on.
+ */
+export async function assertKeyLifeAllowed(
+  principal: AuthorizationPrincipal,
+  existing: { scopes: readonly string[]; isActive: boolean; expiresAt: Date | null },
+  change: { scopes?: readonly string[]; isActive?: boolean; expiresAt?: Date | null }
+): Promise<void> {
+  const revives = change.isActive === true && !existing.isActive;
+  const extendsLife =
+    change.expiresAt !== undefined &&
+    existing.expiresAt !== null &&
+    (change.expiresAt === null || change.expiresAt > existing.expiresAt);
+  if (!revives && !extendsLife) return;
+  const custom = customMcpScopes(change.scopes ?? existing.scopes);
+  if (custom.length === 0) return;
+  if (await administersPlatform(principal)) return;
+  throw new ValidationError(
+    `Only a platform admin can reactivate or extend a key that holds a custom scope (${custom.join(', ')}).`,
+    { [revives ? 'isActive' : 'expiresAt']: ['This key holds a custom scope'] }
   );
 }

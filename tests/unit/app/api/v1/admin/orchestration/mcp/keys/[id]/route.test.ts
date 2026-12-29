@@ -213,6 +213,19 @@ describe('PATCH /mcp/keys/:id', () => {
     );
   });
 
+  it('refuses an org admin who brings back a key that holds a custom scope (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:list', 'billing:write'], isActive: false }) as never
+    );
+
+    const response = await PATCH(makePatchRequest({ isActive: true }), makeParams(KEY_ID));
+
+    expect(response.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+  });
+
   it('refuses scopes saved from a page that is out of date, and writes nothing (t-1278)', async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
     vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
