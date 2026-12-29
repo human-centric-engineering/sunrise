@@ -449,6 +449,16 @@ release process.
   provider or an unindexed width answers 422. Clearing the pick, and
   `defaultModels.embeddings` with nothing picked, are refused as before. A pick
   saved before the settings row exists is now kept.
+- **The production build fits the Docker image's default memory again
+  (t-1276).** `docker build` with no `NODE_HEAP_MB` ran out of memory in Next's
+  type-check, as did a plain `npm run build` at Node's default limit. A
+  production build now type-checks the new `tsconfig.build.json`, which leaves
+  out `tests/`; `npm run type-check` still covers everything. **What a fork
+  checks:** if you added to `exclude` in `tsconfig.json`, copy those entries into
+  `tsconfig.build.json`, which replaces the list rather than adding to it (a test
+  fails until you do). If you set `typescript` in your own `next.config.js`,
+  merge `tsconfigPath` into it. If you relied on `next build` alone to find type
+  errors in tests, run `npm run type-check` too.
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's
   own row, which a new message does not make, so a chat in daily use could be

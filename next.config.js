@@ -67,6 +67,13 @@ const nextConfig = {
   // both paths working. Revisit once the upstream interaction is fixed.
   output: process.env.VERCEL ? undefined : 'standalone',
 
+  // A production build type-checks what it ships, not the tests, which are half
+  // the program: with them it needed more than the 4 GB the Dockerfile allows
+  // (t-1276). `npm run type-check` still covers everything, and CI runs it.
+  typescript: {
+    tsconfigPath: process.env.NODE_ENV === 'production' ? 'tsconfig.build.json' : 'tsconfig.json',
+  },
+
   // Strict mode for React
   reactStrictMode: true,
 

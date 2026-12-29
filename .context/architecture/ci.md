@@ -535,6 +535,11 @@ The Dockerfile default stays **4096**, not the workflow's 5120: that stage is
 sized for ~8GB hosts, where a bigger cap trades a clean V8 heap error for an
 OS-level kill. Only a caller that knows its runner is larger asks for more.
 
+`next build` fits in it because it type-checks `tsconfig.build.json`, which is
+`tsconfig.json` without `tests/` (t-1276). The tests are half the program and
+never ship; with them the build ran out of memory at 4096. `npm run type-check`,
+and so the `typecheck` job, still covers everything.
+
 ### Knob 3: `CI_TEST_NODE_HEAP_MB`
 
 Unset by default, which means no `--max-old-space-size` flag on the test jobs at
