@@ -476,8 +476,8 @@ release process.
     `images.remotePatterns`, no custom `distDir` and no TIFF uploads, and its one
     streaming `GET` route is for admins only. If yours adds any of these, or
     renders links people type in, you were exposed until you upgrade.
-- **Five of the seven open Dependabot alerts are cleared, and the open
-  Dependabot PRs are taken** (t-1275).
+- **Four of the seven open Dependabot alerts are cleared, and the open
+  Dependabot PRs are taken, except `jsdom` and `stripe`** (t-1275).
   - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
     and 6.3.2, `minimatch` 11.0.23, and `mysql2` (GHSA-f763-mv98-7rv9, high).
     `prisma` 7.10.1 pins `mysql2` to exactly 3.24.4, so a new `overrides` entry,
