@@ -201,9 +201,7 @@ describe('sseResponse', () => {
     }
 
     // Act
-    const response = sseResponse(
-      badType() as AsyncIterable<{ type: string } & { type: 'bad.type' }>
-    );
+    const response = sseResponse(badType());
     const body = await readAll(response.body);
 
     // Assert: the SSE `event:` line uses the sanitized value, NOT the raw type

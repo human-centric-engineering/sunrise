@@ -61,16 +61,19 @@ export const PATCH = withAdminAuth<Params>(
     const loadedAt = requireIfMatch(request);
     const body = await validateRequestBody(request, updateScheduleSchema);
 
-    if (body.cronExpression && !isValidCron(body.cronExpression)) {
-      throw new ValidationError('Invalid cron expression', {
-        cronExpression: ['Must be a valid cron expression (e.g. "0 9 * * 1-5")'],
-      });
-    }
-
     // Recompute nextRunAt if cron or enabled status changed
     const cronExpr = body.cronExpression ?? existing.cronExpression;
     const isEnabled = body.isEnabled ?? existing.isEnabled;
     const nextRunAt = isEnabled ? getNextRunAt(cronExpr) : null;
+
+    // The saved expression is checked too, not only a new one: an upgraded
+    // cron-parser can reject one it used to accept, and saving that schedule as
+    // enabled would leave it with no next run and never fire (t-1275).
+    if ((body.cronExpression && !isValidCron(body.cronExpression)) || (isEnabled && !nextRunAt)) {
+      throw new ValidationError('Invalid cron expression', {
+        cronExpression: ['Must be a valid cron expression (e.g. "0 9 * * 1-5")'],
+      });
+    }
 
     // The edit form sends the whole template it loaded, so one opened before a
     // person was erased would write their address back. Refused when the

@@ -422,7 +422,7 @@ describe('the LLM privacy settings (§127 t-1010)', () => {
     const db = { $transaction: vi.fn() };
 
     await expect(
-      writeOrgPrivacy(ORG_A, { minimumMode: 'off', protectedTerms: [] } as never, db as never)
+      writeOrgPrivacy(ORG_A, { minimumMode: 'off', protectedTerms: [] } as never, db)
     ).rejects.toThrow();
     expect(db.$transaction).not.toHaveBeenCalled();
   });
@@ -1718,7 +1718,7 @@ describe('updateOrgQuotas (§139 t-1093)', () => {
   ])('refuses %s, writing nothing', async (_name, change) => {
     const { tx, db } = txOver({ quotas: { monthlyBudgetUsd: 5 } });
 
-    await expect(updateOrgQuotas(ORG_A, change as never, db)).rejects.toThrow();
+    await expect(updateOrgQuotas(ORG_A, change, db)).rejects.toThrow();
     expect(tx.org.update).not.toHaveBeenCalled();
   });
 

@@ -591,10 +591,13 @@ export function AgentForm({
       const labels = fieldLabels();
       const tabs = fieldToTab();
 
-      // `root` is react-hook-form's own key for form-level issues. It is not a
-      // field and has no control to point at, so rendering it would send the
-      // operator hunting for a "root" input that does not exist.
-      const keys = Object.keys(formErrors).filter((key) => key !== 'root');
+      // In the schema's order, which is the form's: the resolver hands errors
+      // back sorted by the length of the field's name (@hookform/resolvers
+      // 7.0.27), so its order would list Model before Provider. This also
+      // leaves out `root`, react-hook-form's own key for form-level issues. It
+      // is not a field and has no control to point at, so rendering it would
+      // send the operator hunting for a "root" input that does not exist.
+      const keys = Object.keys(agentFormSchema.shape).filter((key) => key in formErrors);
 
       // Group by tab, because the fields that block a save are routinely NOT on
       // the tab the operator is looking at — provider and model live on Model

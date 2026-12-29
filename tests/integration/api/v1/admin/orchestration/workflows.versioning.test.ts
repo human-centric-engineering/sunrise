@@ -1091,7 +1091,7 @@ describe('a builder write carries the definition version it loaded (§122 t-900)
     );
 
     const body = (await res.json()) as { data: { definitionVersion: string } };
-    expect(body.data.definitionVersion).toBe(workflowDefinitionVersion(written as never));
+    expect(body.data.definitionVersion).toBe(workflowDefinitionVersion(written));
   });
 
   it('returns from a publish the version it left, read under its lock', async () => {
@@ -1111,7 +1111,7 @@ describe('a builder write carries the definition version it loaded (§122 t-900)
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: { definitionVersion: string } };
-    expect(body.data.definitionVersion).toBe(workflowDefinitionVersion(published as never));
+    expect(body.data.definitionVersion).toBe(workflowDefinitionVersion(published));
   });
   it('rolls back with no If-Match: it copies a stored snapshot, not a browser copy', async () => {
     const res = await ROLLBACK(
