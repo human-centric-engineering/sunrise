@@ -73,6 +73,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 // ─── Imports ────────────────────────────────────────────────────────────────
 
+import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth/config';
 import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
@@ -213,6 +214,26 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
     expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toMatchObject({
       isActive: true,
       scopes: { equals: ['tools:list', 'billing:write'] },
+    });
+  });
+
+  it('answers 412, with no new key, when the key changes between the check and a new expiry (t-1278)', async () => {
+    vi.mocked(prisma.mcpApiKey.update).mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('No record', { code: 'P2025', clientVersion: '7' })
+    );
+
+    const response = await POST(makeRequest({ expiresAt: '2031-01-01T00:00:00.000Z' }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+
+    expect(response.status).toBe(412);
+    expect(await response.text()).not.toContain('smcp_newkey');
+    expect(logAdminAction).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toEqual({
+      id: VALID_ID,
+      scopes: { equals: ['admin'] },
+      isActive: true,
+      expiresAt: null,
     });
   });
 
