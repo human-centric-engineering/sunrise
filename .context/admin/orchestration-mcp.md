@@ -74,6 +74,7 @@ Name, Key Prefix, Scopes, Status (Active/Revoked/Expired), Expires, Rate Limit, 
 
 ### Actions
 
+- **Scopes** — edits what the key may do via `PATCH { scopes }`. An org admin sees a custom scope the key holds but cannot change it
 - **Rotate** — generates new key material via `POST .../keys/:id/rotate`; shows one-time plaintext in dialog
 - **Revoke** — permanently disables key via `PATCH { isActive: false }`
 
