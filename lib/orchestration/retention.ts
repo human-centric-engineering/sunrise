@@ -81,9 +81,9 @@ export interface SystemRetentionResult {
  * then prune old webhook deliveries, cost logs, executions and evaluation
  * history per the effective windows of the org this run is for.
  *
- * For each agent, deletes conversations whose `updatedAt` is older than
- * `now - retentionDays`. Cascade deletes handle messages, embeddings,
- * and cost logs.
+ * For each agent, deletes conversations last changed before
+ * `now - retentionDays` that have no message since then. Cascade deletes
+ * handle messages, embeddings, and cost logs.
  *
  * Every table this sweep touches is tenant-owned, so it runs inside an org
  * scope — once per org at `multi`, where the policies confine each prune to
@@ -105,6 +105,9 @@ export async function enforceRetentionPolicies(): Promise<RetentionResult> {
       where: {
         agentId: agent.id,
         updatedAt: { lt: cutoff },
+        // A new message does not change the conversation's own row, so
+        // `updatedAt` alone would delete one still in use (#1547).
+        messages: { none: { createdAt: { gte: cutoff } } },
       },
     });
 

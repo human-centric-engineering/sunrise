@@ -490,7 +490,7 @@ See [`CUSTOMIZATION.md` §4](../../CUSTOMIZATION.md#4-configuration--environment
 
 `enforceRetentionPolicies()` in `lib/orchestration/retention.ts` is the tenant sweep — it runs per org (the `retention` task above) and handles these types of cleanup; the two system audit tables are pruned once, by `enforceSystemRetentionPolicies()` (the `auditLogRetention` task):
 
-1. **Conversation retention** — per-agent `retentionDays` field. Conversations whose `updatedAt` exceeds the window are cascade-deleted (messages, embeddings, cost logs).
+1. **Conversation retention** — per-agent `retentionDays` field. Conversations last changed before the window, with no message inside it, are cascade-deleted (messages, embeddings, cost logs).
 2. **Webhook subscription delivery pruning** — `pruneWebhookDeliveries()` reads `webhookRetentionDays` from the global `AiOrchestrationSettings` singleton. Skips if null.
 3. **Event-hook delivery pruning** — `pruneHookDeliveries()` shares the same `webhookRetentionDays` setting — event-hook deliveries are the same class of dispatch-audit data as subscription deliveries. Skips if null.
 4. **Cost log pruning** — `pruneCostLogs()` reads `costLogRetentionDays` from the same settings row. Skips if null.

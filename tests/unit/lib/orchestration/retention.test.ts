@@ -169,6 +169,19 @@ describe('enforceRetentionPolicies', () => {
     );
   });
 
+  it('keeps a conversation with a message inside the window, by the same cutoff (#1547)', async () => {
+    vi.mocked(prisma.aiAgent.findMany).mockResolvedValue([
+      { id: 'a1', slug: 'faq-bot', retentionDays: 30 },
+    ] as never);
+    vi.mocked(prisma.aiConversation.deleteMany).mockResolvedValue({ count: 0 });
+
+    await enforceRetentionPolicies();
+
+    const where = vi.mocked(prisma.aiConversation.deleteMany).mock.calls[0]?.[0]?.where;
+    const cutoff = (where?.updatedAt as { lt: Date }).lt;
+    expect(where?.messages).toEqual({ none: { createdAt: { gte: cutoff } } });
+  });
+
   it('handles agents where no conversations are expired', async () => {
     vi.mocked(prisma.aiAgent.findMany).mockResolvedValue([
       { id: 'a1', slug: 'faq-bot', retentionDays: 365 },

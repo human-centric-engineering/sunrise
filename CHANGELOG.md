@@ -435,6 +435,12 @@ release process.
 
 ### Fixed
 
+- **Retention keeps a conversation that is still in use (t-1277, #1547).** An
+  agent's `retentionDays` was measured from the last change to the conversation's
+  own row, which a new message does not make, so a chat in daily use could be
+  deleted with its messages. A conversation with a message inside the window is
+  now kept. Nothing to do on upgrade; conversations already deleted are not
+  restored.
 - **A trailing slash on `NEXT_PUBLIC_APP_URL` no longer doubles the slash in
   sitemap URLs** (sunrise#1462, t-1272): with `https://app.example/`,
   `app/sitemap.ts` listed `https://app.example//about`, for Sunrise's pages and
