@@ -213,6 +213,9 @@
       "zod": "$zod"
     },
     "hono": "^4.11.7",
+    "prisma": {
+      "mysql2": "^3.25.0"
+    },
     "valibot": "^1.2.0"
   },
   "overrideReasons": {
@@ -222,6 +225,7 @@
     "@tailwindcss/typography": "Added 2026-11-13 (t-1027) for Dependabot alert #204, postcss-selector-parser quadratic parsing (fixed in 6.1.5). @tailwindcss/typography 0.5.20, its latest, pins postcss-selector-parser to exactly 6.0.10. The fix is within the same major, and the parser runs only at build time on the app's own CSS. Remove it once a typography release allows >=6.1.5.",
     "@vercel/cli-config": "Added 2026-11-13 (t-1027) for Dependabot alert #199, zod memory exhaustion on oversized constrained collections (fixed in 4.6.6). @vercel/blob (2.8.2 here; 2.9.0, its latest, is no different) takes @vercel/oidc ^3, and every oidc 3.x pins @vercel/cli-config 0.2.0, which brings its own zod 4.1.11. This points cli-config at the app's zod, the same major. Revisit before moving zod to a new major: `$zod` would force it onto cli-config too, and nothing checks the pair. Remove it once @vercel/blob depends on @vercel/oidc 4 (whose cli-config 0.4.0 takes zod ^4.6.6).",
     "hono": "Added 2026-02-13 for a Dependabot alert on @prisma/dev's transitive hono. Nothing in the tree has declared hono since v0.8.0, so this entry currently forces nothing — kept as a floor in case it returns. Verify against the lockfile before removing.",
+    "prisma": "Added 2026-12-29 (t-1275) for Dependabot alert #215, mysql2 SQL injection when a MySQL server runs in NO_BACKSLASH_ESCAPES mode (fixed in 3.25.0). prisma 7.10.1, the last Prisma 7 release, pins mysql2 to exactly 3.24.4; the fix is in the same major. Prisma 8 (8.0.1 here) pins 3.26.1 but is held until it has settled. Sunrise runs on PostgreSQL and nothing in it connects to MySQL, so the alert is not reachable here; the override clears the alert forks inherit. Remove it on moving to Prisma 8, or once a Prisma 7 release pins mysql2 >=3.25.0; when you do, `npm ls mysql2` should show no copy at or below 3.24.6.",
     "valibot": "Added 2026-02-13 for a Dependabot alert on @prisma/dev's transitive valibot. @prisma/dev pins 1.4.2 today, which already satisfies this range, so the entry is a floor rather than a live force."
   },
   "lockfileMetadataReasons": {
