@@ -452,7 +452,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/mcp/tool-registry.ts',
-    holders: ['cachedTools', 'cachedAt'],
+    holders: ['cachedTools', 'cachedAt', 'cacheGeneration'],
     posture: 'global-config',
     why: 'McpExposedTool joined to AiCapability, both global config; the per-agent disable filter is deliberately a live query so it stays coherent with admin changes without a second cache.',
   },

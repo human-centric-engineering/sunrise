@@ -192,6 +192,30 @@ describe('POST /api/v1/admin/orchestration/mcp/keys/:id/rotate', () => {
     expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
   });
 
+  it('refuses an org admin who takes over a dead key that holds a custom scope (t-1278)', async () => {
+    // The creator can no longer use it; the admin rotating it can.
+    usable.all = false;
+    usable.ids = new Set([mockAdminUser().user.id]);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue({
+      ...EXISTING_KEY,
+      createdBy: 'someone-who-left',
+      orgId: 'install',
+      scopes: ['tools:list', 'billing:write'],
+    } as never);
+    const rotate = () => POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
+
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    expect((await rotate()).status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+
+    // A platform admin may, and only while the key is as it was judged.
+    expect((await rotate()).status).toBe(200);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      scopes: { equals: ['tools:list', 'billing:write'] },
+    });
+  });
+
   it('calls generateApiKey to create new key material', async () => {
     await POST(makeRequest(), { params: Promise.resolve({ id: VALID_ID }) });
     expect(generateApiKey).toHaveBeenCalledTimes(1);

@@ -9,14 +9,16 @@ import { Prisma } from '@prisma/client';
 import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { successResponse } from '@/lib/api/responses';
-import { NotFoundError, StaleRecordError } from '@/lib/api/errors';
+import { NotFoundError } from '@/lib/api/errors';
 import { assertCurrentVersion, requireIfMatch } from '@/lib/api/record-version';
 import { validateRequestBody } from '@/lib/api/validation';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
 import {
   assertKeyLifeAllowed,
   assertKeyScopesAllowed,
+  keyLifeUnchanged,
   keyScopesVersion,
+  staleIfMissed,
 } from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
@@ -73,16 +75,19 @@ export const PATCH = withAdminAuth<{ id: string }>(
       ...(scope !== undefined ? { scope: scope === null ? Prisma.DbNull : scope } : {}),
     };
 
+    // Anything but a rename or a revoke was judged on the key as it was read, so
+    // it is saved only while the key is still that. A revoke always goes through.
+    const judged =
+      body.scopes !== undefined || body.isActive === true || body.expiresAt !== undefined;
     const updated = await prisma.mcpApiKey
       .update({
-        // Only while the scopes are still the ones just judged.
-        where: { id, ...(body.scopes ? { scopes: { equals: existing.scopes } } : {}) },
+        where: { id, ...(judged ? keyLifeUnchanged(existing) : {}) },
         data,
         select: keySelect,
       })
       .catch((err: unknown) => {
-        const missed = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025';
-        throw missed && body.scopes ? new StaleRecordError() : err;
+        if (judged) staleIfMissed(err);
+        throw err;
       });
 
     log.info('MCP API key updated', {

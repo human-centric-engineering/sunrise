@@ -374,7 +374,12 @@ const updateApiKeyFields = z.object({
   scope: mcpKeyScopeSchema.nullable().optional(),
 });
 
-/** Update an MCP API key, its scopes excepted: an app's own route may use this. */
+/**
+ * Update an MCP API key, its scopes excepted: an app's own route may use this.
+ * One that lets a key be reactivated or its expiry changed calls
+ * `assertKeyLifeAllowed()` (`lib/orchestration/mcp/key-scopes.ts`) first, or a
+ * customer can bring back a key the platform revoked (t-1278).
+ */
 export const updateApiKeySchema = updateApiKeyFields.refine((v) => Object.keys(v).length > 0, {
   message: 'At least one field must be provided',
 });
@@ -384,7 +389,8 @@ export type UpdateApiKey = z.infer<typeof updateApiKeySchema>;
 /**
  * Update MCP API key (PATCH /api/v1/admin/orchestration/mcp/keys/:id): as
  * above, and the key's scopes, custom ones included. A route that uses it MUST
- * call `assertKeyScopesAllowed()`, as {@link createApiKeyWithCustomScopesSchema}.
+ * call `assertKeyScopesAllowed()`, as {@link createApiKeyWithCustomScopesSchema},
+ * and `assertKeyLifeAllowed()`, as {@link updateApiKeySchema}.
  */
 export const updateApiKeyWithScopesSchema = z
   .object({ ...updateApiKeyFields.shape, scopes: keyScopesOf(mcpScopeSchema).optional() })

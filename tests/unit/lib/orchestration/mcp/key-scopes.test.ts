@@ -62,6 +62,7 @@ describe('assertKeyLifeAllowed', () => {
     ['reactivates a revoked key', { ...key, isActive: false }, { isActive: true }],
     ['clears the expiry', key, { expiresAt: null }],
     ['moves the expiry later', key, { expiresAt: later }],
+    ['takes over by rotation one', key, { handedOver: true }],
   ])('refuses an org admin who %s that holds a custom scope', async (_what, existing, change) => {
     await expect(assertKeyLifeAllowed(caller, existing, change)).rejects.toThrow(/billing:write/);
 

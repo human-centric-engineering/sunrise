@@ -443,7 +443,7 @@ release process.
   - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
     one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`, with the
     key's `version` from the list as `If-Match`. Only a platform admin can give
-    a key a custom one, or reactivate or extend a key that holds one. The API
+    a key a custom one, or reactivate, extend or take over a key that holds one. The API
     Keys page has both.
   - Creating, changing or removing an exposed tool is now in the admin audit log
     (`mcp_exposed_tool.*`).
@@ -472,7 +472,8 @@ release process.
     them parses with `createApiKeyWithCustomScopesSchema` or
     `updateApiKeyWithScopesSchema` and **must** call `assertKeyScopesAllowed()`
     (`lib/orchestration/mcp/key-scopes.ts`), or customers can give themselves
-    access to a restricted tool. `ApiKeyRow` gains `version`.
+    access to a restricted tool. One that reactivates, extends or rotates a key
+    calls `assertKeyLifeAllowed()`, or they can bring back one you revoked. `ApiKeyRow` gains `version`.
 
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's

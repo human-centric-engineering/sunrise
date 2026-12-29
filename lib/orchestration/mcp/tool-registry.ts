@@ -46,6 +46,8 @@ interface ExposedTool {
 
 let cachedTools: ExposedTool[] | null = null;
 let cachedAt = 0;
+/** Bumped by a clear, so a read that began before it is not kept. */
+let cacheGeneration = 0;
 /**
  * The `mcp-system` agent's id, per org. Slugs are unique per org (§107
  * t-708), so each org can hold its own `mcp-system` and a process-wide
@@ -101,6 +103,7 @@ async function loadGlobalTools(): Promise<ExposedTool[]> {
   if (cachedTools && now - cachedAt < CACHE_TTL_MS) {
     return cachedTools;
   }
+  const generation = cacheGeneration;
 
   const rows = await prisma.mcpExposedTool.findMany({
     where: { isEnabled: true },
@@ -147,8 +150,10 @@ async function loadGlobalTools(): Promise<ExposedTool[]> {
     a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
   );
 
-  cachedTools = tools;
-  cachedAt = Date.now();
+  if (generation === cacheGeneration) {
+    cachedTools = tools;
+    cachedAt = Date.now();
+  }
   return tools;
 }
 
@@ -362,6 +367,7 @@ export function toolArgumentsAuditable(slug: string): boolean {
 export function clearMcpToolCache(): void {
   cachedTools = null;
   cachedAt = 0;
+  cacheGeneration++;
   mcpSystemAgentIdByOrg.clear();
 }
 

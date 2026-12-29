@@ -207,7 +207,12 @@ describe('PATCH /mcp/keys/:id', () => {
     expect(prisma.mcpApiKey.update).toHaveBeenCalledWith(
       expect.objectContaining({
         // Conditional: a change made since the read above misses.
-        where: { id: KEY_ID, scopes: { equals: ['tools:list'] } },
+        where: {
+          id: KEY_ID,
+          scopes: { equals: ['tools:list'] },
+          isActive: true,
+          expiresAt: null,
+        },
         data: { scopes },
       })
     );
@@ -260,6 +265,28 @@ describe('PATCH /mcp/keys/:id', () => {
     // With no scopes in the save, a miss is still a key that is gone.
     const gone = await PATCH(makePatchRequest({ name: 'New' }), makeParams(KEY_ID));
     expect(gone.status).toBe(404);
+  });
+
+  it('reactivates a key only while it is as it was judged, but always lets a revoke through (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    const missed = new Prisma.PrismaClientKnownRequestError('No record', {
+      code: 'P2025',
+      clientVersion: '7',
+    });
+    vi.mocked(prisma.mcpApiKey.update).mockRejectedValueOnce(missed);
+
+    const raced = await PATCH(makePatchRequest({ isActive: true }), makeParams(KEY_ID));
+    expect(raced.status).toBe(412);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      expiresAt: null,
+    });
+
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey({ isActive: false }) as never);
+    const revoked = await PATCH(makePatchRequest({ isActive: false }), makeParams(KEY_ID));
+    expect(revoked.status).toBe(200);
+    expect(vi.mocked(prisma.mcpApiKey.update).mock.calls[1][0].where).toEqual({ id: KEY_ID });
   });
 
   it('answers with the new version, for the next save (t-1278)', async () => {

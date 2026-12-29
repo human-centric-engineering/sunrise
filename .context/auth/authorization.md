@@ -880,7 +880,9 @@ registerAuthorizationPolicy({
   built-in ones only. If it takes custom scopes too
   (`createApiKeyWithCustomScopesSchema`), it must call
   `assertKeyScopesAllowed()`: without that, a customer can give their own key
-  the scope that opens a tool you restricted (t-1278).
+  the scope that opens a tool you restricted (t-1278). A route of yours that
+  reactivates, extends or rotates a key calls `assertKeyLifeAllowed()`, so a
+  customer cannot bring back one the platform revoked.
 
 Do not instead recognise the standing check by the shape of its
 `canAdminister` question (a `'mcp-key'` source, no resource, `tier: 'org'`).

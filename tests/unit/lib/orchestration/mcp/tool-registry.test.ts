@@ -1163,6 +1163,20 @@ describe('a tool that requires a scope (t-1278)', () => {
     expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
   });
 
+  it('does not keep a read that began before the cache was cleared', async () => {
+    let answer: (rows: unknown) => void = () => {};
+    vi.mocked(prisma.mcpExposedTool.findMany).mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)) as never
+    );
+    const early = listMcpTools(null, LACKS);
+    // The scope is set, and the save clears the cache, while that read is out.
+    clearMcpToolCache();
+    answer([makeExposedTool()]);
+    await early;
+
+    await expect(listMcpTools(null, LACKS)).resolves.toEqual([]);
+  });
+
   it('reads a scope saved with only spaces as none', async () => {
     vi.mocked(prisma.mcpExposedTool.findMany).mockResolvedValue([
       makeExposedTool({ requiresScope: '  ' }),

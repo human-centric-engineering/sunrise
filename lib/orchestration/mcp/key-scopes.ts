@@ -10,7 +10,8 @@
  * key already holds, or take it away, but not make such a key last longer than
  * it was given for ({@link assertKeyLifeAllowed}).
  */
-import { ValidationError } from '@/lib/api/errors';
+import { Prisma } from '@prisma/client';
+import { StaleRecordError, ValidationError } from '@/lib/api/errors';
 import { administersPlatform } from '@/lib/auth/admin-viewer';
 import type { AuthorizationPrincipal } from '@/lib/auth/authorization';
 import { recordVersion } from '@/lib/api/record-version';
@@ -43,28 +44,58 @@ export async function assertKeyScopesAllowed(
   );
 }
 
+/** What {@link assertKeyLifeAllowed} judges a key by. */
+interface KeyLife {
+  scopes: readonly string[];
+  isActive: boolean;
+  expiresAt: Date | null;
+}
+
+/**
+ * The key as it was judged, for the `where` of the save that follows: a revoke,
+ * a shorter expiry or a scope given in between then misses (P2025), which
+ * {@link staleIfMissed} answers as a save of something that has moved on.
+ */
+export function keyLifeUnchanged({
+  scopes,
+  isActive,
+  expiresAt,
+}: KeyLife): Prisma.McpApiKeyWhereInput {
+  return { scopes: { equals: [...scopes] }, isActive, expiresAt };
+}
+
+/** Rethrow a miss of a save made `where` {@link keyLifeUnchanged} as a 412. */
+export function staleIfMissed(err: unknown): never {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+    throw new StaleRecordError();
+  }
+  throw err;
+}
+
 /**
  * Refuse to bring back, or to give longer, a key that holds a custom scope,
  * unless the caller administers the platform: revoking the key and letting it
- * expire are how the platform takes the scope back. `scopes` is what the key
- * will hold after the save, so an admin who drops the custom ones may go on.
+ * expire are how the platform takes the scope back. A rotation that hands a
+ * key to a new person (`handedOver`) brings it back too, as it was refused
+ * while its creator could not use it. `scopes` is what the key will hold after
+ * the save, so an admin who drops the custom ones may go on.
  */
 export async function assertKeyLifeAllowed(
   principal: AuthorizationPrincipal,
-  existing: { scopes: readonly string[]; isActive: boolean; expiresAt: Date | null },
-  change: { scopes?: readonly string[]; isActive?: boolean; expiresAt?: Date | null }
+  existing: KeyLife,
+  change: Partial<KeyLife> & { handedOver?: boolean }
 ): Promise<void> {
   const revives = change.isActive === true && !existing.isActive;
   const extendsLife =
     change.expiresAt !== undefined &&
     existing.expiresAt !== null &&
     (change.expiresAt === null || change.expiresAt > existing.expiresAt);
-  if (!revives && !extendsLife) return;
+  if (!revives && !extendsLife && !change.handedOver) return;
   const custom = customMcpScopes(change.scopes ?? existing.scopes);
   if (custom.length === 0) return;
   if (await administersPlatform(principal)) return;
   throw new ValidationError(
     `Only a platform admin can reactivate or extend a key that holds a custom scope (${custom.join(', ')}).`,
-    { [revives ? 'isActive' : 'expiresAt']: ['This key holds a custom scope'] }
+    { scopes: ['Take the custom scope off the key first, or ask a platform admin'] }
   );
 }
