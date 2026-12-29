@@ -435,6 +435,20 @@ release process.
 
 ### Fixed
 
+- **Stored chat messages no longer block a change of embedding model
+  (t-1256).** `PATCH /api/v1/admin/orchestration/settings` refused a new
+  `activeEmbeddingModelId` while any message vector was stored, and an install
+  whose message vectors record no model could not start a switch either, so it
+  could not change model at all. Only document vectors now answer 409
+  `EMBEDDING_SWITCH_REQUIRED` (while a switch is running, message vectors still
+  do), as does a document the last switch left to embed while a model is in
+  use. The save removes the
+  other models' message vectors in every org, and the `embeddingBackfill` job
+  re-embeds those messages, 25 per org per run; conversation search finds fewer
+  of them until then. While messages hold vectors, a model with an inactive
+  provider or an unindexed width answers 422. Clearing the pick, and
+  `defaultModels.embeddings` with nothing picked, are refused as before. A pick
+  saved before the settings row exists is now kept.
 - **The production build fits the Docker image's default memory again
   (t-1276).** `docker build` with no `NODE_HEAP_MB` ran out of memory in Next's
   type-check, as did a plain `npm run build` at Node's default limit. A

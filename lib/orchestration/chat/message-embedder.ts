@@ -25,6 +25,7 @@ import {
   runInPrivacyScope,
   type PrivacyScope,
 } from '@/lib/orchestration/privacy/scope';
+import { runAsSystem } from '@/lib/tenancy/context';
 
 /**
  * Run `fn` in a privacy scope of its own carrying the agent whose reply is
@@ -178,6 +179,26 @@ async function clearDeferral(messageId: string): Promise<void> {
   } catch (err) {
     logger.warn('Failed to clear a message embedding deferral', {
       messageId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * After a new embedding model is saved: let the backfill try every reply at
+ * once, whatever wait it earned failing under the old model (up to a week), as
+ * `embeddings:reset` does. Best effort: the model has changed either way.
+ */
+export async function forgetMessageEmbeddingFailures(): Promise<void> {
+  try {
+    await runAsSystem('embedding model picked: retry every org’s failed replies now', () =>
+      prisma.aiMessage.updateMany({
+        where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
+        data: { embeddingRetryAt: null, embeddingFailures: 0 },
+      })
+    );
+  } catch (err) {
+    logger.warn('Replies that failed to embed keep their wait after the model change', {
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -351,6 +372,13 @@ async function generateAndStoreEmbedding(
   // Truncate very long messages to save embedding costs
   const truncated = content.length > 8000 ? content.slice(0, 8000) : content;
 
+  // Read before embedding: a pick changed while this embeds makes the vector
+  // one no search would read, and the change has already removed its kind.
+  const settings = await prisma.aiOrchestrationSettings.findUnique({
+    where: { slug: 'global' },
+    select: { activeEmbeddingModelId: true },
+  });
+
   // Both ids are real rows when the chat handler supplies them; the backfill
   // path has neither in scope and passes nothing, which is the other safe
   // value. Never a placeholder — these are foreign keys (#654).
@@ -366,15 +394,22 @@ async function generateAndStoreEmbedding(
   // so the row's org comes from its parent message — always the same org,
   // and at TENANCY_MODE=multi the subselect sees only the current org's
   // message, so WITH CHECK holds (§107).
-  await prisma.$executeRawUnsafe(
+  //
+  // Stored only while the pick is still the one read above (t-1256). The share
+  // lock makes a save of another pick wait for this row, or this wait for the
+  // save, so the save's clean-up never misses it.
+  const stored = await prisma.$executeRawUnsafe(
     `INSERT INTO ai_message_embedding (
        id, "messageId", embedding,
        "embeddingModel", "embeddingProvider", "embeddingDimension", "orgId"
      )
-     VALUES (
-       gen_random_uuid(), $1, $2::vector, $3, $4, $5,
+     SELECT
+       gen_random_uuid(), $1::text, $2::vector, $3::text, $4::text, $5::int,
        (SELECT "orgId" FROM ai_message WHERE id = $1)
-     )
+     WHERE (
+       SELECT "activeEmbeddingModelId" FROM ai_orchestration_settings
+       WHERE slug = 'global' FOR SHARE
+     ) IS NOT DISTINCT FROM $6::text
      ON CONFLICT ("messageId") DO UPDATE
        SET embedding = $2::vector,
            "embeddingModel" = $3,
@@ -384,8 +419,16 @@ async function generateAndStoreEmbedding(
     embeddingStr,
     model,
     provider,
-    dimensions
+    dimensions,
+    settings?.activeEmbeddingModelId ?? null
   );
+  if (stored === 0) {
+    // The backfill embeds it with the new pick.
+    logger.info('Message embedding not stored: the embedding model changed meanwhile', {
+      messageId,
+    });
+    return;
+  }
 
   logger.debug('Message embedding stored', { messageId });
 }

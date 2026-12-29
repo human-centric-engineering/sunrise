@@ -39,11 +39,13 @@ import { PrivacyRefusedError } from '@/lib/orchestration/llm/privacy-stage';
 import {
   queueMessageEmbedding,
   backfillMissingEmbeddings,
+  forgetMessageEmbeddingFailures,
   removeSwitchedOutMessageEmbeddings,
   OLD_MESSAGE_EMBEDDINGS_PER_RUN,
   EMBEDDING_RETRY_MAX_MS,
   embeddingRetryDelayMs,
 } from '@/lib/orchestration/chat/message-embedder';
+import { getTenantContext } from '@/lib/tenancy/context';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────
 
@@ -145,7 +147,8 @@ describe('queueMessageEmbedding', () => {
         expect.stringContaining('['),
         FAKE_EMBED_RESULT.model,
         FAKE_EMBED_RESULT.provider,
-        FAKE_EMBED_RESULT.dimensions
+        FAKE_EMBED_RESULT.dimensions,
+        null
       );
       // A raw INSERT is the one create the tenancy chokepoint cannot stamp:
       // the embedding's org is its message's, read in the same statement (§107).
@@ -246,9 +249,37 @@ describe('queueMessageEmbedding', () => {
         expect.anything(),
         expect.anything(),
         expect.anything(),
-        expect.anything()
+        expect.anything(),
+        null
       );
     });
+  });
+
+  it('stores only while the pick is the one read before embedding (t-1256)', async () => {
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValueOnce({
+      activeEmbeddingModelId: 'pm_old',
+    } as never);
+    // The database answers 0 rows: another pick was saved while this embedded.
+    vi.mocked(prisma.$executeRawUnsafe).mockResolvedValueOnce(0);
+
+    queueMessageEmbedding('msg-6', 'A reply embedded as the model changes');
+
+    await vi.waitFor(() =>
+      expect(logger.info).toHaveBeenCalledWith(
+        'Message embedding not stored: the embedding model changed meanwhile',
+        { messageId: 'msg-6' }
+      )
+    );
+    const [sql, ...params] = vi.mocked(prisma.$executeRawUnsafe).mock.calls[0];
+    expect(sql).toMatch(
+      /"activeEmbeddingModelId" FROM ai_orchestration_settings\s+WHERE slug = 'global' FOR SHARE\s+\) IS NOT DISTINCT FROM \$6::text/
+    );
+    expect(params[5]).toBe('pm_old');
+    const [readAt] = vi.mocked(prisma.aiOrchestrationSettings.findUnique).mock.invocationCallOrder;
+    const [embeddedAt] = vi.mocked(embedText).mock.invocationCallOrder;
+    expect(readAt).toBeLessThan(embeddedAt);
+    // Not a failure: the next backfill run takes it up at once.
+    expect(prisma.aiMessage.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -1016,5 +1047,30 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     vi.mocked(prisma.aiMessageEmbedding.deleteMany).mockResolvedValue({ count: 2 });
 
     expect(await removeSwitchedOutMessageEmbeddings()).toBe(2);
+  });
+});
+
+describe('forgetMessageEmbeddingFailures', () => {
+  it('clears the wait of every reply that failed, in every org', async () => {
+    let scope: unknown;
+    vi.mocked(prisma.aiMessage.updateMany).mockImplementation((async () => {
+      scope = getTenantContext()?.source;
+      return { count: 2 };
+    }) as never);
+
+    await forgetMessageEmbeddingFailures();
+
+    expect(scope).toBe('system');
+    expect(prisma.aiMessage.updateMany).toHaveBeenCalledWith({
+      where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
+      data: { embeddingRetryAt: null, embeddingFailures: 0 },
+    });
+  });
+
+  it('does not fail a save that has gone through', async () => {
+    vi.mocked(prisma.aiMessage.updateMany).mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(forgetMessageEmbeddingFailures()).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { error: 'connection lost' });
   });
 });
