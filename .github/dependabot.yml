@@ -92,6 +92,18 @@ updates:
       # that migration is planned.
       - dependency-name: '@anthropic-ai/sdk'
         versions: ['>=1']
+      # Each stripe release accepts only its own Stripe API version, and
+      # lib/billing/providers/stripe.ts pins that version on purpose
+      # (STRIPE_API_VERSION), so a bump inside the weekly group fails
+      # type-check and holds back everything grouped with it. Upgrade it by
+      # hand together with STRIPE_API_VERSION, after reading Stripe's changes;
+      # see .context/billing/billing.md. `update-types` and not `versions`, so
+      # security updates still come through.
+      - dependency-name: 'stripe'
+        update-types:
+          - 'version-update:semver-major'
+          - 'version-update:semver-minor'
+          - 'version-update:semver-patch'
       # OpenTelemetry JS 3.x restructures the SDK family (sdk-trace-base is
       # removed in favour of sdk-trace), and every 2.x SDK package caps its
       # @opentelemetry/api peer at <1.10.0. That one deduped API copy is what
