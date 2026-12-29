@@ -6,12 +6,12 @@
  * words are the "Main" board's. After a switch the "After" notice sits above
  * it (`AfterNotice`).
  *
- * Picking a model asks for the estimate once. While nothing is stored with an
- * embedding model (`current` is null, or the estimate counts no chunk) there
- * is nothing to re-embed, so the model is set on the settings directly: a new
- * install picks its model with no switch. If the settings still refuse
- * (message vectors stored with no chunk), the refusal shows and the card
- * offers the switch instead.
+ * Picking a model asks for the estimate once. While no document is stored
+ * (`current` is null, or the estimate counts no chunk) there is nothing for a
+ * switch to re-embed, so the model is set on the settings directly; stored
+ * message vectors do not stop it (t-1256). If the settings still refuse (a
+ * document was embedded since the estimate, say), the refusal shows and the
+ * card offers the switch instead.
  */
 
 import * as React from 'react';

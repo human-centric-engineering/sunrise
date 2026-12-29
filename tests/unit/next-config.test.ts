@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { frameDenySource, frameablePrefixes } from '@/lib/security/frame-deny-source.cjs';
 import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match';
@@ -27,6 +28,37 @@ async function loadConfig(env: Record<string, string | undefined>) {
   const mod = await import('@/next.config.js');
   return (mod.default ?? mod) as { allowedDevOrigins: string[] };
 }
+
+describe('next.config type-check scope (t-1276)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function tsconfigPath(nodeEnv: string) {
+    vi.stubEnv('NODE_ENV', nodeEnv);
+    const mod = await import('@/next.config.js');
+    return ((mod.default ?? mod) as { typescript: { tsconfigPath: string } }).typescript
+      .tsconfigPath;
+  }
+
+  it('leaves the tests out of a production build only', async () => {
+    expect(await tsconfigPath('production')).toBe('tsconfig.build.json');
+    vi.resetModules();
+    expect(await tsconfigPath('development')).toBe('tsconfig.json');
+  });
+
+  // TypeScript replaces an inherited `exclude` rather than adding to it, so a
+  // folder excluded in tsconfig.json has to be named in tsconfig.build.json too.
+  it('leaves out what tsconfig.json leaves out, plus the tests, and changes nothing else', () => {
+    const base = JSON.parse(readFileSync('tsconfig.json', 'utf8')) as { exclude: string[] };
+    const build: unknown = JSON.parse(readFileSync('tsconfig.build.json', 'utf8'));
+    expect(build).toEqual({ extends: './tsconfig.json', exclude: [...base.exclude, 'tests'] });
+  });
+});
 
 describe('next.config allowedDevOrigins', () => {
   const saved = {

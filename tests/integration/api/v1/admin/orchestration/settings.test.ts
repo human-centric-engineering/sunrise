@@ -23,7 +23,15 @@ import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
+import { forgetMessageEmbeddingFailures } from '@/lib/orchestration/chat/message-embedder';
+import {
+  clearMessageVectorsAhead,
+  planDirectEmbeddingChange,
+  removeOtherModelsMessageVectors,
+} from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
 import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import { getTenantContext } from '@/lib/tenancy/context';
+import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import {
   mockAdminUser,
   mockAuthenticatedUser,
@@ -101,6 +109,17 @@ vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => (
 // route does with the answer. Allowed unless a test says otherwise.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
   refusedEmbeddingModelChange: vi.fn(async () => null),
+}));
+
+// What a pick takes out of the message vectors (t-1256) is proved in
+// embedding-switch/direct-change.test.ts; here only what the route does with it.
+vi.mock('@/lib/orchestration/knowledge/embedding-switch/direct-change', () => ({
+  planDirectEmbeddingChange: vi.fn(async () => null),
+  clearMessageVectorsAhead: vi.fn(async () => undefined),
+  removeOtherModelsMessageVectors: vi.fn(async () => 0),
+}));
+vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
+  forgetMessageEmbeddingFailures: vi.fn(async () => undefined),
 }));
 
 // Whether a model can be the model for confidential messages (§130 t-1038)
@@ -929,8 +948,75 @@ describe('Admin Orchestration — /settings', () => {
           switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
         });
         expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+        expect(vi.mocked(planDirectEmbeddingChange)).not.toHaveBeenCalled();
       }
     );
+
+    describe('a pick over stored message vectors (t-1256)', () => {
+      const change = { modelId: 'new', dimensions: 768 };
+
+      it('removes the old vectors in the save’s transaction, for every org, after the pick', async () => {
+        vi.mocked(planDirectEmbeddingChange).mockResolvedValueOnce(change);
+        let scope: unknown;
+        vi.mocked(removeOtherModelsMessageVectors).mockImplementationOnce(async () => {
+          scope = getTenantContext()?.source;
+          return 3;
+        });
+
+        const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+        expect(res.status).toBe(200);
+        expect(vi.mocked(planDirectEmbeddingChange)).toHaveBeenCalledWith('cm_embed_new');
+        expect(vi.mocked(removeOtherModelsMessageVectors)).toHaveBeenCalledWith(
+          expect.anything(),
+          change
+        );
+        expect(scope).toBe('system');
+        // The pick first: its row lock is what a reply being stored waits on.
+        const [savedAt] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.invocationCallOrder;
+        const [removedAt] = vi.mocked(removeOtherModelsMessageVectors).mock.invocationCallOrder;
+        expect(savedAt).toBeLessThan(removedAt);
+        // The bulk before the save, the replies' waits after it.
+        const [aheadAt] = vi.mocked(clearMessageVectorsAhead).mock.invocationCallOrder;
+        const [forgotAt] = vi.mocked(forgetMessageEmbeddingFailures).mock.invocationCallOrder;
+        expect(aheadAt).toBeLessThan(savedAt);
+        expect(removedAt).toBeLessThan(forgotAt);
+      });
+
+      it('removes nothing for a save that changes no model', async () => {
+        const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+        expect(res.status).toBe(200);
+        expect(vi.mocked(removeOtherModelsMessageVectors)).not.toHaveBeenCalled();
+        expect(vi.mocked(clearMessageVectorsAhead)).not.toHaveBeenCalled();
+        expect(vi.mocked(forgetMessageEmbeddingFailures)).not.toHaveBeenCalled();
+      });
+
+      it('writes the pick when the save makes the settings row', async () => {
+        await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+
+        expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: expect.objectContaining({
+              activeEmbeddingModel: { connect: { id: 'cm_embed_new' } },
+            }),
+          })
+        );
+      });
+
+      it('answers a model that cannot be used with its refusal, and saves nothing', async () => {
+        vi.mocked(planDirectEmbeddingChange).mockRejectedValueOnce(
+          new EmbeddingSwitchError('EMBEDDING_WIDTH_NOT_INDEXED', 'No index serves 3072.')
+        );
+
+        const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
+        const body = await parseJson<{ error: { code: string } }>(res);
+
+        expect(res.status).toBe(422);
+        expect(body.error.code).toBe('EMBEDDING_WIDTH_NOT_INDEXED');
+        expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+      });
+    });
 
     it('asks the guard with the pick and the embeddings slot the save carries', async () => {
       const res = await PATCH(makePatch({ activeEmbeddingModelId: 'cm_embed_new' }));
@@ -1656,6 +1742,33 @@ describe('Admin Orchestration — /settings', () => {
       expect(body.error.code).toBe('STALE_RECORD');
       expect(prisma.aiOrchestrationSettings.upsert).not.toHaveBeenCalled();
       expect(vi.mocked(invalidateSettingsCache)).not.toHaveBeenCalled();
+    });
+
+    it('clears no message vector for a stale form that also picks an embedding model (t-1256)', async () => {
+      vi.mocked(planDirectEmbeddingChange).mockResolvedValueOnce({
+        modelId: 'new',
+        dimensions: 768,
+      });
+      vi.mocked(prisma.aiProviderModel.findUnique).mockResolvedValueOnce({
+        id: 'cm_embed_new',
+        isActive: true,
+        capabilities: ['embedding'],
+        dimensions: 768,
+      } as never);
+      const loadedWithJane = {
+        emailAddresses: ['ops@example.com', 'jane@example.com'],
+        notifyOnPriority: 'all',
+      };
+
+      const res = await PATCH(
+        makePatch(
+          { escalationConfig: loadedWithJane, activeEmbeddingModelId: 'cm_embed_new' },
+          escalationVersion(loadedWithJane)
+        )
+      );
+
+      expect(res.status).toBe(412);
+      expect(vi.mocked(clearMessageVectorsAhead)).not.toHaveBeenCalled();
     });
 
     it('locks the row before reading the version it checks', async () => {
