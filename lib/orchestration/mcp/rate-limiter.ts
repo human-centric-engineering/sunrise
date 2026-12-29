@@ -2,7 +2,8 @@
  * MCP Rate Limiter
  *
  * Per-key rate limiting wrapping the existing createRateLimiter utility.
- * Lazily creates per-key instances keyed by apiKeyId.
+ * Lazily creates per-key instances keyed by apiKeyId, or by apiKeyId and tool
+ * slug for a tool's own limit (t-1278).
  *
  * Platform-agnostic: no Next.js imports.
  */

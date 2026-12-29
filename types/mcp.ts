@@ -254,6 +254,11 @@ export type McpScope = (typeof McpScope)[keyof typeof McpScope];
 
 export const ALL_MCP_SCOPES: McpScope[] = Object.values(McpScope);
 
+/** The scopes in a list that are not built in: the names an exposed tool's `requiresScope` can ask for. */
+export function customMcpScopes(scopes: readonly string[]): string[] {
+  return scopes.filter((scope) => !ALL_MCP_SCOPES.some((builtIn) => builtIn === scope));
+}
+
 // ============================================================================
 // MCP Resource Types
 // ============================================================================

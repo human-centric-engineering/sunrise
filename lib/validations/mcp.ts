@@ -12,7 +12,7 @@ import {
   queryBooleanSchema,
   capabilityScopeSchema,
 } from '@/lib/validations/common';
-import { McpScope, ALL_MCP_SCOPES } from '@/types/mcp';
+import { ALL_MCP_SCOPES } from '@/types/mcp';
 
 // ============================================================================
 // Shared
@@ -34,18 +34,38 @@ export const mcpToolNameSchema = z
     'Tool name must start with a lowercase letter and contain only lowercase letters, digits, and underscores'
   );
 
-const mcpScopeSchema = z.enum([
-  McpScope.TOOLS_LIST,
-  McpScope.TOOLS_EXECUTE,
-  McpScope.RESOURCES_READ,
-  McpScope.PROMPTS_READ,
-]);
+/** One scope token as OAuth 2 spells it: printable ASCII with no space, `"` or `\`. */
+const SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
+const SCOPE_TOKEN_MESSAGE = 'A scope is one word: letters, digits and symbols such as : - _ .';
+
+/**
+ * A scope an MCP key can hold: one of the built-in four, or a custom one that
+ * an exposed tool's `requiresScope` asks for (t-1278). Any well-formed name
+ * parses; who may give a key a custom one is `assertKeyScopesAllowed`'s to say.
+ */
+const mcpScopeSchema = z.string().trim().min(1).max(100).regex(SCOPE_TOKEN, SCOPE_TOKEN_MESSAGE);
+
+const mcpKeyScopesSchema = z
+  .array(mcpScopeSchema)
+  .min(1, 'At least one scope is required')
+  .max(50, 'At most 50 scopes')
+  .refine((arr) => new Set(arr).size === arr.length, 'Duplicate scopes are not allowed');
+
+/** The scope a tool asks for: a name a key can hold, or none (`null`, or left blank). */
+const requiresScopeSchema = z
+  .string()
+  .trim()
+  .max(100)
+  .refine((v) => v === '' || SCOPE_TOKEN.test(v), SCOPE_TOKEN_MESSAGE)
+  .transform((v) => (v === '' ? null : v))
+  .nullable()
+  .optional();
 
 /**
  * Application-level scope carrier stored on an MCP key (`McpApiKey.scope`).
  * The shared `capabilityScopeSchema` contract (flat string→string map mirroring
  * `CapabilityContext.scope`), aliased for MCP call sites. Distinct from
- * `mcpScopeSchema` above (the coarse protocol-scope enum). Validates the
+ * `mcpScopeSchema` above (the names a key is allowed by). Validates the
  * admin-supplied value on create/update and re-validates the persisted JSON
  * column when read back at auth time — the stored value is never trusted raw.
  */
@@ -110,7 +130,7 @@ export const createExposedToolSchema = z.object({
   customName: mcpToolNameSchema.nullable().optional(),
   customDescription: z.string().trim().max(5000).nullable().optional(),
   rateLimitPerKey: z.number().int().min(1).max(10000).nullable().optional(),
-  requiresScope: z.string().max(100).nullable().optional(),
+  requiresScope: requiresScopeSchema,
   ...toolAnnotationFields,
 });
 
@@ -125,7 +145,7 @@ export const updateExposedToolSchema = z
     customName: mcpToolNameSchema.nullable().optional(),
     customDescription: z.string().trim().max(5000).nullable().optional(),
     rateLimitPerKey: z.number().int().min(1).max(10000).nullable().optional(),
-    requiresScope: z.string().max(100).nullable().optional(),
+    requiresScope: requiresScopeSchema,
     ...toolAnnotationFields,
   })
   .refine((v) => Object.keys(v).length > 0, {
@@ -313,10 +333,7 @@ export type ListPromptsQuery = z.infer<typeof listPromptsQuerySchema>;
  */
 export const createApiKeySchema = z.object({
   name: z.string().trim().min(1).max(100),
-  scopes: z
-    .array(mcpScopeSchema)
-    .min(1, 'At least one scope is required')
-    .refine((arr) => new Set(arr).size === arr.length, 'Duplicate scopes are not allowed'),
+  scopes: mcpKeyScopesSchema,
   expiresAt: z.coerce
     .date()
     .min(new Date(), 'Expiration must be in the future')
@@ -334,6 +351,7 @@ export type CreateApiKey = z.infer<typeof createApiKeySchema>;
 export const updateApiKeySchema = z
   .object({
     name: z.string().trim().min(1).max(100).optional(),
+    scopes: mcpKeyScopesSchema.optional(),
     isActive: z.boolean().optional(),
     expiresAt: z.coerce.date().nullable().optional(),
     rateLimitOverride: z.number().int().min(1).max(10000).nullable().optional(),

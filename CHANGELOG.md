@@ -435,6 +435,34 @@ release process.
 
 ### Fixed
 
+- **An MCP tool's required scope and per-key rate limit are now enforced
+  (t-1278, #1556).** Both could be set on an exposed tool and neither did
+  anything. A key without the tool's `requiresScope` no longer sees the tool in
+  `tools/list`, and calling it answers as for a tool that does not exist. Past
+  `rateLimitPerKey` calls a minute, that key gets `-32004` for that tool alone.
+  - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
+    one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`. Only a
+    platform admin can give a key a custom one. The API Keys page has both.
+  - **What a fork checks before upgrading:** a tool that already has a required
+    scope **stops working for every key until you give the keys that scope**,
+    because no key could hold one before. A tool that has a limit starts
+    refusing calls past it. This lists both:
+
+    ```sql
+    SELECT c.slug, t."requiresScope", t."rateLimitPerKey"
+    FROM mcp_exposed_tool t JOIN ai_capability c ON c.id = t."capabilityId"
+    WHERE t."isEnabled"
+      AND (trim(t."requiresScope") <> '' OR t."rateLimitPerKey" IS NOT NULL);
+    ```
+
+    Give the scope to its keys on the API Keys page after the upgrade, or clear
+    it from the tool before. A scope with a space in it has to be renamed on the
+    tool, since a key cannot hold one.
+  - **What a fork's code checks:** `callMcpTool()` and `listMcpTools()` take the
+    key's `scopes`, and leave out tools that require one when given none. An app
+    with its own route for making keys calls `assertKeyScopesAllowed()`
+    (`lib/orchestration/mcp/key-scopes.ts`) to keep the same rule.
+
 - **Retention keeps a conversation that is still in use (t-1277, #1547).** An
   agent's `retentionDays` was measured from the last change to the conversation's
   own row, which a new message does not make, so a chat in daily use could be

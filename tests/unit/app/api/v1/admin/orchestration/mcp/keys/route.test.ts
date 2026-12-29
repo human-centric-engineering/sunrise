@@ -39,6 +39,12 @@ vi.mock('@/lib/db/client', () => ({
   },
 }));
 
+// Whether the caller is the platform; an org admin where a test says not.
+vi.mock('@/lib/auth/admin-viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/admin-viewer')>()),
+  administersPlatform: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('@/lib/security/ip', () => ({
   getClientIP: vi.fn(() => '127.0.0.1'),
 }));
@@ -66,6 +72,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 // ─── Imports ─────────────────────────────────────────────────────────────────
 
 import { auth } from '@/lib/auth/config';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
 import { generateApiKey } from '@/lib/orchestration/mcp';
 import { mcpKeyUserStanding } from '@/lib/orchestration/mcp/auth';
@@ -231,6 +238,25 @@ describe('POST /mcp/keys', () => {
     const body = await parseJson<{ data: { plaintext: string; id: string } }>(response);
     expect(body.data.plaintext).toBe('mcp_secret_abc123');
     expect(body.data.id).toBe(KEY_ID);
+  });
+
+  it('creates a key with a custom scope for a platform admin, and refuses anyone else (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(generateApiKey).mockReturnValue({ plaintext: 'p', hash: 'h', prefix: 'x' });
+    vi.mocked(prisma.mcpApiKey.create).mockResolvedValue(makeApiKey() as never);
+    const body = { name: 'Billing', scopes: ['tools:execute', 'billing:write'] };
+
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    const refused = await POST(makePostRequest(body));
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('billing:write');
+    expect(prisma.mcpApiKey.create).not.toHaveBeenCalled();
+
+    const created = await POST(makePostRequest(body));
+    expect(created.status).toBe(201);
+    expect(prisma.mcpApiKey.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ scopes: body.scopes }) })
+    );
   });
 
   it('binds the org the request acts in and returns it — the key outlives its creator, not its org (§106, t-673)', async () => {

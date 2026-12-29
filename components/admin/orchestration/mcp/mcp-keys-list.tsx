@@ -20,7 +20,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -48,30 +47,31 @@ import { API } from '@/lib/api/endpoints';
 import { logger } from '@/lib/logging';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
 import { useCommittedDialog } from '@/lib/hooks/use-committed-dialog';
-import { McpScope, ALL_MCP_SCOPES } from '@/types/mcp';
+import {
+  KeyScopeFields,
+  draftOfScopes,
+  scopesOfDraft,
+  type KeyScopeDraft,
+} from '@/components/admin/orchestration/mcp/key-scope-fields';
+import { McpScope } from '@/types/mcp';
 import { apiKeyRowSchema, type ApiKeyRow } from '@/lib/validations/mcp';
 import { z } from 'zod';
 import { TableCard } from '@/components/admin/page-parts/table-card';
 
 interface McpKeysListProps {
   initialKeys: ApiKeyRow[];
+  /** Whether the viewer administers the platform: only they may give a key a custom scope. */
+  canSetCustomScopes?: boolean;
 }
 
-const SCOPE_LABELS: Record<string, string> = {
-  [McpScope.TOOLS_LIST]: 'List Tools',
-  [McpScope.TOOLS_EXECUTE]: 'Execute Tools',
-  [McpScope.RESOURCES_READ]: 'Read Resources',
-  [McpScope.PROMPTS_READ]: 'Read Prompts',
-};
+/** What a new key starts with: enough to use the server's tools. */
+const DEFAULT_SCOPES = draftOfScopes([McpScope.TOOLS_LIST, McpScope.TOOLS_EXECUTE]);
 
-export function McpKeysList({ initialKeys }: McpKeysListProps) {
+export function McpKeysList({ initialKeys, canSetCustomScopes = false }: McpKeysListProps) {
   const [keys, setKeys] = useState(initialKeys);
   const [creating, setCreating] = useState(false);
   const [newKeyName, setNewKeyName] = useState('');
-  const [newKeyScopes, setNewKeyScopes] = useState<string[]>([
-    McpScope.TOOLS_LIST,
-    McpScope.TOOLS_EXECUTE,
-  ]);
+  const [newKeyScopes, setNewKeyScopes] = useState<KeyScopeDraft>(DEFAULT_SCOPES);
   const [newKeyExpiry, setNewKeyExpiry] = useState('');
   const [newKeyRateLimit, setNewKeyRateLimit] = useState('');
   const [showPlaintext, setShowPlaintext] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
     keyId: string;
     plaintext: string;
   } | null>(null);
-  // Create and revoke fail inside their dialogs; a row's Rotate above the table.
+  // Create, edit and revoke fail inside their dialogs; a row's Rotate above the table.
   const createFailure = useSaveFailure({
     fallback: 'Could not create the API key. Try again.',
     fields: NO_SERVER_FIELDS,
@@ -90,6 +90,13 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
   const [revoking, setRevoking] = useState(false);
   const revokeFailure = useSaveFailure({
     fallback: 'Could not revoke the key. Try again.',
+    fields: NO_SERVER_FIELDS,
+  });
+  const [editingKey, setEditingKey] = useState<ApiKeyRow | null>(null);
+  const [editScopes, setEditScopes] = useState<KeyScopeDraft>(DEFAULT_SCOPES);
+  const [savingScopes, setSavingScopes] = useState(false);
+  const scopesFailure = useSaveFailure({
+    fallback: 'Could not save the scopes. Try again.',
     fields: NO_SERVER_FIELDS,
   });
   const listFailure = useSaveFailure({
@@ -114,13 +121,14 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
   }
 
   async function handleCreate() {
-    if (!newKeyName.trim() || newKeyScopes.length === 0) return;
+    const scopes = scopesOfDraft(newKeyScopes);
+    if (!newKeyName.trim() || scopes.length === 0) return;
     setCreating(true);
     createFailure.clear();
     try {
       const body: Record<string, unknown> = {
         name: newKeyName.trim(),
-        scopes: newKeyScopes,
+        scopes,
       };
       if (newKeyExpiry) body.expiresAt = newKeyExpiry;
       if (newKeyRateLimit) body.rateLimitOverride = parseInt(newKeyRateLimit, 10);
@@ -130,7 +138,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
       });
       setShowPlaintext(data.plaintext);
       setNewKeyName('');
-      setNewKeyScopes([McpScope.TOOLS_LIST, McpScope.TOOLS_EXECUTE]);
+      setNewKeyScopes(DEFAULT_SCOPES);
       setNewKeyExpiry('');
       setNewKeyRateLimit('');
     } catch (err) {
@@ -142,6 +150,23 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
     }
     // Full row data for the new key.
     await refreshKeys();
+  }
+
+  async function handleSaveScopes() {
+    if (!editingKey) return;
+    const { id } = editingKey;
+    const scopes = scopesOfDraft(editScopes);
+    setSavingScopes(true);
+    scopesFailure.clear();
+    try {
+      await apiClient.patch(API.ADMIN.ORCHESTRATION.mcpKeyById(id), { body: { scopes } });
+      setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, scopes } : k)));
+      setEditingKey(null);
+    } catch (err) {
+      scopesFailure.report(err);
+    } finally {
+      setSavingScopes(false);
+    }
   }
 
   async function handleRevoke(keyId: string) {
@@ -179,12 +204,6 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
     await refreshKeys();
   }
 
-  function toggleScope(scope: string) {
-    setNewKeyScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
-    );
-  }
-
   function isExpired(expiresAt: string | null): boolean {
     if (!expiresAt) return false;
     return new Date(expiresAt) < new Date();
@@ -201,6 +220,12 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
       setShowPlaintext(null);
     },
     clear: createFailure.clear,
+  });
+  const scopesDialog = useCommittedDialog({
+    open: editingKey !== null,
+    pending: savingScopes,
+    onClose: () => setEditingKey(null),
+    clear: scopesFailure.clear,
   });
   // One revoke dialog is open at a time (each row's trigger sets its id).
   const revokeDialog = useCommittedDialog({
@@ -239,6 +264,30 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
               Copy to Clipboard
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit scopes dialog */}
+      <Dialog open={editingKey !== null} onOpenChange={scopesDialog.onOpenChange}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit scopes of {editingKey?.name}</DialogTitle>
+          </DialogHeader>
+          <KeyScopeFields
+            idPrefix="edit-scope"
+            draft={editScopes}
+            onChange={setEditScopes}
+            canSetCustomScopes={canSetCustomScopes}
+          />
+          <SaveError failure={scopesFailure.failure} />
+          <DialogFooter>
+            <Button
+              {...scopesDialog.actionProps({ disabled: scopesOfDraft(editScopes).length === 0 })}
+              onClick={(e) => scopesDialog.confirm(e, handleSaveScopes)}
+            >
+              {savingScopes ? 'Saving...' : 'Save Scopes'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -286,33 +335,12 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
                 />
               </div>
 
-              <div>
-                <Label>
-                  Scopes
-                  <FieldHelp title="Key Scopes">
-                    Controls what this API key can do. Start with the minimum scopes needed.
-                    <code className="text-xs">tools:execute</code> allows calling tools.
-                    <code className="text-xs">tools:list</code> allows listing available tools.
-                  </FieldHelp>
-                </Label>
-                <div className="mt-2 space-y-2">
-                  {ALL_MCP_SCOPES.map((scope) => (
-                    <div key={scope} className="flex items-center gap-2">
-                      <Checkbox
-                        id={`scope-${scope}`}
-                        checked={newKeyScopes.includes(scope)}
-                        onCheckedChange={() => toggleScope(scope)}
-                      />
-                      <Label htmlFor={`scope-${scope}`} className="text-sm font-normal">
-                        <code className="text-xs">{scope}</code>
-                        <span className="text-muted-foreground ml-2 text-xs">
-                          {SCOPE_LABELS[scope]}
-                        </span>
-                      </Label>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <KeyScopeFields
+                idPrefix="scope"
+                draft={newKeyScopes}
+                onChange={setNewKeyScopes}
+                canSetCustomScopes={canSetCustomScopes}
+              />
 
               <div>
                 <Label htmlFor="key-expiry">
@@ -357,7 +385,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
             {!showPlaintext && (
               <Button
                 {...createDialog.actionProps({
-                  disabled: !newKeyName.trim() || newKeyScopes.length === 0,
+                  disabled: !newKeyName.trim() || scopesOfDraft(newKeyScopes).length === 0,
                 })}
                 onClick={(e) => createDialog.confirm(e, handleCreate)}
               >
@@ -386,7 +414,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
                 </Tip>
               </TableHead>
               <TableHead>
-                <Tip label="Permissions granted to this key (e.g. tools:execute, resources:read)">
+                <Tip label="Permissions granted to this key (e.g. tools:execute, resources:read, or a tool's own scope)">
                   <span>Scopes</span>
                 </Tip>
               </TableHead>
@@ -415,7 +443,7 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
                   <span>Created</span>
                 </Tip>
               </TableHead>
-              <TableHead className="w-[140px]" />
+              <TableHead className="w-[200px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -471,6 +499,18 @@ export function McpKeysList({ initialKeys }: McpKeysListProps) {
                       <div className="flex gap-1">
                         {key.isActive && (
                           <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                scopesFailure.clear();
+                                setEditScopes(draftOfScopes(key.scopes));
+                                setEditingKey(key);
+                              }}
+                              className="text-xs"
+                            >
+                              Scopes
+                            </Button>
                             <Button
                               variant="ghost"
                               size="sm"

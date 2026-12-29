@@ -271,11 +271,20 @@ describe('createApiKeySchema', () => {
     expect(createApiKeySchema.safeParse({ name: 'Key', scopes: [] }).success).toBe(false);
   });
 
-  it('rejects invalid scope value', () => {
-    expect(createApiKeySchema.safeParse({ name: 'Key', scopes: ['invalid:scope'] }).success).toBe(
-      false
-    );
+  it('accepts a custom scope beside a built-in one (t-1278)', () => {
+    const parsed = createApiKeySchema.parse({
+      name: 'Key',
+      scopes: ['tools:list', 'billing:write'],
+    });
+    expect(parsed.scopes).toEqual(['tools:list', 'billing:write']);
   });
+
+  it.each(['', 'two words', 'quo"te', 'back\\slash', 'caf\u00e9', 'a'.repeat(101)])(
+    'rejects %j as a scope name',
+    (scope) => {
+      expect(createApiKeySchema.safeParse({ name: 'Key', scopes: [scope] }).success).toBe(false);
+    }
+  );
 
   it('rejects duplicate scopes', () => {
     expect(
@@ -306,7 +315,35 @@ describe('createApiKeySchema', () => {
 // updateApiKeySchema
 // ---------------------------------------------------------------------------
 
+describe("a tool's requiresScope (t-1278)", () => {
+  it.each([
+    [' billing:write ', 'billing:write'],
+    ['', null],
+    ['  ', null],
+    [null, null],
+  ])('saves %j as %j', (sent, saved) => {
+    expect(updateExposedToolSchema.parse({ requiresScope: sent }).requiresScope).toBe(saved);
+  });
+
+  it('refuses a name no key could hold', () => {
+    expect(updateExposedToolSchema.safeParse({ requiresScope: 'two words' }).success).toBe(false);
+  });
+
+  it('is left alone by an update that does not name it', () => {
+    expect(updateExposedToolSchema.parse({ isEnabled: true })).not.toHaveProperty('requiresScope');
+  });
+});
+
 describe('updateApiKeySchema', () => {
+  it('takes new scopes under the rules a create has (t-1278)', () => {
+    expect(updateApiKeySchema.parse({ scopes: ['tools:list', 'billing:write'] }).scopes).toEqual([
+      'tools:list',
+      'billing:write',
+    ]);
+    expect(updateApiKeySchema.safeParse({ scopes: [] }).success).toBe(false);
+    expect(updateApiKeySchema.safeParse({ scopes: ['a', 'a'] }).success).toBe(false);
+  });
+
   it('accepts a valid name update', () => {
     expect(updateApiKeySchema.safeParse({ name: 'New Name' }).success).toBe(true);
   });

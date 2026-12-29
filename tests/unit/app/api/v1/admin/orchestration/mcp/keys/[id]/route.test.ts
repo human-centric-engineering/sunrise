@@ -40,6 +40,12 @@ vi.mock('@/lib/db/client', () => ({
   },
 }));
 
+// Whether the caller is the platform; an org admin where a test says not.
+vi.mock('@/lib/auth/admin-viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/admin-viewer')>()),
+  administersPlatform: vi.fn(() => Promise.resolve(true)),
+}));
+
 vi.mock('@/lib/security/ip', () => ({
   getClientIP: vi.fn(() => '127.0.0.1'),
 }));
@@ -57,6 +63,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth/config';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
 import { prisma } from '@/lib/db/client';
 import {
   mockAdminUser,
@@ -177,6 +184,40 @@ describe('PATCH /mcp/keys/:id', () => {
         data: expect.objectContaining({ name: 'Updated Key' }),
       })
     );
+  });
+
+  it('gives a key a custom scope for a platform admin, and refuses anyone else (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(makeApiKey() as never);
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey() as never);
+    const scopes = ['tools:list', 'billing:write'];
+
+    vi.mocked(administersPlatform).mockResolvedValueOnce(false);
+    const refused = await PATCH(makePatchRequest({ scopes }), makeParams(KEY_ID));
+    expect(refused.status).toBe(400);
+    expect(prisma.mcpApiKey.update).not.toHaveBeenCalled();
+
+    const saved = await PATCH(makePatchRequest({ scopes }), makeParams(KEY_ID));
+    expect(saved.status).toBe(200);
+    expect(prisma.mcpApiKey.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { scopes } })
+    );
+  });
+
+  it('lets an org admin keep the custom scope their key holds (t-1278)', async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(administersPlatform).mockResolvedValue(false);
+    vi.mocked(prisma.mcpApiKey.findUnique).mockResolvedValue(
+      makeApiKey({ scopes: ['tools:list', 'billing:write'] }) as never
+    );
+    vi.mocked(prisma.mcpApiKey.update).mockResolvedValue(makeApiKey() as never);
+
+    const response = await PATCH(
+      makePatchRequest({ scopes: ['tools:execute', 'billing:write'] }),
+      makeParams(KEY_ID)
+    );
+
+    expect(response.status).toBe(200);
   });
 
   it('audits through a projection that omits keyHash/scopedAgentId/createdBy and ignores updatedAt (#388)', async () => {

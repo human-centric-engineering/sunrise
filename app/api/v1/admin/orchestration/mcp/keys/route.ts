@@ -18,6 +18,7 @@ import { createApiKeySchema, listApiKeysQuerySchema } from '@/lib/validations/mc
 import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { orgForMint } from '@/lib/tenancy/entry';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
+import { assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
 
 export const GET = withAdminAuth(
   async (request) => {
@@ -78,6 +79,7 @@ export const POST = withAdminAuth(
     const log = await getRouteLogger(request);
     const body = await validateRequestBody(request, createApiKeySchema);
     await assertKeyRateLimitAllowed(session.principal, body.rateLimitOverride);
+    await assertKeyScopesAllowed(session.principal, body.scopes);
 
     // The org the request acts in (§106, t-673). The key is deleted with its
     // org (Cascade) and refused once its creator leaves the org or is erased

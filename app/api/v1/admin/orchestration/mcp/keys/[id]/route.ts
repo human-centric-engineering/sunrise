@@ -1,7 +1,7 @@
 /**
  * Admin MCP — API Key by ID
  *
- * PATCH  /api/v1/admin/orchestration/mcp/keys/:id — update (revoke, rename, change expiry)
+ * PATCH  /api/v1/admin/orchestration/mcp/keys/:id — update (revoke, rename, change scopes or expiry)
  * DELETE /api/v1/admin/orchestration/mcp/keys/:id — permanently delete key
  */
 
@@ -12,6 +12,7 @@ import { successResponse } from '@/lib/api/responses';
 import { NotFoundError } from '@/lib/api/errors';
 import { validateRequestBody } from '@/lib/api/validation';
 import { assertKeyRateLimitAllowed } from '@/lib/orchestration/mcp/key-rate-limit';
+import { assertKeyScopesAllowed } from '@/lib/orchestration/mcp/key-scopes';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { updateApiKeySchema } from '@/lib/validations/mcp';
@@ -52,6 +53,7 @@ export const PATCH = withAdminAuth<{ id: string }>(
 
     const existing = await prisma.mcpApiKey.findUnique({ where: { id }, select: keySelect });
     if (!existing) throw new NotFoundError('API key not found');
+    await assertKeyScopesAllowed(session.principal, body.scopes, existing.scopes);
 
     // `scope` is a `Json?` column: JS `null` can't clear it (Prisma requires the
     // `DbNull` sentinel), and `undefined` must leave it untouched. Everything else

@@ -41,8 +41,8 @@ model McpExposedTool {
   isEnabled         Boolean @default(false)
   customName        String? // override MCP tool name (must match ^[a-z][a-z0-9_]*$)
   customDescription String? @db.Text
-  rateLimitPerKey   Int? // per-key calls/min; null = use capability default
-  requiresScope     String? // optional scope string for fine-grained access
+  rateLimitPerKey   Int? // calls/min one key may make to this tool; null = only the key's own limit
+  requiresScope     String? // a scope the key must hold to see or call this tool; null = none
 
   // MCP 2025-06-18 tool annotations (advisory hints to clients)
   customTitle     String? // human-readable title; falls back to capability.name

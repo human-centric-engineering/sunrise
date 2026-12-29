@@ -1,0 +1,33 @@
+/**
+ * Who may give an MCP key a custom scope (t-1278).
+ *
+ * The four built-in scopes (`ALL_MCP_SCOPES`) say which methods a key may
+ * call. Any other name is a custom scope: it means something only because the
+ * platform set it as an exposed tool's `requiresScope`, to keep that tool from
+ * keys that were not given it. Org admins mint and edit their own keys, so
+ * only someone who administers the platform may give one a custom scope;
+ * otherwise a customer org could let itself in. An org admin may keep one its
+ * key already holds, or take it away.
+ */
+import { ValidationError } from '@/lib/api/errors';
+import { administersPlatform } from '@/lib/auth/admin-viewer';
+import type { AuthorizationPrincipal } from '@/lib/auth/authorization';
+import { customMcpScopes } from '@/types/mcp';
+
+/**
+ * Refuse scopes this caller may not give a key. `held` is what the key has
+ * now, on an edit; absent on a create.
+ */
+export async function assertKeyScopesAllowed(
+  principal: AuthorizationPrincipal,
+  scopes: readonly string[] | undefined,
+  held: readonly string[] = []
+): Promise<void> {
+  const added = customMcpScopes(scopes ?? []).filter((scope) => !held.includes(scope));
+  if (added.length === 0) return;
+  if (await administersPlatform(principal)) return;
+  throw new ValidationError(
+    `Only a platform admin can give a key a custom scope (${added.join(', ')}).`,
+    { scopes: ['Custom scopes are given by a platform admin'] }
+  );
+}

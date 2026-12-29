@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 
 import { McpKeysList } from '@/components/admin/orchestration/mcp/mcp-keys-list';
 import { API } from '@/lib/api/endpoints';
+import { requestAdministersPlatform } from '@/lib/auth/admin-page-viewer';
 import { requireServerData } from '@/lib/api/server-load';
 import { PageHeader } from '@/components/admin/page-parts/page-header';
 
@@ -32,7 +33,7 @@ async function getKeys(): Promise<ApiKeyRow[]> {
 }
 
 export default async function McpKeysPage() {
-  const keys = await getKeys();
+  const [keys, canSetCustomScopes] = await Promise.all([getKeys(), requestAdministersPlatform()]);
 
   return (
     <div className="space-y-6">
@@ -66,6 +67,10 @@ export default async function McpKeysPage() {
                   <code className="text-xs">prompts:read</code> — access prompt templates
                 </li>
               </ul>
+              <p className="mt-2">
+                A tool can also require a custom scope, set on the Exposed Tools page. A key without
+                it cannot see or call that tool. Only a platform admin can give a key one.
+              </p>
               <p className="text-foreground mt-2 font-medium">Security</p>
               <p>
                 Keys are shown once at creation — store them securely. Revoke immediately if
@@ -76,7 +81,7 @@ export default async function McpKeysPage() {
         }}
       />
 
-      <McpKeysList initialKeys={keys} />
+      <McpKeysList initialKeys={keys} canSetCustomScopes={canSetCustomScopes} />
     </div>
   );
 }
