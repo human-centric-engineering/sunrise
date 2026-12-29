@@ -51,9 +51,12 @@ describe('next.config type-check scope (t-1276)', () => {
     expect(await tsconfigPath('development')).toBe('tsconfig.json');
   });
 
-  it('changes nothing else about how the build is checked', () => {
+  // TypeScript replaces an inherited `exclude` rather than adding to it, so a
+  // folder excluded in tsconfig.json has to be named in tsconfig.build.json too.
+  it('leaves out what tsconfig.json leaves out, plus the tests, and changes nothing else', () => {
+    const base = JSON.parse(readFileSync('tsconfig.json', 'utf8')) as { exclude: string[] };
     const build: unknown = JSON.parse(readFileSync('tsconfig.build.json', 'utf8'));
-    expect(build).toEqual({ extends: './tsconfig.json', exclude: ['node_modules', 'tests'] });
+    expect(build).toEqual({ extends: './tsconfig.json', exclude: [...base.exclude, 'tests'] });
   });
 });
 
