@@ -458,6 +458,32 @@ release process.
 - **AI use made while an org was exempt, or before the app turned charging on, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
 - **AI use made while a process's billing setup was broken is charged once it is fixed, unless the org is exempt** (§144 t-1240). Until now such calls were marked not chargeable and never charged. `AiCostLog.chargeable` is now nullable (migration `20261213120000_chargeable_unknown`, with the partial index `ai_cost_log_chargeable_unknown`): `chargeableAtCall()` answers `null`, not known, when billing init failed in the process or reading the app's charging threw (its return type is now `boolean | null`; an app that does not charge for AI use still gets `false`). A new system maintenance job `aiChargeSettle` (every tick, appended to `PLATFORM_JOBS`; `settleUnknownCharges()` in `lib/billing/balance/settle-unknown.ts`, `settleUnknownCostRow()` in `charge.ts`) decides those rows in a healthy process by the app's `exempt()` then, whatever their age, and charges the chargeable ones once.
 
+### Security
+
+- **Five of the seven open Dependabot alerts are cleared, and the open
+  Dependabot PRs are taken** (t-1275).
+  - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
+    and 6.3.2, `minimatch` 11.0.30, and `mysql2` (GHSA-f763-mv98-7rv9, high).
+    `prisma` 7.10.1 pins `mysql2` to exactly 3.24.4, so a new `overrides` entry,
+    `prisma` → `mysql2: "^3.25.0"`, moves it; its `overrideReasons` entry says
+    when it can go. If your fork has its own `overrides` block, keep this entry
+    when you merge.
+  - **Still listed, and not reachable in Sunrise:** `parse5`
+    (GHSA-wp8c-jm64-5g84, high) throws on two lone low surrogates in a string.
+    The HTML and EPUB parsers decode uploads as UTF-8, which cannot produce one.
+    `domutils` (GHSA-67qx-9g9r-35qr, high, and GHSA-qx47-vpjg-465w) is in feed
+    parsing and `find()`, which rendering an email never calls. Both fixes are
+    ESM-only. **What a fork checks:** whether your own code passes `jsdom` a
+    string that did not come from UTF-8 bytes, or calls `domutils` or
+    `htmlparser2` itself.
+  - `jsdom` stays at 26. The reason in `.github/dependabot.yml` is corrected:
+    newer versions fail where Node does not allow `require()` of an ES module,
+    which CI and a local production build do not show.
+  - `better-auth` and the exact `@better-auth/core` pin both move to 1.7.32, and
+    `next` to 16.5.3. `stripe` stays at 23.1.0 and is now left out of
+    Dependabot's version updates (t-1195), because each release accepts only its
+    own Stripe API version.
+
 ## [0.24.0] — 2026-12-05
 
 > **Alpha release.** Thirty-second tagged Sunrise release. **MINOR bump**: new
