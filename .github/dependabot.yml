@@ -48,14 +48,16 @@ updates:
       # Remove alongside the `eslint` hold when ESLint 10 is adopted.
       - dependency-name: '@eslint/js'
         versions: ['>=10']
-      # jsdom >=27 pulls an ESM-only @exodus/bytes (via html-encoding-sniffer@6
-      # and whatwg-url@16) that html-encoding-sniffer require()s. jsdom can't be
-      # bundled, so Next externalizes it, and Next's externalRequire shim does
-      # not honor Node's require(ESM) interop — so the knowledge HTML parser
-      # 500s in the Vercel production bundle (works in local dev, which is
-      # unbundled). jsdom 26 uses the pure-CJS iconv-lite encoding chain. Remove
-      # once that transitive @exodus/bytes is require()-able under the Next
-      # bundle (dual-package publish or a Next externalRequire fix).
+      # jsdom >=27 reaches ESM-only packages (@exodus/bytes, parse5 8) through
+      # require(). That works only where Node allows require() of an ES module.
+      # On Vercel it did not, and the knowledge HTML parser answered 500 with
+      # ERR_REQUIRE_ESM (#315). CI and a local production build both pass, so
+      # green checks do not clear this. To see the failure, start a production
+      # build with NODE_OPTIONS=--no-experimental-require-module and parse an
+      # HTML document (t-1275, on Next 16.2.9 and 16.5.3). jsdom 26 is CommonJS
+      # throughout; overriding only its parse5 to 8 fails the same way. Remove
+      # once HTML parsing is shown working on a Vercel deployment with the
+      # newer jsdom.
       - dependency-name: 'jsdom'
         versions: ['>=27']
       # @types/node states the Node major a FIFTH time, for `tsc` (#584). Ahead
