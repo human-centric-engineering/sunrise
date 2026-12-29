@@ -476,8 +476,9 @@ release process.
     `images.remotePatterns` and no custom `distDir`, and its one streaming `GET`
     route is for admins only. If yours adds any of these, or renders links
     people type in, you were exposed until you upgrade. The crafted-image crash
-    can also come from an agent: `upload_to_storage` stores any file type unless
-    its binding sets `allowedContentTypes`, so a TIFF can reach your own origin.
+    can also come from an agent: `upload_to_storage` can put a TIFF on your own
+    origin. Its `allowedContentTypes` setting checks only the type the agent
+    states, not the file, so it is no protection: upgrading is the fix.
 - **Four of the seven open Dependabot alerts are cleared, and the open
   Dependabot PRs are taken, except `jsdom` and `stripe`** (t-1275).
   - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
@@ -508,8 +509,8 @@ release process.
   - `cron-parser` moves to 5.12.0, which rejects some day and month names that
     5.10.6 let through, such as `MON/FRI`, `*/JAN` or `SUN6`. A saved schedule
     using one runs once more and then stops; the tick now logs an error naming
-    it. The admin form never accepted names, but the API does. **What a fork
-    checks:** before upgrading, run this and rewrite what it finds with commas
+    it, and a `PATCH` that would leave it enabled answers `400`. The admin form
+    never accepted names, but the API does. **What a fork checks:** before upgrading, run this and rewrite what it finds with commas
     or numbers. It also lists a few that are fine, such as `MONL` and `@daily`.
 
     ```sql

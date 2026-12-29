@@ -90,7 +90,7 @@ import {
 import { POST as tickScheduler } from '@/app/api/v1/admin/orchestration/schedules/tick/route';
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
-import { processDueSchedules } from '@/lib/orchestration/scheduling';
+import { getNextRunAt, processDueSchedules } from '@/lib/orchestration/scheduling';
 import { noteMaintenanceWork } from '@/lib/orchestration/maintenance/idle-gate';
 import { mockAdminUser, mockUnauthenticatedUser } from '@/tests/helpers/auth';
 import { scheduleVersion } from '@/lib/orchestration/config-versions';
@@ -425,6 +425,38 @@ describe('Schedule CRUD API', () => {
       });
 
       expect(res.status).toBe(400);
+    });
+
+    describe('a saved expression the parser no longer accepts (t-1275)', () => {
+      const stopped = { ...mockScheduleRecord, cronExpression: '0 9 * * MON/FRI' };
+      const params = Promise.resolve({ id: VALID_WF_ID, scheduleId: VALID_SCHED_ID });
+
+      beforeEach(() => {
+        vi.mocked(prisma.aiWorkflowSchedule.update).mockResolvedValue(stopped);
+      });
+
+      it.each([
+        ['renaming it while enabled', { ...stopped, isEnabled: true }, { name: 'Weekly report' }],
+        ['enabling it', { ...stopped, isEnabled: false }, { isEnabled: true }],
+      ])('refuses %s (400), writing nothing', async (_what, existing, patch) => {
+        vi.mocked(getNextRunAt).mockReturnValueOnce(null);
+        vi.mocked(prisma.aiWorkflowSchedule.findFirst).mockResolvedValue(existing);
+
+        const res = await updateSchedule(makePatchRequest(patch), { params });
+
+        expect(res.status).toBe(400);
+        const json = JSON.parse(await res.text());
+        expect(json.error.details).toHaveProperty('cronExpression');
+        expect(prisma.aiWorkflowSchedule.update).not.toHaveBeenCalled();
+      });
+
+      it('still lets an admin switch it off', async () => {
+        vi.mocked(prisma.aiWorkflowSchedule.findFirst).mockResolvedValue(stopped);
+
+        const res = await updateSchedule(makePatchRequest({ isEnabled: false }), { params });
+
+        expect(res.status).toBe(200);
+      });
     });
 
     it('sets a new scope on update', async () => {
