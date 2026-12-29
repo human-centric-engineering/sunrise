@@ -60,7 +60,7 @@ export function keyLifeUnchanged({
   scopes,
   isActive,
   expiresAt,
-}: KeyLife): Prisma.McpApiKeyWhereInput {
+}: KeyLife): Pick<Prisma.McpApiKeyWhereInput, 'scopes' | 'isActive' | 'expiresAt'> {
   return { scopes: { equals: [...scopes] }, isActive, expiresAt };
 }
 
