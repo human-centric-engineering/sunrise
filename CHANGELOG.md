@@ -510,8 +510,9 @@ release process.
     5.10.6 let through, such as `MON/FRI`, `*/JAN` or `SUN6`. A saved schedule
     using one runs once more and then stops; the tick now logs an error naming
     it, and a `PATCH` that would leave it enabled answers `400`. The admin form
-    never accepted names, but the API does. **What a fork checks:** before upgrading, run this and rewrite what it finds with commas
-    or numbers. It also lists a few that are fine, such as `MONL` and `@daily`.
+    never accepted names, but the API does. **What a fork checks:** before
+    upgrading, run this and rewrite what it finds with commas or numbers. It
+    also lists a few that are fine, such as `MONL` and `@daily`.
 
     ```sql
     SELECT id, name, "cronExpression" FROM ai_workflow_schedule
