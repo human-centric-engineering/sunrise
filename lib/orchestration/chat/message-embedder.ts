@@ -14,6 +14,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { embedText } from '@/lib/orchestration/knowledge/embedder';
+import { switchedOutModels } from '@/lib/orchestration/knowledge/embedding-switch/switched-out';
 import {
   isConfidentialRefusal,
   isLocalOnlyEmbeddingRefusal,
@@ -191,8 +192,8 @@ async function clearDeferral(messageId: string): Promise<void> {
 export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
 
 /**
- * After an embedding switch's cut-over, remove message embeddings of the
- * model it switched from, a batch at a time (ruling 4: messages are
+ * After an embedding switch, remove message embeddings of the models switched
+ * from (`switchedOutModels`), a batch at a time (ruling 4: messages are
  * re-embedded after the switch, not before). The backfill then finds those
  * messages with no embedding and embeds them with the model in use. Old
  * vectors are never searched in between: search reads only the model in use.
@@ -211,8 +212,7 @@ export async function removeSwitchedOutMessageEmbeddings(
     orderBy: { startedAt: 'desc' },
     select: {
       state: true,
-      fromModelId: true,
-      fromDimensions: true,
+      toModelId: true,
       toDimensions: true,
       toProviderModelId: true,
     },
@@ -227,17 +227,14 @@ export async function removeSwitchedOutMessageEmbeddings(
     select: { activeEmbeddingModelId: true },
   });
   if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
-  // The vectors of the model switched FROM (and legacy rows that record no
+  // The vectors of the models switched FROM (and legacy rows that record no
   // model: search reads those as the model in use, so left in place a
   // same-width switch would rank the new model's queries against them), never "anything
   // but the new model": should the embedder fall back to another model, the
   // backfill's own vectors would otherwise be removed and re-made every run.
   const stale = await prisma.aiMessageEmbedding.findMany({
     where: {
-      OR: [
-        { embeddingModel: latest.fromModelId, embeddingDimension: latest.fromDimensions },
-        { embeddingModel: null },
-      ],
+      OR: [...(await switchedOutModels(latest)), { embeddingModel: null }],
     },
     select: { id: true },
     take: limit,
@@ -248,7 +245,7 @@ export async function removeSwitchedOutMessageEmbeddings(
   });
   logger.info('Removed message embeddings of the model switched from', {
     removed: removed.count,
-    fromModelId: latest.fromModelId,
+    toModelId: latest.toModelId,
   });
   return removed.count;
 }

@@ -13,9 +13,9 @@
  *     that one as the model in use, so refusing it here too would leave no way
  *     to pin it. Picking another model is held by document vectors only
  *     (owner ruling 2026-12-29, t-1256): messages are never re-embedded by a
- *     switch, so there is nothing for one to do. Their old vectors go with the
- *     change ({@link removeMessageVectorsForNewPick}). Clearing the pick, and
- *     any change while a switch runs, are held by message vectors too: no new
+ *     switch, so there is nothing for one to do, and the backfill replaces
+ *     their vectors afterwards (`direct-change.ts`). Clearing the pick, and any
+ *     change while a switch runs, are held by message vectors too: no new
  *     model is named to re-embed them with, or the switch is about to name it.
  *   - `defaultModels.embeddings`, which the fallback chain embeds with while
  *     nothing is picked. Held only then, by any vector (an admin picks a model
@@ -25,7 +25,6 @@
  */
 
 import { prisma } from '@/lib/db/client';
-import { logger } from '@/lib/logging';
 import {
   hasStoredChunkVectors,
   hasStoredVectors,
@@ -33,7 +32,6 @@ import {
 import { currentEmbeddingModel } from '@/lib/orchestration/knowledge/embedding-switch/models';
 import { RUNNING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
-import { runAsSystem } from '@/lib/tenancy/context';
 
 /** What a settings save would change about the embedding model. */
 export interface EmbeddingSettingsChange {
@@ -90,62 +88,6 @@ async function vectorsHoldPick(pickId: string | null): Promise<boolean> {
     select: { id: true },
   });
   return running ? hasStoredVectors() : hasStoredChunkVectors();
-}
-
-/**
- * Remove every message vector a new pick did not make, in every org, so the
- * message backfill re-embeds those messages with it. Left in place they would
- * stay out of conversation search for good (the backfill embeds only messages
- * with no vector, and `removeSwitchedOutMessageEmbeddings` follows a switch),
- * and one recording no model would be read as the new model's.
- *
- * Call it once {@link refusedEmbeddingModelChange} has let the save through,
- * and BEFORE saving: should the save then fail, the messages are re-embedded
- * with the model still in use, where a removal that failed after the save
- * would leave the old vectors behind. Does nothing for a save that does not
- * change the model. Returns how many it removed.
- */
-export async function removeMessageVectorsForNewPick(
-  pickId: string | null | undefined
-): Promise<number> {
-  if (!pickId) return 0;
-  const [stored, row] = await Promise.all([
-    prisma.aiOrchestrationSettings.findUnique({
-      where: { slug: 'global' },
-      select: { activeEmbeddingModelId: true },
-    }),
-    prisma.aiProviderModel.findUnique({
-      where: { id: pickId },
-      select: { modelId: true, dimensions: true },
-    }),
-  ]);
-  // No such row, or one with no width: the save is refused, or the embedder
-  // does not use it.
-  if (stored?.activeEmbeddingModelId === pickId || !row || row.dimensions === null) return 0;
-  if (await pickIsModelInUse(pickId)) return 0;
-  const { modelId, dimensions } = row;
-  const removed = await runAsSystem(
-    'embedding model picked: remove other models’ message vectors',
-    () =>
-      prisma.aiMessageEmbedding.deleteMany({
-        where: {
-          // Null is named on its own: SQL's `<>` never matches it.
-          OR: [
-            { embeddingModel: null },
-            { embeddingModel: { not: modelId } },
-            { embeddingDimension: null },
-            { embeddingDimension: { not: dimensions } },
-          ],
-        },
-      })
-  );
-  if (removed.count > 0) {
-    logger.info('Removed message embeddings of the model picked away from', {
-      removed: removed.count,
-      toModelId: modelId,
-    });
-  }
-  return removed.count;
 }
 
 /** Whether picking this row would leave the model in use as it is: the same id at the same width. */

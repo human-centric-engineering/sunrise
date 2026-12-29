@@ -11,7 +11,7 @@ vi.mock('@/lib/db/client', () => ({
     $executeRawUnsafe: vi.fn(),
     $queryRaw: vi.fn(),
     aiMessage: { updateMany: vi.fn() },
-    aiEmbeddingSwitch: { findFirst: vi.fn() },
+    aiEmbeddingSwitch: { findFirst: vi.fn(), findMany: vi.fn() },
     aiOrchestrationSettings: { findUnique: vi.fn() },
     aiMessageEmbedding: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
@@ -866,6 +866,36 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue({
       activeEmbeddingModelId: 'pm-nomic',
     } as never);
+    vi.mocked(prisma.aiEmbeddingSwitch.findMany).mockResolvedValue([DONE_SWITCH] as never);
+  });
+
+  it('also removes vectors of a model an earlier switch left, but never the one in use', async () => {
+    // small → large → nomic, before the first change's messages were re-made;
+    // and nomic itself was once switched from.
+    vi.mocked(prisma.aiEmbeddingSwitch.findFirst).mockResolvedValue(DONE_SWITCH as never);
+    vi.mocked(prisma.aiEmbeddingSwitch.findMany).mockResolvedValue([
+      { fromModelId: 'text-embedding-3-large', fromDimensions: 1536 },
+      { fromModelId: 'text-embedding-3-small', fromDimensions: 1536 },
+      { fromModelId: 'nomic-embed-text', fromDimensions: 768 },
+    ] as never);
+    vi.mocked(prisma.aiMessageEmbedding.findMany).mockResolvedValue([]);
+
+    await removeSwitchedOutMessageEmbeddings();
+
+    expect(prisma.aiEmbeddingSwitch.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { state: 'done' } })
+    );
+    expect(prisma.aiMessageEmbedding.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          OR: [
+            { embeddingModel: 'text-embedding-3-large', embeddingDimension: 1536 },
+            { embeddingModel: 'text-embedding-3-small', embeddingDimension: 1536 },
+            { embeddingModel: null },
+          ],
+        },
+      })
+    );
   });
 
   it.each(['switching', 'embedding', 'ready', 'failed'])(
@@ -979,7 +1009,7 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     expect(removed).toBe(2);
     expect(logger.info).toHaveBeenCalledWith(
       'Removed message embeddings of the model switched from',
-      { removed: 2, fromModelId: 'text-embedding-3-small' }
+      { removed: 2, toModelId: 'nomic-embed-text' }
     );
   });
 

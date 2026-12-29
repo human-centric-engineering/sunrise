@@ -7,7 +7,7 @@
  * right width with no model) changes the answer, not just a call count. Pins:
  * a running switch (embedding, ready, switching) answers false; no model in
  * use answers false; a chunk of another model answers true; while the latest
- * switch is `done`, message rows of the model it switched from do not count (a
+ * switch is `done`, message rows of a model switched from do not count (a
  * third model's do) and chunk rows do; and message rows count when no switch ever ran.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -19,7 +19,7 @@ interface VectorRow {
 }
 
 const mockPrisma = vi.hoisted(() => ({
-  aiEmbeddingSwitch: { findFirst: vi.fn() },
+  aiEmbeddingSwitch: { findFirst: vi.fn(), findMany: vi.fn() },
   aiKnowledgeChunk: { findFirst: vi.fn() },
   aiMessageEmbedding: { findFirst: vi.fn() },
 }));
@@ -129,7 +129,7 @@ describe('vectorsOfAnotherModelWithNoSwitch', () => {
     expect(mockPrisma.aiEmbeddingSwitch.findFirst).toHaveBeenCalledWith({
       where: { state: { not: 'cancelled' } },
       orderBy: { startedAt: 'desc' },
-      select: { state: true, fromModelId: true, fromDimensions: true },
+      select: { state: true, toModelId: true, toDimensions: true },
     });
   });
 
@@ -192,9 +192,12 @@ describe('vectorsOfAnotherModelWithNoSwitch', () => {
     beforeEach(() => {
       mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({
         state: 'done',
-        fromModelId: 'nomic-embed-text',
-        fromDimensions: 768,
+        toModelId: CURRENT.modelId,
+        toDimensions: CURRENT.dimensions,
       });
+      mockPrisma.aiEmbeddingSwitch.findMany.mockResolvedValue([
+        { fromModelId: 'nomic-embed-text', fromDimensions: 768 },
+      ]);
     });
 
     it('does not count message rows of the model it switched from: the backfill removes them a batch at a time', async () => {
