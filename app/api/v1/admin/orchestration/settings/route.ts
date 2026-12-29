@@ -32,9 +32,9 @@ import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { getEmbeddingModels } from '@/lib/orchestration/llm/embedding-models';
+import { forgetMessageEmbeddingFailures } from '@/lib/orchestration/chat/message-embedder';
 import {
   clearMessageVectorsAhead,
-  forgetMessageEmbeddingFailures,
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';

@@ -23,9 +23,9 @@ import { computeChanges } from '@/lib/orchestration/audit/admin-audit-logger';
 import { confidentialModelProblem } from '@/lib/orchestration/llm/confidential-route';
 import { isSealedSecretKeyConfigured } from '@/lib/security/sealed-secrets';
 import { countOrgsWithProviderKeys } from '@/lib/orchestration/llm/org-provider-keys';
+import { forgetMessageEmbeddingFailures } from '@/lib/orchestration/chat/message-embedder';
 import {
   clearMessageVectorsAhead,
-  forgetMessageEmbeddingFailures,
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
@@ -117,6 +117,8 @@ vi.mock('@/lib/orchestration/knowledge/embedding-switch/direct-change', () => ({
   planDirectEmbeddingChange: vi.fn(async () => null),
   clearMessageVectorsAhead: vi.fn(async () => undefined),
   removeOtherModelsMessageVectors: vi.fn(async () => 0),
+}));
+vi.mock('@/lib/orchestration/chat/message-embedder', () => ({
   forgetMessageEmbeddingFailures: vi.fn(async () => undefined),
 }));
 

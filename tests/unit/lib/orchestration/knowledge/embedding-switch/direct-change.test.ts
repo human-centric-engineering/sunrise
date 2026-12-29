@@ -12,13 +12,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const mockPrisma = vi.hoisted(() => ({
   aiOrchestrationSettings: { findUnique: vi.fn() },
   aiProviderModel: { findUnique: vi.fn() },
-  aiMessage: { updateMany: vi.fn() },
   aiMessageEmbedding: { findFirst: vi.fn(), count: vi.fn(), deleteMany: vi.fn() },
 }));
 vi.mock('@/lib/db/client', () => ({ prisma: mockPrisma }));
-vi.mock('@/lib/logging', () => ({
-  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-}));
 
 const mockModels = vi.hoisted(() => ({
   currentEmbeddingModel: vi.fn(),
@@ -29,13 +25,11 @@ vi.mock('@/lib/orchestration/knowledge/embedding-switch/models', () => mockModel
 import {
   MAX_REMOVED_IN_SAVE,
   clearMessageVectorsAhead,
-  forgetMessageEmbeddingFailures,
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
 import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { prisma } from '@/lib/db/client';
-import { logger } from '@/lib/logging';
 import { getTenantContext } from '@/lib/tenancy/context';
 
 const CURRENT = { modelId: 'te3s', provider: 'openai', dimensions: 1536, providerModelId: 'pm_a' };
@@ -184,30 +178,5 @@ describe('clearMessageVectorsAhead', () => {
     await clearMessageVectorsAhead(CHANGE);
 
     expect(mockPrisma.aiMessageEmbedding.deleteMany).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('forgetMessageEmbeddingFailures', () => {
-  it('clears the wait of every reply that failed, in every org', async () => {
-    let scope: unknown;
-    mockPrisma.aiMessage.updateMany.mockImplementation(async () => {
-      scope = getTenantContext()?.source;
-      return { count: 2 };
-    });
-
-    await forgetMessageEmbeddingFailures();
-
-    expect(scope).toBe('system');
-    expect(mockPrisma.aiMessage.updateMany).toHaveBeenCalledWith({
-      where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
-      data: { embeddingRetryAt: null, embeddingFailures: 0 },
-    });
-  });
-
-  it('does not fail a save that has gone through', async () => {
-    mockPrisma.aiMessage.updateMany.mockRejectedValue(new Error('connection lost'));
-
-    await expect(forgetMessageEmbeddingFailures()).resolves.toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { error: 'connection lost' });
   });
 });

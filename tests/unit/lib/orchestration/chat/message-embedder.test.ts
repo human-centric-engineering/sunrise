@@ -39,11 +39,13 @@ import { PrivacyRefusedError } from '@/lib/orchestration/llm/privacy-stage';
 import {
   queueMessageEmbedding,
   backfillMissingEmbeddings,
+  forgetMessageEmbeddingFailures,
   removeSwitchedOutMessageEmbeddings,
   OLD_MESSAGE_EMBEDDINGS_PER_RUN,
   EMBEDDING_RETRY_MAX_MS,
   embeddingRetryDelayMs,
 } from '@/lib/orchestration/chat/message-embedder';
+import { getTenantContext } from '@/lib/tenancy/context';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────
 
@@ -1045,5 +1047,30 @@ describe('removeSwitchedOutMessageEmbeddings (§132 t-1253)', () => {
     vi.mocked(prisma.aiMessageEmbedding.deleteMany).mockResolvedValue({ count: 2 });
 
     expect(await removeSwitchedOutMessageEmbeddings()).toBe(2);
+  });
+});
+
+describe('forgetMessageEmbeddingFailures', () => {
+  it('clears the wait of every reply that failed, in every org', async () => {
+    let scope: unknown;
+    vi.mocked(prisma.aiMessage.updateMany).mockImplementation((async () => {
+      scope = getTenantContext()?.source;
+      return { count: 2 };
+    }) as never);
+
+    await forgetMessageEmbeddingFailures();
+
+    expect(scope).toBe('system');
+    expect(prisma.aiMessage.updateMany).toHaveBeenCalledWith({
+      where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
+      data: { embeddingRetryAt: null, embeddingFailures: 0 },
+    });
+  });
+
+  it('does not fail a save that has gone through', async () => {
+    vi.mocked(prisma.aiMessage.updateMany).mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(forgetMessageEmbeddingFailures()).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { error: 'connection lost' });
   });
 });

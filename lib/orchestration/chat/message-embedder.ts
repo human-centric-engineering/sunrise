@@ -25,6 +25,7 @@ import {
   runInPrivacyScope,
   type PrivacyScope,
 } from '@/lib/orchestration/privacy/scope';
+import { runAsSystem } from '@/lib/tenancy/context';
 
 /**
  * Run `fn` in a privacy scope of its own carrying the agent whose reply is
@@ -178,6 +179,26 @@ async function clearDeferral(messageId: string): Promise<void> {
   } catch (err) {
     logger.warn('Failed to clear a message embedding deferral', {
       messageId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * After a new embedding model is saved: let the backfill try every reply at
+ * once, whatever wait it earned failing under the old model (up to a week), as
+ * `embeddings:reset` does. Best effort: the model has changed either way.
+ */
+export async function forgetMessageEmbeddingFailures(): Promise<void> {
+  try {
+    await runAsSystem('embedding model picked: retry every org’s failed replies now', () =>
+      prisma.aiMessage.updateMany({
+        where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
+        data: { embeddingRetryAt: null, embeddingFailures: 0 },
+      })
+    );
+  } catch (err) {
+    logger.warn('Replies that failed to embed keep their wait after the model change', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

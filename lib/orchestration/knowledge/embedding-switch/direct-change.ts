@@ -13,7 +13,6 @@
  */
 
 import { prisma } from '@/lib/db/client';
-import { logger } from '@/lib/logging';
 import {
   currentEmbeddingModel,
   resolveSwitchTarget,
@@ -112,24 +111,4 @@ export async function removeOtherModelsMessageVectors(
 ): Promise<number> {
   const removed = await tx.aiMessageEmbedding.deleteMany({ where: madeByAnotherModel(change) });
   return removed.count;
-}
-
-/**
- * After the save: let the backfill try every reply at once, whatever wait it
- * earned failing under the old model (up to a week, t-1016), as
- * `embeddings:reset` does. Best effort: the model has changed either way.
- */
-export async function forgetMessageEmbeddingFailures(): Promise<void> {
-  try {
-    await runAsSystem('embedding model picked: retry every org’s failed replies now', () =>
-      prisma.aiMessage.updateMany({
-        where: { OR: [{ embeddingRetryAt: { not: null } }, { embeddingFailures: { not: 0 } }] },
-        data: { embeddingRetryAt: null, embeddingFailures: 0 },
-      })
-    );
-  } catch (err) {
-    logger.warn('Replies that failed to embed keep their wait after the model change', {
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
 }
