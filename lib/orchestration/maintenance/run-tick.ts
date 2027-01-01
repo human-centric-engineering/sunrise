@@ -41,6 +41,7 @@ import {
 import {
   armIdleGate,
   idleGateResumesAt,
+  maintenanceWorkNoted,
   noteMaintenanceWork,
   shouldSkipIdleTick,
 } from '@/lib/orchestration/maintenance/idle-gate';
@@ -120,14 +121,16 @@ interface MaybeArmIdleGateInput {
   /** Did the schedules sweep fire anything (in any org)? */
   scheduleFoundWork: boolean;
   platformFoundWork: boolean;
+  /** `maintenanceWorkNoted()` as the sweep started. */
+  workNotedAtStart: number;
 }
 
 /**
  * Decide whether this sweep earned the right to skip the next few ticks.
  *
  * Refuses to arm unless the sweep proved there is nothing to do: any task that
- * found something, any task that failed, a fired schedule, or a schedules sweep
- * that errored all leave the gate disarmed, because a tick that does not know
+ * found something, any task that failed, a fired schedule, a schedules sweep
+ * that errored, or work a request noted while the sweep ran all leave the gate disarmed, because a tick that does not know
  * the state must not license skipping. Returns the skip-until time, or `0` when
  * the gate was left disarmed.
  *
@@ -139,6 +142,7 @@ async function maybeArmIdleGate({
   schedules,
   scheduleFoundWork,
   platformFoundWork,
+  workNotedAtStart,
 }: MaybeArmIdleGateInput): Promise<number> {
   const scheduleWork = 'error' in schedules || scheduleFoundWork;
   if (platformFoundWork || scheduleWork) {
@@ -162,6 +166,9 @@ async function maybeArmIdleGate({
       nextWorkAtMs = Math.min(nextWorkAtMs ?? Number.POSITIVE_INFINITY, nextRunAt.getTime());
     }
 
+    // Read after the last await, so nothing can be noted between this and the
+    // arming: a job may have looked before the request wrote (t-1281).
+    if (maintenanceWorkNoted() !== workNotedAtStart) return 0;
     return armIdleGate({ now: Date.now(), nextWorkAtMs });
   } catch (err) {
     // Not knowing the horizon is exactly the case where skipping is unsafe. The
@@ -203,6 +210,7 @@ export async function runMaintenanceTick(
 
   tickRunning = true;
   const myTickToken = ++currentTickToken;
+  const workNotedAtStart = maintenanceWorkNoted();
 
   // Armed BEFORE the awaited sweep, not after it (§108 review round 2). The
   // guard is taken above; if the sweep itself never settles — a stalled pool
@@ -299,6 +307,7 @@ export async function runMaintenanceTick(
         schedules,
         scheduleFoundWork,
         platformFoundWork: platform.foundWork,
+        workNotedAtStart,
       });
 
       logger.info('Maintenance tick background tasks completed', {

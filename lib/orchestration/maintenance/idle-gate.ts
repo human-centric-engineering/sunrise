@@ -63,14 +63,15 @@ import { logger } from '@/lib/logging';
 export const DEFAULT_MAX_SKIP_MS = 30 * 60 * 1000;
 
 const globalForIdleGate = globalThis as unknown as {
-  sunriseIdleGate?: { skipUntilMs: number };
+  sunriseIdleGate?: { skipUntilMs: number; workNoted: number };
 };
 
 /**
  * `skipUntilMs`: epoch ms before which ticks are skipped. `0` means disarmed —
- * the next tick does a full sweep.
+ * the next tick does a full sweep. `workNoted`: how many times work was noted,
+ * so a sweep can tell that some arrived while it ran.
  */
-const gate = (globalForIdleGate.sunriseIdleGate ??= { skipUntilMs: 0 });
+const gate = (globalForIdleGate.sunriseIdleGate ??= { skipUntilMs: 0, workNoted: 0 });
 
 /**
  * Resolved per call rather than at module load: `parseInt` at import time would
@@ -148,9 +149,19 @@ export function armIdleGate({ now, nextWorkAtMs }: ArmIdleGateInput): number {
  * missing one costs up to the cap.
  */
 export function noteMaintenanceWork(source?: string): void {
+  gate.workNoted += 1;
   if (gate.skipUntilMs === 0) return;
   logger.debug('Maintenance idle gate disarmed', { source });
   gate.skipUntilMs = 0;
+}
+
+/**
+ * How many times work has been noted in this process. A sweep reads it as it
+ * starts and must not arm the gate if it has moved: the work may have been
+ * written after the sweep looked for it (t-1281).
+ */
+export function maintenanceWorkNoted(): number {
+  return gate.workNoted;
 }
 
 /** Test-only: return the gate to its cold-start (disarmed) state. */

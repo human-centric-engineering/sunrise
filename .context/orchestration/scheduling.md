@@ -311,7 +311,7 @@ Three things keep that argument honest:
 | **The cap**                 | `MAINTENANCE_IDLE_MAX_SKIP_MS` (default 30 min) bounds how long the gate may skip without re-checking, so a write this process could not observe is picked up within that window rather than never.                                                       |
 | **`noteMaintenanceWork()`** | Request paths that create tick-owned work — delivery retry scheduled, schedule created/edited, evaluation run queued, execution enqueued by a trigger, embedding switch started or cut over — disarm the gate immediately instead of waiting for the cap. |
 
-The gate refuses to arm at all unless the sweep proved there was nothing to do: any task that found something, any task that **failed**, a fired schedule, an errored schedules sweep, or a failed horizon probe all leave it disarmed. Not knowing the state is precisely the case where skipping is unsafe.
+The gate refuses to arm at all unless the sweep proved there was nothing to do: any task that found something, any task that **failed**, a fired schedule, an errored schedules sweep, a failed horizon probe, or work a request noted while the sweep ran all leave it disarmed. Not knowing the state is precisely the case where skipping is unsafe.
 
 **Tuning.** Lowering the cap does not make schedules more punctual — the horizon already handles that — it only shortens how long an unobservable write can go unnoticed:
 
