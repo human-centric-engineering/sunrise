@@ -435,6 +435,11 @@ release process.
 
 ### Fixed
 
+- **`noteMaintenanceWork()` ends the maintenance pause under `next dev` too**
+  (t-1281): the in-process ticker and the route handlers load separate copies of
+  the idle gate, so work noted by a route did not wake the ticker, for up to 30
+  minutes. The state is now on `globalThis`. A production install that ticks
+  through the route was not affected.
 - **An MCP tool's required scope and per-key rate limit are now enforced
   (t-1278, #1556).** Both could be set on an exposed tool and neither did
   anything. A key without the tool's `requiresScope` no longer sees the tool in

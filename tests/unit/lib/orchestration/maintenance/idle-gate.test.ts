@@ -155,3 +155,25 @@ describe('MAINTENANCE_IDLE_MAX_SKIP_MS', () => {
     expect(armIdleGate({ now: T0, nextWorkAtMs: null })).toBe(T0 + DEFAULT_MAX_SKIP_MS);
   });
 });
+
+describe('across two copies of the module (t-1281)', () => {
+  // Under `next dev` the ticker in `instrumentation.ts` and the route handlers
+  // each evaluate this module. Two imports with a reset between them stand in
+  // for the two; it fails against a module-level variable.
+  const fresh = async () => {
+    vi.resetModules();
+    return import('@/lib/orchestration/maintenance/idle-gate');
+  };
+
+  it('work noted by a route ends the pause the ticker armed', async () => {
+    const ticker = await fresh();
+    const route = await fresh();
+    expect(route.noteMaintenanceWork).not.toBe(ticker.noteMaintenanceWork);
+    ticker.armIdleGate({ now: T0, nextWorkAtMs: null });
+    expect(ticker.shouldSkipIdleTick(T0 + MINUTE)).toBe(true);
+
+    route.noteMaintenanceWork('embedding-switch-started');
+
+    expect(ticker.shouldSkipIdleTick(T0 + MINUTE)).toBe(false);
+  });
+});

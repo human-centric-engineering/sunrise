@@ -59,6 +59,7 @@ import {
   ORG_SWITCHED_STATE,
   type EmbeddingSwitchRun,
 } from '@/lib/orchestration/knowledge/embedding-switch/types';
+import { noteMaintenanceWork } from '@/lib/orchestration/maintenance/idle-gate';
 import {
   getOrchestrationSettings,
   invalidateOrchestrationSettingsCache,
@@ -170,7 +171,15 @@ export async function cutOverEmbeddingSwitch(
   options: CutoverOptions = {}
 ): Promise<EmbeddingSwitchRun> {
   const { run, lease } = await takeForCutover(request.acceptUnfinished);
-  const outcome = await moveEveryGroup(run, lease, options);
+  let outcome: CutoverOutcome;
+  try {
+    outcome = await moveEveryGroup(run, lease, options);
+  } finally {
+    // Either way the job has work, and an idle install may be skipping its
+    // ticks (t-1281): documents left with no vector are out of search until it
+    // embeds them, and a move that threw is finished by it.
+    noteMaintenanceWork('embedding-switch-cutover');
+  }
   // Stopped because another runner took the switch over (this call's lease
   // lapsed): the switch is still moving, and that runner finishes it.
   if (!outcome.done) {
