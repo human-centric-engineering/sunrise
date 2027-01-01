@@ -177,7 +177,8 @@ export async function cutOverEmbeddingSwitch(
   } finally {
     // Either way the job has work, and an idle install may be skipping its
     // ticks (t-1281): documents left with no vector are out of search until it
-    // embeds them, and a move that threw is finished by it.
+    // embeds them, and a move that threw is finished by it, once the lease is
+    // released or lapses.
     noteMaintenanceWork('embedding-switch-cutover');
   }
   // Stopped because another runner took the switch over (this call's lease

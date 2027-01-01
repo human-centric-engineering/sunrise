@@ -473,8 +473,11 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // embeds the documents it left without a vector.
     run: () => runEmbeddingSwitchJob(),
     // A chunk embedded may mean more behind the batch; a document that keeps
-    // failing is not work, or the idle gate could never arm while it fails.
-    foundWork: (r) => r.embedded > 0 || r.becameReady || r.cutOver === true,
+    // failing is not work, or the idle gate could never arm while it fails. A
+    // switch another runner holds is: if that runner died, only a later tick
+    // takes over, and the lease lapses within ten minutes (t-1281).
+    foundWork: (r) =>
+      r.embedded > 0 || r.becameReady || r.cutOver === true || r.skipped === 'leased',
   }),
   job({
     name: 'problemLogRetention',

@@ -665,6 +665,11 @@ describe('runDuePlatformJobs — foundWork', () => {
       () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', cutOver: true }),
     ],
     [
+      // Its holder may have died: a later tick takes over when the lease lapses (t-1281).
+      'embeddingSwitch — held by another runner',
+      () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', skipped: 'leased' }),
+    ],
+    [
       // Old vectors removed may mean more behind the batch (§132 t-1253).
       'embeddingBackfill — removed old message vectors',
       () => vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(3),
