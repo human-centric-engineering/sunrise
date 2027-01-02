@@ -301,17 +301,17 @@ So a sweep that finds nothing arms the **idle gate** (`lib/orchestration/mainten
 }
 ```
 
-**Why skipping is sound.** Every latency-critical task's future work is announced by a timestamp column only a _request_ can write — `nextRetryAt` on the two delivery tables (written by the dispatch paths, which also arm the in-process `setTimeout` that does the actual retry; the tick's drain is a crash backstop), `AiWorkflowSchedule.nextRunAt`, a queued evaluation run, a `pending` execution. On a genuinely idle deployment there is no writer, so the state cannot change between ticks.
+**Why skipping is sound.** Every latency-critical task's future work is announced by a timestamp column only a _request_ can write — `nextRetryAt` on the two delivery tables (written by the dispatch paths, which also arm the in-process `setTimeout` that does the actual retry; the tick's drain is a crash backstop), `AiWorkflowSchedule.nextRunAt`, a queued evaluation run, a `pending` execution, an embedding switch's `state`. On a genuinely idle deployment there is no writer, so the state cannot change between ticks.
 
 Three things keep that argument honest:
 
-| Mechanism                   | What it prevents                                                                                                                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The horizon**             | Arming takes the earliest known future work — the next `nextRunAt` (one indexed lookup via `getNextScheduleRunAt`) and the shortest registered app-job interval. A schedule due in 40s still fires in 40s.          |
-| **The cap**                 | `MAINTENANCE_IDLE_MAX_SKIP_MS` (default 30 min) bounds how long the gate may skip without re-checking, so a write this process could not observe is picked up within that window rather than never.                 |
-| **`noteMaintenanceWork()`** | Request paths that create tick-owned work — delivery retry scheduled, schedule created/edited, evaluation run queued, execution enqueued by a trigger — disarm the gate immediately instead of waiting for the cap. |
+| Mechanism                   | What it prevents                                                                                                                                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The horizon**             | Arming takes the earliest known future work — the next `nextRunAt` (one indexed lookup via `getNextScheduleRunAt`) and the shortest registered app-job interval. A schedule due in 40s still fires in 40s.                                                |
+| **The cap**                 | `MAINTENANCE_IDLE_MAX_SKIP_MS` (default 30 min) bounds how long the gate may skip without re-checking, so a write this process could not observe is picked up within that window rather than never.                                                       |
+| **`noteMaintenanceWork()`** | Request paths that create tick-owned work — delivery retry scheduled, schedule created/edited, evaluation run queued, execution enqueued by a trigger, embedding switch started or cut over — disarm the gate immediately instead of waiting for the cap. |
 
-The gate refuses to arm at all unless the sweep proved there was nothing to do: any task that found something, any task that **failed**, a fired schedule, an errored schedules sweep, or a failed horizon probe all leave it disarmed. Not knowing the state is precisely the case where skipping is unsafe.
+The gate refuses to arm at all unless the sweep proved there was nothing to do: any task that found something, any task that **failed**, a fired schedule, an errored schedules sweep, a failed horizon probe, or work a request noted while the sweep ran all leave it disarmed. Not knowing the state is precisely the case where skipping is unsafe.
 
 **Tuning.** Lowering the cap does not make schedules more punctual — the horizon already handles that — it only shortens how long an unobservable write can go unnoticed:
 
@@ -319,7 +319,7 @@ The gate refuses to arm at all unless the sweep proved there was nothing to do: 
 - **Multiple instances:** lower it (5 min is a reasonable choice). Each instance keeps its own gate, so instance A can be armed while instance B takes the write.
 - **`MAINTENANCE_IDLE_MAX_SKIP_MS=0`:** gate disabled, every tick sweeps — the pre-#442 behaviour.
 
-State is per-process by necessity: persisting a `lastTickAt` would cost exactly the query per tick the gate exists to remove, and a DB-backed "should I skip?" switch is self-defeating for the same reason. A fresh instance starts **disarmed**, so a cold start always sweeps.
+State is per-process by necessity (and on `globalThis`, because `next dev` gives the in-process ticker and the route handlers separate copies of the module): persisting a `lastTickAt` would cost exactly the query per tick the gate exists to remove, and a DB-backed "should I skip?" switch is self-defeating for the same reason. A fresh instance starts **disarmed**, so a cold start always sweeps.
 
 **Forcing a sweep:** `POST …/maintenance/tick?force=1` ignores the gate. It does not bypass the overlap guard, which protects against concurrency rather than repetition. A forced sweep that finds nothing re-arms the gate as usual.
 

@@ -8,7 +8,9 @@
  * refused; a start records who, from, to and the estimate, and one progress
  * row per org that holds chunks (the no-org group included); a cancel is
  * refused with no switch, after done and while switching, and otherwise
- * marks it cancelled and removes every side vector in one transaction.
+ * marks it cancelled and removes every side vector in one transaction. And,
+ * with the real idle gate: a start wakes a maintenance job that is paused, a
+ * refused one does not (t-1281).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -46,6 +48,11 @@ import {
   startEmbeddingSwitch,
 } from '@/lib/orchestration/knowledge/embedding-switch/start';
 import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
+import {
+  __resetIdleGateForTests,
+  armIdleGate,
+  shouldSkipIdleTick,
+} from '@/lib/orchestration/maintenance/idle-gate';
 import { getTenantContext } from '@/lib/tenancy/context';
 
 const CURRENT = { modelId: 'te3s', provider: 'openai', dimensions: 1536, providerModelId: 'pm_a' };
@@ -70,6 +77,7 @@ async function caught(fn: () => Promise<unknown>): Promise<EmbeddingSwitchError>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  __resetIdleGateForTests();
   mockPrisma.$transaction.mockImplementation(async (cb: (tx: typeof mockPrisma) => unknown) =>
     cb(mockPrisma)
   );
@@ -191,6 +199,53 @@ describe('startEmbeddingSwitch', () => {
     await expect(startEmbeddingSwitch({ modelId: 'x' }, { userId: 'u1' })).rejects.toThrow(
       'not found after its start'
     );
+  });
+});
+
+describe('startEmbeddingSwitch and a paused maintenance job (t-1281)', () => {
+  beforeEach(() => {
+    armIdleGate({ now: Date.now(), nextWorkAtMs: null });
+    expect(shouldSkipIdleTick()).toBe(true);
+  });
+
+  it('ends the pause, so the next tick embeds', async () => {
+    await startEmbeddingSwitch({ modelId: 'x' }, { userId: 'u1' });
+
+    expect(shouldSkipIdleTick()).toBe(false);
+  });
+
+  it('ends it only once the start has committed', async () => {
+    let pausedAtCommit: boolean | undefined;
+    mockPrisma.$transaction.mockImplementation(
+      async (cb: (tx: typeof mockPrisma) => Promise<unknown>) => {
+        const result = await cb(mockPrisma);
+        pausedAtCommit = shouldSkipIdleTick();
+        return result;
+      }
+    );
+
+    await startEmbeddingSwitch({ modelId: 'x' }, { userId: 'u1' });
+
+    expect(pausedAtCommit).toBe(true);
+    expect(shouldSkipIdleTick()).toBe(false);
+  });
+
+  it('ends it when the start committed and the read after it fails', async () => {
+    mockDeps.readEmbeddingSwitchRun.mockRejectedValue(new Error('connection lost'));
+
+    await expect(startEmbeddingSwitch({ modelId: 'x' }, { userId: 'u1' })).rejects.toThrow(
+      'connection lost'
+    );
+
+    expect(shouldSkipIdleTick()).toBe(false);
+  });
+
+  it('leaves it alone when the start is refused', async () => {
+    mockPrisma.aiEmbeddingSwitch.findFirst.mockResolvedValue({ id: 'sw0', state: 'embedding' });
+
+    await caught(() => startEmbeddingSwitch({ modelId: 'x' }, { userId: 'u1' }));
+
+    expect(shouldSkipIdleTick()).toBe(true);
   });
 });
 

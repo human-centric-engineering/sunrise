@@ -1154,7 +1154,6 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
 
   it.each([
     ['no failed document is left', [] as string[], 'done'],
-    ['the latest switch is still switching', ['bad'], 'switching'],
     ['the latest switch was cancelled', ['bad'], 'cancelled'],
   ])('does nothing when %s', async (_, failures, state) => {
     db.state = state;
@@ -1169,6 +1168,25 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
       groupErrors: 0,
       becameReady: false,
       skipped: 'no_switch',
+    });
+    expect(embeddedTexts.size).toBe(0);
+    expect(mockPrisma.aiEmbeddingSwitch.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('embeds nothing while a cut-over holds the switch, and says it is held, not that there is none (t-1281)', async () => {
+    db.state = 'switching';
+    db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+    failed('bad');
+
+    const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(result).toEqual({
+      switchId: 'sw1',
+      embedded: 0,
+      failed: 0,
+      groupErrors: 0,
+      becameReady: false,
+      skipped: 'leased',
     });
     expect(embeddedTexts.size).toBe(0);
     expect(mockPrisma.aiEmbeddingSwitch.updateMany).not.toHaveBeenCalled();

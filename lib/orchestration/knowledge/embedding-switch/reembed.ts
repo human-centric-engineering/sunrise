@@ -125,7 +125,12 @@ export interface EmbeddingSwitchJobResult {
   becameReady: boolean;
   /** This run resumed a cut-over that had stopped, and finished it (t-1253). */
   cutOver?: boolean;
-  /** Why nothing ran: no switch re-embedding (nor anything left after one), or another runner holds it. */
+  /**
+   * Why nothing ran: no switch re-embedding (nor anything left after one), or
+   * another runner (a job run or a cut-over) holds it. The holder may have died,
+   * so `leased` counts as work for the idle gate: a tick must look again once
+   * the lease lapses.
+   */
   skipped?: 'no_switch' | 'leased';
 }
 
@@ -672,6 +677,8 @@ async function runAfterSwitch(
       toProviderModelId: true,
     },
   });
+  // A cut-over holds it: `resumeStalledCutover` found no lapsed lease.
+  if (latest?.state === 'switching') return { switchId: latest.id, ...idle, skipped: 'leased' };
   if (latest?.state !== 'done') return { switchId: null, ...idle, skipped: 'no_switch' };
   // An upload that embedded with the old model and wrote its chunks after the
   // cut-over finished holds vectors no search reads. For the first hour after

@@ -334,7 +334,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/maintenance/idle-gate.ts',
-    holders: ['skipUntilMs'],
+    holders: ['globalForIdleGate', 'gate'],
     posture: 'shared-by-decision',
     keyedBy: 'nothing — one horizon for the process',
     why: 'The tick sweeps every org in one pass (§108 t-711) and arms the gate only when no org found work and the earliest next run across all orgs is far enough away, so one skip decision covering every org is the correct shape rather than a compromise.',
