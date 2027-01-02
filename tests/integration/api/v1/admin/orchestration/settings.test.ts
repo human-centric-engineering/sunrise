@@ -180,6 +180,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
+import { computeDefaultModelMap } from '@/lib/orchestration/llm/model-registry';
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { updateOrchestrationSettingsSchema } from '@/lib/validations/orchestration';
@@ -435,6 +436,60 @@ describe('Admin Orchestration — /settings', () => {
 
       const res = await PATCH(makePatch({ globalMonthlyBudgetUsd: null }));
       expect(res.status).toBe(200);
+    });
+
+    describe('stores only what was sent, beside what was stored (t-1283)', () => {
+      const suggest = vi.mocked(computeDefaultModelMap).getMockImplementation()!;
+      afterEach(() => {
+        vi.mocked(computeDefaultModelMap).mockImplementation(suggest);
+      });
+
+      /** The stored map this save wrote, on an install whose cheapest model is a speech model. */
+      async function savedMap(stored: unknown, sent: Record<string, string>, row = true) {
+        vi.mocked(computeDefaultModelMap).mockReturnValue({
+          routing: 'whisper-1',
+          chat: 'whisper-1',
+          reasoning: 'gpt-5',
+          embeddings: '',
+          audio: '',
+        });
+        vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue(
+          (row ? makeSettingsRow({ defaultModels: stored }) : null) as never
+        );
+        vi.mocked(prisma.aiOrchestrationSettings.upsert).mockResolvedValue(
+          makeSettingsRow() as never
+        );
+        const res = await PATCH(makePatch({ defaultModels: sent }));
+        expect(res.status).toBe(200);
+        const [arg] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.calls.at(-1)!;
+        return row ? arg.update.defaultModels : arg.create.defaultModels;
+      }
+
+      it('leaves every row nobody chose unset', async () => {
+        expect(await savedMap({}, { embeddings: 'text-embedding-3-small' })).toEqual({
+          embeddings: 'text-embedding-3-small',
+        });
+      });
+
+      it('and when this save creates the settings row', async () => {
+        expect(await savedMap(null, { embeddings: 'text-embedding-3-small' }, false)).toEqual({
+          embeddings: 'text-embedding-3-small',
+        });
+      });
+
+      it('leaves a stored value as it is, a wrong one included', async () => {
+        const stored = { chat: 'whisper-1', routing: 'whisper-1', reasoning: 'gpt-5', audio: '' };
+        expect(await savedMap(stored, { reasoning: 'claude-opus-4-6' })).toEqual({
+          ...stored,
+          reasoning: 'claude-opus-4-6',
+        });
+      });
+
+      it('replaces a stored value with the one sent', async () => {
+        expect(await savedMap({ chat: 'whisper-1' }, { chat: 'claude-sonnet-4-6' })).toEqual({
+          chat: 'claude-sonnet-4-6',
+        });
+      });
     });
 
     it('updates defaultModels with a full map (routing key changed)', async () => {

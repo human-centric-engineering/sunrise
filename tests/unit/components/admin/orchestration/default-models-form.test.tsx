@@ -1001,6 +1001,61 @@ describe('DefaultModelsForm', () => {
       expect(lastSavedModels()).not.toHaveProperty('chat');
     });
 
+    describe('a stored value that is not one of the options is marked wrong (t-1283)', () => {
+      const WRONG = /not one of the chat models your active providers offer/i;
+
+      it('shows a speech model stored as the chat default, says it is wrong, and replaces it', async () => {
+        mockedPatch.mockResolvedValueOnce({ id: 'settings-1', slug: 'global' });
+        const user = userEvent.setup();
+        renderForm(withChat('whisper-1', 'claude-sonnet-4-6'));
+
+        expect(document.getElementById('model-chat')?.textContent).toBe(
+          'whisper-1 (not offered by an active provider)'
+        );
+        expect(screen.getByText(WRONG)).toBeInTheDocument();
+
+        await user.click(document.getElementById('model-chat') as HTMLElement);
+        await user.click(screen.getByRole('option', { name: /Claude Haiku/ }));
+        // No longer about the value the field holds.
+        expect(screen.queryByText(WRONG)).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /save changes/i }));
+
+        await waitFor(() => expect(mockedPatch).toHaveBeenCalledTimes(1));
+        expect(lastSavedModels()).toEqual({ chat: 'anthropic::claude-haiku-4-5' });
+      });
+
+      it('marks a pair whose provider is not active too', () => {
+        renderForm(withChat('azure::gpt-4o', 'gpt-4o'));
+        expect(screen.getByText(WRONG)).toBeInTheDocument();
+      });
+
+      it('does not mark a model saved by id alone that a provider offers', () => {
+        renderForm(withChat('gpt-4o', 'gpt-4o'));
+        expect(screen.queryByText(WRONG)).not.toBeInTheDocument();
+      });
+
+      it('shows a stored speech model no active provider offers, in the audio row', () => {
+        render(
+          <DefaultModelsForm
+            settings={{
+              ...MOCK_SETTINGS,
+              defaultModelsStored: { ...MOCK_SETTINGS.defaultModelsStored, audio: 'old-speech' },
+            }}
+            models={MOCK_MODELS}
+            providers={SHARED_PROVIDERS}
+            embeddingModels={MOCK_EMBEDDING_MODELS}
+            audioModels={[{ model: 'whisper-1', name: 'Whisper', providerSlug: 'openai' }]}
+          />
+        );
+        expect(document.getElementById('model-audio')?.textContent).toBe(
+          'old-speech (not offered by an active provider)'
+        );
+        expect(
+          screen.getByText(/not one of the speech-to-text models your active providers offer/i)
+        ).toBeInTheDocument();
+      });
+    });
+
     it('does not show a legacy option when the stored value is a pair', async () => {
       const user = userEvent.setup();
       renderForm(withChat('openai::gpt-4o', 'gpt-4o'));

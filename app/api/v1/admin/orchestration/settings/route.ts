@@ -27,7 +27,7 @@ import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { computeETag, checkConditional } from '@/lib/api/etag';
-import { computeDefaultModelMap, getModel } from '@/lib/orchestration/llm/model-registry';
+import { getModel } from '@/lib/orchestration/llm/model-registry';
 import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration/llm/model-registry-db-hydrate';
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
@@ -58,7 +58,6 @@ import {
   parseEscalationConfig,
   parseStoredDefaults,
 } from '@/lib/orchestration/settings';
-import { TASK_TYPES, type TaskType } from '@/types/orchestration';
 
 export const GET = withAdminAuth(async (request) => {
   const log = await getRouteLogger(request);
@@ -307,9 +306,10 @@ export const PATCH = withAdminAuth(
       }
     }
 
-    // Merge patch into existing row. For `defaultModels` we start from computed
-    // defaults (so missing keys always resolve), overlay the current row, then
-    // overlay the patch.
+    // Merge patch into existing row. `defaultModels` keeps what is stored and
+    // takes what was sent, nothing else (t-1283): the registry's suggestions
+    // are for display, and one stored beside a save would read from then on as
+    // an administrator's choice.
     const existing = await prisma.aiOrchestrationSettings.findUnique({ where: { slug: 'global' } });
 
     // Organisations' own AI keys (§137 t-1044) are held sealed, so they can be
@@ -374,23 +374,10 @@ export const PATCH = withAdminAuth(
       );
     }
 
-    const computed = computeDefaultModelMap();
-    const currentDefaults: Record<string, string> = {
-      ...computed,
+    const mergedDefaults: Record<string, string> = {
       ...parseStoredDefaults(existing?.defaultModels),
+      ...body.defaultModels,
     };
-    const mergedDefaults: Record<TaskType, string> = { ...computed };
-    for (const key of TASK_TYPES) {
-      const val = currentDefaults[key];
-      if (typeof val === 'string' && val.length > 0) mergedDefaults[key] = val;
-    }
-    if (body.defaultModels) {
-      for (const [key, val] of Object.entries(body.defaultModels)) {
-        if (TASK_TYPES.includes(key as TaskType) && typeof val === 'string') {
-          mergedDefaults[key as TaskType] = val;
-        }
-      }
-    }
 
     const updateData: Prisma.AiOrchestrationSettingsUpdateInput = {};
     if (body.defaultModels) {

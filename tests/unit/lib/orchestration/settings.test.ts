@@ -716,6 +716,21 @@ describe('getOrchestrationSettings', () => {
     );
   });
 
+  it('creates the singleton with no default model stored: nobody has chosen one (t-1283)', async () => {
+    vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.aiOrchestrationSettings.upsert).mockResolvedValue(
+      makeRow({ defaultModels: {} }) as never
+    );
+
+    const result = await getOrchestrationSettings();
+
+    const [arg] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.calls.at(-1)!;
+    expect(arg.create.defaultModels).toEqual({});
+    // The suggestion still shows; nothing reads as stored.
+    expect(result.defaultModels.chat).toBe('claude-haiku-4-5');
+    expect(result.defaultModelsStored).toEqual({});
+  });
+
   it('returns the hydrated OrchestrationSettings shape', async () => {
     vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue(makeRow() as never);
 

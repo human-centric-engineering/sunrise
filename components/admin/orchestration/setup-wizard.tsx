@@ -97,10 +97,6 @@ const defaultModelsStoredSchema = z.object({
   defaultModelsStored: z.record(z.string(), z.string()).optional(),
 });
 
-const defaultModelsSchema = z.object({
-  defaultModels: z.record(z.string(), z.string()).optional(),
-});
-
 const providerTestResultSchema = z.object({
   ok: z.boolean().optional(),
   error: z.string().optional(),
@@ -1256,9 +1252,13 @@ function StepSmokeTest({ onNext }: StepSmokeTestProps): React.ReactElement {
         }
 
         if (settingsRes.ok) {
-          const parsed = envelopeSchema(defaultModelsSchema).safeParse(await settingsRes.json());
+          const parsed = envelopeSchema(defaultModelsStoredSchema).safeParse(
+            await settingsRes.json()
+          );
           if (parsed.success && parsed.data.success) {
-            setChatModel(parsed.data.data?.defaultModels?.chat ?? '');
+            // What is saved, not the suggestion `defaultModels` fills in: the
+            // runtime uses only a saved default (t-1283).
+            setChatModel(parsed.data.data?.defaultModelsStored?.chat ?? '');
           }
         }
       } catch {

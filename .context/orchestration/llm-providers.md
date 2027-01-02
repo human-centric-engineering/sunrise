@@ -1312,7 +1312,19 @@ import { headers } from 'next/headers';
 
 ## Task-type defaults and model pins
 
-The task defaults live in the `AiOrchestrationSettings` singleton (`slug: 'global'`), in `defaultModels`, one value per `TaskType` (`routing | chat | reasoning | embeddings | audio`). `lib/orchestration/llm/settings-resolver.ts` reads them behind a 30-second in-memory cache, which the settings PATCH route clears with `invalidateSettingsCache()` so an edit takes effect on the next turn. The runtime is strict: an unsaved slot throws `NoDefaultModelConfiguredError` rather than falling back to a computed pick. `computeDefaultModelMap()` only supplies the _suggestion_ the settings form shows below an empty slot (cheapest budget tier for routing and chat, frontier for reasoning; nothing for `embeddings` and `audio`, which are matrix-driven).
+The task defaults live in the `AiOrchestrationSettings` singleton (`slug: 'global'`), in `defaultModels`, one value per `TaskType` (`routing | chat | reasoning | embeddings | audio`). `lib/orchestration/llm/settings-resolver.ts` reads them behind a 30-second in-memory cache, which the settings PATCH route clears with `invalidateSettingsCache()` so an edit takes effect on the next turn. The runtime is strict: an unsaved slot throws `NoDefaultModelConfiguredError` rather than falling back to a computed pick. `computeDefaultModelMap()` only supplies the _suggestion_ the settings form shows below an empty slot (cheapest budget tier for routing and chat, frontier for reasoning; nothing for `embeddings` and `audio`, which are matrix-driven). It suggests only models known to chat: a matrix row's `chat` capability decides, and an entry that lists no capabilities counts only if it has a context window. No suggestion is ever stored: a save writes the slots it was sent beside those already stored, and a new settings row starts with none (t-1283).
+
+What an unsaved slot does, per task:
+
+| Slot         | Read by                                                     | Unsaved                                                                                       |
+| ------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `chat`       | Agents and workflow steps with no model, keyword enrichment | Refused with `NoDefaultModelConfiguredError`                                                  |
+| `routing`    | The conversation summariser (`summarizer.ts`)               | The chat default when it names the conversation's provider, else the conversation's own model |
+| `reasoning`  | Nothing built in                                            | Nothing                                                                                       |
+| `embeddings` | The embedding fallback chain, while no model is picked      | `text-embedding-3-small`                                                                      |
+| `audio`      | `getAudioProvider()`                                        | The first usable audio row of the matrix                                                      |
+
+Before t-1283 a save of any one slot stored the suggestions for the rest, and the suggestion did not check that the model can chat, so an install may hold a speech model such as `whisper-1` as its chat or routing default. Stored values are left alone (a stored guess cannot be told from a choice); the settings form marks one that is not among its options.
 
 ### A pin names its provider (§136 t-1068)
 
