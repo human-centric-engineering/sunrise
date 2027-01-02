@@ -118,3 +118,11 @@ export function mayBeTheDocument(err: unknown): boolean {
   if (!(err instanceof ProviderError)) return false;
   return err.status === 500 || (err.status === undefined && wentUnanswered(err));
 }
+
+/**
+ * Whether a failed call got an answer from the host. Not one refused on this
+ * side: a spend cap, or a provider the org may not use, says nothing of the host.
+ */
+export function hostAnswered(err: unknown): boolean {
+  return err instanceof ProviderError && err.status !== undefined;
+}

@@ -65,6 +65,7 @@ import {
   type EmbeddingSwitchPayerQuery,
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
 import {
+  hostAnswered,
   mayBeTheDocument,
   providerFault,
   type ProviderFault,
@@ -110,6 +111,9 @@ export function retryBackoffMs(tries: number): number {
 
 /** How long one run holds the switch before another runner may take it. */
 export const LEASE_MS = 10 * 60 * 1000;
+
+/** How often a run renews its lease while it waits for one embed call. */
+export const LEASE_RENEW_MS = LEASE_MS / 3;
 
 /** What a job run needs that a test or a smoke may replace. */
 export interface EmbeddingSwitchJobOptions {
@@ -285,14 +289,35 @@ async function runGroups(
     lease.until = until;
     return true;
   };
+  // One call can outlast the lease: a batch may wait five minutes for its
+  // answer, and some providers try it three times. Renewed while it runs, or
+  // another runner would send the same batch and this one record nothing.
+  const embedHoldingLease: EmbedForSwitch = async (texts, model) => {
+    let renewing = Promise.resolve();
+    const timer = setInterval(() => {
+      renewing = renewing
+        .then(() => mayGoOn())
+        .then(
+          () => undefined,
+          () => undefined
+        );
+    }, LEASE_RENEW_MS);
+    try {
+      return await embed(texts, model);
+    } finally {
+      clearInterval(timer);
+      // Never beside the next renewal: each goes by the end the last one set.
+      await renewing;
+    }
+  };
   const group = async (orgId: string | null): Promise<void> => {
     // No answer for one org is none for the rest: each would wait for the same
     // host in turn, and the lease is ten minutes.
     if (faults.has('unreachable') || !(await mayGoOn())) return;
     await guarded(orgId, (outcome) =>
       into === 'side'
-        ? reembedGroup(run, orgId, embed, payer, mayGoOn, host, outcome)
-        : embedAfterSwitchGroup(run, orgId, embed, payer, mayGoOn, host, outcome)
+        ? reembedGroup(run, orgId, embedHoldingLease, payer, mayGoOn, host, outcome)
+        : embedAfterSwitchGroup(run, orgId, embedHoldingLease, payer, mayGoOn, host, outcome)
     );
   };
 
@@ -480,7 +505,7 @@ async function reembedGroup(
         // A fault of the provider, not of this document, fails no document:
         // the group stops, the run counts it, and the switch is not marked
         // ready on it. The next run tries the same chunks again.
-        if (await isProvidersFault(err, host, 'side', mayGoOn, ask)) throw err;
+        if ((await whoseFault(err, host, mayGoOn, ask)) !== 'document') throw err;
         host.answeredJustNow = false;
         threw = true;
         outcome.failed += 1;
@@ -514,47 +539,45 @@ interface HostState {
  * At the start of a run whose predecessor got no answer, ask the host about a
  * short text. Down still, no document is sent. Up, a document that then gets no
  * answer is the one that brings the host down, even if it is down again by the
- * time `isProvidersFault` asks.
+ * time `whoseFault` asks. One org's call refused on this side (its spend cap,
+ * its approved providers) never reached the host, so the next org asks.
  */
 async function askFirst(host: HostState, ask: () => Promise<unknown>): Promise<void> {
   if (!host.askFirst) return;
-  host.askFirst = false;
   try {
     await ask();
   } catch (err) {
-    // Any other refusal of the short text is still an answer.
+    if (hostAnswered(err)) Object.assign(host, { askFirst: false, answeredJustNow: true });
     if (providerFault(err) !== null) throw err;
+    return;
   }
+  host.askFirst = false;
   host.answeredJustNow = true;
 }
 
 /**
- * Whether a failed call is the provider's fault and not this document's. Where
- * either could be (`mayBeTheDocument`), the host is asked about a short text:
- * if it answers, in whatever way, the document is what it could not take.
+ * Whose fault a failed call is. Where either could be (`mayBeTheDocument`), the
+ * host is asked about a short text: if it answers, in whatever way, the document
+ * is what it could not take. If it does not, it is down, and whether the document
+ * brought it down is not known: `unsure`.
  */
-async function isProvidersFault(
+async function whoseFault(
   err: unknown,
   host: HostState,
-  into: StoreInto,
   mayGoOn: () => Promise<boolean>,
   ask: () => Promise<unknown>
-): Promise<boolean> {
+): Promise<'provider' | 'document' | 'unsure'> {
   const fault = providerFault(err);
-  if (fault === null) return false;
-  if (!mayBeTheDocument(err)) return true;
-  if (fault === 'unreachable' && host.answeredJustNow) return false;
-  // The lease again: the failed call may have waited minutes for its answer.
-  if (!(await mayGoOn())) return true;
+  if (fault === null) return 'document';
+  if (!mayBeTheDocument(err)) return 'provider';
+  if (fault === 'unreachable' && host.answeredJustNow) return 'document';
+  if (!(await mayGoOn())) return 'provider';
   try {
     await ask();
-    return false;
+    return 'document';
   } catch (asked) {
-    if (providerFault(asked) === null) return false;
-    // After the switch no run is marked as waiting, so nothing would ask first
-    // next time, and the document would be tried first for ever. It is already
-    // listed as unfinished; a counted try only makes it wait its turn.
-    return !(into === 'chunk' && fault === 'unreachable');
+    if (providerFault(asked) === null) return 'document';
+    return fault === 'unreachable' ? 'unsure' : 'provider';
   }
 }
 
@@ -924,9 +947,14 @@ async function embedAfterSwitchGroup(
       try {
         written = await embedAndStore(run, orgId, model, chunks, embed, paidBy, 'chunk');
       } catch (err) {
-        if (await isProvidersFault(err, host, 'chunk', mayGoOn, ask)) throw err;
+        const whose = await whoseFault(err, host, mayGoOn, ask);
+        if (whose === 'provider') throw err;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, failure.documentId, errorText(err));
+        // The host is down, and this document may be why. After the switch no
+        // run is marked as waiting, so nothing would ask first next time: the
+        // counted try makes the document wait its turn, and the run stops.
+        if (whose === 'unsure') throw err;
         continue;
       }
       if (written === null) return;

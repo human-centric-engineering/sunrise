@@ -132,6 +132,7 @@ vi.mock('@/lib/orchestration/llm/cost-tracker', async (importOriginal) => {
 import {
   CHUNKS_PER_CALL,
   CHUNKS_PER_ORG_PER_RUN,
+  LEASE_MS,
   retryBackoffMs,
   runEmbeddingSwitchJob,
   STRAY_SWEEP_MS,
@@ -139,6 +140,7 @@ import {
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { ProviderError } from '@/lib/orchestration/llm/provider';
+import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
 import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
@@ -823,6 +825,21 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
       expect(db.unreachableSince).toBeNull();
     });
 
+    it.each([
+      ['its spend cap', new SpendCapExceededError('org', 'openai')],
+      ['its approved providers', new ProviderCallRefusedError('openai', 'policy')],
+    ])('is found out though the first org is stopped by %s', async (_label, refusal) => {
+      db.orgs = ['org_a', 'org_b'];
+      db.chunks = [...chunks('first', 1, 'org_a'), ...chunks('a-bad', 1, 'org_b')];
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      const host = crashingHost();
+      await runEmbeddingSwitchJob({
+        embed: (texts) =>
+          getTenantContext()?.orgId === 'org_a' ? Promise.reject(refusal) : host.embed(texts),
+      });
+      expect(db.failures.has('a-bad')).toBe(true);
+    });
+
     it('reads a refusal of the short text as an answer', async () => {
       db.chunks = chunks('a-bad', 1, INSTALL_ORG_ID);
       const refusal = new ProviderError('no', { code: 'http_400', status: 400, retriable: false });
@@ -972,6 +989,40 @@ describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
       ([arg]) => (arg as { data: { leaseUntil: unknown } }).data.leaseUntil === null
     );
     expect(releases).toHaveLength(0);
+  });
+
+  it('renews its lease while one call waits longer than it lasts (t-1285)', async () => {
+    db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      let answer = (): void => undefined;
+      const sent = new Promise<void>((called) => {
+        void runEmbeddingSwitchJob({
+          embed: (texts) =>
+            new Promise<void>((resolve) => {
+              answer = resolve;
+              called();
+            }).then(() => okEmbed(texts)),
+        }).then(() => {
+          finished();
+        });
+      });
+      let finished = (): void => undefined;
+      const done = new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      await sent;
+      const before = db.renewals;
+      await vi.advanceTimersByTimeAsync(LEASE_MS * 1.5);
+      expect(db.renewals - before).toBe(4);
+      answer();
+      await done;
+      // Nothing goes on renewing once the run is over.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(db.vectors.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('releases only its own lease', async () => {
@@ -1508,17 +1559,22 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
     expect(db.unreachableSince).toBeNull();
   });
 
-  it('counts a try for a dropped connection though the host is then down, so the document waits its turn (t-1285)', async () => {
-    db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+  it('counts a try for a dropped connection though the host is then down, and stops there (t-1285)', async () => {
+    db.chunks = [...chunks('bad', 1, INSTALL_ORG_ID), ...chunks('other', 1, INSTALL_ORG_ID)];
     failed('bad', 2);
+    failed('other', 1);
     const dropped = new ProviderError('Connection error.', {
       code: 'provider_error',
       retriable: false,
       cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
     });
-    const result = await runEmbeddingSwitchJob({ embed: () => Promise.reject(dropped) });
-    expect(result).toMatchObject({ failed: 1, groupErrors: 0 });
+    const embed = vi.fn(() => Promise.reject(dropped));
+    const result = await runEmbeddingSwitchJob({ embed });
+    expect(result).toMatchObject({ failed: 1, groupErrors: 1 });
     expect(db.failures.get('bad')?.tries).toBe(3);
+    // The document and the short text; not the next document, which waits a run.
+    expect(embed).toHaveBeenCalledTimes(2);
+    expect(db.failures.get('other')?.tries).toBe(1);
   });
 
   it('records a document’s own fault with its reason, counts a try, and goes on to the next document', async () => {
