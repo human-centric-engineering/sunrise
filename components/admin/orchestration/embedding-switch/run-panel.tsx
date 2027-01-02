@@ -33,6 +33,8 @@ import type {
 
 const T = 'englishOnly.orchestration.embeddingSwitch';
 
+const WARNING = 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground';
+
 interface Props {
   run: EmbeddingSwitchRun;
   readOnly: boolean;
@@ -88,9 +90,13 @@ export function RunPanel({
   const showTable = run.orgs.length > 1;
   const strong = (chunks: React.ReactNode) => <strong>{chunks}</strong>;
 
-  const started = new Date(run.startedAt);
-  const sameDay = format.dateTime(started, 'short') === format.dateTime(new Date(), 'short');
-  const time = format.dateTime(started, sameDay ? 'time' : 'dateTime');
+  /** The time alone for today, else with its date. */
+  const when = (iso: string): string => {
+    const at = new Date(iso);
+    const sameDay = format.dateTime(at, 'short') === format.dateTime(new Date(), 'short');
+    return format.dateTime(at, sameDay ? 'time' : 'dateTime');
+  };
+  const time = when(run.startedAt);
 
   async function act(
     save: { clear: () => void; report: (err: unknown) => unknown },
@@ -113,7 +119,7 @@ export function RunPanel({
   if (run.state === 'switching') {
     notice = t.rich('switching', { strong, to: run.toModelId });
   } else if (run.state === 'ready' && left.count > 0) {
-    noticeClass = 'border-tone-warning-foreground/30 bg-tone-warning text-tone-warning-foreground';
+    noticeClass = WARNING;
     notice = t.rich('readyUnfinished', { strong, count: left.count, where: where(left.orgs) });
   } else if (run.state === 'ready') {
     notice = t.rich('readyAll', { strong, to: run.toModelId });
@@ -137,6 +143,16 @@ export function RunPanel({
       <div role="status" className={`rounded-md border px-3 py-2 text-sm ${noticeClass}`}>
         {notice}
       </div>
+      {run.providerUnreachableSince !== null && (
+        <div role="status" className={`rounded-md border px-3 py-2 text-sm ${WARNING}`}>
+          {t.rich('providerUnreachable', {
+            strong,
+            to: run.toModelId,
+            from: run.fromModelId,
+            time: when(run.providerUnreachableSince),
+          })}
+        </div>
+      )}
       <div
         role="img"
         aria-label={t('progressLabel', { percent })}

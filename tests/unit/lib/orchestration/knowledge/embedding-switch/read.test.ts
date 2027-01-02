@@ -37,6 +37,7 @@ const ROW = {
   toModelId: 'nomic-embed-text',
   startedAt: STARTED,
   switchedAt: null as Date | null,
+  unreachableSince: null as Date | null,
   startedBy: { id: 'u1', name: 'Ada' },
   orgs: [
     {
@@ -131,7 +132,27 @@ describe('readEmbeddingSwitchRun', () => {
         },
       ],
       switchedAt: null,
+      providerUnreachableSince: null,
     });
+  });
+
+  it.each([
+    ['embedding', true],
+    ['ready', true],
+    ['switching', false],
+    ['done', false],
+    ['cancelled', false],
+  ])('says since when the provider has not answered while %s: %s (t-1285)', async (state, says) => {
+    const since = new Date('2026-12-15T17:30:00.000Z');
+    mockPrisma.aiEmbeddingSwitch.findUnique.mockResolvedValue({
+      ...ROW,
+      state,
+      unreachableSince: since,
+    });
+
+    const run = await readEmbeddingSwitchRun('sw1');
+
+    expect(run?.providerUnreachableSince).toBe(says ? since.toISOString() : null);
   });
 
   it('reads an org the cut-over moved (stored switched) as ready, and never answers switched', async () => {

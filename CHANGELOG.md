@@ -435,6 +435,20 @@ release process.
 
 ### Fixed
 
+- **An embedding switch waits for a provider that cannot be reached** (t-1285):
+  a refused connection, a reset or a name that does not resolve failed each
+  document in turn and left the switch `ready` with nothing embedded. Now no
+  document fails, the switch is not ready, and the job tries again about once a
+  minute until the provider answers. The Embedding model card says since when it
+  has not.
+  - `GET /api/v1/admin/orchestration/embeddings/switch`: `run` has a new field,
+    `providerUnreachableSince` (ISO time or null).
+  - **Upgrade note:** run the migration. It adds one nullable column,
+    `unreachableSince`, to `ai_embedding_switch`. A database that sleeps when
+    idle stays awake while a switch waits for its provider. A spend cap, a
+    refused key and a provider switched off still let it sleep.
+  - A Voyage request that times out is now recorded against its document, as
+    with other providers; it used to stop that org's part of the run.
 - **A default embedding model that would not be used is refused** (t-1282):
   while an embedding model is picked,
   `PATCH /api/v1/admin/orchestration/settings` with `defaultModels.embeddings`

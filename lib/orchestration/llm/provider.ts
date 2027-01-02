@@ -602,16 +602,26 @@ export async function fetchWithTimeout(
     // differs from `err.message` when there is a cause to add OR a URL to
     // reduce. Either way this is a rejection from `fetch()` itself, which
     // carries no `.status`, so nothing is lost from `extractStatus`. The
-    // original is not kept as `cause`: its message is the unreduced one.
+    // original is not kept as `cause`: its message is the unreduced one. Its
+    // error code is (`ECONNREFUSED`), for a caller that must tell a host that
+    // does not answer from any other failure without reading the words (t-1285).
     const described = describeFetchFailure(err);
     throw toProviderError(
-      err instanceof Error && described !== err.message ? new Error(described) : err,
+      err instanceof Error && described !== err.message
+        ? withCodeOf(new Error(described), err.cause)
+        : err,
       'fetch failed'
     );
   } finally {
     clearTimeout(timer);
     if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
   }
+}
+
+/** `err` with the error code `cause` carries, when it carries one. */
+function withCodeOf(err: Error, cause: unknown): Error {
+  const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+  return typeof code === 'string' ? Object.assign(err, { code }) : err;
 }
 
 /** HTTP status codes that merit a retry. */

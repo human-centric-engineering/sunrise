@@ -42,12 +42,12 @@ The embed call itself always runs **as the org** (at `multi`, a vendor call need
 
 ## Tables
 
-| Table                              | Model                          | Holds                                                                                                                                                                                                      | `orgId`                      |
-| ---------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `ai_embedding_switch`              | `AiEmbeddingSwitch`            | The switch: state, from/to model (`toModelId`, `toProvider` = provider slug, `toDimensions`, `toProviderModelId`), estimate, `startedById` (SetNull), `readyAt`, `switchedAt`, `cancelledAt`, `leaseUntil` | none: shared settings        |
-| `ai_embedding_switch_org`          | `AiEmbeddingSwitchOrg`         | One org's progress: `state` (`embedding`/`ready`), documents and chunks done/total, `inputTokens`, `costUsd`                                                                                               | the org; null = no-org group |
-| `ai_embedding_switch_failure`      | `AiEmbeddingSwitchFailure`     | A document that failed: `reason`, `tries`, `firstFailedAt`, `lastFailedAt`; unique per (switch, document)                                                                                                  | the document's org           |
-| `ai_knowledge_chunk_switch_vector` | `AiKnowledgeChunkSwitchVector` | The side table: keyed `(switchId, chunkId)`; `embedding` (plain `vector`), `embeddingModel`, `embeddingProvider` (provider type, as chunks record it), `embeddingDimension`, `embeddedAt`                  | the chunk's org              |
+| Table                              | Model                          | Holds                                                                                                                                                                                                                          | `orgId`                      |
+| ---------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `ai_embedding_switch`              | `AiEmbeddingSwitch`            | The switch: state, from/to model (`toModelId`, `toProvider` = provider slug, `toDimensions`, `toProviderModelId`), estimate, `startedById` (SetNull), `readyAt`, `switchedAt`, `cancelledAt`, `leaseUntil`, `unreachableSince` | none: shared settings        |
+| `ai_embedding_switch_org`          | `AiEmbeddingSwitchOrg`         | One org's progress: `state` (`embedding`/`ready`), documents and chunks done/total, `inputTokens`, `costUsd`                                                                                                                   | the org; null = no-org group |
+| `ai_embedding_switch_failure`      | `AiEmbeddingSwitchFailure`     | A document that failed: `reason`, `tries`, `firstFailedAt`, `lastFailedAt`; unique per (switch, document)                                                                                                                      | the document's org           |
+| `ai_knowledge_chunk_switch_vector` | `AiKnowledgeChunkSwitchVector` | The side table: keyed `(switchId, chunkId)`; `embedding` (plain `vector`), `embeddingModel`, `embeddingProvider` (provider type, as chunks record it), `embeddingDimension`, `embeddedAt`                                      | the chunk's org              |
 
 Every row of the last three cascades with its switch, its org and its chunk or document. A CHECK (`ai_knowledge_chunk_switch_vector_dimension_matches`, drift probe A3d) keeps a side vector's width equal to its recorded width, as the chunk table's does: the cut-over copies `embedding`, `embeddingModel`, `embeddingProvider` and `embeddingDimension` onto the chunk together. There is no vector index on the side table: nothing searches it. Migration `20261216110000_embedding_switch`.
 
@@ -61,10 +61,33 @@ Privacy: the progress and failure rows are in the org export (`embeddingSwitchPr
 2. Takes the switch's lease (`leaseUntil`, ten minutes) or skips: one runner at a time. The run renews it before each org and releases it only while it is still its own; a run that finds the switch cancelled, or its lease taken over, stops before its next vendor call.
 3. `forEachOrg`: each active org in its own scope. Then the documents of no org under the system scope (their embed call runs as the install org at `multi`).
 4. Per group: up to 5 failed documents tried again (longest waiting first, at most one call's worth of their chunks between them, so a large document that keeps failing cannot starve the rest; after 3 tries a document backs off, 15 minutes doubling to at most a day, so one that keeps failing at a vendor that bills the failed call costs a few calls a day, not one a minute; a failed document left with nothing to embed loses its record), then chunks with no side vector, **at most 200 per org per run**, embedded per document in calls of 100. Each call's vectors are stored before the next, under a share lock on the switch row, so a cancel waits for a write in flight and a later write stores nothing.
-5. A document whose call throws (or answers the wrong width or number of vectors; the call's cost is logged first, as the vendor billed it) is recorded with the reason and left out of the normal batches; once its every chunk has a vector, its record goes. **A fault of the provider fails no document** (`isProviderWide`: a spend cap, a provider that is gone or cannot embed, a refused key, an unreachable or overloaded vendor): the org's group stops, the run is not marked ready on it, and the next run tries the same chunks. A refusal by the org's own approved providers is recorded per document, so the `Run` names it.
+5. A document whose call throws (or answers the wrong width or number of vectors; the call's cost is logged first, as the vendor billed it) is recorded with the reason and left out of the normal batches; once its every chunk has a vector, its record goes. **A fault of the provider fails no document** (`provider-fault.ts`, see [When the provider fails](#when-the-provider-fails)): the org's group stops, the run is not marked ready on it, and the next run tries the same chunks. A refusal by the org's own approved providers is recorded per document, so the `Run` names it.
 6. Each group's counts are refreshed; the switch moves to `ready` when every active org's row and the no-org row are `ready`, and not in a run where any group threw or that stopped early. A suspended org does not hold it.
 
 **Starting at once.** On an idle install the tick skips itself for up to 30 minutes ([the idle gate](./scheduling.md#the-idle-gate--a-tick-that-does-no-database-work-at-all)). A start, and a cut-over that finished or stopped part way, end that pause (`noteMaintenanceWork()`), so the job runs at the next tick. Nor does the tick pause while another runner holds the switch: if that runner died, a later tick takes over once its lease lapses. The pause is per process: with several instances, one that did not take the request waits out its own.
+
+### When the provider fails
+
+`providerFault()` (`provider-fault.ts`) says whose fault a failed embed call is:
+
+| Fault                                                                                                                      | Documents failed | The run                      | Counts as work for the idle gate | The card                |
+| -------------------------------------------------------------------------------------------------------------------------- | ---------------- | ---------------------------- | -------------------------------- | ----------------------- |
+| `unreachable`: no answer at all (connection refused, reset or timed out while connecting, a name that does not resolve)    | none             | stops, for every org         | yes, tried again every tick      | says so, and since when |
+| `busy`: overloaded, rate limited, a 5xx                                                                                    | none             | the org's group stops        | yes                              | nothing                 |
+| `needs_person`: a spend cap, a refused key, a provider switched off or that cannot embed                                   | none             | the org's group stops        | no                               | nothing                 |
+| none: a bad request, an answer that makes no sense, a request that timed out waiting, a refusal by the org's own approvals | this one         | goes on to the next document | no                               | lists the document      |
+
+**Which faults keep the tick awake, and why** (owner ruling 2027-01-02, t-1285). A provider that does not answer, is overloaded or limits the rate comes back without telling anyone, and an admin is waiting on a switch, so the job keeps trying about once a minute (`waitingForProvider` in its result). The accepted cost: a database that sleeps when idle stays awake for the outage. A spend cap, a refused key and a provider switched off last until a person acts, so the idle pause arms as for anything else; kept awake for those, a database could stay up for weeks. `groupErrors` cannot be the signal: it counts those too, and faults that are ours.
+
+**Read from the error's cause, not from `retriable`.** `toProviderError` marks an error retriable only for an HTTP status, and a host that never answered has none. Chat failover and workflow retries depend on that, so it is unchanged; the switch looks for the system's error code (`ECONNREFUSED`, `ENOTFOUND`, …) down the `cause` chain. An error with no status and no such code is the document's.
+
+**A timeout is the document's.** A document too slow for its model would otherwise be tried first on every run and hold the switch up for good. The price: a host that takes the call and never answers fails documents one by one, each tried again later. A host whose certificate is not accepted fails them too: its code is not among those read as no answer.
+
+**Why no answer stops the whole run.** Every org embeds with the same provider, and a host that drops packets takes about ten seconds to fail; with many orgs the run would outlast its ten-minute lease. An overloaded answer does not stop the others, since it can be one document's doing (some local hosts answer 500 to a text that is too long).
+
+**Since when.** `ai_embedding_switch.unreachableSince` (migration `20270102120000_embedding_switch_provider_unreachable`) is set by the first run that got no answer, kept while the outage lasts, and cleared by the first run that gets through: one that embedded something, or that no group failed in. It is on the row because the job and the page can run in different processes. The `Run` answers it as `providerUnreachableSince` while the switch is `embedding` or `ready`.
+
+**After the cut-over** the same rule decides for the documents left without a vector: a provider that does not answer stops the run and counts no try against them, so their back-off does not grow with an outage. It is not work for the idle gate there, and nothing is recorded on the switch: the switch is over, and those documents wait for the next sweep (at most 30 minutes on an idle install), as before.
 
 **Never twice.** A run picks only chunks with no side vector for the switch, and the insert is `ON CONFLICT DO NOTHING`. A run stopped part way leaves the next run the rest. `smoke:embedding-switch` proves it with an embed call that throws after 100 chunks of a 150-chunk document: the next run embeds the 50 left and no text twice.
 
@@ -126,11 +149,12 @@ All under `app/api/v1/admin/orchestration/embeddings/switch/`, platform admins o
       "failed": []
     }
   ],
-  "switchedAt": null
+  "switchedAt": null,
+  "providerUnreachableSince": null
 }
 ```
 
-The entry with `orgId: null` is the documents of no org. `failedDocuments` counts every org's failures.
+The entry with `orgId: null` is the documents of no org. `failedDocuments` counts every org's failures. `providerUnreachableSince` is when the new model's provider stopped answering, while the job waits for it, else `null` (see [When the provider fails](#when-the-provider-fails)).
 
 **Polling.** The screen reads the one `GET` while a switch runs. It is a handful of indexed reads plus one row per org; every few seconds is safe. The job moves progress once a tick (about a minute), so faster than that shows nothing new.
 

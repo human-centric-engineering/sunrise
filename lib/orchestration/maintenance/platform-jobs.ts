@@ -475,9 +475,18 @@ export const PLATFORM_JOBS: readonly PlatformJob[] = [
     // A chunk embedded may mean more behind the batch; a document that keeps
     // failing is not work, or the idle gate could never arm while it fails. A
     // switch another runner holds is: if that runner died, only a later tick
-    // takes over, and the lease lapses within ten minutes (t-1281).
+    // takes over, and the lease lapses within ten minutes (t-1281). So is a
+    // running switch whose provider does not answer, is overloaded or limits
+    // the rate: it comes back unannounced, and the switch should go on within a
+    // minute of it (owner ruling 2027-01-02, t-1285). Not `groupErrors`, which
+    // also counts a spend cap, a refused key and a provider switched off: those
+    // last until a person acts, and would keep an idle database awake for weeks.
     foundWork: (r) =>
-      r.embedded > 0 || r.becameReady || r.cutOver === true || r.skipped === 'leased',
+      r.embedded > 0 ||
+      r.becameReady ||
+      r.cutOver === true ||
+      r.skipped === 'leased' ||
+      r.waitingForProvider === true,
   }),
   job({
     name: 'problemLogRetention',
