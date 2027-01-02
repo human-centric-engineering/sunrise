@@ -733,6 +733,51 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
     expect(db.unreachableSince).toBeNull();
   });
 
+  describe('a failure that could be one document’s doing', () => {
+    const dropped = () =>
+      new ProviderError('Connection error.', {
+        code: 'provider_error',
+        retriable: false,
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      });
+    const failing = () =>
+      new ProviderError('input too long', { code: 'http_500', status: 500, retriable: true });
+
+    it.each([
+      ['a dropped connection', dropped],
+      ['a 500', failing],
+    ])(
+      'is recorded against the document when the host answers a short text after %s, and the rest go on',
+      async (_label, fault) => {
+        db.chunks = [...chunks('a-bad', 1, INSTALL_ORG_ID), ...chunks('b-good', 1, INSTALL_ORG_ID)];
+
+        const result = await runEmbeddingSwitchJob({
+          embed: (texts) =>
+            texts[0].startsWith('a-bad') ? Promise.reject(fault()) : okEmbed(texts),
+        });
+
+        expect([...db.failures.keys()]).toEqual(['a-bad']);
+        expect(result).toMatchObject({ embedded: 1, failed: 1, groupErrors: 0, becameReady: true });
+        expect(result.waitingForProvider).toBeUndefined();
+        // The short text was paid for, so it is on the books, as is b-good's.
+        expect(embeddedTexts.get('ping')).toBe(1);
+        expect(costCalls).toHaveLength(2);
+      }
+    );
+
+    it.each([
+      ['a dropped connection', dropped],
+      ['a 500', failing],
+    ])('is the provider’s when the short text fails too, after %s', async (_label, fault) => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      const embed = vi.fn(() => Promise.reject(fault()));
+      const result = await runEmbeddingSwitchJob({ embed });
+      expect(embed).toHaveBeenCalledTimes(2);
+      expect(db.failures.size).toBe(0);
+      expect(result).toMatchObject({ failed: 0, groupErrors: 1, waitingForProvider: true });
+    });
+  });
+
   it('stops the whole run at the first call with no answer, and only the org’s part when overloaded', async () => {
     db.orgs = ['org_a', 'org_b', 'org_c'];
     db.chunks = db.orgs.flatMap((org) => chunks(`doc-${org}`, 1, org));
@@ -791,11 +836,6 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
       await runEmbeddingSwitchJob({ embed: down });
       expect(db.unreachableSince).toEqual(new Date('2027-01-02T10:00:00Z'));
 
-      // It answers, but nothing got through yet.
-      at('2027-01-02T10:02:00Z');
-      await runEmbeddingSwitchJob({ embed: () => Promise.reject(busy()) });
-      expect(db.unreachableSince).toEqual(new Date('2027-01-02T10:00:00Z'));
-
       await runEmbeddingSwitchJob({ embed: okEmbed });
       expect(db.unreachableSince).toBeNull();
     });
@@ -811,6 +851,27 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
 
       expect(result).toMatchObject({ embedded: 1, failed: 0, waitingForProvider: true });
       expect(db.unreachableSince).toEqual(new Date('2027-01-02T10:00:00Z'));
+    });
+
+    it.each([
+      ['limits the rate', () => busy()],
+      [
+        'refuses the key',
+        () => new ProviderError('no', { code: 'http_401', status: 401, retriable: false }),
+      ],
+    ])('is cleared once the provider answers, though it %s', async (_label, fault) => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: () => Promise.reject(fault()) });
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('is left by a run that only failed for a reason of ours', async () => {
+      db.chunks = [];
+      db.refreshThrowsFor = INSTALL_ORG_ID;
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+      expect(db.unreachableSince).toEqual(new Date('2027-01-01T00:00:00Z'));
     });
 
     it('is cleared by a run with nothing left to ask the provider', async () => {

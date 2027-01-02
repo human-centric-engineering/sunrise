@@ -1026,7 +1026,9 @@ describe('Admin Orchestration — /settings', () => {
 
       expect(res.status).toBe(409);
       expect(body.error.code).toBe('EMBEDDING_MODEL_PICKED');
-      expect(body.error.message).toContain('Embedding model card');
+      expect(body.error.message).toBe(
+        'An embedding model is picked, so this older default is not the setting to change. Use the Embedding model card, under Orchestration → Settings.'
+      );
       expect(body.error.details).toEqual({ field: 'defaultModels.embeddings' });
       expect(vi.mocked(embeddingsDefaultHasNoEffect)).toHaveBeenCalledWith({
         activeEmbeddingModelId: undefined,

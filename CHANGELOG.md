@@ -447,6 +447,9 @@ release process.
     `unreachableSince`, to `ai_embedding_switch`. A database that sleeps when
     idle stays awake while a switch waits for its provider. A spend cap, a
     refused key and a provider switched off still let it sleep.
+  - After a dropped connection or a 500 the job embeds one short text to tell a
+    provider that is down from a document it cannot take, which is recorded and
+    no longer holds up the rest of its org.
   - A Voyage request that times out is now recorded against its document, as
     with other providers; it used to stop that org's part of the run.
 - **Old message vectors go on being removed when the same model is picked from

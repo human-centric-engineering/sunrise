@@ -36,11 +36,8 @@ const PROVIDER_CANNOT_EMBED = new Set([
  * answer (`UND_ERR_HEADERS_TIMEOUT`, `UND_ERR_BODY_TIMEOUT`), which is the
  * document's (see {@link providerFault}).
  */
-const NO_ANSWER_CODES = new Set([
+const NOT_CONNECTED_CODES = new Set([
   'ECONNREFUSED',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'EPIPE',
   'ENOTFOUND',
   'EAI_AGAIN',
   'EHOSTUNREACH',
@@ -49,16 +46,18 @@ const NO_ANSWER_CODES = new Set([
   'ENETDOWN',
   'ETIMEDOUT',
   'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_SOCKET',
 ]);
 
-/** Whether `err`, or anything that caused it, is a connection that got no answer. */
-function gotNoAnswer(err: unknown): boolean {
+/** A connection that was made, and lost before an answer. */
+const DROPPED_CODES = new Set(['ECONNRESET', 'ECONNABORTED', 'EPIPE', 'UND_ERR_SOCKET']);
+
+/** Whether `err`, or anything that caused it, carries one of `codes`. */
+function carriesCode(err: unknown, codes: ReadonlySet<string>): boolean {
   // Bounded: a cyclic `cause` chain must not spin the event loop.
   let node: unknown = err;
   for (let depth = 0; depth < 10 && node instanceof Error; depth++) {
     // An AggregateError (a host with several addresses) carries the code too.
-    if ('code' in node && typeof node.code === 'string' && NO_ANSWER_CODES.has(node.code)) {
+    if ('code' in node && typeof node.code === 'string' && codes.has(node.code)) {
       return true;
     }
     node = node.cause;
@@ -88,5 +87,21 @@ export function providerFault(err: unknown): ProviderFault | null {
   // Voyage's own request timeout is marked retriable; the OpenAI client's is not.
   if (err.code === 'timeout') return null;
   if (err.retriable) return 'busy';
-  return err.status === undefined && gotNoAnswer(err) ? 'unreachable' : null;
+  if (err.status !== undefined) return null;
+  return carriesCode(err, NOT_CONNECTED_CODES) || carriesCode(err, DROPPED_CODES)
+    ? 'unreachable'
+    : null;
+}
+
+/**
+ * Whether a provider's fault ({@link providerFault}) could be one document's
+ * doing after all: a host that crashes on a text, or a proxy that cuts off one
+ * too large, drops the connection, and some local hosts answer 500 to a text
+ * that is too long. Taken as the provider's, that document would be tried first
+ * on every run and hold the switch up for good, so the job asks the host about
+ * a short text before it decides.
+ */
+export function mayBeTheDocument(err: unknown): boolean {
+  if (!(err instanceof ProviderError)) return false;
+  return err.status === 500 || (err.status === undefined && carriesCode(err, DROPPED_CODES));
 }

@@ -231,9 +231,8 @@ export const PATCH = withAdminAuth(
     // save of another one would answer 200 and change nothing (t-1282).
     if (await embeddingsDefaultHasNoEffect(embeddingFields)) {
       return errorResponse(
-        'This default would change nothing: an embedding model is picked, and search and ' +
-          'uploads use that one. Change it on the Embedding model card, under Orchestration → ' +
-          'Settings.',
+        'An embedding model is picked, so this older default is not the setting to change. Use ' +
+          'the Embedding model card, under Orchestration → Settings.',
         {
           code: 'EMBEDDING_MODEL_PICKED',
           status: 409,

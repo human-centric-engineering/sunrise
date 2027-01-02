@@ -65,6 +65,7 @@ import {
   type EmbeddingSwitchPayerQuery,
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
 import {
+  mayBeTheDocument,
   providerFault,
   type ProviderFault,
 } from '@/lib/orchestration/knowledge/embedding-switch/provider-fault';
@@ -301,7 +302,7 @@ async function runGroups(
       becameReady = await markReadyIfFinished(run.id);
     }
     if (into === 'side' && !lease.lost) {
-      await recordReachability(run, faults.has('unreachable'), totals);
+      await recordReachability(run, faults, totals);
     }
   } finally {
     if (!lease.lost) {
@@ -328,22 +329,25 @@ async function runGroups(
  *
  * The time of the first run that got no answer stands while the outage lasts;
  * a run that embedded something before losing the host starts a new one. It is
- * cleared by the first run that gets through: one that embedded something, or
- * that no group threw in. A run that only met another fault (rate limited, a
- * spend cap) leaves it, as nothing got through.
+ * cleared by the first run that gets through (it embedded something, or no group
+ * threw in it), and by one stopped by another fault of the provider: a host that
+ * limits the rate or refuses the key has answered, and behind a spend cap nobody
+ * is waiting for it, so the card must not go on saying it cannot be reached.
+ * Only a run whose groups threw for reasons of ours leaves it: it learnt nothing.
  */
 async function recordReachability(
   run: SwitchRow,
-  unreachable: boolean,
+  faults: ReadonlySet<ProviderFault>,
   totals: { embedded: number; groupErrors: number }
 ): Promise<void> {
+  const unreachable = faults.has('unreachable');
   let unreachableSince: Date | null;
   if (unreachable) {
     if (run.unreachableSince !== null && totals.embedded === 0) return;
     unreachableSince = new Date();
   } else {
-    const gotThrough = totals.embedded > 0 || totals.groupErrors === 0;
-    if (run.unreachableSince === null || !gotThrough) return;
+    const learnt = totals.embedded > 0 || totals.groupErrors === 0 || faults.size > 0;
+    if (run.unreachableSince === null || !learnt) return;
     unreachableSince = null;
   }
   await prisma.aiEmbeddingSwitch.updateMany({
@@ -356,7 +360,9 @@ async function recordReachability(
       provider: run.toProvider,
     });
   } else {
-    logger.info('embedding switch: the provider answers again', { switchId: run.id });
+    logger.info('embedding switch: no longer waiting for the provider to answer', {
+      switchId: run.id,
+    });
   }
 }
 
@@ -466,7 +472,7 @@ async function reembedGroup(
         // A fault of the provider, not of this document, fails no document:
         // the group stops, the run counts it, and the switch is not marked
         // ready on it. The next run tries the same chunks again.
-        if (providerFault(err) !== null) throw err;
+        if (await isProvidersFault(err, run, orgId, model, embed, paidBy)) throw err;
         threw = true;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, documentId, errorText(err));
@@ -483,21 +489,41 @@ async function reembedGroup(
   await refreshProgress(run.id, orgId);
 }
 
+/** The text asked about when a failure could be one document's doing. */
+const PROBE_TEXT = 'ping';
+
 /**
- * Embed one batch and store its vectors. Returns how many were stored, or null
- * when the switch is no longer re-embedding (nothing stored). Throws when the
- * embed call does, or answers vectors of another width.
+ * Whether a failed call is the provider's fault and not this document's. Where
+ * either could be (`mayBeTheDocument`), the host is asked about a short text:
+ * if it answers, the document is what it could not take.
  */
-async function embedAndStore(
+async function isProvidersFault(
+  err: unknown,
   run: SwitchRow,
   orgId: string | null,
   model: SwitchEmbeddingModel,
-  batch: PendingChunk[],
   embed: EmbedForSwitch,
-  paidBy: EmbeddingSwitchPayer,
-  into: StoreInto
-): Promise<number | null> {
-  const texts = batch.map((c) => c.content);
+  paidBy: EmbeddingSwitchPayer
+): Promise<boolean> {
+  if (providerFault(err) === null) return false;
+  if (!mayBeTheDocument(err)) return true;
+  try {
+    await callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** One embed call for a group, in its scope and on its payer's account, with its cost logged. */
+async function callAndLogCost(
+  run: SwitchRow,
+  orgId: string | null,
+  model: SwitchEmbeddingModel,
+  texts: string[],
+  embed: EmbedForSwitch,
+  paidBy: EmbeddingSwitchPayer
+): Promise<Awaited<ReturnType<EmbedForSwitch>>> {
   // At `multi` a vendor call must run as an org, so its approved providers
   // apply. The documents of no org are the platform's: the install org's.
   // The operator's call is held to the global cap only, not the org's cap,
@@ -516,6 +542,31 @@ async function embedAndStore(
     where: { switchId: run.id, orgId },
     data: { costUsd: { increment: costUsd }, inputTokens: { increment: result.inputTokens } },
   });
+  return result;
+}
+
+/**
+ * Embed one batch and store its vectors. Returns how many were stored, or null
+ * when the switch is no longer re-embedding (nothing stored). Throws when the
+ * embed call does, or answers vectors of another width.
+ */
+async function embedAndStore(
+  run: SwitchRow,
+  orgId: string | null,
+  model: SwitchEmbeddingModel,
+  batch: PendingChunk[],
+  embed: EmbedForSwitch,
+  paidBy: EmbeddingSwitchPayer,
+  into: StoreInto
+): Promise<number | null> {
+  const result = await callAndLogCost(
+    run,
+    orgId,
+    model,
+    batch.map((c) => c.content),
+    embed,
+    paidBy
+  );
 
   const wrong = result.embeddings.find((e) => e.length !== model.dimensions);
   if (wrong || result.embeddings.length !== batch.length) {
@@ -827,7 +878,7 @@ async function embedAfterSwitchGroup(
       try {
         written = await embedAndStore(run, orgId, model, chunks, embed, paidBy, 'chunk');
       } catch (err) {
-        if (providerFault(err) !== null) throw err;
+        if (await isProvidersFault(err, run, orgId, model, embed, paidBy)) throw err;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, failure.documentId, errorText(err));
         continue;
