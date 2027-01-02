@@ -341,6 +341,48 @@ describe('ChatInterface', () => {
     expect(document.body.textContent ?? '').not.toContain(SECRET);
   });
 
+  it('shows the stream sentence for a file that could not be checked, and takes the turn back (§129 t-1259)', async () => {
+    const user = userEvent.setup();
+    const message =
+      '"scan.pdf" could not be checked for personal details, so your message was not sent.';
+    const stream = makeSseStream([
+      `event: error\ndata: ${JSON.stringify({ code: 'ATTACHMENT_UNREADABLE', message })}\n\n`,
+    ]);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }));
+
+    render(<ChatInterface agentSlug="test-agent" />);
+
+    const input = screen.getByPlaceholderText(/type a message/i);
+    await user.type(input, 'Summarise this scan');
+    await user.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument(), { timeout: 3000 });
+    // The typed text is back in the input, and its bubble is off the transcript.
+    expect(screen.getByPlaceholderText(/type a message/i)).toHaveValue('Summarise this scan');
+    expect(
+      screen.queryAllByText('Summarise this scan').filter((el) => el.tagName !== 'TEXTAREA')
+    ).toHaveLength(0);
+  });
+
+  it('shows the registry copy, not the stream message, for any other code, and leaves the input empty', async () => {
+    const user = userEvent.setup();
+    const stream = makeSseStream([
+      `event: error\ndata: ${JSON.stringify({ code: 'internal_error', message: 'operator-only detail' })}\n\n`,
+    ]);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }));
+
+    render(<ChatInterface agentSlug="test-agent" />);
+
+    await user.type(screen.getByPlaceholderText(/type a message/i), 'Hi');
+    await user.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.getByText(/something went wrong/i)).toBeInTheDocument(), {
+      timeout: 3000,
+    });
+    expect(document.body.textContent ?? '').not.toContain('operator-only detail');
+    expect(screen.getByPlaceholderText(/type a message/i)).toHaveValue('');
+  });
+
   it('renders the cap message when a budget_exceeded_per_turn frame arrives', async () => {
     // The streaming handler emits a discrete `budget_exceeded_per_turn`
     // event (not the generic `error` event) when the per-turn cost cap

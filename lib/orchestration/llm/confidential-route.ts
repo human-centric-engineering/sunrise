@@ -31,6 +31,7 @@ import {
   type SensitivityGroup,
   type SensitivityPart,
 } from '@/lib/privacy/adapters/types';
+import { readTextOf } from '@/lib/orchestration/privacy/media-mark';
 
 /** The conversation metadata key keeping the groups found in it (stickiness). */
 const FLAGGED_KEY = 'confidentialFlagged';
@@ -82,6 +83,9 @@ export function routingParts(messages: readonly RoutingMessage[]): SensitivityPa
       if (part.type === 'text' && part.text.length > 0) {
         parts.push({ role, text: part.text });
       }
+      // What an image attachment was read to (§129 t-1258), as the stage reads it.
+      const read = readTextOf(part);
+      if (read !== undefined) parts.push({ role, text: read });
     }
   }
   return parts;

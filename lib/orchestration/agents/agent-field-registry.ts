@@ -406,6 +406,15 @@ const CORE_SCALAR_FIELDS = {
     versioned: true,
     ui: { label: 'Document input', tab: 'Model', order: 310 },
   },
+  // Whether an attachment the privacy layer cannot read goes as uploaded
+  // instead of ending the turn (§129 t-1259). The org's on a platform agent,
+  // like its privacy mode: it decides whether its own files may leave
+  // unprotected.
+  sendUncheckedAttachments: {
+    platformAgent: 'org',
+    versioned: true,
+    ui: { label: 'Send attachments that cannot be checked', tab: 'Model', order: 315 },
+  },
   providerConfig: {
     platformAgent: 'org',
     versioned: true,

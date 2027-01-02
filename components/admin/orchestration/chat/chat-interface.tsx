@@ -88,7 +88,11 @@ import { cn } from '@/lib/utils';
 import { API } from '@/lib/api/endpoints';
 import { parseSseBlock } from '@/lib/api/sse-parser';
 import { parseChatStreamEvent } from '@/components/admin/orchestration/chat/chat-events';
-import { getUserFacingError, type UserFacingError } from '@/lib/orchestration/chat/error-messages';
+import {
+  getUserFacingError,
+  keepsTypedMessage,
+  type UserFacingError,
+} from '@/lib/orchestration/chat/error-messages';
 import { useTypingAnimation } from '@/lib/hooks/use-typing-animation';
 import { ThinkingIndicator } from '@/components/admin/orchestration/chat/thinking-indicator';
 import { ReasoningPanel } from '@/components/admin/orchestration/chat/reasoning-panel';
@@ -1134,7 +1138,25 @@ export function ChatInterface({
                   typeof parsed.data.code === 'string' ? parsed.data.code : 'internal_error';
                 await ensureMinThinking();
                 if (abandoned()) return;
-                setError(getUserFacingError(code, (key) => tChat(key)));
+                setError(getUserFacingError(code, (key) => tChat(key), parsed.data.message));
+                if (keepsTypedMessage(code)) {
+                  // Refused before anything was saved or sent (§129 t-1259: a
+                  // file that could not be checked): take the turn back off
+                  // the transcript and put what was typed back in the input,
+                  // unless something has been typed since. The files are not
+                  // put back: the picker owns them, and the sentence names
+                  // the one to leave out.
+                  setMessages((prev) => {
+                    const n = prev.length;
+                    return n >= 2 &&
+                      prev[n - 1].role === 'assistant' &&
+                      prev[n - 1].content === '' &&
+                      prev[n - 2].role === 'user'
+                      ? prev.slice(0, -2)
+                      : prev;
+                  });
+                  setInput((current) => (current ? current : trimmed));
+                }
                 return;
               } else if (parsed.type === 'budget_exceeded_per_turn') {
                 // Discrete cap event — render the friendly cap message.

@@ -244,6 +244,7 @@ describe('AgentForm — General tab', () => {
         enableVoiceInput: false,
         enableImageInput: false,
         enableDocumentInput: false,
+        sendUncheckedAttachments: false,
         runtimePromptManaged: false,
         runtimePromptNote: null,
       };

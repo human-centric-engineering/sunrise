@@ -2,8 +2,8 @@
  * One org's approved privacy services (§128 t-1247)
  *
  * GET /api/v1/admin/orgs/[id]/privacy-services — every outside privacy
- *     service the app registered (an `external` detector or sensitivity
- *     classifier), whether the org is approved for it, and whether the
+ *     service the app registered (an `external` detector, sensitivity
+ *     classifier or media processor), whether the org is approved for it, and whether the
  *     privacy layer would call it for the org now.
  * PUT /api/v1/admin/orgs/[id]/privacy-services — replace the approved list:
  *     `{ approved: string[] }`, naming adapters by id. `[]` revokes every
@@ -71,13 +71,13 @@ const PLATFORM_ONLY = {
 /** One registered outside service, as the API reports it. */
 interface ExternalService {
   id: string;
-  kind: 'detector' | 'classifier';
+  kind: 'detector' | 'classifier' | 'processor';
   jurisdiction: string | null;
 }
 
 /** Every `external` adapter the app registered, detectors first, in registry order. */
 function externalServices(): ExternalService[] {
-  const { detectors, classifiers } = getPrivacyAdapters();
+  const { detectors, classifiers, mediaProcessors } = getPrivacyAdapters();
   return [
     ...detectors
       .filter((d) => d.egress === 'external')
@@ -88,6 +88,14 @@ function externalServices(): ExternalService[] {
         id: c.id,
         kind: 'classifier' as const,
         jurisdiction: c.jurisdiction ?? null,
+      })),
+    // An app's media processor that sends files to another company (§129).
+    ...mediaProcessors
+      .filter((p) => p.egress === 'external')
+      .map((p) => ({
+        id: p.id,
+        kind: 'processor' as const,
+        jurisdiction: p.jurisdiction ?? null,
       })),
   ];
 }

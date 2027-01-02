@@ -393,6 +393,39 @@ describe('POST /agents/:id/versions/:versionId/restore', () => {
     expect(body.data.newVersion).toBe(3);
   });
 
+  it.each([
+    [
+      'restores a version saved before the send-unchecked switch existed with it off (t-1259)',
+      {},
+      false,
+    ],
+    ['restores the switch as the version saved it', { sendUncheckedAttachments: true }, true],
+  ])('%s', async (_label, extra, expected) => {
+    const version = makeVersion();
+    version.snapshot = { ...version.snapshot, ...extra };
+    vi.mocked(auth.api.getSession).mockResolvedValue(mockAdminUser());
+    vi.mocked(prisma.aiAgent.findUnique).mockResolvedValue(
+      makeAgent({ sendUncheckedAttachments: !expected }) as never
+    );
+    vi.mocked(prisma.aiAgentVersion.findFirst).mockResolvedValue(version);
+    const txAgentUpdate = vi.fn().mockResolvedValue(makeAgent());
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) =>
+      callback({
+        aiAgent: { update: txAgentUpdate },
+        aiAgentVersion: {
+          findFirst: vi.fn().mockResolvedValue({ version: 2 }),
+          create: vi.fn().mockResolvedValue({}),
+        },
+      } as never)
+    );
+
+    await POST(makeRequest(AGENT_ID, VERSION_ID), makeParams(AGENT_ID, VERSION_ID));
+
+    expect(txAgentUpdate.mock.calls[0][0]).toMatchObject({
+      data: { sendUncheckedAttachments: expected },
+    });
+  });
+
   it('invokes transaction with update + create calls against the right agent', async () => {
     // Arrange: verify the transaction performs the correct DB operations
     const version = makeVersion();

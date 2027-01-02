@@ -531,7 +531,7 @@ describe('OrgPage', () => {
       render(await OrgPage({ params }));
       expect(
         screen.getByText(
-          'This app sends text to no outside privacy service, so there is nothing to approve.'
+          'This app sends text and files to no outside privacy service, so there is nothing to approve.'
         )
       ).toBeInTheDocument();
     });

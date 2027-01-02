@@ -261,6 +261,7 @@ export const POST = withAdminAuth(
             enableVoiceInput: body.enableVoiceInput ?? false,
             enableImageInput: body.enableImageInput ?? false,
             enableDocumentInput: body.enableDocumentInput ?? false,
+            sendUncheckedAttachments: body.sendUncheckedAttachments ?? false,
             runtimePromptManaged: body.runtimePromptManaged ?? false,
             runtimePromptNote: body.runtimePromptNote ?? null,
             createdBy: session.user.id,

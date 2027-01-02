@@ -226,8 +226,9 @@ describe('agent-field-registry — divergence ledger vs current hand-lists', () 
     // ...plus reasoningEffort (user config, never versioned), the two grant
     // relations (snapshotted but absent from VERSIONED_FIELDS), and the model
     // parameters and provider tools added after the ledger was taken (t-911,
-    // t-913, t-912), the agent's LLM privacy mode (t-1010), and its
-    // confidential-content policies (t-1037).
+    // t-913, t-912), the agent's LLM privacy mode (t-1010), its
+    // confidential-content policies (t-1037), and its switch for attachments
+    // that cannot be checked (t-1259).
     expect(diff(registry, CURRENT_VERSIONED_FIELDS)).toEqual(
       [
         'grantedDocumentIds',
@@ -238,6 +239,7 @@ describe('agent-field-registry — divergence ledger vs current hand-lists', () 
         'privacyMode',
         'providerTools',
         'reasoningEffort',
+        'sendUncheckedAttachments',
         'serviceTier',
         'stopSequences',
         'topP',
@@ -340,7 +342,9 @@ describe('ownership on a platform agent (§116 t-724)', () => {
     // cap, rate limit, retention. `providerConfig` rides with the provider.
     // `serviceTier` (t-911) is OpenAI's cost-or-speed choice, like the budget.
     // `privacyMode` (t-1010) is how an org protects its instance's calls, and
-    // the two confidential-content policies (t-1037) where its content goes.
+    // the two confidential-content policies (t-1037) where its content goes,
+    // and `sendUncheckedAttachments` (t-1259) whether its files that cannot be
+    // checked may leave unprotected.
     // A field moving across this line changes what every org may edit on
     // every platform agent, so it is pinned rather than derived.
     expect(platformAgentFieldNames('org').sort()).toEqual(
@@ -356,6 +360,7 @@ describe('ownership on a platform agent (§116 t-724)', () => {
         'providerConfig',
         'rateLimitRpm',
         'retentionDays',
+        'sendUncheckedAttachments',
         'serviceTier',
       ].sort()
     );

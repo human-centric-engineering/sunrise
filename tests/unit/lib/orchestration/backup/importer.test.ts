@@ -483,6 +483,47 @@ describe('importOrchestrationConfig', () => {
   });
 
   it.each([
+    ['creates', null],
+    ['overwrites', { id: 'existing-id', slug: 'support-bot' }],
+  ])(
+    "%s an agent with the backup's send-unchecked switch, and off when the backup predates it (§129 t-1259)",
+    async (_label, existing) => {
+      mockTx.aiAgent.findFirst.mockResolvedValue(existing);
+      mockTx.aiAgent.update.mockResolvedValue({});
+      const { sendUncheckedAttachments: _absent, ...older } = makeAgent() as Record<
+        string,
+        unknown
+      >;
+      const write = existing ? mockTx.aiAgent.update : mockTx.aiAgent.create;
+
+      await importOrchestrationConfig(
+        {
+          ...minPayload,
+          data: {
+            ...minPayload.data,
+            agents: [{ ...older, sendUncheckedAttachments: true }],
+          },
+        },
+        'user-1',
+        SHARED_SCOPE
+      );
+      expect((write.mock.calls[0][0] as { data: Record<string, unknown> }).data).toMatchObject({
+        sendUncheckedAttachments: true,
+      });
+
+      write.mockClear();
+      await importOrchestrationConfig(
+        { ...minPayload, data: { ...minPayload.data, agents: [older] } },
+        'user-1',
+        SHARED_SCOPE
+      );
+      expect((write.mock.calls[0][0] as { data: Record<string, unknown> }).data).toMatchObject({
+        sendUncheckedAttachments: false,
+      });
+    }
+  );
+
+  it.each([
     ['keeps the agent’s own policies when the backup predates them', undefined, false, undefined],
     ['writes the backup’s policies', 'local_only', true, 'local_only'],
     ['clears them when the backup says inherit', null, true, null],

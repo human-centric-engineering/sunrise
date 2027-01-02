@@ -173,6 +173,7 @@ export const POST = withAdminAuth(
           enableVoiceInput: agent.enableVoiceInput,
           enableImageInput: agent.enableImageInput,
           enableDocumentInput: agent.enableDocumentInput,
+          sendUncheckedAttachments: agent.sendUncheckedAttachments,
           runtimePromptManaged: agent.runtimePromptManaged,
           runtimePromptNote: agent.runtimePromptNote,
           // Cross-environment relations by stable reference (slug); re-linked on import.

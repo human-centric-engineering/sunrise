@@ -285,6 +285,7 @@ export const POST = withAdminAuth(
               enableVoiceInput: bundled.enableVoiceInput,
               enableImageInput: bundled.enableImageInput,
               enableDocumentInput: bundled.enableDocumentInput,
+              sendUncheckedAttachments: bundled.sendUncheckedAttachments,
               runtimePromptManaged: bundled.runtimePromptManaged,
               runtimePromptNote: bundled.runtimePromptNote ?? null,
               profileId,

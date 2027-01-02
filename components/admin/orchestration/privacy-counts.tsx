@@ -36,6 +36,7 @@ const REFUSAL_TEXT: Record<PrivacyRefusalReason, string> = {
   confidential_not_permitted:
     "confidential content its group's policy does not send to this provider",
   confidential_unchecked: 'a confidential-content classifier failed under a strict policy',
+  media_unprepared: 'an image or document no one had checked',
   app_init_failed: "the app's privacy adapters failed to load",
   core_install_failed: 'a built-in privacy adapter failed to load',
   settings_unreadable: 'the stored privacy mode is unreadable',
@@ -150,6 +151,23 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
           · refused: {summary.refused.map((r) => refusalText(r)).join('; ')}
         </span>
       )}
+      {summary.unreadableAttachments !== undefined && summary.unreadableAttachments > 0 && (
+        <span className="text-tone-warning-foreground">
+          · {summary.unreadableAttachments} attachment
+          {summary.unreadableAttachments === 1 ? '' : 's'} sent unread
+        </span>
+      )}
+      {summary.uncheckedAttachments && summary.uncheckedAttachments.length > 0 && (
+        <span className="text-tone-warning-foreground" data-testid="privacy-unchecked">
+          ·{' '}
+          {t('unchecked', {
+            count: summary.uncheckedAttachments.length,
+            files: summary.uncheckedAttachments
+              .map((f) => `"${f.name}" (${f.mediaType})`)
+              .join(', '),
+          })}
+        </span>
+      )}
       {summary.unresolved !== undefined && summary.unresolved > 0 && (
         <span className="text-tone-warning-foreground">
           · {summary.unresolved} placeholder{summary.unresolved === 1 ? '' : 's'} left unrestored
@@ -166,9 +184,12 @@ export function PrivacyCounts({ summary }: { summary: PrivacySummary }) {
         confidential-content classifier failed or ran out of time on a call, which went ahead
         without it. {t('notApprovedHelp')} Refused means a call was stopped before it was sent, and
         why. A placeholder left unrestored is one the model wrote that no call had issued, shown as
-        written. Confidential lists the kinds of confidential content spotted in what users wrote,
-        in every privacy mode, whether the call was then sent or refused: personal (health, an HR or
-        legal matter, and the other special categories) and commercial (unannounced plans, deals,
+        written. An attachment sent unread is a file the privacy layer could not read, sent as it
+        was because the mode does not change what is sent (detect): nothing in it was counted.{' '}
+        {t('uncheckedHelp')}
+        Confidential lists the kinds of confidential content spotted in what users wrote, in every
+        privacy mode, whether the call was then sent or refused: personal (health, an HR or legal
+        matter, and the other special categories) and commercial (unannounced plans, deals,
         restructuring, a business in trouble, a legal dispute). It is spotted by a phrase list, so
         it catches what is said outright and misses what is only implied. Like the counts, it covers
         everything a turn&apos;s calls carried, so a disclosure from an earlier turn shows again on

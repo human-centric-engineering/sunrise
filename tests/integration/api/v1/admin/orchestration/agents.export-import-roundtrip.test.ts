@@ -150,6 +150,8 @@ function makeDbAgent() {
     enableVoiceInput: true,
     enableImageInput: true,
     enableDocumentInput: true,
+    // Not the default, so a surface that drops it shows (§129 t-1259).
+    sendUncheckedAttachments: true,
     runtimePromptManaged: true,
     runtimePromptNote: 'Prompt assembled by the questionnaire capability.',
     widgetConfig: null,
@@ -342,6 +344,7 @@ describe('Agent Export → Import Round-Trip', () => {
     expect(created.enableVoiceInput).toBe(true);
     expect(created.enableImageInput).toBe(true);
     expect(created.enableDocumentInput).toBe(true);
+    expect(created.sendUncheckedAttachments).toBe(true);
     expect(created.runtimePromptManaged).toBe(true);
     expect(created.runtimePromptNote).toBe('Prompt assembled by the questionnaire capability.');
 

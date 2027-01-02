@@ -68,6 +68,7 @@ import {
   registerSensitivityClassifier,
 } from '@/lib/privacy/adapters/registry';
 import type { ConfidentialPolicy, SensitivityClassifier } from '@/lib/privacy/adapters/types';
+import { markPrepared, noteReadText } from '@/lib/orchestration/privacy/media-mark';
 
 const HEALTH = "I've been signed off with depression, how do I tell my manager?";
 const LAUNCH = "Write teaser copy for the S27, it's unannounced until March.";
@@ -381,6 +382,22 @@ describe('routeConfidentialTurn', () => {
 });
 
 describe('routingParts', () => {
+  it("gives an image attachment's read text (t-1258) as part of its message, as the stage does", () => {
+    const image = noteReadText(
+      markPrepared(
+        { type: 'image', source: { type: 'base64', mediaType: 'image/png', data: 'AAAA' } },
+        'checked'
+      ),
+      'Diagnosis: depression'
+    );
+    expect(
+      routingParts([{ role: 'user', content: [{ type: 'text', text: 'see this' }, image] }])
+    ).toEqual([
+      { role: 'user', text: 'see this' },
+      { role: 'user', text: 'Diagnosis: depression' },
+    ]);
+  });
+
   it('gives each text part its role, and drops empty text and a role that is no message role', () => {
     expect(
       routingParts([

@@ -4,8 +4,9 @@
  * OrgPrivacyServicesForm — the outside privacy services an org allows (§128 t-1248)
  *
  * The admin UI for `GET`/`PUT /api/v1/admin/orgs/[id]/privacy-services`
- * (t-1247). Lists every `external` adapter the app registered (a detector or
- * classifier run by another company); a platform admin ticks those the org
+ * (t-1247). Lists every `external` adapter the app registered (a detector,
+ * classifier or attachment reader (§129) run by another company); a platform
+ * admin ticks those the org
  * allows, and Save replaces the list. Services the app runs itself, and
  * checks inside the app, need no approval and are not listed.
  *
@@ -42,7 +43,7 @@ export interface OrgPrivacyServicesView {
   appInitFailed: boolean;
   services: {
     id: string;
-    kind: 'detector' | 'classifier';
+    kind: 'detector' | 'classifier' | 'processor';
     jurisdiction: string | null;
     approved: boolean;
     permitted: boolean;

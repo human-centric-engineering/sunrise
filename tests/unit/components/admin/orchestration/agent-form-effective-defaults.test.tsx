@@ -158,6 +158,7 @@ function makeSystemSeededAgent(): AiAgent {
     enableVoiceInput: false,
     enableImageInput: false,
     enableDocumentInput: false,
+    sendUncheckedAttachments: false,
     runtimePromptManaged: false,
     runtimePromptNote: null,
     widgetConfig: null,

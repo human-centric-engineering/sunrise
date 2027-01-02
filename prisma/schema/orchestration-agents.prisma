@@ -113,6 +113,7 @@ model AiAgent {
   enableVoiceInput              Boolean   @default(false) // when true, surfaces a microphone control on chat surfaces (admin + embed) and accepts speech-to-text uploads. Effective state also depends on AiOrchestrationSettings.voiceInputGloballyEnabled.
   enableImageInput              Boolean   @default(false) // when true, surfaces an attach-image control on chat surfaces (admin + embed) and accepts image attachments. Effective state also depends on AiOrchestrationSettings.imageInputGloballyEnabled and the resolved chat model carrying the `vision` capability.
   enableDocumentInput           Boolean   @default(false) // when true, surfaces an attach-PDF control on chat surfaces (admin + embed) and accepts PDF attachments. Effective state also depends on AiOrchestrationSettings.documentInputGloballyEnabled and the resolved chat model carrying the `documents` capability.
+  sendUncheckedAttachments      Boolean   @default(false) // §129: when true, an attachment the LLM privacy layer cannot read is sent as uploaded under `pseudonymise` / `redact` (never `block`) instead of ending the turn, and the turn's privacy record names it. Off = such a turn is refused.
   isActive                      Boolean   @default(true)
   isSystem                      Boolean   @default(false)
   // Who decides `provider` and `model` on a platform agent whose definition

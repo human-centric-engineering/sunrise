@@ -195,7 +195,12 @@ export const POST = withAdminAuth<{ id: string; versionId: string }>(
     for (const field of versionedScalarFieldNames()) {
       if (field === 'systemInstructions') continue; // handled above (history-tracked)
       if (skip.has(field)) continue; // protected system fields
-      const value = snapshotRecord[field];
+      // A version saved before the send-unchecked switch existed (t-1259)
+      // was one that never sent such files: restore it off, not as it is now.
+      const value =
+        field === 'sendUncheckedAttachments' && snapshotRecord[field] === undefined
+          ? false
+          : snapshotRecord[field];
       if (value === undefined) continue;
       // JSON columns (metadata/providerConfig) reject a literal null on write —
       // coerce to Prisma.JsonNull, as the create/clone/import paths do.

@@ -302,6 +302,10 @@ export const createAgentObjectSchema = z.object({
 
   enableDocumentInput: z.boolean().default(false),
 
+  // §129 t-1259: send an attachment the privacy layer cannot read as uploaded
+  // (under `pseudonymise` / `redact`) instead of ending the turn.
+  sendUncheckedAttachments: z.boolean().default(false),
+
   // Advisory honesty flag — when true the agent's stored instruction fields
   // are not sent to the model (the prompt is built in app code per call).
   // App-populated, behaviour-neutral. See AiAgent.runtimePromptManaged.
@@ -523,6 +527,8 @@ export const updateAgentObjectSchema = z.object({
   enableImageInput: z.boolean().optional(),
 
   enableDocumentInput: z.boolean().optional(),
+
+  sendUncheckedAttachments: z.boolean().optional(),
 
   runtimePromptManaged: z.boolean().optional(),
   runtimePromptNote: z
@@ -1401,6 +1407,7 @@ export const bundledAgentSchema = z.object({
   enableVoiceInput: z.boolean().default(false),
   enableImageInput: z.boolean().default(false),
   enableDocumentInput: z.boolean().default(false),
+  sendUncheckedAttachments: z.boolean().default(false),
   runtimePromptManaged: z.boolean().default(false),
   runtimePromptNote: z.string().max(2000).nullable().optional(),
   // Cross-environment relations carried by stable reference (slug), re-linked
@@ -3546,6 +3553,11 @@ export const privacySummarySchema = z.object({
   notApprovedAdapters: z.array(z.string()).optional(),
   refused: z.array(z.string()).optional(),
   unresolved: z.number().int().nonnegative().optional(),
+  unreadableAttachments: z.number().int().nonnegative().optional(),
+  uncheckedAttachments: z
+    .array(z.object({ name: z.string(), mediaType: z.string() }))
+    .optional()
+    .catch(() => undefined),
   // Any group name: a summary written with a group this build does not know
   // must not fail the parse, which would hide the whole privacy line. The
   // trace shows the groups in SENSITIVITY_GROUPS.

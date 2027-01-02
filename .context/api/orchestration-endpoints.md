@@ -792,7 +792,7 @@ Image and PDF inputs share the streaming-chat endpoint rather than getting their
 **SSE error events** (terminal — emitted by `streaming-handler.ts`):
 
 - `IMAGE_DISABLED` — `agent.enableImageInput=false`, or `AiOrchestrationSettings.imageInputGloballyEnabled=false`.
-- `PDF_DISABLED` — `agent.enableDocumentInput=false`, or `AiOrchestrationSettings.documentInputGloballyEnabled=false`.
+- `PDF_DISABLED` — `agent.enableDocumentInput=false`, or `AiOrchestrationSettings.documentInputGloballyEnabled=false`, and the turn carries an attachment that is not an image: a PDF, or a text, CSV, markdown or DOCX file.
 - `IMAGE_NOT_SUPPORTED` — resolved chat model lacks the `'vision'` capability. Map: switch model.
 - `PDF_NOT_SUPPORTED` — resolved chat model lacks the `'documents'` capability. Map: switch to a model that carries `'documents'` (check the provider-models matrix).
 

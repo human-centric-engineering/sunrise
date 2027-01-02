@@ -29,6 +29,7 @@ const TUNABLE_FIELD_PHRASES: Record<string, string> = {
   privacyMode: 'how strictly its calls protect personal details',
   privacyConfidentialPersonal: 'where confidential personal content may be sent',
   privacyConfidentialCommercial: 'where confidential commercial content may be sent',
+  sendUncheckedAttachments: 'whether attachments that cannot be checked are sent',
 };
 
 export interface DescribeTunableFieldsOptions {

@@ -1,7 +1,8 @@
 /**
  * The privacy adapter registry (§127).
  *
- * Holds every adapter the privacy layer runs: Sunrise's own defaults
+ * Holds every adapter the privacy layer runs (media processors included,
+ * §129): Sunrise's own defaults
  * (`core-defaults.ts`) and whatever an app registers from
  * `lib/app/privacy-adapters.ts`. Core goes in first, then the app's init runs
  * through the shared fork-init gate, once, lazily, at the top of every public
@@ -34,6 +35,7 @@ import {
   SENSITIVITY_GROUPS,
   type AdapterEgress,
   type EntityType,
+  type MediaProcessor,
   type PrivacyDetector,
   type PrivacyObserver,
   type PrivacyPolicyResolver,
@@ -52,6 +54,18 @@ export const DEFAULT_DETECTOR_TIMEOUT_MS = 1000;
 
 /** The longest timeout a detector may ask for. */
 export const MAX_DETECTOR_TIMEOUT_MS = 30_000;
+
+/**
+ * Default time a media processor has to read one file (§129). Reading a
+ * 5 MB PDF takes seconds, so it is much longer than a detector's.
+ */
+export const DEFAULT_MEDIA_TIMEOUT_MS = 15_000;
+
+/** The longest time a media processor may ask for. */
+export const MAX_MEDIA_TIMEOUT_MS = 60_000;
+
+/** What a media type must look like: `type/subtype`, lower case. */
+const MEDIA_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}$/;
 
 /** How a detector is registered. */
 export interface DetectorRegistrationOptions {
@@ -140,6 +154,33 @@ export interface ClassifierRegistration {
   readonly replacesCore: string | undefined;
 }
 
+/** How a media processor is registered (§129). */
+export interface MediaProcessorRegistrationOptions {
+  /**
+   * How long it has to read one file, enforced through its abort signal.
+   * Default {@link DEFAULT_MEDIA_TIMEOUT_MS}, at most {@link MAX_MEDIA_TIMEOUT_MS}.
+   */
+  timeoutMs?: number;
+}
+
+/** A registered media processor, as the registry holds it. Frozen. */
+export interface MediaProcessorRegistration {
+  readonly processor: MediaProcessor;
+  /**
+   * The processor's `id`, `egress`, `jurisdiction` and `mediaTypes` as they
+   * were when validated, copied and frozen. The layer reads these, never the
+   * processor object's own fields.
+   */
+  readonly id: string;
+  readonly egress: AdapterEgress;
+  /** Normalised: trimmed and upper-cased. */
+  readonly jurisdiction: string | undefined;
+  /** Lower case, each once. */
+  readonly mediaTypes: readonly string[];
+  readonly timeoutMs: number;
+  readonly core: boolean;
+}
+
 /** A registered observer, as the registry holds it. Frozen. */
 export interface ObserverRegistration {
   readonly observer: PrivacyObserver;
@@ -162,6 +203,12 @@ export interface PrivacyAdapterSnapshot {
   observers: readonly ObserverRegistration[];
   /** In registration order. They run in parallel, and order changes nothing they return. */
   classifiers: readonly ClassifierRegistration[];
+  /**
+   * Media processors (§129), in the order a file is offered to them: the
+   * app's, in registration order, then core's. A file goes only to those
+   * that declare its media type ({@link MediaProcessorRegistration.mediaTypes}).
+   */
+  mediaProcessors: readonly MediaProcessorRegistration[];
   /** Core detectors an app replaced, by id. */
   replacedCoreDetectors: readonly string[];
   /** Core classifiers an app replaced, by id. */
@@ -189,6 +236,7 @@ const observers = new Map<string, ObserverRegistration>();
 const classifiers = new Map<string, ClassifierRegistration>();
 /** Replaced core classifier id → the id of the classifier that replaced it. */
 const replacedCoreClassifiers = new Map<string, string>();
+const mediaProcessors = new Map<string, MediaProcessorRegistration>();
 /** One slot, held in a Map so the gate can snapshot and restore it like the rest. */
 const tokenStrategySlot = new Map<'active', { strategy: PrivacyTokenStrategy; core: boolean }>();
 
@@ -209,6 +257,7 @@ interface Snapshot {
   observers: Map<string, ObserverRegistration>;
   classifiers: Map<string, ClassifierRegistration>;
   replacedCoreClassifiers: Map<string, string>;
+  mediaProcessors: Map<string, MediaProcessorRegistration>;
   tokenStrategySlot: Map<'active', { strategy: PrivacyTokenStrategy; core: boolean }>;
 }
 
@@ -239,6 +288,7 @@ const appInit = createAppInitGate<Snapshot>({
       observers: new Map(observers),
       classifiers: new Map(classifiers),
       replacedCoreClassifiers: new Map(replacedCoreClassifiers),
+      mediaProcessors: new Map(mediaProcessors),
       tokenStrategySlot: new Map(tokenStrategySlot),
     };
   },
@@ -249,6 +299,7 @@ const appInit = createAppInitGate<Snapshot>({
     restoreMap(observers, before.observers);
     restoreMap(classifiers, before.classifiers);
     restoreMap(replacedCoreClassifiers, before.replacedCoreClassifiers);
+    restoreMap(mediaProcessors, before.mediaProcessors);
     restoreMap(tokenStrategySlot, before.tokenStrategySlot);
   },
   onSuccess: (before) => {
@@ -292,6 +343,9 @@ function installCoreOnce(): void {
     for (const observer of core.observers) addObserver(observer, true);
     for (const { classifier, timeoutMs } of core.classifiers) {
       addClassifier(classifier, timeoutMs === undefined ? {} : { timeoutMs }, true);
+    }
+    for (const { processor, timeoutMs } of core.mediaProcessors) {
+      addMediaProcessor(processor, timeoutMs === undefined ? {} : { timeoutMs }, true);
     }
   } catch (err) {
     coreFailure = `a core privacy adapter failed to install: ${describeThrown(err)}`;
@@ -340,21 +394,23 @@ function checkJurisdiction(kind: string, id: string, value: unknown): string | u
 
 /**
  * An org's approval names an outside service by id alone (§128 t-1247), so an
- * `external` adapter's id must name nothing else: a detector and a classifier
- * sharing it would both be approved by one tick. Ids of in-house adapters
- * stay free to repeat across the two kinds, as before.
+ * `external` adapter's id must name nothing else: a detector, a classifier
+ * or a media processor (§129) sharing it would all be approved by one tick.
+ * Ids of in-house adapters stay free to repeat across the kinds, as before.
  */
 function checkExternalIdUnique(
   kind: string,
   id: string,
   egress: AdapterEgress,
-  other: ReadonlyMap<string, { egress: AdapterEgress }>
+  others: readonly ReadonlyMap<string, { egress: AdapterEgress }>[]
 ): void {
-  const clash = other.get(id);
-  if (clash && (egress === 'external' || clash.egress === 'external')) {
-    throw new Error(
-      `${kind} ${id}: an outside service's id must be unique across detectors and classifiers, since an org's approval names it`
-    );
+  for (const other of others) {
+    const clash = other.get(id);
+    if (clash && (egress === 'external' || clash.egress === 'external')) {
+      throw new Error(
+        `${kind} ${id}: an outside service's id must be unique across detectors, classifiers and media processors, since an org's approval names it`
+      );
+    }
   }
 }
 
@@ -380,7 +436,7 @@ function addDetector(
     throw new Error(`${kind} ${id}: egress must be one of ${ADAPTER_EGRESS_VALUES.join(', ')}`);
   }
   const jurisdiction = checkJurisdiction(kind, id, detector.jurisdiction);
-  checkExternalIdUnique(kind, id, egress, classifiers);
+  checkExternalIdUnique(kind, id, egress, [classifiers, mediaProcessors]);
   const declared: unknown = detector.entityTypes;
   if (!Array.isArray(declared) || declared.length === 0) {
     throw new Error(`${kind} ${id}: entityTypes must list at least one type`);
@@ -447,10 +503,16 @@ function addDetector(
   if (!initRunning) logReplacedCoreDetector(options.replace, id);
 }
 
-function checkTimeout(kind: string, id: string, requested: number | undefined): number {
-  const timeoutMs = requested ?? DEFAULT_DETECTOR_TIMEOUT_MS;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_DETECTOR_TIMEOUT_MS) {
-    throw new Error(`${kind} ${id}: timeoutMs must be between 1 and ${MAX_DETECTOR_TIMEOUT_MS}`);
+function checkTimeout(
+  kind: string,
+  id: string,
+  requested: number | undefined,
+  fallback = DEFAULT_DETECTOR_TIMEOUT_MS,
+  max = MAX_DETECTOR_TIMEOUT_MS
+): number {
+  const timeoutMs = requested ?? fallback;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > max) {
+    throw new Error(`${kind} ${id}: timeoutMs must be between 1 and ${max}`);
   }
   return timeoutMs;
 }
@@ -552,7 +614,7 @@ function addClassifier(
     throw new Error(`${kind} ${id}: egress must be one of ${ADAPTER_EGRESS_VALUES.join(', ')}`);
   }
   const jurisdiction = checkJurisdiction(kind, id, classifier.jurisdiction);
-  checkExternalIdUnique(kind, id, egress, detectors);
+  checkExternalIdUnique(kind, id, egress, [detectors, mediaProcessors]);
   const declared: unknown = classifier.categories;
   if (declared === null || typeof declared !== 'object' || Array.isArray(declared)) {
     throw new Error(`${kind} ${id}: categories must map each category to its group`);
@@ -625,6 +687,58 @@ function addClassifier(
   if (!initRunning) logReplacedCoreClassifier(options.replace, id);
 }
 
+function addMediaProcessor(
+  processor: MediaProcessor,
+  options: MediaProcessorRegistrationOptions,
+  core: boolean
+): void {
+  const kind = 'media processor';
+  const id = checkId(kind, processor.id, core);
+  if (mediaProcessors.has(id)) throw new Error(`${kind} ${id}: already registered`);
+  // Each field is read ONCE, and the value checked is the value kept.
+  const egress: unknown = processor.egress;
+  if (!isEgress(egress)) {
+    throw new Error(`${kind} ${id}: egress must be one of ${ADAPTER_EGRESS_VALUES.join(', ')}`);
+  }
+  const jurisdiction = checkJurisdiction(kind, id, processor.jurisdiction);
+  checkExternalIdUnique(kind, id, egress, [detectors, classifiers]);
+  const declared: unknown = processor.mediaTypes;
+  if (!Array.isArray(declared) || declared.length === 0) {
+    throw new Error(`${kind} ${id}: mediaTypes must list at least one media type`);
+  }
+  const types = new Set<string>();
+  for (const type of declared) {
+    if (typeof type !== 'string' || !MEDIA_TYPE_PATTERN.test(type)) {
+      throw new Error(
+        `${kind} ${id}: media type ${String(type)} is not a lower-case type/subtype such as application/pdf`
+      );
+    }
+    types.add(type);
+  }
+  checkFunction(kind, id, 'read', typeof processor.read === 'function');
+  if (processor.health !== undefined)
+    checkFunction(kind, id, 'health', typeof processor.health === 'function');
+  const timeoutMs = checkTimeout(
+    kind,
+    id,
+    options.timeoutMs,
+    DEFAULT_MEDIA_TIMEOUT_MS,
+    MAX_MEDIA_TIMEOUT_MS
+  );
+  mediaProcessors.set(
+    id,
+    Object.freeze({
+      processor,
+      id,
+      egress,
+      jurisdiction,
+      mediaTypes: Object.freeze([...types]),
+      timeoutMs,
+      core,
+    })
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Public registration — call these from initAppPrivacyAdapters()
 // ---------------------------------------------------------------------------
@@ -684,6 +798,22 @@ export function registerSensitivityClassifier(
   addClassifier(classifier, options, false);
 }
 
+/**
+ * Add a media processor (§129): it reads the chat attachments of the media
+ * types it declares, and is asked before core's (`core.media`) for each. A
+ * processor that sends files to another company declares `egress:
+ * 'external'` and is asked only for an org that approved it; for any other,
+ * the next processor reads the file. Throws on a malformed processor, a
+ * duplicate id or a media type that is not `type/subtype` in lower case.
+ */
+export function registerMediaProcessor(
+  processor: MediaProcessor,
+  options: MediaProcessorRegistrationOptions = {}
+): void {
+  installCoreOnce();
+  addMediaProcessor(processor, options, false);
+}
+
 // ---------------------------------------------------------------------------
 // Read
 // ---------------------------------------------------------------------------
@@ -711,6 +841,11 @@ export function getPrivacyAdapters(): PrivacyAdapterSnapshot {
     policyResolvers: [...policyResolvers.values()],
     observers: [...observers.values()],
     classifiers: [...classifiers.values()],
+    // The app's first, so an app's processor is asked before core's.
+    mediaProcessors: [
+      ...[...mediaProcessors.values()].filter((p) => !p.core),
+      ...[...mediaProcessors.values()].filter((p) => p.core),
+    ],
     replacedCoreDetectors: [...replacedCore.keys()],
     replacedCoreClassifiers: [...replacedCoreClassifiers.keys()],
     appInitFailure,
@@ -729,6 +864,7 @@ export function __resetPrivacyAdaptersForTests(): void {
   observers.clear();
   classifiers.clear();
   replacedCoreClassifiers.clear();
+  mediaProcessors.clear();
   tokenStrategySlot.clear();
   coreInstalled = false;
   coreFailure = null;

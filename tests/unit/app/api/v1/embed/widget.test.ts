@@ -694,7 +694,7 @@ describe('Embed widget: a note followed by an error (§130 t-1039)', () => {
    * config fetch fails (defaults), and the chat stream answers with `sse`.
    * The shadow root is opened so the test can read what the visitor sees.
    */
-  async function runWidget(sse: string): Promise<ShadowRoot> {
+  async function runWidget(sse: string, opts: { attachPdf?: boolean } = {}): Promise<ShadowRoot> {
     const body = await (await GET()).text();
     const tag = document.createElement('script');
     tag.setAttribute('data-token', 'tok');
@@ -725,7 +725,13 @@ describe('Embed widget: a note followed by an error (§130 t-1039)', () => {
                   },
                 }),
               }
-            : { ok: false }
+            : opts.attachPdf && url.endsWith('/widget-config')
+              ? {
+                  ok: true,
+                  json: () =>
+                    Promise.resolve({ success: true, data: { documentInputEnabled: true } }),
+                }
+              : { ok: false }
         )
       )
     );
@@ -736,6 +742,16 @@ describe('Embed widget: a note followed by an error (§130 t-1039)', () => {
     const shadow = root as unknown as ShadowRoot;
     const input = shadow.querySelector('.input-area textarea') as HTMLTextAreaElement;
     input.value = 'I was signed off with depression.';
+    if (opts.attachPdf) {
+      // Pick a PDF as a visitor would: the file input's change event.
+      const picker = shadow.querySelector('.attach-input') as HTMLInputElement;
+      Object.defineProperty(picker, 'files', {
+        configurable: true,
+        value: [new File(['%PDF-1.4 scan'], 'scan.pdf', { type: 'application/pdf' })],
+      });
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(shadow.querySelector('.attach-chip .name')).toBeTruthy());
+    }
     (shadow.querySelector('.send-btn') as HTMLButtonElement).click();
     return shadow;
   }
@@ -761,5 +777,34 @@ describe('Embed widget: a note followed by an error (§130 t-1039)', () => {
     const notices = [...shadow.querySelectorAll('.notice')];
     expect(notices.map((n) => n.textContent)).toEqual([note]);
     expect(notices[0].getAttribute('role')).toBe('note');
+  });
+
+  describe('a file that could not be checked (§129 t-1259)', () => {
+    const message =
+      '"scan.pdf" could not be checked for personal details, so your message was not sent.';
+    const unreadable = (text: string) =>
+      `event: error\ndata: ${JSON.stringify({ code: 'ATTACHMENT_UNREADABLE', message: text })}\n\n`;
+    const bubbles = (shadow: ShadowRoot) => shadow.querySelector('.messages')?.textContent ?? '';
+
+    it('shows the server sentence naming the file, and puts the typed message and the file back', async () => {
+      const shadow = await runWidget(unreadable(message), { attachPdf: true });
+
+      await vi.waitFor(() => expect(bubbles(shadow)).toContain(message));
+      expect(bubbles(shadow)).not.toContain('Something went wrong.');
+      const input = shadow.querySelector('.input-area textarea') as HTMLTextAreaElement;
+      expect(input.value).toBe('I was signed off with depression.');
+      // The attachment is handed back too: the chip is on the strip again.
+      await vi.waitFor(() =>
+        expect(shadow.querySelector('.attach-chip .name')?.textContent).toBe('scan.pdf')
+      );
+    });
+
+    it('renders the message as text, never as markup', async () => {
+      const hostile = '<img src=x onerror=alert(1)> "scan.pdf" could not be checked';
+      const shadow = await runWidget(unreadable(hostile));
+
+      await vi.waitFor(() => expect(bubbles(shadow)).toContain(hostile));
+      expect(shadow.querySelector('.messages img')).toBeNull();
+    });
   });
 });

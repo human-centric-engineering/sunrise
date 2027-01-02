@@ -71,6 +71,7 @@ interface Row {
   required: boolean | null;
   timeoutMs: number;
   replaces: string | null;
+  mediaTypes: string[] | null;
   health: { status: string; reason?: string; detail?: string | null };
   approvals: { approved: number; of: number } | null;
 }
@@ -146,7 +147,7 @@ describe('who may read it', () => {
 });
 
 describe('with nothing registered', () => {
-  it("lists Sunrise's three detectors and its classifier, all in-app, and nothing else", async () => {
+  it("lists Sunrise's three detectors, its classifier and its media processor, all in-app, and nothing else", async () => {
     const res = await get();
     expect(res.status).toBe(200);
     const b = await body(res);
@@ -156,6 +157,7 @@ describe('with nothing registered', () => {
       ['core.known-values', 'detector'],
       ['core.lists', 'detector'],
       ['core.sensitivity-phrases', 'classifier'],
+      ['core.media', 'processor'],
     ]);
     for (const a of b.data.adapters) {
       expect(a.source).toBe('sunrise');
@@ -167,6 +169,12 @@ describe('with nothing registered', () => {
     expect(row(b, 'core.rules').required).toBe(true);
     // A classifier has no required flag: its failure is the policy's to judge.
     expect(row(b, 'core.sensitivity-phrases').required).toBeNull();
+    // Nor has a media processor: a file it fails on goes to the next reader.
+    expect(row(b, 'core.media').required).toBeNull();
+    expect(row(b, 'core.media').mediaTypes).toEqual(
+      expect.arrayContaining(['application/pdf', 'text/plain', 'image/png'])
+    );
+    expect(row(b, 'core.rules').mediaTypes).toBeNull();
     expect(b.data.replaced).toEqual([]);
     expect(b.data.appInitFailure).toBeNull();
     expect(b.data.coreFailure).toBeNull();

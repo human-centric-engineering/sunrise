@@ -10,9 +10,24 @@ import mammoth from 'mammoth';
 import type { ParsedDocument, ParsedSection } from '@/lib/orchestration/knowledge/parsers/types';
 
 export async function parseDocx(buffer: Buffer, fileName: string): Promise<ParsedDocument> {
-  const warnings: string[] = [];
+  return shapeDocx(await mammoth.convertToMarkdown({ buffer }), fileName);
+}
 
-  const result = await mammoth.convertToMarkdown({ buffer });
+/** What `mammoth.convertToMarkdown` returns, before {@link shapeDocx} turns it into a document. */
+export interface DocxConversion {
+  value: string;
+  messages: ReadonlyArray<{ type: string; message: string }>;
+}
+
+/**
+ * Shape mammoth's markdown into a {@link ParsedDocument}: sections split on
+ * headings, the title, the full text and mammoth's warnings. No I/O and no
+ * library. For knowledge ingestion only: a chat attachment's DOCX is read as
+ * plain text (`lib/privacy/media/document-worker.mjs`), since markdown's
+ * escapes hide addresses and numbers from the privacy detectors.
+ */
+export function shapeDocx(result: DocxConversion, fileName: string): ParsedDocument {
+  const warnings: string[] = [];
 
   // Collect mammoth conversion warnings
   for (const msg of result.messages) {

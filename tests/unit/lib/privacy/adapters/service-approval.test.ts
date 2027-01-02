@@ -34,6 +34,7 @@ vi.mock('@/lib/privacy/adapters/core-defaults', () => ({
     policyResolvers: [],
     observers: [],
     classifiers: [],
+    mediaProcessors: [],
   }),
 }));
 

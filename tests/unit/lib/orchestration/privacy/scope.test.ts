@@ -18,6 +18,7 @@ import {
   privacySummary,
   recordConfidentialDecision,
   recordPrivacyCall,
+  recordPrivacyAttachments,
   recordPrivacySensitivity,
   recordPrivacyRefusal,
   recordPrivacyUnresolved,
@@ -324,6 +325,70 @@ describe('confidential-content decisions (§130 t-1037)', () => {
     const scope = createPrivacyScope({ scopeId: 'turn' });
     recordPrivacyCall(scope, chat({ EMAIL: 1 }));
     expect(privacySummary(scope)).not.toHaveProperty('confidential');
+  });
+});
+
+describe('attachments sent unchecked (§129 t-1259)', () => {
+  const call = (
+    unchecked: { id: string; name: string; mediaType: string }[],
+    mode: 'pseudonymise' | 'redact' = 'pseudonymise'
+  ) => ({
+    kind: 'chat' as const,
+    mode,
+    counts: {},
+    degraded: false,
+    failedAdapters: [],
+    unchecked,
+  });
+
+  it('names each file once, in order, in the scope and every scope it sits in, however many calls carried it', () => {
+    const turn = createPrivacyScope({ scopeId: 'turn' });
+    const step = childPrivacyScope(turn, 'step');
+    const scan = { id: 'a', name: 'scan.pdf', mediaType: 'application/pdf' };
+    const photo = { id: 'b', name: 'photo.png', mediaType: 'image/png' };
+    recordPrivacyCall(step, call([scan]));
+    // The tool loop's next request, and a failover, carry the same files again.
+    recordPrivacyCall(step, call([scan, photo], 'redact'));
+    recordPrivacyCall(step, call([scan, photo]));
+
+    for (const scope of [step, turn]) {
+      const summary = privacySummary(scope);
+      expect(summary?.uncheckedAttachments).toEqual([
+        { name: 'scan.pdf', mediaType: 'application/pdf' },
+        { name: 'photo.png', mediaType: 'image/png' },
+      ]);
+      expect(summary?.calls).toBe(3);
+      // Not a failure and not detect's "sent unread".
+      expect(summary).not.toHaveProperty('degraded');
+      expect(summary).not.toHaveProperty('unreadableAttachments');
+    }
+    const copy = privacySummary(turn)?.uncheckedAttachments;
+    if (copy) copy[0].name = 'changed';
+    expect(privacySummary(turn)?.uncheckedAttachments?.[0].name).toBe('scan.pdf');
+  });
+
+  it('keeps two files that share a name apart', () => {
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    recordPrivacyCall(
+      scope,
+      call([
+        { id: 'a', name: 'scan.pdf', mediaType: 'application/pdf' },
+        { id: 'b', name: 'scan.pdf', mediaType: 'application/pdf' },
+      ])
+    );
+    expect(privacySummary(scope)?.uncheckedAttachments).toHaveLength(2);
+  });
+
+  it('leaves the field out when none was sent unchecked', () => {
+    const scope = createPrivacyScope({ scopeId: 'turn' });
+    recordPrivacyCall(scope, call([]));
+    recordPrivacyAttachments(scope, {
+      mode: 'detect',
+      counts: { EMAIL: 1 },
+      unreadable: 1,
+      failedAdapters: [],
+    });
+    expect(privacySummary(scope)).not.toHaveProperty('uncheckedAttachments');
   });
 });
 

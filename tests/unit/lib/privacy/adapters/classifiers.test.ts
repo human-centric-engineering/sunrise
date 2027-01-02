@@ -72,6 +72,7 @@ function emptyCore() {
     policyResolvers: [],
     observers: [],
     classifiers: [],
+    mediaProcessors: [],
   };
 }
 
