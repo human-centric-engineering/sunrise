@@ -40,6 +40,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Loader2, X } from 'lucide-react';
 import { z } from 'zod';
 
+import { persistSuggestedDefaults } from '@/components/admin/orchestration/suggested-defaults';
 import {
   DefaultModelsForm,
   type AudioModelSummary,
@@ -74,7 +75,7 @@ import { API } from '@/lib/api/endpoints';
 import type { ModelInfo, ModelTier } from '@/lib/orchestration/llm/types';
 import type { OrchestrationSettings } from '@/types/orchestration';
 import { cn } from '@/lib/utils';
-import { formatModelPin, pinModelId } from '@/lib/orchestration/llm/model-pin';
+import { pinModelId } from '@/lib/orchestration/llm/model-pin';
 
 // Bumped v2 → v3 because the layout changed shape: 6 steps → 4 steps,
 // agentDraft and createdAgentSlug removed from persisted state.
@@ -95,10 +96,6 @@ function envelopeSchema<T extends z.ZodTypeAny>(dataSchema: T) {
 
 const defaultModelsStoredSchema = z.object({
   defaultModelsStored: z.record(z.string(), z.string()).optional(),
-});
-
-const defaultModelsSchema = z.object({
-  defaultModels: z.record(z.string(), z.string()).optional(),
 });
 
 const providerTestResultSchema = z.object({
@@ -550,50 +547,6 @@ function StepProvider({ draft, setDraft, onComplete }: StepProviderProps): React
     [detection]
   );
 
-  async function persistSuggestedDefaults(row: DetectionRow): Promise<void> {
-    // Write suggested chat / routing / reasoning / embedding models into
-    // the settings singleton, but only for slots the operator hasn't
-    // already saved. Strict-mode runtime now throws when a slot is
-    // unset, so writing all four keeps the system functional after a
-    // single Configure click.
-    //
-    // Reads `defaultModelsStored` (raw saved subset), NOT `defaultModels`
-    // — the latter is always populated by hydration so its keys would
-    // make the empty-slot check falsy.
-    try {
-      const res = await fetch(API.ADMIN.ORCHESTRATION.SETTINGS, { credentials: 'include' });
-      if (!res.ok) return;
-      const parsed = envelopeSchema(defaultModelsStoredSchema).safeParse(await res.json());
-      const stored =
-        parsed.success && parsed.data.success ? (parsed.data.data?.defaultModelsStored ?? {}) : {};
-      const patch: Record<string, string> = {};
-      // Model pins (§136 t-1068): each suggestion is this provider's model, so
-      // the saved default names the provider. Embeddings name the id alone.
-      if (row.suggestedDefaultChatModel && !stored.chat) {
-        patch.chat = formatModelPin(row.slug, row.suggestedDefaultChatModel);
-      }
-      if (row.suggestedRoutingModel && !stored.routing) {
-        patch.routing = formatModelPin(row.slug, row.suggestedRoutingModel);
-      }
-      if (row.suggestedReasoningModel && !stored.reasoning) {
-        patch.reasoning = formatModelPin(row.slug, row.suggestedReasoningModel);
-      }
-      if (row.suggestedEmbeddingModel && !stored.embeddings) {
-        patch.embeddings = row.suggestedEmbeddingModel;
-      }
-      if (Object.keys(patch).length === 0) return;
-      await fetch(API.ADMIN.ORCHESTRATION.SETTINGS, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultModels: patch }),
-      });
-    } catch {
-      // Setting failures are non-blocking — operator can edit manually
-      // on the next step.
-    }
-  }
-
   async function createProviderFromRow(row: DetectionRow): Promise<void> {
     save.clear();
     setSubmitting(true);
@@ -990,7 +943,8 @@ function DetectionCardPreview({ row }: { row: DetectionRow }): React.ReactElemen
       )}
 
       <div className="text-muted-foreground/70 italic">
-        These are platform suggestions. Existing defaults are never overwritten.
+        These are platform suggestions. Existing defaults, and an embedding model already in use,
+        are never overwritten.
       </div>
     </div>
   );
@@ -1166,7 +1120,7 @@ function StepDefaultModels({ onComplete }: StepDefaultModelsProps): React.ReactE
       <p className="text-sm">
         These are the default models the system-seeded agents (pattern advisor, quiz master, the MCP
         server) and the knowledge-base pipeline use when they don&apos;t pin a specific model. You
-        can change them later from Settings → Default models.
+        can change them later from Orchestration → Settings.
       </p>
       {error && <div className="text-destructive text-sm">{error}</div>}
       <DefaultModelsForm
@@ -1256,9 +1210,13 @@ function StepSmokeTest({ onNext }: StepSmokeTestProps): React.ReactElement {
         }
 
         if (settingsRes.ok) {
-          const parsed = envelopeSchema(defaultModelsSchema).safeParse(await settingsRes.json());
+          const parsed = envelopeSchema(defaultModelsStoredSchema).safeParse(
+            await settingsRes.json()
+          );
           if (parsed.success && parsed.data.success) {
-            setChatModel(parsed.data.data?.defaultModels?.chat ?? '');
+            // What is saved, not the suggestion `defaultModels` fills in: the
+            // runtime uses only a saved default (t-1283).
+            setChatModel(parsed.data.data?.defaultModelsStored?.chat ?? '');
           }
         }
       } catch {

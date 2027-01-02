@@ -370,6 +370,9 @@ model AiEmbeddingSwitch {
   switchedAt        DateTime?
   cancelledAt       DateTime?
   leaseUntil        DateTime?
+  // Since when the new model's provider has not answered at all, while the
+  // re-embedding waits for it (t-1285). Null while it answers.
+  unreachableSince  DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

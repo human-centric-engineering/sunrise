@@ -7,7 +7,7 @@ DB-managed registry of LLM provider **models** with tier classification, capabil
 Sunrise's [platform agents](./platform-agents.md) (`pattern-advisor`, `quiz-master`, `mcp-system`, the evaluation judges and case generator, `provider-model-auditor`, `audit-report-writer`) are created with empty `provider`/`model` strings; the cleanup assistant alone is pinned at creation when a reachable tool-using model exists. Provider and model are the org's, so the reconcile never overwrites them. At runtime, `lib/orchestration/llm/agent-resolver.ts` fills those bindings from:
 
 1. The first active `AiProviderConfig` row whose `apiKeyEnvVar` is set in `process.env` (or whose row is `isLocal`).
-2. `AiOrchestrationSettings.defaultModels.chat` for the model id, falling through to `getDefaultModelForTask('chat')` and ultimately the registry's static fallback (`computeDefaultModelMap()` in `model-registry.ts`).
+2. The saved `AiOrchestrationSettings.defaultModels.chat` for the model id. With none saved the call is refused (`NoDefaultModelConfiguredError`): `computeDefaultModelMap()` only suggests a model on the settings form.
 
 The setup wizard writes `defaultModels.chat` and `.embeddings` based on the operator's chosen provider, so a fresh install picks up sensible defaults automatically once a provider is configured. Explicit `agent.provider`/`.model` always wins; the empty-string fallback is reserved for platform agents.
 

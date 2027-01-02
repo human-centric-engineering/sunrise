@@ -219,7 +219,7 @@ export const OLD_MESSAGE_EMBEDDINGS_PER_RUN = 1000;
  * vectors are never searched in between: search reads only the model in use.
  *
  * Only once the latest switch (ignoring cancelled ones) is `done`, and while
- * its model is still the install's pick; nothing
+ * its model is still the install's pick, whichever provider offers it; nothing
  * else removes a vector here, so an install that never switched keeps every
  * message vector it has. Runs in the caller's scope: the per-org backfill
  * removes its own org's. Returns how many it removed.
@@ -234,20 +234,24 @@ export async function removeSwitchedOutMessageEmbeddings(
       state: true,
       fromModelId: true,
       fromDimensions: true,
+      toModelId: true,
       toDimensions: true,
-      toProviderModelId: true,
     },
   });
   if (latest?.state !== 'done') return 0;
   // Only while the switch's model is still the one in use: should the install
   // have moved off it since (a pick changed while nothing was stored), the
   // backfill embeds with that model, and removing its vectors would repeat
-  // every run.
+  // every run. The same model at the same width from another provider is
+  // still it (the settings let that pick through as no change of model), so
+  // the pick is compared by those, not by its row (t-1279). With no pick there
+  // is nothing to compare, and a deleted row leaves none.
   const settings = await prisma.aiOrchestrationSettings.findUnique({
     where: { slug: 'global' },
-    select: { activeEmbeddingModelId: true },
+    select: { activeEmbeddingModel: { select: { modelId: true, dimensions: true } } },
   });
-  if (settings?.activeEmbeddingModelId !== latest.toProviderModelId) return 0;
+  const picked = settings?.activeEmbeddingModel;
+  if (picked?.modelId !== latest.toModelId || picked.dimensions !== latest.toDimensions) return 0;
   // The vectors of the model switched FROM (and legacy rows that record no
   // model: search reads those as the model in use, so left in place a
   // same-width switch would rank the new model's queries against them), never "anything

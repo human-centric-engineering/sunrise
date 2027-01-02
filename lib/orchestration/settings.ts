@@ -399,7 +399,8 @@ async function createDefaultSettingsRow() {
     where: { slug: 'global' },
     create: {
       slug: 'global',
-      defaultModels: computeDefaultModelMap(),
+      // Empty, not the registry's suggestions: nobody has chosen yet (t-1283).
+      defaultModels: {},
       globalMonthlyBudgetUsd: null,
       searchConfig: Prisma.JsonNull,
       lastSeededAt: null,

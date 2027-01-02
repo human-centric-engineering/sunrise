@@ -33,9 +33,13 @@ vi.mock('@/lib/orchestration/knowledge/embedding-switch/models', () => ({
 }));
 vi.mock('@/lib/orchestration/settings', () => ({
   getOrchestrationSettings: mocks.getOrchestrationSettings,
+  parseStoredDefaults: (raw: Record<string, string> | null | undefined) => raw ?? {},
 }));
 
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  embeddingsDefaultHasNoEffect,
+  refusedEmbeddingModelChange,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 
 function storedPick(id: string | null) {
   mockPrisma.aiOrchestrationSettings.findUnique.mockResolvedValue({ activeEmbeddingModelId: id });
@@ -240,5 +244,73 @@ describe('refusedEmbeddingModelChange', () => {
         refusedEmbeddingModelChange({ defaultEmbeddingsModel: 'text-embedding-3-large' })
       ).resolves.toBeNull();
     });
+  });
+});
+
+describe('embeddingsDefaultHasNoEffect (t-1282)', () => {
+  function stored(pick: string | null, embeddings?: string) {
+    mockPrisma.aiOrchestrationSettings.findUnique.mockResolvedValue({
+      activeEmbeddingModelId: pick,
+      defaultModels: embeddings === undefined ? {} : { embeddings },
+    });
+  }
+
+  it('says so for another model than the one picked, with nothing stored in any table', async () => {
+    stored('pm_nomic');
+    mocks.hasStoredVectors.mockResolvedValue(false);
+    await expect(
+      embeddingsDefaultHasNoEffect({ defaultEmbeddingsModel: 'text-embedding-3-small' })
+    ).resolves.toBe(true);
+    expect(mockPrisma.aiProviderModel.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'pm_nomic' } })
+    );
+  });
+
+  it('not while no model is picked: the default decides then', async () => {
+    stored(null, 'voyage-3');
+    await expect(
+      embeddingsDefaultHasNoEffect({ defaultEmbeddingsModel: 'text-embedding-3-small' })
+    ).resolves.toBe(false);
+  });
+
+  it('not for the value already stored, nor for the picked model itself', async () => {
+    stored('pm_nomic', 'text-embedding-3-small');
+    await expect(
+      embeddingsDefaultHasNoEffect({ defaultEmbeddingsModel: 'text-embedding-3-small' })
+    ).resolves.toBe(false);
+    await expect(embeddingsDefaultHasNoEffect({ defaultEmbeddingsModel: 'nomic' })).resolves.toBe(
+      false
+    );
+  });
+
+  it('judges by the pick this save makes or clears', async () => {
+    stored(null);
+    await expect(
+      embeddingsDefaultHasNoEffect({
+        activeEmbeddingModelId: 'pm_new',
+        defaultEmbeddingsModel: 'text-embedding-3-small',
+      })
+    ).resolves.toBe(true);
+    stored('pm_nomic');
+    await expect(
+      embeddingsDefaultHasNoEffect({
+        activeEmbeddingModelId: null,
+        defaultEmbeddingsModel: 'text-embedding-3-small',
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('reads nothing for a save that leaves the default out', async () => {
+    await expect(embeddingsDefaultHasNoEffect({ activeEmbeddingModelId: 'pm_new' })).resolves.toBe(
+      false
+    );
+    expect(mockPrisma.aiOrchestrationSettings.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('is not what a backup import asks: with a model picked, its rule still lets the default in', async () => {
+    stored('pm_nomic', 'voyage-3');
+    await expect(
+      refusedEmbeddingModelChange({ defaultEmbeddingsModel: 'text-embedding-3-small' })
+    ).resolves.toBeNull();
   });
 });

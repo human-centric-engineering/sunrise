@@ -113,7 +113,9 @@ All fields use `<FieldHelp>` popovers for contextual help.
 
 Renders between `DefaultModelsForm` and `SettingsForm`. Since §132 t-1254 it is the **embedding switch card** ("Embedding model"): the model in use, a picker, and a change of model that re-embeds beside the old vectors and switches when the admin says so, instead of a pick that empties search. With nothing stored yet, the card still sets `AiOrchestrationSettings.activeEmbeddingModelId` directly. The page passes the matrix rows (`GET /provider-models?capability=embedding&isActive=true`) so a direct change can send a row id. It no longer offers clearing back to the legacy provider-priority fallback. See [Embedding switch (admin)](./orchestration-embedding-switch.md).
 
-Distinct from the `embeddings` slot in `DefaultModelsForm`: that's the per-task default consumed by `getDefaultModelForTask('embeddings')` (chat-only registry view).
+It is the only embedding control on the page (t-1282). `DefaultModelsForm` sets chat, routing, reasoning and audio here; the older `embeddings` default, which the fallback chain embeds with while no model is picked, is offered only by the [setup wizard](./setup-wizard.md), and the API refuses it once a model is picked (409 `EMBEDDING_MODEL_PICKED`).
+
+`DefaultModelsForm` shows a stored model that is not among a row's options as itself, with a warning, until an admin picks another (t-1283).
 
 ### `BackupPanel`
 

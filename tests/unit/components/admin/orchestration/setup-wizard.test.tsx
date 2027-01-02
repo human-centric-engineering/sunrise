@@ -92,7 +92,11 @@ describe('SetupWizard', () => {
     // what they're getting before clicking Configure.
     expect(screen.getByText('claude-sonnet-4-6')).toBeInTheDocument();
     expect(screen.getByText(/Anthropic doesn't offer embeddings/i)).toBeInTheDocument();
-    expect(screen.getByText(/Existing defaults are never overwritten/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Existing defaults, and an embedding model already in use, are never overwritten/i
+      )
+    ).toBeInTheDocument();
   });
 
   it('Provider step shows both chat + embedding suggestions when the provider supports both', async () => {

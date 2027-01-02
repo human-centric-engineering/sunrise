@@ -82,6 +82,8 @@ export interface EmbeddingSwitchRun {
   failedDocuments: number;
   orgs: EmbeddingSwitchRunOrg[];
   switchedAt: string | null;
+  /** Since when the new model's provider has not answered, while re-embedding waits for it; else null. */
+  providerUnreachableSince: string | null;
 }
 
 /** `GET .../embeddings/switch`. */

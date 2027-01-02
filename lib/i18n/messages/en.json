@@ -2539,6 +2539,7 @@
         "saving": "Saving…",
         "running": "<strong>Re-embedding, {percent} done.</strong> Search is still answering from {from}. Started {time} by {name}.",
         "runningNoName": "<strong>Re-embedding, {percent} done.</strong> Search is still answering from {from}. Started {time}.",
+        "providerUnreachable": "<strong>The provider of {to} cannot be reached.</strong> It has not answered since {time}. Re-embedding keeps trying, about once a minute, and carries on when it answers. Search still answers from {from}, and nothing is lost.",
         "progressLabel": "{percent} done",
         "chunks": "Chunks",
         "ofTotal": "{done, number} of {total, number}",

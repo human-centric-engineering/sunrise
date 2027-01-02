@@ -24,7 +24,10 @@
  */
 
 import { logger } from '@/lib/logging';
-import { getDefaultModelPinForTask } from '@/lib/orchestration/llm/settings-resolver';
+import {
+  getDefaultModelPinForTaskOrNull,
+  NoDefaultModelConfiguredError,
+} from '@/lib/orchestration/llm/settings-resolver';
 import { getProviderWithFallbacks, usesOrgOwnKey } from '@/lib/orchestration/llm/provider-manager';
 import type { BindingProvenance } from '@/lib/orchestration/llm/provider-eligibility';
 import { calculateCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
@@ -237,6 +240,35 @@ export function withGapNote(body: string, gap: number): string {
 }
 
 /**
+ * The model a summary is made with when the turn names none.
+ *
+ * The routing default is a model pin (§136 t-1068). The summary is made on the
+ * conversation's provider and fallbacks whatever the pin names, so one naming
+ * another provider gives way to the conversation's own model.
+ *
+ * With no routing default saved it is the chat default (t-1283), and only when
+ * that names this provider: an id alone may be another provider's, and the
+ * conversation's own model is known to run here. With neither saved, the
+ * conversation's own model. Without this, an install that saved only a chat
+ * default would have no summaries, with a warning in the log as the only sign.
+ */
+async function defaultSummaryModel(
+  providerSlug: string,
+  conversationModel: string | undefined
+): Promise<string> {
+  const routing = await getDefaultModelPinForTaskOrNull('routing');
+  if (routing !== null) {
+    const elsewhere = routing.providerSlug !== null && routing.providerSlug !== providerSlug;
+    return elsewhere && conversationModel ? conversationModel : routing.modelId;
+  }
+  const chat = await getDefaultModelPinForTaskOrNull('chat');
+  if (chat?.providerSlug === providerSlug) return chat.modelId;
+  const model = conversationModel ?? chat?.modelId;
+  if (!model) throw new NoDefaultModelConfiguredError('routing');
+  return model;
+}
+
+/**
  * Summarize a list of conversation messages using a budget-tier LLM.
  *
  * With `options.previousSummary` this **extends** that summary with
@@ -267,17 +299,8 @@ export async function summarizeMessages(
   const extending = typeof options.previousSummary === 'string' && options.previousSummary !== '';
 
   try {
-    // The routing default is a model pin (§136 t-1068). The summary is made on
-    // the conversation's provider and fallbacks whatever the pin names: one
-    // naming another provider gives way to the conversation's own model.
-    const pin = options.model === undefined ? await getDefaultModelPinForTask('routing') : null;
-    const elsewhere = pin?.providerSlug != null && pin.providerSlug !== providerSlug;
     const model =
-      pin === null
-        ? (options.model ?? '')
-        : elsewhere && options.conversationModel
-          ? options.conversationModel
-          : pin.modelId;
+      options.model ?? (await defaultSummaryModel(providerSlug, options.conversationModel));
     const { provider, usedSlug } = await getProviderWithFallbacks(
       providerSlug,
       fallbackSlugs,

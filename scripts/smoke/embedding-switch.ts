@@ -631,6 +631,7 @@ async function main(): Promise<void> {
             'failedDocuments',
             'orgs',
             'switchedAt',
+            'providerUnreachableSince',
           ].sort()
         ),
       'the Run has exactly the designed keys'

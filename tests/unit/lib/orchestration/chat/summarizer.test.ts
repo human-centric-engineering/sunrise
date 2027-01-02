@@ -19,7 +19,8 @@ vi.mock('@/lib/logging', () => ({
 }));
 
 vi.mock('@/lib/orchestration/llm/settings-resolver', () => ({
-  getDefaultModelPinForTask: vi.fn(),
+  getDefaultModelPinForTaskOrNull: vi.fn(),
+  NoDefaultModelConfiguredError: class extends Error {},
 }));
 
 vi.mock('@/lib/orchestration/llm/provider-manager', () => ({
@@ -39,7 +40,7 @@ vi.mock('@/lib/orchestration/llm/cost-tracker', () => ({
 }));
 
 import { logger } from '@/lib/logging';
-import { getDefaultModelPinForTask } from '@/lib/orchestration/llm/settings-resolver';
+import { getDefaultModelPinForTaskOrNull } from '@/lib/orchestration/llm/settings-resolver';
 import { getProviderWithFallbacks } from '@/lib/orchestration/llm/provider-manager';
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
 import {
@@ -54,7 +55,7 @@ import {
 } from '@/lib/orchestration/chat/summarizer';
 import type { HistoryRow } from '@/lib/orchestration/chat/message-builder';
 
-const mockGetModel = vi.mocked(getDefaultModelPinForTask);
+const mockGetModel = vi.mocked(getDefaultModelPinForTaskOrNull);
 const mockGetProvider = vi.mocked(getProviderWithFallbacks);
 const mockLogCost = vi.mocked(logCost);
 
@@ -407,7 +408,10 @@ describe('summarizeMessages', () => {
 
 describe('a caller abort during summarisation (#655)', () => {
   it('falls back quietly, without a provider-fault warning', async () => {
-    vi.mocked(getDefaultModelPinForTask).mockResolvedValue({ providerSlug: null, modelId: 'm' });
+    vi.mocked(getDefaultModelPinForTaskOrNull).mockResolvedValue({
+      providerSlug: null,
+      modelId: 'm',
+    });
     vi.mocked(getProviderWithFallbacks).mockRejectedValue(new Error('aborted'));
     const controller = new AbortController();
     controller.abort();
@@ -538,5 +542,45 @@ describe('summarizeMessages — routing default pin (§136 t-1068)', () => {
     expect(mockGetModel).not.toHaveBeenCalled();
     expect(mockGetProvider).toHaveBeenCalledWith('ollama-local', ['openai'], undefined);
     expect(mockProvider.chat.mock.calls[0][1]).toEqual({ model: 'llama3.1:8b', maxTokens: 500 });
+  });
+
+  describe('with no routing default saved (t-1283)', () => {
+    /** Only the chat default is saved, or nothing. */
+    const savedChat = (chat: { providerSlug: string | null; modelId: string } | null) =>
+      mockGetModel.mockImplementation((task) => Promise.resolve(task === 'chat' ? chat : null));
+    const summarise = async (options: { conversationModel?: string } = {}) => {
+      const mockProvider = makeMockProvider();
+      mockGetProvider.mockResolvedValue({ provider: mockProvider, usedSlug: 'openai' });
+      const result = await summarizeMessages(MESSAGES, 'openai', [], options);
+      return { result, model: mockProvider.chat.mock.calls[0]?.[1]?.model };
+    };
+
+    it('uses the chat default when it names the conversation’s provider', async () => {
+      savedChat({ providerSlug: 'openai', modelId: 'gpt-4o-mini' });
+      const { result, model } = await summarise({ conversationModel: 'gpt-5' });
+      expect(model).toBe('gpt-4o-mini');
+      expect(result.fellBack).toBe(false);
+    });
+
+    it('uses the conversation’s own model when the chat default is another provider’s, or by id alone', async () => {
+      savedChat({ providerSlug: 'anthropic', modelId: 'claude-haiku-4-5' });
+      expect((await summarise({ conversationModel: 'gpt-5' })).model).toBe('gpt-5');
+      savedChat({ providerSlug: null, modelId: 'claude-haiku-4-5' });
+      expect((await summarise({ conversationModel: 'gpt-5' })).model).toBe('gpt-5');
+    });
+
+    it('uses the conversation’s own model when no default is saved at all', async () => {
+      savedChat(null);
+      const { result, model } = await summarise({ conversationModel: 'gpt-5' });
+      expect(model).toBe('gpt-5');
+      expect(result.fellBack).toBe(false);
+    });
+
+    it('falls back to the placeholder, calling nobody, when there is no model to use', async () => {
+      savedChat(null);
+      const { result, model } = await summarise();
+      expect(model).toBeUndefined();
+      expect(result.fellBack).toBe(true);
+    });
   });
 });

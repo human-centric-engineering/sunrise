@@ -50,6 +50,7 @@ function run(over: Partial<EmbeddingSwitchRun> = {}): EmbeddingSwitchRun {
     failedDocuments: 0,
     orgs: [],
     switchedAt: null,
+    providerUnreachableSince: null,
     ...over,
   };
 }

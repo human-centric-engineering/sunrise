@@ -440,6 +440,53 @@ release process.
 
 ### Fixed
 
+- **An embedding switch waits for a provider that cannot be reached** (t-1285):
+  a refused connection, a reset or a name that does not resolve failed each
+  document in turn and left the switch `ready` with nothing embedded. Now no
+  document fails, the switch is not ready, and the job tries again about once a
+  minute until the provider answers. The Embedding model card says since when it
+  has not.
+  - `GET /api/v1/admin/orchestration/embeddings/switch`: `run` has a new field,
+    `providerUnreachableSince` (ISO time or null).
+  - **Upgrade note:** run the migration. It adds one nullable column,
+    `unreachableSince`, to `ai_embedding_switch`. A database that sleeps when
+    idle stays awake while a switch waits for its provider. A spend cap, a
+    refused key, an account with no credit left and a provider switched off
+    still let it sleep.
+  - After a dropped connection, a timeout or a 500 the job embeds one short text
+    to tell a provider that is down from a document it cannot take, which is
+    recorded and no longer holds up the rest.
+- **Old message vectors go on being removed when the same model is picked from
+  another provider** (t-1279): after an embedding switch, such a pick stopped
+  the clean-up for good, so chats not yet embedded again stayed out of
+  conversation search.
+- **A default embedding model that would not be used is refused** (t-1282):
+  while an embedding model is picked,
+  `PATCH /api/v1/admin/orchestration/settings` with `defaultModels.embeddings`
+  set to another model answers 409 `EMBEDDING_MODEL_PICKED` and saves nothing of
+  that request. It used to answer 200 and change nothing. Naming the picked
+  model, or the value already stored, still saves, and a backup restores as
+  before. The Settings page no longer shows the older Embeddings model dropdown;
+  use the Embedding model card. The setup wizard shows it while no model is
+  picked.
+- **Saving one default model no longer stores guesses for the others** (t-1283):
+  `PATCH /api/v1/admin/orchestration/settings` stored the system's suggestion
+  for every default nobody had chosen, beside the one saved, and the suggestion
+  could be a model that cannot chat (`whisper-1`, a speech model, as the chat
+  default). It now stores only the defaults it is sent beside those already
+  stored, a new settings row starts with none, and only models with the `chat`
+  capability are suggested.
+  - **Upgrade note:** stored values are left as they are, since a stored guess
+    cannot be told from a choice. Open Orchestration → Settings → Default models:
+    a stored model your active providers do not offer for that row is marked, and
+    you can pick another. Until you do, agents with no model of their own go on
+    using it.
+  - An unset routing default now falls back: conversation summaries use the chat
+    default when it names the conversation's provider, else the conversation's
+    own model. Before, they were not made.
+  - A client that relied on a save to fill the other defaults must send them.
+    `defaultModels` in the answer still shows a suggestion for an unset one;
+    `defaultModelsStored` holds what is saved.
 - **`noteMaintenanceWork()` no longer fails to keep the maintenance tick awake**
   (t-1281). Under `next dev` the in-process ticker and the route handlers load
   separate copies of the idle gate, so work noted by a route did not wake the

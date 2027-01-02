@@ -99,6 +99,7 @@ function run(over: Partial<EmbeddingSwitchRun> = {}): EmbeddingSwitchRun {
       ...Array.from({ length: 9 }, (_, i) => org({ name: `Waiting ${i}`, documentsTotal: 3 })),
     ],
     switchedAt: null,
+    providerUnreachableSince: null,
     ...over,
   };
 }
@@ -483,6 +484,48 @@ describe('re-embedding', () => {
     expect(
       screen.getByText('Cancelling removes the new vectors and leaves search exactly as it is.')
     ).toBeInTheDocument();
+  });
+
+  describe('while the provider cannot be reached (t-1285)', () => {
+    const SINCE = '2026-12-15T15:30:00.000Z';
+    const notice = async () =>
+      (await screen.findByText('The provider of nomic-embed-text cannot be reached.')).closest(
+        '[role="status"]'
+      );
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-15T16:00:00.000Z'));
+    });
+
+    it.each([
+      ['from the start', 0, 'Re-embedding, 0% done.'],
+      ['part way', 2984, 'Re-embedding, 62% done.'],
+    ])('says so for one down %s, beside the progress', async (_when, chunksDone, progress) => {
+      get.mockResolvedValue(view({ run: run({ chunksDone, providerUnreachableSince: SINCE }) }));
+      renderCard();
+
+      expect(await notice()).toHaveTextContent(
+        /It has not answered since 3:30\sPM\. Re-embedding keeps trying, about once a minute, and carries on when it answers\. Search still answers from text-embedding-3-small, and nothing is lost\./
+      );
+      expect(screen.getByText(progress)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cancel the change' })).toBeEnabled();
+    });
+
+    it('gives the date too for an outage from another day', async () => {
+      get.mockResolvedValue(
+        view({ run: run({ providerUnreachableSince: '2026-12-13T15:30:00.000Z' }) })
+      );
+      renderCard();
+      expect(await notice()).toHaveTextContent(/since Dec 13, 2026, 3:30\sPM/);
+    });
+
+    it('says nothing of it while the provider answers', async () => {
+      get.mockResolvedValue(view({ run: run() }));
+      renderCard();
+      await screen.findByText('Re-embedding, 62% done.');
+      expect(screen.queryByText(/cannot be reached/)).not.toBeInTheDocument();
+    });
   });
 
   it('gives the date too when the run started on another day', async () => {

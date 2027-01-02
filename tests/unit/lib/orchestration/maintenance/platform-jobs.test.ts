@@ -670,6 +670,17 @@ describe('runDuePlatformJobs — foundWork', () => {
       () => mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', skipped: 'leased' }),
     ],
     [
+      // It comes back unannounced, and the switch should go on within a minute (t-1285).
+      'embeddingSwitch — waiting for a provider that does not answer',
+      () =>
+        mockSwitchJob.mockResolvedValue({
+          ...SWITCH_IDLE,
+          switchId: 's',
+          groupErrors: 1,
+          waitingForProvider: true,
+        }),
+    ],
+    [
       // Old vectors removed may mean more behind the batch (§132 t-1253).
       'embeddingBackfill — removed old message vectors',
       () => vi.mocked(removeSwitchedOutMessageEmbeddings).mockResolvedValue(3),
@@ -765,6 +776,16 @@ describe('runDuePlatformJobs — foundWork', () => {
     const { foundWork } = await runDuePlatformJobs(T0);
 
     expect(foundWork).toBe(true);
+  });
+
+  it('is false for an embedding switch held by a fault that is not passing, or a failing document (t-1285)', async () => {
+    // A spend cap, a refused key, a provider switched off, a group error of
+    // ours: the job counts a group error and does not wait for the provider.
+    mockSwitchJob.mockResolvedValue({ ...SWITCH_IDLE, switchId: 's', groupErrors: 1, failed: 1 });
+
+    const { foundWork } = await runDuePlatformJobs(T0);
+
+    expect(foundWork).toBe(false);
   });
 
   it('is true when a task rejects, because the outcome is unknown', async () => {

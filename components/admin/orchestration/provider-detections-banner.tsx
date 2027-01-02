@@ -29,10 +29,10 @@ import { Button } from '@/components/ui/button';
 import { useSharedSettingsReadOnly } from '@/components/admin/shared-settings-access';
 import { Card, CardContent } from '@/components/ui/card';
 import { SaveError } from '@/components/forms/form-error';
+import { persistSuggestedDefaults } from '@/components/admin/orchestration/suggested-defaults';
 import { apiClient } from '@/lib/api/client';
 import { API } from '@/lib/api/endpoints';
 import { NO_SERVER_FIELDS, useSaveFailure } from '@/lib/hooks/use-save-failure';
-import { formatModelPin } from '@/lib/orchestration/llm/model-pin';
 
 interface DetectionRow {
   slug: string;
@@ -109,49 +109,6 @@ export function ProviderDetectionsBanner({
     void fetchDetection();
   }, [fetchDetection, readOnly]);
 
-  // Best-effort write of suggested chat / embedding models to the
-  // settings singleton. Reads `defaultModelsStored` (the raw operator-
-  // saved subset), NOT `defaultModels` — the latter is hydrated with
-  // computed defaults so its keys are always populated, which would
-  // make the "only fill empty slots" check always falsy.
-  const persistSuggestedDefaults = useCallback(async (row: DetectionRow): Promise<void> => {
-    try {
-      const settingsRes = await fetch(API.ADMIN.ORCHESTRATION.SETTINGS, {
-        credentials: 'include',
-      });
-      if (!settingsRes.ok) return;
-      const body = (await settingsRes.json()) as {
-        success?: boolean;
-        data?: { defaultModelsStored?: Partial<Record<string, string>> };
-      };
-      const stored = body.success ? (body.data?.defaultModelsStored ?? {}) : {};
-      const patch: Record<string, string> = {};
-      // Model pins (§136 t-1068): each suggestion is this provider's model, so
-      // the saved default names the provider. Embeddings name the id alone.
-      if (row.suggestedDefaultChatModel && !stored.chat) {
-        patch.chat = formatModelPin(row.slug, row.suggestedDefaultChatModel);
-      }
-      if (row.suggestedRoutingModel && !stored.routing) {
-        patch.routing = formatModelPin(row.slug, row.suggestedRoutingModel);
-      }
-      if (row.suggestedReasoningModel && !stored.reasoning) {
-        patch.reasoning = formatModelPin(row.slug, row.suggestedReasoningModel);
-      }
-      if (row.suggestedEmbeddingModel && !stored.embeddings) {
-        patch.embeddings = row.suggestedEmbeddingModel;
-      }
-      if (Object.keys(patch).length === 0) return;
-      await fetch(API.ADMIN.ORCHESTRATION.SETTINGS, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultModels: patch }),
-      });
-    } catch {
-      // Non-blocking — the operator can edit defaults from Settings later.
-    }
-  }, []);
-
   const handleConfigure = useCallback(
     async (row: DetectionRow) => {
       setSubmitting(row.slug);
@@ -183,7 +140,7 @@ export function ProviderDetectionsBanner({
         setSubmitting(null);
       }
     },
-    [fetchDetection, onProviderCreated, persistSuggestedDefaults, clearConfigure, reportConfigure]
+    [fetchDetection, onProviderCreated, clearConfigure, reportConfigure]
   );
 
   // Loading path renders nothing — wait until /providers/detect returns
@@ -387,7 +344,8 @@ function ConfigurePreview({ row }: { row: DetectionRow }): React.ReactElement {
       )}
 
       <div className="text-muted-foreground/70 italic">
-        These are platform suggestions. Existing defaults are never overwritten.
+        These are platform suggestions. Existing defaults, and an embedding model already in use,
+        are never overwritten.
       </div>
     </div>
   );

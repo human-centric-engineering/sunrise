@@ -11,6 +11,8 @@
  *       (`activeEmbeddingModelId`, or `defaultModels.embeddings` while nothing is
  *       picked) while any vector is stored is refused (409
  *       `EMBEDDING_SWITCH_REQUIRED`), pointing at the embedding switch (§132 t-1252).
+ *       `defaultModels.embeddings` set to another model than the one picked is
+ *       refused too (409 `EMBEDDING_MODEL_PICKED`): it would change nothing (t-1282).
  *
  * Authentication: Admin role required. Both GET and PATCH are rate-limited
  * centrally by `proxy.ts` via the orchestration tier in the policy table at
@@ -27,7 +29,7 @@ import { validateRequestBody } from '@/lib/api/validation';
 import { getRouteLogger } from '@/lib/api/context';
 import { getClientIP } from '@/lib/security/ip';
 import { computeETag, checkConditional } from '@/lib/api/etag';
-import { computeDefaultModelMap, getModel } from '@/lib/orchestration/llm/model-registry';
+import { getModel } from '@/lib/orchestration/llm/model-registry';
 import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration/llm/model-registry-db-hydrate';
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
@@ -38,7 +40,10 @@ import {
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  embeddingsDefaultHasNoEffect,
+  refusedEmbeddingModelChange,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { parseAudioDefault } from '@/lib/orchestration/llm/audio-default';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
@@ -58,7 +63,6 @@ import {
   parseEscalationConfig,
   parseStoredDefaults,
 } from '@/lib/orchestration/settings';
-import { TASK_TYPES, type TaskType } from '@/types/orchestration';
 
 export const GET = withAdminAuth(async (request) => {
   const log = await getRouteLogger(request);
@@ -201,10 +205,11 @@ export const PATCH = withAdminAuth(
     // through the switch (§132 t-1252): changed here, every stored vector
     // would drop out of search until re-embedded. With none stored it changes
     // as before; see `refusedEmbeddingModelChange` for what counts as a change.
-    const refusedField = await refusedEmbeddingModelChange({
+    const embeddingFields = {
       activeEmbeddingModelId: body.activeEmbeddingModelId,
       defaultEmbeddingsModel: body.defaultModels?.embeddings,
-    });
+    };
+    const refusedField = await refusedEmbeddingModelChange(embeddingFields);
     if (refusedField) {
       return errorResponse(
         'The embedding model cannot be changed here while vectors are stored: they would drop ' +
@@ -218,6 +223,20 @@ export const PATCH = withAdminAuth(
             field: refusedField,
             switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
           },
+        }
+      );
+    }
+
+    // The embeddings default decides nothing while a model is picked, so a
+    // save of another one would answer 200 and change nothing (t-1282).
+    if (await embeddingsDefaultHasNoEffect(embeddingFields)) {
+      return errorResponse(
+        'An embedding model is picked, so this older default is not the setting to change. Use ' +
+          'the Embedding model card, under Orchestration → Settings.',
+        {
+          code: 'EMBEDDING_MODEL_PICKED',
+          status: 409,
+          details: { field: 'defaultModels.embeddings' },
         }
       );
     }
@@ -307,9 +326,10 @@ export const PATCH = withAdminAuth(
       }
     }
 
-    // Merge patch into existing row. For `defaultModels` we start from computed
-    // defaults (so missing keys always resolve), overlay the current row, then
-    // overlay the patch.
+    // Merge patch into existing row. `defaultModels` keeps what is stored and
+    // takes what was sent, nothing else (t-1283): the registry's suggestions
+    // are for display, and one stored beside a save would read from then on as
+    // an administrator's choice.
     const existing = await prisma.aiOrchestrationSettings.findUnique({ where: { slug: 'global' } });
 
     // Organisations' own AI keys (§137 t-1044) are held sealed, so they can be
@@ -374,23 +394,10 @@ export const PATCH = withAdminAuth(
       );
     }
 
-    const computed = computeDefaultModelMap();
-    const currentDefaults: Record<string, string> = {
-      ...computed,
+    const mergedDefaults: Record<string, string> = {
       ...parseStoredDefaults(existing?.defaultModels),
+      ...body.defaultModels,
     };
-    const mergedDefaults: Record<TaskType, string> = { ...computed };
-    for (const key of TASK_TYPES) {
-      const val = currentDefaults[key];
-      if (typeof val === 'string' && val.length > 0) mergedDefaults[key] = val;
-    }
-    if (body.defaultModels) {
-      for (const [key, val] of Object.entries(body.defaultModels)) {
-        if (TASK_TYPES.includes(key as TaskType) && typeof val === 'string') {
-          mergedDefaults[key as TaskType] = val;
-        }
-      }
-    }
 
     const updateData: Prisma.AiOrchestrationSettingsUpdateInput = {};
     if (body.defaultModels) {

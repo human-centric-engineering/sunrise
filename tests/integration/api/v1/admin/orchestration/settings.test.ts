@@ -29,7 +29,10 @@ import {
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  embeddingsDefaultHasNoEffect,
+  refusedEmbeddingModelChange,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import {
@@ -109,6 +112,7 @@ vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => (
 // route does with the answer. Allowed unless a test says otherwise.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
   refusedEmbeddingModelChange: vi.fn(async () => null),
+  embeddingsDefaultHasNoEffect: vi.fn(async () => false),
 }));
 
 // What a pick takes out of the message vectors (t-1256) is proved in
@@ -180,6 +184,7 @@ vi.mock('@/lib/orchestration/audit/admin-audit-logger', () => ({
 
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
+import { computeDefaultModelMap } from '@/lib/orchestration/llm/model-registry';
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { updateOrchestrationSettingsSchema } from '@/lib/validations/orchestration';
@@ -435,6 +440,60 @@ describe('Admin Orchestration — /settings', () => {
 
       const res = await PATCH(makePatch({ globalMonthlyBudgetUsd: null }));
       expect(res.status).toBe(200);
+    });
+
+    describe('stores only what was sent, beside what was stored (t-1283)', () => {
+      const suggest = vi.mocked(computeDefaultModelMap).getMockImplementation()!;
+      afterEach(() => {
+        vi.mocked(computeDefaultModelMap).mockImplementation(suggest);
+      });
+
+      /** The stored map this save wrote, on an install whose cheapest model is a speech model. */
+      async function savedMap(stored: unknown, sent: Record<string, string>, row = true) {
+        vi.mocked(computeDefaultModelMap).mockReturnValue({
+          routing: 'whisper-1',
+          chat: 'whisper-1',
+          reasoning: 'gpt-5',
+          embeddings: '',
+          audio: '',
+        });
+        vi.mocked(prisma.aiOrchestrationSettings.findUnique).mockResolvedValue(
+          (row ? makeSettingsRow({ defaultModels: stored }) : null) as never
+        );
+        vi.mocked(prisma.aiOrchestrationSettings.upsert).mockResolvedValue(
+          makeSettingsRow() as never
+        );
+        const res = await PATCH(makePatch({ defaultModels: sent }));
+        expect(res.status).toBe(200);
+        const [arg] = vi.mocked(prisma.aiOrchestrationSettings.upsert).mock.calls.at(-1)!;
+        return row ? arg.update.defaultModels : arg.create.defaultModels;
+      }
+
+      it('leaves every row nobody chose unset', async () => {
+        expect(await savedMap({}, { embeddings: 'text-embedding-3-small' })).toEqual({
+          embeddings: 'text-embedding-3-small',
+        });
+      });
+
+      it('and when this save creates the settings row', async () => {
+        expect(await savedMap(null, { embeddings: 'text-embedding-3-small' }, false)).toEqual({
+          embeddings: 'text-embedding-3-small',
+        });
+      });
+
+      it('leaves a stored value as it is, a wrong one included', async () => {
+        const stored = { chat: 'whisper-1', routing: 'whisper-1', reasoning: 'gpt-5', audio: '' };
+        expect(await savedMap(stored, { reasoning: 'claude-opus-4-6' })).toEqual({
+          ...stored,
+          reasoning: 'claude-opus-4-6',
+        });
+      });
+
+      it('replaces a stored value with the one sent', async () => {
+        expect(await savedMap({ chat: 'whisper-1' }, { chat: 'claude-sonnet-4-6' })).toEqual({
+          chat: 'claude-sonnet-4-6',
+        });
+      });
     });
 
     it('updates defaultModels with a full map (routing key changed)', async () => {
@@ -951,6 +1010,32 @@ describe('Admin Orchestration — /settings', () => {
         expect(vi.mocked(planDirectEmbeddingChange)).not.toHaveBeenCalled();
       }
     );
+
+    it('refuses an embeddings default that would change nothing, naming the card, and saves nothing of that PATCH (t-1282)', async () => {
+      vi.mocked(embeddingsDefaultHasNoEffect).mockResolvedValueOnce(true);
+
+      const res = await PATCH(
+        makePatch({
+          globalMonthlyBudgetUsd: 75,
+          defaultModels: { chat: 'claude-sonnet-4-6', embeddings: 'text-embedding-3-small' },
+        })
+      );
+      const body = await parseJson<{
+        error: { code: string; message: string; details: Record<string, unknown> };
+      }>(res);
+
+      expect(res.status).toBe(409);
+      expect(body.error.code).toBe('EMBEDDING_MODEL_PICKED');
+      expect(body.error.message).toBe(
+        'An embedding model is picked, so this older default is not the setting to change. Use the Embedding model card, under Orchestration → Settings.'
+      );
+      expect(body.error.details).toEqual({ field: 'defaultModels.embeddings' });
+      expect(vi.mocked(embeddingsDefaultHasNoEffect)).toHaveBeenCalledWith({
+        activeEmbeddingModelId: undefined,
+        defaultEmbeddingsModel: 'text-embedding-3-small',
+      });
+      expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+    });
 
     describe('a pick over stored message vectors (t-1256)', () => {
       const change = { modelId: 'new', dimensions: 768 };

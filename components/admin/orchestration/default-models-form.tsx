@@ -2,9 +2,14 @@
 
 /**
  * DefaultModelsForm — picks the system default model for each task
- * (routing / chat / reasoning / embeddings) used by agents that
- * resolve their binding dynamically (system seeds with empty
- * `provider`/`model`, plus the embedding pipeline).
+ * (routing / chat / reasoning / audio) used by agents that resolve
+ * their binding dynamically (system seeds with empty
+ * `provider`/`model`).
+ *
+ * Embeddings are not here on the Settings page: the Embedding model card
+ * below it is the one control for them (t-1282). The setup wizard, which has
+ * no such card, offers the slot while no embedding model is picked; once one
+ * is, the slot decides nothing and the API refuses it.
  *
  * Lives on the Settings page — previously co-located with the Costs
  * page, which made it hard to find. The Costs page now links here
@@ -88,7 +93,7 @@ export interface DefaultModelsFormProps {
   models: ModelInfo[] | null;
   /** Configured providers — used to scope dropdowns and gate the no-provider CTA. */
   providers?: ProviderSummary[];
-  /** Embedding-capable models, sourced from /embedding-models. */
+  /** Embedding-capable models, sourced from /embedding-models. Used in wizard mode only. */
   embeddingModels?: EmbeddingModelSummary[];
   /** Audio-capable matrix rows, sourced from /provider-models?capability=audio. */
   audioModels?: AudioModelSummary[];
@@ -110,8 +115,7 @@ export interface DefaultModelsFormProps {
 
 // Narrower client-side schema — the server re-validates every model id
 // against the registry, so we only enforce the structural parts here.
-// Empty strings are valid: they mean "no operator override; use the
-// system suggestion at runtime". Non-empty strings get round-tripped
+// Empty strings are valid: they mean "nothing saved for this task". Non-empty strings get round-tripped
 // through the matrix-validated schema on the server.
 const settingsFormSchema = z.object({
   routing: z.string(),
@@ -144,16 +148,28 @@ const SERVER_FIELDS: Partial<Record<string, keyof SettingsFormData>> = {
  *     pipeline). These two together are the minimum for the wizard's
  *     smoke-test step to succeed and for the KB to be usable.
  *
- *   - Optional: routing and reasoning both fall back to the chat
- *     default when unset; audio is only consulted when an agent has
- *     voice input enabled. Leaving these blank during setup is a
+ *   - Optional: routing, which conversation summaries use, falls back
+ *     to the chat default when unset (`summarizer.ts`); nothing built in
+ *     reads the reasoning default; audio is only consulted when an agent
+ *     has voice input enabled. Leaving these blank during setup is a
  *     legitimate choice.
  *
- * Settings page ignores this split and renders all five in a single
+ * Settings page ignores this split and renders its four in a single
  * grid — operators editing existing config already know the priority.
  */
-const REQUIRED_TASKS = ['chat', 'embeddings'] as const satisfies readonly TaskType[];
+const REQUIRED_TASKS: readonly TaskType[] = ['chat', 'embeddings'];
+/** The Settings page's slots: the Embedding model card sets the other one (t-1282). */
+const SETTINGS_TASKS = TASK_TYPES.filter((task) => task !== 'embeddings');
 const OPTIONAL_TASKS = ['routing', 'reasoning', 'audio'] as const satisfies readonly TaskType[];
+
+/** What a slot's options are, for the line under a saved model that is not one of them. */
+const TASK_KIND: Record<TaskType, string> = {
+  routing: 'chat',
+  chat: 'chat',
+  reasoning: 'chat',
+  embeddings: 'embedding',
+  audio: 'speech-to-text',
+};
 
 const TASK_LABELS: Record<TaskType, { label: string; help: React.ReactNode }> = {
   routing: {
@@ -161,8 +177,8 @@ const TASK_LABELS: Record<TaskType, { label: string; help: React.ReactNode }> = 
     help: (
       <>
         <p>
-          Used for fast classification decisions (e.g. &ldquo;which specialist agent should handle
-          this question?&rdquo;). A cheap, fast model is usually the right choice.
+          Used for small jobs beside a conversation, such as summarising a long one. A cheap, fast
+          model is usually the right choice. Left unset, those jobs use the default chat model.
         </p>
         <p>
           Typical picks: <code>claude-haiku-4-5</code>, <code>gpt-4o-mini</code>, or a local
@@ -195,6 +211,7 @@ const TASK_LABELS: Record<TaskType, { label: string; help: React.ReactNode }> = 
           orchestration). These tasks need the strongest reasoning, so pick the most capable (and
           typically most expensive) model your provider offers.
         </p>
+        <p>Nothing built in uses it yet, so it can be left unset.</p>
         <p>
           Typical picks: <code>claude-opus-4-6</code> or <code>o1</code>-class models.
         </p>
@@ -210,10 +227,8 @@ const TASK_LABELS: Record<TaskType, { label: string; help: React.ReactNode }> = 
           both when documents are uploaded (ingest) and when the agent searches (query).
         </p>
         <p>
-          <strong>Important:</strong> different models produce different vectors, so if you change
-          this, existing document embeddings won&apos;t match new query embeddings. After switching,
-          go to the Knowledge Base page and click &ldquo;Generate Embeddings&rdquo; to re-process
-          all documents.
+          To change it later, use the Embedding model card under Orchestration → Settings. It
+          re-embeds your documents before search moves to the new model.
         </p>
       </>
     ),
@@ -253,6 +268,7 @@ export function DefaultModelsForm({
   wizardMode,
 }: DefaultModelsFormProps) {
   const readOnly = useSharedSettingsReadOnly();
+  const embeddingPicked = Boolean(settings?.activeEmbeddingModelId);
   const [submitting, setSubmitting] = React.useState(false);
   const [savedAt, setSavedAt] = React.useState<Date | null>(null);
 
@@ -278,7 +294,8 @@ export function DefaultModelsForm({
     const parsed = parseAudioDefault(raw);
     if (parsed?.providerSlug) return raw;
     const match = audioModels.find((m) => m.model === (parsed?.modelId ?? raw));
-    return match ? formatAudioDefault(match.providerSlug, match.model) : '';
+    // No row offers it: kept as stored, so the form shows it as wrong (t-1283).
+    return match ? formatAudioDefault(match.providerSlug, match.model) : raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, audioModels]);
 
@@ -409,20 +426,32 @@ export function DefaultModelsForm({
     // before pins named their provider (not matched to a provider's model by
     // guess), or a pair no active provider offers (its provider not set up, or
     // its model turned off). It stays saved until an
-    // administrator picks a model.
-    const storedValue = stored[task] ?? '';
-    const storedPin = isEmbeddings || isAudio ? null : parseModelPin(storedValue);
+    // administrator picks a model. One whose model no option offers at all is
+    // marked as wrong too: a speech model saved as the chat default, say, which
+    // a save of another row used to store unasked (t-1283).
+    const storedValue = defaults[task];
+    const storedPin = parseModelPin(storedValue);
     const unlisted =
-      storedPin !== null && !pinnedOptions.some((o) => o.id === storedValue)
-        ? {
+      storedPin !== null && !pinnedOptions.some((o) => o.id === storedValue) ? storedPin : null;
+    const wrong =
+      unlisted !== null &&
+      !(
+        unlisted.providerSlug === null &&
+        pinnedOptions.some((o) => pinModelId(o.id) === unlisted.modelId)
+      );
+    const unlistedOption =
+      unlisted === null
+        ? null
+        : {
             id: storedValue,
             label:
-              storedPin.providerSlug === null
-                ? `${storedValue} (by model id, no provider)`
-                : `${storedPin.modelId} (${storedPin.providerSlug}, not offered by an active provider)`,
-          }
-        : null;
-    const optionsForTask = unlisted ? [unlisted, ...pinnedOptions] : pinnedOptions;
+              unlisted.providerSlug !== null
+                ? `${unlisted.modelId} (${unlisted.providerSlug}, not offered by an active provider)`
+                : wrong
+                  ? `${storedValue} (not offered by an active provider)`
+                  : `${storedValue} (by model id, no provider)`,
+          };
+    const optionsForTask = unlistedOption ? [unlistedOption, ...pinnedOptions] : pinnedOptions;
     // Drop suggestions that aren't actually in the dropdown for this
     // slot — e.g. a chat-tier model proposed for embeddings. Showing
     // "Suggested: gpt-4o-mini" when gpt-4o-mini isn't in the embeddings
@@ -477,6 +506,15 @@ export function DefaultModelsForm({
                     )}
                   </SelectContent>
                 </Select>
+                {wrong && field.value === storedValue && (
+                  <div className="text-tone-warning-foreground flex items-start gap-1.5 text-xs">
+                    <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      The saved model is not one of the {TASK_KIND[task]} models your active
+                      providers offer, so what uses it may fail. Pick another and save.
+                    </span>
+                  </div>
+                )}
                 {/* When the slot has no available options AND nothing is
                     saved, surface a helpful hint instead of the
                     suggestion footer. Embeddings is the most likely
@@ -630,13 +668,21 @@ export function DefaultModelsForm({
             <>
               <TaskSlotGroup
                 title="Required"
-                description="Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. Embeddings powers knowledge-base search. The smoke-test step needs these to pass."
-                tasks={REQUIRED_TASKS}
+                description={
+                  embeddingPicked
+                    ? "Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. The smoke-test step needs it to pass. An embedding model is already chosen; change it under Orchestration → Settings."
+                    : "Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. Embeddings powers knowledge-base search. The smoke-test step needs these to pass."
+                }
+                tasks={
+                  embeddingPicked
+                    ? REQUIRED_TASKS.filter((task) => task !== 'embeddings')
+                    : REQUIRED_TASKS
+                }
                 renderSlot={renderTaskSlot}
               />
               <TaskSlotGroup
                 title="Optional"
-                description="Routing and reasoning have graceful fallbacks (they fall back to the chat default if unset). Audio is only used by agents with voice input enabled. Leave any of these blank — you can fill them in later from Settings → Default models."
+                description="Routing falls back to the chat default if unset, and nothing built in uses reasoning yet. Audio is only used by agents with voice input enabled. Leave any of these blank — you can fill them in later from Settings → Default models."
                 tasks={OPTIONAL_TASKS}
                 renderSlot={renderTaskSlot}
               />
@@ -645,11 +691,11 @@ export function DefaultModelsForm({
             <section className="space-y-4">
               <h3 className="text-sm font-semibold">Default model assignments</h3>
               <p className="text-muted-foreground text-xs">
-                Required — system-seeded agents and any agent with an empty <code>provider</code>/
-                <code>model</code> binding refuse to run when these are unset. Pick a model in each
-                row, or click <em>Use suggestion</em>.
+                The chat model is required: system-seeded agents and any agent with an empty{' '}
+                <code>provider</code>/<code>model</code> binding refuse to run without it. An unset
+                row stays unset until you pick a model or click <em>Use suggestion</em>.
               </p>
-              <div className="grid gap-4 sm:grid-cols-2">{TASK_TYPES.map(renderTaskSlot)}</div>
+              <div className="grid gap-4 sm:grid-cols-2">{SETTINGS_TASKS.map(renderTaskSlot)}</div>
             </section>
           )}
 
@@ -659,7 +705,7 @@ export function DefaultModelsForm({
               submitting={submitting}
               isDirty={isDirty}
               chatPicked={!!stored.chat}
-              embeddingsPicked={!!stored.embeddings}
+              embeddingsPicked={embeddingPicked || !!stored.embeddings}
               hasAnyProvider={hasAnyProvider}
             />
           )}
@@ -705,7 +751,7 @@ function WizardFooter({
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
             For full functionality we recommend picking {missingMinimums.join(' and ')}. You can
-            still continue and set this later from Settings → Default models.
+            still continue and set this later under Orchestration → Settings.
           </span>
         </div>
       )}

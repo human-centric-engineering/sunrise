@@ -8,6 +8,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { LlmProvider } from '@/lib/orchestration/llm/provider';
+import type { ModelInfo } from '@/lib/orchestration/llm/types';
 import type { TaskType } from '@/types/orchestration';
 
 vi.mock('@/lib/logging', () => ({
@@ -554,6 +556,64 @@ describe('computeDefaultModelMap', () => {
     registry.__resetForTests();
     const defaults = registry.computeDefaultModelMap();
     expect(defaults.embeddings).toBe('');
+  });
+});
+
+describe('computeDefaultModelMap — only models that can chat (t-1283)', () => {
+  const row = (overrides: Partial<ModelInfo> & { id: string }): ModelInfo => ({
+    name: overrides.id,
+    provider: 'openai',
+    tier: 'budget',
+    inputCostPerMillion: 0,
+    outputCostPerMillion: 0,
+    maxContext: 0,
+    supportsTools: false,
+    ...overrides,
+  });
+
+  beforeEach(() => registry.__resetForTests());
+
+  it('never suggests a speech model, though it is the cheapest of its tier', () => {
+    registry.registerModels([
+      row({ id: 'speech', capabilities: ['audio'] }),
+      row({ id: 'speech-frontier', tier: 'frontier', capabilities: ['audio'] }),
+      row({ id: 'cheap-chat', inputCostPerMillion: 0.01, capabilities: ['chat'] }),
+      row({
+        id: 'top-chat',
+        tier: 'frontier',
+        inputCostPerMillion: 0.02,
+        capabilities: ['chat', 'reasoning'],
+      }),
+    ]);
+    // It is there, and cheaper than every other: only the filter keeps it out.
+    expect(registry.getModel('speech')?.inputCostPerMillion).toBe(0);
+
+    const map = registry.computeDefaultModelMap();
+    expect(map.chat).toBe('cheap-chat');
+    expect(map.routing).toBe('cheap-chat');
+    expect(map.reasoning).toBe('top-chat');
+  });
+
+  it('does not suggest a model only a provider’s own listing names, whose kind is unknown', async () => {
+    await registry.refreshFromProvider({
+      name: 'openai',
+      listModels: () => Promise.resolve([row({ id: 'listed-only' })]),
+    } as unknown as LlmProvider);
+    expect(registry.getModel('listed-only')).toBeDefined();
+    expect(Object.values(registry.computeDefaultModelMap())).not.toContain('listed-only');
+  });
+
+  it('falls back to the known ids when no model in the registry can chat', () => {
+    // Every compiled-in entry, as a speech row of its own provider.
+    registry.registerModels(
+      registry.getAvailableModels().map((m) => ({ ...m, capabilities: ['audio'] }))
+    );
+    const map = registry.computeDefaultModelMap();
+    expect(map).toMatchObject({
+      chat: 'claude-haiku-4-5',
+      routing: 'claude-haiku-4-5',
+      reasoning: 'claude-opus-4-6',
+    });
   });
 });
 

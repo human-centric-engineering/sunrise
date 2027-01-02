@@ -434,9 +434,24 @@ export function __resetForTests(): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Compute sensible defaults for the task → model map from whatever is
- * currently in the registry. Used on first-seed and as a fallback when
- * the stored map is missing a key.
+ * Whether the registry knows `model` to hold a conversation (t-1283).
+ *
+ * An entry from a matrix row carries the row's capabilities, and those decide:
+ * `chat`, the same capability the Default models dropdowns list by. An entry
+ * without any comes from the compiled-in map or OpenRouter's catalogue, both of
+ * which list chat models only and give a context window; one a provider's own
+ * `/models` listing added has neither, so what it does is unknown and it is
+ * not offered.
+ */
+function isKnownToChat(model: ModelInfo): boolean {
+  return model.capabilities ? model.capabilities.includes('chat') : model.maxContext > 0;
+}
+
+/**
+ * Suggest a default model per task from whatever is currently in the
+ * registry, for a screen to show where nothing is stored. Never stored
+ * itself, and never what the runtime uses for an unset task (t-1283): see
+ * `settings-resolver.ts`. Only models that can chat are suggested.
  *
  * Preference order:
  *   - `chat` / `routing` — cheapest budget-tier model
@@ -449,14 +464,14 @@ export function __resetForTests(): void {
  *     manually from the form's embeddings-only dropdown.
  */
 export function computeDefaultModelMap(): Record<TaskType, string> {
-  const all = dedupeModels(state.models).filter((m) => m.tier !== 'local');
+  const all = dedupeModels(state.models).filter((m) => m.tier !== 'local' && isKnownToChat(m));
   const byCost = [...all].sort((a, b) => a.inputCostPerMillion - b.inputCostPerMillion);
   const budget = byCost.find((m) => m.tier === 'budget') ?? byCost[0];
   const mid = byCost.find((m) => m.tier === 'mid') ?? budget;
   const frontier = byCost.find((m) => m.tier === 'frontier') ?? mid;
 
-  // If the registry is empty (test or refresh-failed state), fall back to known
-  // ids from the fallback map.
+  // With no such model in the registry, fall back to known ids from the
+  // fallback map.
   return {
     routing: budget?.id ?? 'claude-haiku-4-5',
     chat: budget?.id ?? 'claude-haiku-4-5',

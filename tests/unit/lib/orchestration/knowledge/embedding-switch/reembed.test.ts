@@ -20,7 +20,7 @@
  * table), their failure record goes once every chunk has a vector, and a
  * provider-wide fault counts a group error while a document's fault is recorded.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 
 const mockEnv = vi.hoisted(() => ({ TENANCY_MODE: 'single' }));
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
@@ -34,6 +34,7 @@ interface FakeChunk {
 
 const db = vi.hoisted(() => ({
   state: 'embedding',
+  unreachableSince: null as Date | null,
   leaseFree: true,
   /** Another runner took the lease over after this one's first group. */
   leaseStolenAfter: null as number | null,
@@ -131,7 +132,7 @@ vi.mock('@/lib/orchestration/llm/cost-tracker', async (importOriginal) => {
 import {
   CHUNKS_PER_CALL,
   CHUNKS_PER_ORG_PER_RUN,
-  isProviderWide,
+  LEASE_MS,
   retryBackoffMs,
   runEmbeddingSwitchJob,
   STRAY_SWEEP_MS,
@@ -139,8 +140,8 @@ import {
 import type { SwitchEmbedResult } from '@/lib/orchestration/knowledge/embedding-switch/embed';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { ProviderError } from '@/lib/orchestration/llm/provider';
-import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
+import { SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
 const RUN = {
@@ -179,6 +180,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockEnv.TENANCY_MODE = 'single';
   db.state = 'embedding';
+  db.unreachableSince = null;
   db.leaseFree = true;
   db.leaseStolenAfter = null;
   db.renewals = 0;
@@ -206,9 +208,16 @@ beforeEach(() => {
       if (where.state.not !== undefined) {
         return db.state === where.state.not
           ? null
-          : { ...RUN, state: db.state, switchedAt: db.switchedAt };
+          : {
+              ...RUN,
+              unreachableSince: db.unreachableSince,
+              state: db.state,
+              switchedAt: db.switchedAt,
+            };
       }
-      return ['embedding', 'ready'].includes(db.state) ? RUN : null;
+      return ['embedding', 'ready'].includes(db.state)
+        ? { ...RUN, unreachableSince: db.unreachableSince }
+        : null;
     }
   );
   mockPrisma.aiEmbeddingSwitch.findUnique.mockImplementation(async () => ({ state: db.state }));
@@ -220,6 +229,10 @@ beforeEach(() => {
       data: Record<string, unknown>;
       where: Record<string, unknown> & { state?: { in: string[] } | string };
     }) => {
+      if ('unreachableSince' in data) {
+        db.unreachableSince = data.unreachableSince as Date | null;
+        return { count: 1 };
+      }
       if ('leaseUntil' in data && data.leaseUntil !== null) {
         if ('OR' in where) return { count: db.leaseFree ? 1 : 0 };
         // A renewal: held while re-embedding and nobody took it over.
@@ -582,30 +595,6 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
     expect(result).toMatchObject({ failed: 0, groupErrors: 1, becameReady: false });
   });
 
-  it.each([
-    ['a spend cap', new SpendCapExceededError('global', 'openai'), true],
-    [
-      'a provider that cannot embed',
-      new ProviderError('gone', { code: 'embedding_provider_inactive', retriable: false }),
-      true,
-    ],
-    [
-      'a refused key',
-      new ProviderError('no', { code: 'auth', status: 401, retriable: false }),
-      true,
-    ],
-    ['a call made outside any org', new ProviderCallRefusedError('openai', 'no_org_scope'), true],
-    ['the org’s own provider policy', new ProviderCallRefusedError('openai', 'policy'), false],
-    [
-      'a bad request',
-      new ProviderError('too long', { code: 'bad', status: 400, retriable: false }),
-      false,
-    ],
-    ['a plain error', new Error('wrong width'), false],
-  ])('treats %s as a fault of the provider: %s', (_, err, expected) => {
-    expect(isProviderWide(err)).toBe(expected);
-  });
-
   it('logs the cost of a call answered with too few vectors, then fails the document', async () => {
     db.orgs = ['org_a'];
     db.chunks = chunks('d1', 2, 'org_a');
@@ -689,6 +678,302 @@ describe('runEmbeddingSwitchJob — re-embedding', () => {
   });
 });
 
+describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', () => {
+  /** What a refused connection is once `toProviderError` has it: no status, not retriable. */
+  const refused = () =>
+    new ProviderError('Connection error.', {
+      code: 'provider_error',
+      retriable: false,
+      cause: new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      }),
+    });
+  const busy = () =>
+    new ProviderError('slow down', { code: 'http_429', status: 429, retriable: true });
+  const down = vi.fn((_texts: string[], _model: unknown) => Promise.reject(refused()));
+
+  beforeEach(() => {
+    down.mockClear();
+  });
+
+  it('fails no document, is not ready, and tries the same chunks on the next run', async () => {
+    db.chunks = [...chunks('d1', 2, INSTALL_ORG_ID), ...chunks('d2', 1, INSTALL_ORG_ID)];
+
+    const first = await runEmbeddingSwitchJob({ embed: down });
+
+    expect(first).toMatchObject({
+      embedded: 0,
+      failed: 0,
+      groupErrors: 1,
+      becameReady: false,
+      waitingForProvider: true,
+    });
+    expect(db.failures.size).toBe(0);
+    expect(db.state).toBe('embedding');
+
+    const second = await runEmbeddingSwitchJob({ embed: okEmbed });
+
+    expect(second).toMatchObject({ embedded: 3, failed: 0, becameReady: true });
+    expect(second.waitingForProvider).toBeUndefined();
+    // The host is asked about a short text first; then the same three chunks.
+    expect([...embeddedTexts.keys()][0]).toBe('ping');
+    expect(embeddedTexts.size).toBe(4);
+  });
+
+  it('still records an error about one document against it, and embeds the rest', async () => {
+    db.chunks = [...chunks('a-bad', 1, INSTALL_ORG_ID), ...chunks('b-good', 1, INSTALL_ORG_ID)];
+    const nonsense = new ProviderError('not the expected shape', {
+      code: 'invalid_response',
+      retriable: false,
+    });
+
+    const result = await runEmbeddingSwitchJob({
+      embed: (texts) => (texts[0].startsWith('a-bad') ? Promise.reject(nonsense) : okEmbed(texts)),
+    });
+
+    expect([...db.failures.keys()]).toEqual(['a-bad']);
+    expect(result).toMatchObject({ embedded: 1, failed: 1, groupErrors: 0 });
+    expect(result.waitingForProvider).toBeUndefined();
+    expect(db.unreachableSince).toBeNull();
+  });
+
+  describe('a failure that could be one document’s doing', () => {
+    const dropped = () =>
+      new ProviderError('Connection error.', {
+        code: 'provider_error',
+        retriable: false,
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      });
+    const failing = () =>
+      new ProviderError('input too long', { code: 'http_500', status: 500, retriable: true });
+
+    it.each([
+      ['a dropped connection', dropped],
+      ['a 500', failing],
+    ])(
+      'is recorded against the document when the host answers a short text after %s, and the rest go on',
+      async (_label, fault) => {
+        db.chunks = [...chunks('a-bad', 1, INSTALL_ORG_ID), ...chunks('b-good', 1, INSTALL_ORG_ID)];
+
+        const result = await runEmbeddingSwitchJob({
+          embed: (texts) =>
+            texts[0].startsWith('a-bad') ? Promise.reject(fault()) : okEmbed(texts),
+        });
+
+        expect([...db.failures.keys()]).toEqual(['a-bad']);
+        expect(result).toMatchObject({ embedded: 1, failed: 1, groupErrors: 0, becameReady: true });
+        expect(result.waitingForProvider).toBeUndefined();
+        // The short text was paid for, so it is on the books, as is b-good's.
+        expect(embeddedTexts.get('ping')).toBe(1);
+        expect(costCalls).toHaveLength(2);
+      }
+    );
+
+    it.each([
+      ['a dropped connection', dropped],
+      ['a 500', failing],
+    ])('is the provider’s when the short text fails too, after %s', async (_label, fault) => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      const embed = vi.fn(() => Promise.reject(fault()));
+      const result = await runEmbeddingSwitchJob({ embed });
+      expect(embed).toHaveBeenCalledTimes(2);
+      expect(db.failures.size).toBe(0);
+      expect(result).toMatchObject({ failed: 0, groupErrors: 1, waitingForProvider: true });
+    });
+  });
+
+  describe('a host that one document brings down', () => {
+    /** Up again by the next run, and down from the moment it is sent `a-bad` until then. */
+    function crashingHost() {
+      let up = true;
+      const gone = (code: string) =>
+        new ProviderError('Connection error.', {
+          code: 'provider_error',
+          retriable: false,
+          cause: Object.assign(new Error(code), { code }),
+        });
+      return {
+        restart: () => {
+          up = true;
+        },
+        embed: vi.fn((texts: string[]) => {
+          if (!up) return Promise.reject(gone('ECONNREFUSED'));
+          if (!texts[0].startsWith('a-bad')) return okEmbed(texts);
+          up = false;
+          return Promise.reject(gone('ECONNRESET'));
+        }),
+      };
+    }
+
+    it('is found out on the next run, and no longer holds up the rest', async () => {
+      db.chunks = [...chunks('a-bad', 1, INSTALL_ORG_ID), ...chunks('b-good', 1, INSTALL_ORG_ID)];
+      const host = crashingHost();
+
+      // Nothing tells it from an outage yet.
+      await runEmbeddingSwitchJob({ embed: host.embed });
+      expect(db.failures.size).toBe(0);
+      expect(db.unreachableSince).not.toBeNull();
+
+      for (let run = 0; run < 4; run++) {
+        host.restart();
+        await runEmbeddingSwitchJob({ embed: host.embed });
+      }
+
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+      expect(db.vectors.has('b-good-c0')).toBe(true);
+      expect(db.state).toBe('ready');
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it.each([
+      ['its spend cap', new SpendCapExceededError('org', 'openai')],
+      ['its approved providers', new ProviderCallRefusedError('openai', 'policy')],
+    ])('is found out though the first org is stopped by %s', async (_label, refusal) => {
+      db.orgs = ['org_a', 'org_b'];
+      db.chunks = [...chunks('first', 1, 'org_a'), ...chunks('a-bad', 1, 'org_b')];
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      const host = crashingHost();
+      await runEmbeddingSwitchJob({
+        embed: (texts) =>
+          getTenantContext()?.orgId === 'org_a' ? Promise.reject(refusal) : host.embed(texts),
+      });
+      expect(db.failures.has('a-bad')).toBe(true);
+    });
+
+    it('reads a refusal of the short text as an answer', async () => {
+      db.chunks = chunks('a-bad', 1, INSTALL_ORG_ID);
+      const refusal = new ProviderError('no', { code: 'http_400', status: 400, retriable: false });
+      const host = crashingHost();
+      const embed = vi.fn((texts: string[]) => {
+        host.restart();
+        return texts[0] === 'ping' ? Promise.reject(refusal) : host.embed(texts);
+      });
+      await runEmbeddingSwitchJob({ embed });
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+
+      // And when it is asked first, after a run that got no answer.
+      db.failures.clear();
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed });
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('sends no document to a host still down: only the short text', async () => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: down });
+      expect(down.mock.calls).toEqual([[['ping'], expect.anything()]]);
+      expect(db.failures.size).toBe(0);
+    });
+  });
+
+  it('stops the whole run at the first call with no answer, and only the org’s part when overloaded', async () => {
+    db.orgs = ['org_a', 'org_b', 'org_c'];
+    db.chunks = db.orgs.flatMap((org) => chunks(`doc-${org}`, 1, org));
+
+    const unanswered = await runEmbeddingSwitchJob({ embed: down });
+    expect(down).toHaveBeenCalledTimes(1);
+    expect(unanswered.groupErrors).toBe(1);
+
+    const overloaded = vi.fn((texts: string[]) =>
+      texts[0].startsWith('doc-org_a') ? Promise.reject(busy()) : okEmbed(texts)
+    );
+    const result = await runEmbeddingSwitchJob({ embed: overloaded });
+    // The short text first, as the last run got no answer; then every org.
+    expect(overloaded).toHaveBeenCalledTimes(4);
+    expect(result).toMatchObject({ embedded: 2, groupErrors: 1, waitingForProvider: true });
+  });
+
+  it('asks for no wait on a fault only a person can end', async () => {
+    db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+    for (const err of [
+      new SpendCapExceededError('global', 'openai'),
+      new ProviderError('no', { code: 'http_401', status: 401, retriable: false }),
+      new ProviderError('off', { code: 'embedding_provider_inactive', retriable: false }),
+    ]) {
+      const result = await runEmbeddingSwitchJob({ embed: () => Promise.reject(err) });
+      expect(result).toMatchObject({ groupErrors: 1, failed: 0, becameReady: false });
+      expect(result.waitingForProvider).toBeUndefined();
+    }
+    expect(db.unreachableSince).toBeNull();
+  });
+
+  it('nor on a group error that is not the provider’s', async () => {
+    db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+    db.refreshThrowsFor = INSTALL_ORG_ID;
+    const result = await runEmbeddingSwitchJob({ embed: okEmbed });
+    expect(result.groupErrors).toBe(1);
+    expect(result.waitingForProvider).toBeUndefined();
+  });
+
+  describe('since when', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const at = (iso: string) => {
+      vi.setSystemTime(new Date(iso));
+    };
+
+    it('is the first run that got no answer, kept while it lasts, and cleared by the first that gets through', async () => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+
+      at('2027-01-02T10:00:00Z');
+      await runEmbeddingSwitchJob({ embed: down });
+      at('2027-01-02T10:01:00Z');
+      await runEmbeddingSwitchJob({ embed: down });
+      expect(db.unreachableSince).toEqual(new Date('2027-01-02T10:00:00Z'));
+
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('is this run for a provider that goes down part way, and counts what was embedded before', async () => {
+      db.chunks = [...chunks('d1', 1, INSTALL_ORG_ID), ...chunks('d2', 1, INSTALL_ORG_ID)];
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      at('2027-01-02T10:00:00Z');
+
+      const result = await runEmbeddingSwitchJob({
+        embed: (texts, model) => (texts[0].startsWith('d2') ? down(texts, model) : okEmbed(texts)),
+      });
+
+      expect(result).toMatchObject({ embedded: 1, failed: 0, waitingForProvider: true });
+      expect(db.unreachableSince).toEqual(new Date('2027-01-02T10:00:00Z'));
+    });
+
+    it.each([
+      ['limits the rate', () => busy()],
+      [
+        'refuses the key',
+        () => new ProviderError('no', { code: 'http_401', status: 401, retriable: false }),
+      ],
+    ])('is cleared once the provider answers, though it %s', async (_label, fault) => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: () => Promise.reject(fault()) });
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('is left by a run that only failed for a reason of ours', async () => {
+      db.chunks = [];
+      db.refreshThrowsFor = INSTALL_ORG_ID;
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: okEmbed });
+      expect(db.unreachableSince).toEqual(new Date('2027-01-01T00:00:00Z'));
+    });
+
+    it('is cleared by a run with nothing left to ask the provider', async () => {
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: down });
+      expect(down).not.toHaveBeenCalled();
+      expect(db.unreachableSince).toBeNull();
+    });
+  });
+});
+
 describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
   it('stops at the next group, and releases nothing, once another runner holds the lease', async () => {
     db.orgs = [INSTALL_ORG_ID, 'org_b'];
@@ -704,6 +989,40 @@ describe('runEmbeddingSwitchJob — the lease and a cancel', () => {
       ([arg]) => (arg as { data: { leaseUntil: unknown } }).data.leaseUntil === null
     );
     expect(releases).toHaveLength(0);
+  });
+
+  it('renews its lease while one call waits longer than it lasts (t-1285)', async () => {
+    db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      let answer = (): void => undefined;
+      const sent = new Promise<void>((called) => {
+        void runEmbeddingSwitchJob({
+          embed: (texts) =>
+            new Promise<void>((resolve) => {
+              answer = resolve;
+              called();
+            }).then(() => okEmbed(texts)),
+        }).then(() => {
+          finished();
+        });
+      });
+      let finished = (): void => undefined;
+      const done = new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      await sent;
+      const before = db.renewals;
+      await vi.advanceTimersByTimeAsync(LEASE_MS * 1.5);
+      expect(db.renewals - before).toBe(4);
+      answer();
+      await done;
+      // Nothing goes on renewing once the run is over.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(db.vectors.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('releases only its own lease', async () => {
@@ -1221,6 +1540,41 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
     // Its record is untouched: no new try is counted, nothing is deleted.
     expect(db.failures.get('bad')?.tries).toBe(2);
     expect(db.vectors.size).toBe(0);
+  });
+
+  it('counts no try when the provider does not answer, and leaves the switch and the idle gate as they were (t-1285)', async () => {
+    db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+    failed('bad', 2);
+    const refused = new ProviderError('Connection error.', {
+      code: 'provider_error',
+      retriable: false,
+      cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+    });
+
+    const result = await runEmbeddingSwitchJob({ embed: () => Promise.reject(refused) });
+
+    expect(result).toMatchObject({ failed: 0, groupErrors: 1 });
+    expect(result.waitingForProvider).toBeUndefined();
+    expect(db.failures.get('bad')?.tries).toBe(2);
+    expect(db.unreachableSince).toBeNull();
+  });
+
+  it('counts a try for a dropped connection though the host is then down, and stops there (t-1285)', async () => {
+    db.chunks = [...chunks('bad', 1, INSTALL_ORG_ID), ...chunks('other', 1, INSTALL_ORG_ID)];
+    failed('bad', 2);
+    failed('other', 1);
+    const dropped = new ProviderError('Connection error.', {
+      code: 'provider_error',
+      retriable: false,
+      cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
+    });
+    const embed = vi.fn(() => Promise.reject(dropped));
+    const result = await runEmbeddingSwitchJob({ embed });
+    expect(result).toMatchObject({ failed: 1, groupErrors: 1 });
+    expect(db.failures.get('bad')?.tries).toBe(3);
+    // The document and the short text; not the next document, which waits a run.
+    expect(embed).toHaveBeenCalledTimes(2);
+    expect(db.failures.get('other')?.tries).toBe(1);
   });
 
   it('records a document’s own fault with its reason, counts a try, and goes on to the next document', async () => {

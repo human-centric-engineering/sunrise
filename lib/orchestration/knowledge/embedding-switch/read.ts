@@ -16,6 +16,7 @@ import {
 } from '@/lib/orchestration/knowledge/embedding-switch/models';
 import {
   ORG_SWITCHED_STATE,
+  REEMBEDDING_STATES,
   SWITCH_STATES,
   type EmbeddingSwitchOrgState,
   type EmbeddingSwitchRun,
@@ -128,5 +129,11 @@ function toRun(row: RunRow): EmbeddingSwitchRun {
     failedDocuments: row.failures.length,
     orgs,
     switchedAt: row.switchedAt ? row.switchedAt.toISOString() : null,
+    // Only while the job re-embeds: a switch cancelled or cut over during an
+    // outage keeps the mark on its row, and waits for nobody.
+    providerUnreachableSince:
+      row.unreachableSince && REEMBEDDING_STATES.includes(switchStateOf(row.state))
+        ? row.unreachableSince.toISOString()
+        : null,
   };
 }

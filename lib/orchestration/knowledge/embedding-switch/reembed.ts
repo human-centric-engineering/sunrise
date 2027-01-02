@@ -25,6 +25,11 @@
  * whose back-off has passed ({@link retryBackoffMs}), and a document whose
  * every chunk then has a vector loses its record.
  *
+ * A fault of the provider fails no document (`provider-fault.ts`): the org's
+ * group stops and the next run tries the same chunks. One that did not answer
+ * at all stops the whole run, since every org embeds with the same provider,
+ * and is recorded on the switch for the card to say (t-1285).
+ *
  * **Ready.** After a run, each org's counts are refreshed; an org is `ready`
  * when every document is finished or failed. The switch is `ready` when every
  * active org and the no-org group are. A suspended org does not hold it back:
@@ -59,15 +64,19 @@ import {
   type EmbeddingSwitchPayer,
   type EmbeddingSwitchPayerQuery,
 } from '@/lib/orchestration/knowledge/embedding-switch/payer';
+import {
+  hostAnswered,
+  mayBeTheDocument,
+  providerFault,
+  type ProviderFault,
+} from '@/lib/orchestration/knowledge/embedding-switch/provider-fault';
 import { resumeStalledCutover } from '@/lib/orchestration/knowledge/embedding-switch/cutover';
 import {
   ORG_SWITCHED_STATE,
   REEMBEDDING_STATES,
 } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { calculateEmbeddingCost, logCost } from '@/lib/orchestration/llm/cost-tracker';
-import { runAsOperatorPaidCall, SpendCapExceededError } from '@/lib/orchestration/llm/spend-caps';
-import { ProviderError } from '@/lib/orchestration/llm/provider';
-import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
+import { runAsOperatorPaidCall } from '@/lib/orchestration/llm/spend-caps';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 import { forEachOrg, isMultiTenant, runAsOrg, runAsSystem } from '@/lib/tenancy/context';
 import { CostOperation } from '@/types/orchestration';
@@ -103,6 +112,9 @@ export function retryBackoffMs(tries: number): number {
 /** How long one run holds the switch before another runner may take it. */
 export const LEASE_MS = 10 * 60 * 1000;
 
+/** How often a run renews its lease while it waits for one embed call. */
+export const LEASE_RENEW_MS = LEASE_MS / 3;
+
 /** What a job run needs that a test or a smoke may replace. */
 export interface EmbeddingSwitchJobOptions {
   /** The embed call. Default: the switch's model through its provider row. */
@@ -132,6 +144,13 @@ export interface EmbeddingSwitchJobResult {
    * the lease lapses.
    */
   skipped?: 'no_switch' | 'leased';
+  /**
+   * A group of a running switch stopped on a provider's fault that passes on
+   * its own (no answer, overloaded, rate limited), so this is work for the idle
+   * gate: the next tick tries again (t-1285). Left out otherwise, and after the
+   * switch, whose unfinished documents wait for the next sweep as before.
+   */
+  waitingForProvider?: true;
 }
 
 /** Where a run's vectors go: beside the chunk until the cut-over, onto it after. */
@@ -142,8 +161,12 @@ interface GroupOutcome {
   failed: number;
 }
 
+/** The group's work, adding to `outcome` as it goes, so a throw keeps what was done before it. */
+type GroupWork = (outcome: GroupOutcome) => Promise<void>;
+
 interface SwitchRow {
   id: string;
+  unreachableSince: Date | null;
   toModelId: string;
   toProvider: string;
   toDimensions: number;
@@ -155,30 +178,6 @@ const literal = (vector: number[]): string => `[${vector.join(',')}]`;
 function orgFilter(alias: string, orgId: string | null): Prisma.Sql {
   const column = Prisma.raw(`${alias}."orgId"`);
   return orgId === null ? Prisma.sql`${column} IS NULL` : Prisma.sql`${column} = ${orgId}`;
-}
-
-/** Codes the switch's own embed call throws when its provider cannot embed at all. */
-const PROVIDER_CANNOT_EMBED = new Set([
-  'embedding_provider_inactive',
-  'embedding_provider_no_base_url',
-  'embedding_unsupported',
-]);
-
-/**
- * Whether an embed call failed for the provider, not for the document: a
- * spend cap, a provider that is gone or cannot embed, a refused credential,
- * or a fault the provider says may pass (unreachable, overloaded, rate
- * limited). Recording one of these against every document would mark each org
- * finished with nothing embedded. A refusal by the org's approved providers is
- * not one: it is the org's, and is recorded so the `Run` names it.
- */
-export function isProviderWide(err: unknown): boolean {
-  if (err instanceof SpendCapExceededError) return true;
-  if (err instanceof ProviderCallRefusedError) return err.reason === 'no_org_scope';
-  if (!(err instanceof ProviderError)) return false;
-  if (PROVIDER_CANNOT_EMBED.has(err.code)) return true;
-  if (err.status === 401 || err.status === 403) return true;
-  return err.retriable;
 }
 
 function errorText(err: unknown): string {
@@ -207,6 +206,7 @@ export async function runEmbeddingSwitchJob(
       toProvider: true,
       toDimensions: true,
       toProviderModelId: true,
+      unreachableSince: true,
     },
   });
   if (!run) {
@@ -250,19 +250,26 @@ async function runGroups(
     totals.embedded += outcome.embedded;
     totals.failed += outcome.failed;
   };
-  const guarded = async (
-    orgId: string | null,
-    work: () => Promise<GroupOutcome>
-  ): Promise<void> => {
+  const faults = new Set<ProviderFault>();
+  const host: HostState = {
+    askFirst: into === 'side' && run.unreachableSince !== null,
+    answeredJustNow: false,
+  };
+  const guarded = async (orgId: string | null, work: GroupWork): Promise<void> => {
+    const outcome: GroupOutcome = { embedded: 0, failed: 0 };
     try {
-      add(await work());
+      await work(outcome);
     } catch (err) {
       totals.groupErrors += 1;
+      const fault = providerFault(err);
+      if (fault) faults.add(fault);
       logger.error('embedding switch: re-embedding failed for an org', {
         switchId: run.id,
         orgId,
         error: errorText(err),
       });
+    } finally {
+      add(outcome);
     }
   };
 
@@ -282,12 +289,35 @@ async function runGroups(
     lease.until = until;
     return true;
   };
+  // One call can outlast the lease: a batch may wait five minutes for its
+  // answer, and some providers try it three times. Renewed while it runs, or
+  // another runner would send the same batch and this one record nothing.
+  const embedHoldingLease: EmbedForSwitch = async (texts, model) => {
+    let renewing = Promise.resolve();
+    const timer = setInterval(() => {
+      renewing = renewing
+        .then(() => mayGoOn())
+        .then(
+          () => undefined,
+          () => undefined
+        );
+    }, LEASE_RENEW_MS);
+    try {
+      return await embed(texts, model);
+    } finally {
+      clearInterval(timer);
+      // Never beside the next renewal: each goes by the end the last one set.
+      await renewing;
+    }
+  };
   const group = async (orgId: string | null): Promise<void> => {
-    if (!(await mayGoOn())) return;
-    await guarded(orgId, () =>
+    // No answer for one org is none for the rest: each would wait for the same
+    // host in turn, and the lease is ten minutes.
+    if (faults.has('unreachable') || !(await mayGoOn())) return;
+    await guarded(orgId, (outcome) =>
       into === 'side'
-        ? reembedGroup(run, orgId, embed, payer, mayGoOn)
-        : embedAfterSwitchGroup(run, orgId, embed, payer, mayGoOn)
+        ? reembedGroup(run, orgId, embedHoldingLease, payer, mayGoOn, host, outcome)
+        : embedAfterSwitchGroup(run, orgId, embedHoldingLease, payer, mayGoOn, host, outcome)
     );
   };
 
@@ -300,6 +330,9 @@ async function runGroups(
     if (into === 'side' && totals.groupErrors === 0 && !lease.lost) {
       becameReady = await markReadyIfFinished(run.id);
     }
+    if (into === 'side' && !lease.lost) {
+      await recordReachability(run, faults, totals);
+    }
   } finally {
     if (!lease.lost) {
       await prisma.aiEmbeddingSwitch.updateMany({
@@ -311,7 +344,55 @@ async function runGroups(
   if (totals.embedded > 0 || totals.failed > 0 || becameReady) {
     logger.info('embedding switch: job run', { switchId: run.id, ...totals, becameReady });
   }
-  return { switchId: run.id, ...totals, becameReady };
+  const waiting = into === 'side' && (faults.has('unreachable') || faults.has('busy'));
+  return {
+    switchId: run.id,
+    ...totals,
+    becameReady,
+    ...(waiting ? { waitingForProvider: true as const } : {}),
+  };
+}
+
+/**
+ * Keep on the switch since when its provider has not answered (t-1285).
+ *
+ * The time of the first run that got no answer stands while the outage lasts;
+ * a run that embedded something before losing the host starts a new one. It is
+ * cleared by the first run that gets through (it embedded something, or no group
+ * threw in it), and by one stopped by another fault of the provider: a host that
+ * limits the rate or refuses the key has answered, and behind a spend cap nobody
+ * is waiting for it, so the card must not go on saying it cannot be reached.
+ * Only a run whose groups threw for reasons of ours leaves it: it learnt nothing.
+ */
+async function recordReachability(
+  run: SwitchRow,
+  faults: ReadonlySet<ProviderFault>,
+  totals: { embedded: number; groupErrors: number }
+): Promise<void> {
+  const unreachable = faults.has('unreachable');
+  let unreachableSince: Date | null;
+  if (unreachable) {
+    if (run.unreachableSince !== null && totals.embedded === 0) return;
+    unreachableSince = new Date();
+  } else {
+    const learnt = totals.embedded > 0 || totals.groupErrors === 0 || faults.size > 0;
+    if (run.unreachableSince === null || !learnt) return;
+    unreachableSince = null;
+  }
+  await prisma.aiEmbeddingSwitch.updateMany({
+    where: { id: run.id },
+    data: { unreachableSince },
+  });
+  if (unreachable) {
+    logger.warn('embedding switch: the provider does not answer; trying again every tick', {
+      switchId: run.id,
+      provider: run.toProvider,
+    });
+  } else {
+    logger.info('embedding switch: no longer waiting for the provider to answer', {
+      switchId: run.id,
+    });
+  }
 }
 
 interface PendingChunk {
@@ -351,9 +432,10 @@ async function reembedGroup(
   orgId: string | null,
   embed: EmbedForSwitch,
   payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
-  mayGoOn: () => Promise<boolean>
-): Promise<GroupOutcome> {
-  const outcome: GroupOutcome = { embedded: 0, failed: 0 };
+  mayGoOn: () => Promise<boolean>,
+  host: HostState,
+  outcome: GroupOutcome
+): Promise<void> {
   const model: SwitchEmbeddingModel = {
     modelId: run.toModelId,
     provider: run.toProvider,
@@ -362,6 +444,8 @@ async function reembedGroup(
   };
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
+  const ask = (): Promise<unknown> =>
+    callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
 
   // Failed documents first, a few a run, longest waiting first and each only
   // once its back-off has passed, with at most one call's worth of their
@@ -412,7 +496,8 @@ async function reembedGroup(
     for (let i = 0; i < documentChunks.length; i += CHUNKS_PER_CALL) {
       const batch = documentChunks.slice(i, i + CHUNKS_PER_CALL);
       // A cancel, or another runner holding the lease: no more vendor calls.
-      if (!(await mayGoOn())) return outcome;
+      if (!(await mayGoOn())) return;
+      await askFirst(host, ask);
       let written: number | null;
       try {
         written = await embedAndStore(run, orgId, model, batch, embed, paidBy, 'side');
@@ -420,39 +505,91 @@ async function reembedGroup(
         // A fault of the provider, not of this document, fails no document:
         // the group stops, the run counts it, and the switch is not marked
         // ready on it. The next run tries the same chunks again.
-        if (isProviderWide(err)) throw err;
+        if ((await whoseFault(err, host, mayGoOn, ask)) !== 'document') throw err;
+        host.answeredJustNow = false;
         threw = true;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, documentId, errorText(err));
         break;
       }
+      host.answeredJustNow = false;
       // The switch was cancelled, or moved on: stop this group (and the
       // run: the next `mayGoOn` finds it so).
-      if (written === null) return outcome;
+      if (written === null) return;
       outcome.embedded += written;
     }
     if (!threw && retried.includes(documentId)) await clearFailureIfFinished(run.id, documentId);
   }
 
   await refreshProgress(run.id, orgId);
-  return outcome;
+}
+
+/** The text asked about when a failure could be one document's doing. */
+const PROBE_TEXT = 'ping';
+
+/** What a run knows of its provider's host. */
+interface HostState {
+  /** The last run got no answer: ask about a short text before sending a document. */
+  askFirst: boolean;
+  /** It answered that short text, and no document has been sent since. */
+  answeredJustNow: boolean;
 }
 
 /**
- * Embed one batch and store its vectors. Returns how many were stored, or null
- * when the switch is no longer re-embedding (nothing stored). Throws when the
- * embed call does, or answers vectors of another width.
+ * At the start of a run whose predecessor got no answer, ask the host about a
+ * short text. Down still, no document is sent. Up, a document that then gets no
+ * answer is the one that brings the host down, even if it is down again by the
+ * time `whoseFault` asks. One org's call refused on this side (its spend cap,
+ * its approved providers) never reached the host, so the next org asks.
  */
-async function embedAndStore(
+async function askFirst(host: HostState, ask: () => Promise<unknown>): Promise<void> {
+  if (!host.askFirst) return;
+  try {
+    await ask();
+  } catch (err) {
+    if (hostAnswered(err)) Object.assign(host, { askFirst: false, answeredJustNow: true });
+    if (providerFault(err) !== null) throw err;
+    return;
+  }
+  host.askFirst = false;
+  host.answeredJustNow = true;
+}
+
+/**
+ * Whose fault a failed call is. Where either could be (`mayBeTheDocument`), the
+ * host is asked about a short text: if it answers, in whatever way, the document
+ * is what it could not take. If it does not, it is down, and whether the document
+ * brought it down is not known: `unsure`.
+ */
+async function whoseFault(
+  err: unknown,
+  host: HostState,
+  mayGoOn: () => Promise<boolean>,
+  ask: () => Promise<unknown>
+): Promise<'provider' | 'document' | 'unsure'> {
+  const fault = providerFault(err);
+  if (fault === null) return 'document';
+  if (!mayBeTheDocument(err)) return 'provider';
+  if (fault === 'unreachable' && host.answeredJustNow) return 'document';
+  if (!(await mayGoOn())) return 'provider';
+  try {
+    await ask();
+    return 'document';
+  } catch (asked) {
+    if (providerFault(asked) === null) return 'document';
+    return fault === 'unreachable' ? 'unsure' : 'provider';
+  }
+}
+
+/** One embed call for a group, in its scope and on its payer's account, with its cost logged. */
+async function callAndLogCost(
   run: SwitchRow,
   orgId: string | null,
   model: SwitchEmbeddingModel,
-  batch: PendingChunk[],
+  texts: string[],
   embed: EmbedForSwitch,
-  paidBy: EmbeddingSwitchPayer,
-  into: StoreInto
-): Promise<number | null> {
-  const texts = batch.map((c) => c.content);
+  paidBy: EmbeddingSwitchPayer
+): Promise<Awaited<ReturnType<EmbedForSwitch>>> {
   // At `multi` a vendor call must run as an org, so its approved providers
   // apply. The documents of no org are the platform's: the install org's.
   // The operator's call is held to the global cap only, not the org's cap,
@@ -471,6 +608,31 @@ async function embedAndStore(
     where: { switchId: run.id, orgId },
     data: { costUsd: { increment: costUsd }, inputTokens: { increment: result.inputTokens } },
   });
+  return result;
+}
+
+/**
+ * Embed one batch and store its vectors. Returns how many were stored, or null
+ * when the switch is no longer re-embedding (nothing stored). Throws when the
+ * embed call does, or answers vectors of another width.
+ */
+async function embedAndStore(
+  run: SwitchRow,
+  orgId: string | null,
+  model: SwitchEmbeddingModel,
+  batch: PendingChunk[],
+  embed: EmbedForSwitch,
+  paidBy: EmbeddingSwitchPayer,
+  into: StoreInto
+): Promise<number | null> {
+  const result = await callAndLogCost(
+    run,
+    orgId,
+    model,
+    batch.map((c) => c.content),
+    embed,
+    paidBy
+  );
 
   const wrong = result.embeddings.find((e) => e.length !== model.dimensions);
   if (wrong || result.embeddings.length !== batch.length) {
@@ -675,6 +837,7 @@ async function runAfterSwitch(
       toProvider: true,
       toDimensions: true,
       toProviderModelId: true,
+      unreachableSince: true,
     },
   });
   // A cut-over holds it: `resumeStalledCutover` found no lapsed lease.
@@ -751,9 +914,10 @@ async function embedAfterSwitchGroup(
   orgId: string | null,
   embed: EmbedForSwitch,
   payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
-  mayGoOn: () => Promise<boolean>
-): Promise<GroupOutcome> {
-  const outcome: GroupOutcome = { embedded: 0, failed: 0 };
+  mayGoOn: () => Promise<boolean>,
+  host: HostState,
+  outcome: GroupOutcome
+): Promise<void> {
   const model: SwitchEmbeddingModel = {
     modelId: run.toModelId,
     provider: run.toProvider,
@@ -762,6 +926,8 @@ async function embedAfterSwitchGroup(
   };
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
+  const ask = (): Promise<unknown> =>
+    callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
   const now = Date.now();
   const failures = await prisma.aiEmbeddingSwitchFailure.findMany({
     where: { switchId: run.id, orgId },
@@ -776,17 +942,22 @@ async function embedAfterSwitchGroup(
     const chunks = await chunksWithoutNewVector(run, orgId, failure.documentId, CHUNKS_PER_CALL);
     if (chunks.length > 0) {
       tried += 1;
-      if (!(await mayGoOn())) return outcome;
+      if (!(await mayGoOn())) return;
       let written: number | null;
       try {
         written = await embedAndStore(run, orgId, model, chunks, embed, paidBy, 'chunk');
       } catch (err) {
-        if (isProviderWide(err)) throw err;
+        const whose = await whoseFault(err, host, mayGoOn, ask);
+        if (whose === 'provider') throw err;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, failure.documentId, errorText(err));
+        // The host is down, and this document may be why. After the switch no
+        // run is marked as waiting, so nothing would ask first next time: the
+        // counted try makes the document wait its turn, and the run stops.
+        if (whose === 'unsure') throw err;
         continue;
       }
-      if (written === null) return outcome;
+      if (written === null) return;
       outcome.embedded += written;
     }
     const remaining = await chunksWithoutNewVector(run, orgId, failure.documentId, 1);
@@ -796,5 +967,4 @@ async function embedAfterSwitchGroup(
       });
     }
   }
-  return outcome;
 }

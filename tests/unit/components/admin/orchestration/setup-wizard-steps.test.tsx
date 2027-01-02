@@ -718,7 +718,7 @@ describe('SetupWizard — step content', () => {
             json: () =>
               Promise.resolve({
                 success: true,
-                data: { defaultModels: { chat: 'claude-sonnet-4-6' } },
+                data: { defaultModelsStored: { chat: 'claude-sonnet-4-6' } },
               }),
           });
         }

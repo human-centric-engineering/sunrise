@@ -152,20 +152,6 @@ function getProviders(): Promise<LoadResult<ProviderSummary[]>> {
   return loadServerData<ProviderSummary[]>(`${API.ADMIN.ORCHESTRATION.PROVIDERS}?page=1&limit=50`);
 }
 
-interface EmbeddingModel {
-  id: string;
-  name: string;
-  provider: string;
-  model: string;
-}
-
-function getEmbeddingModels(): Promise<LoadResult<EmbeddingModel[]>> {
-  // The embeddings dropdown is sourced separately from the chat-model
-  // registry — chat models can't embed and we don't want to mislead
-  // operators by listing them.
-  return loadServerData<EmbeddingModel[]>(API.ADMIN.ORCHESTRATION.EMBEDDING_MODELS);
-}
-
 interface AudioMatrixRowApi {
   modelId: string;
   name: string;
@@ -180,7 +166,7 @@ async function getAudioModels(): Promise<
   // declared per-row in AiProviderModel, not in the static chat model
   // registry. Mirrors the chat-models fetch above for consistency.
   // The API returns `modelId` but the form's AudioModelSummary uses
-  // `model` (matching EmbeddingModelSummary's shape), so reshape here.
+  // `model`, so reshape here.
   const result = await loadServerData<AudioMatrixRowApi[]>(
     `${API.ADMIN.ORCHESTRATION.PROVIDER_MODELS}?capability=audio&isActive=true&limit=100`
   );
@@ -204,10 +190,9 @@ interface EmbeddingMatrixRowApi {
 }
 
 async function getEmbeddingMatrixRows(): Promise<LoadResult<ActiveEmbeddingModelOption[]>> {
-  // The "active embedding model" picker is FK-driven, so it needs the
-  // `AiProviderModel.id` for each row — `getEmbeddingModels()` above
-  // returns the registry shape (bare model id, no FK), which is fine
-  // for the chat-task embeddings dropdown but not for this picker.
+  // The Embedding model card is FK-driven, so it needs the
+  // `AiProviderModel.id` for each row. It is the only embedding control on
+  // this page (t-1282).
   // Filter to embedding-capable, active rows; the form additionally
   // requires a non-null `dimensions` and drops rows that lack it.
   const result = await loadServerData<EmbeddingMatrixRowApi[]>(
@@ -250,7 +235,6 @@ export default async function OrchestrationSettingsPage() {
     fullSettings,
     models,
     providers,
-    embeddingModels,
     audioModels,
     embeddingMatrixRows,
     embeddingProviderIsLocal,
@@ -258,7 +242,6 @@ export default async function OrchestrationSettingsPage() {
     getSettings(),
     getChatModels(),
     getProviders(),
-    getEmbeddingModels(),
     getAudioModels(),
     getEmbeddingMatrixRows(),
     getEmbeddingProviderIsLocal(),
@@ -297,12 +280,11 @@ export default async function OrchestrationSettingsPage() {
       {/* Each form needs its option lists. Without them its dropdowns would be
           empty and "No providers configured yet" would show, so a failed load
           shows a notice in the form's place (#518). */}
-      {models.ok && providers.ok && embeddingModels.ok && audioModels.ok ? (
+      {models.ok && providers.ok && audioModels.ok ? (
         <DefaultModelsForm
           settings={fullSettings}
           models={models.data}
           providers={providers.data}
-          embeddingModels={embeddingModels.data}
           audioModels={audioModels.data}
         />
       ) : (
