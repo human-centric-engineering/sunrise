@@ -8,6 +8,7 @@
  * way out, while every other `process.on` and `process.send` (vitest's own,
  * whose workers talk over the same channel) passes through untouched.
  */
+import { PDFParse } from 'pdf-parse';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { MAX_JOB_MS, startWatchdog } from '@/lib/privacy/media/document-worker-watchdog.mjs';
@@ -121,6 +122,39 @@ describe('document-worker.mjs', () => {
       tooLarge: false,
       errorName: 'InvalidPDFException',
     });
+  });
+
+  it('hands on a PDF whose library gave no pages and no joined text, for the shaping to empty', async () => {
+    vi.spyOn(PDFParse.prototype, 'getText').mockResolvedValue({} as never);
+
+    const reply = await run({ id: 5, kind: 'pdf', bytes: makePdf([LINES]) });
+
+    expect(reply).toMatchObject({ id: 5, ok: true, result: { kind: 'pdf', pages: [] } });
+    expect((reply.result as { text?: string }).text).toBeUndefined();
+  });
+
+  it('counts a page with no text as nothing, and keeps it', async () => {
+    vi.spyOn(PDFParse.prototype, 'getText').mockResolvedValue({
+      text: 'Page one.',
+      pages: [{ num: 1, text: 'Page one.' }, { num: 2 }],
+    } as never);
+
+    const reply = await run({ id: 6, kind: 'pdf', bytes: makePdf([LINES]) });
+
+    expect(reply).toMatchObject({
+      id: 6,
+      ok: true,
+      result: { pages: [{ num: 1, text: 'Page one.' }, { num: 2 }] },
+    });
+  });
+
+  it('names what was thrown when it is not an error', async () => {
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the case under test
+    vi.spyOn(PDFParse.prototype, 'getInfo').mockImplementation(() => Promise.reject('broken'));
+
+    const reply = await run({ id: 7, kind: 'pdf', bytes: makePdf([LINES]) });
+
+    expect(reply).toMatchObject({ id: 7, ok: false, tooLarge: false, errorName: 'string' });
   });
 
   it('refuses text past the limit as too large', async () => {
