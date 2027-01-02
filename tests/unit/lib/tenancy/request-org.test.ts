@@ -39,6 +39,7 @@ import {
   getRequestHostOrg,
   refuseCredentialOffHost,
   requestOrg,
+  requestOrgOf,
 } from '@/lib/tenancy/request-org';
 
 function request(headers: Record<string, string>): void {
@@ -85,6 +86,20 @@ describe('requestOrg on an org host', () => {
       expect.any(HostLookupError),
       { host: 'acme.example.com', reason: 'connection refused' }
     );
+  });
+});
+
+describe('requestOrgOf, for headers kept from a request', () => {
+  it('answers as requestOrg does, from the headers it is given', async () => {
+    db.findUnique.mockResolvedValue({ status: 'LIVE', org: { id: 'org-acme', status: 'ACTIVE' } });
+    // Not the current request's: that one may be over, or another person's.
+    request({ host: 'app.example.com', 'x-sunrise-org': 'org-current' });
+    const on = (headers: Record<string, string>) => requestOrgOf(new Headers(headers));
+    await expect(on({ host: 'acme.example.com', 'x-sunrise-org': 'org-victim' })).resolves.toBe(
+      'org-acme'
+    );
+    await expect(on({ host: 'app.example.com', 'x-sunrise-org': 'org-x' })).resolves.toBe('org-x');
+    await expect(on({ host: 'app.example.com' })).resolves.toBeNull();
   });
 });
 

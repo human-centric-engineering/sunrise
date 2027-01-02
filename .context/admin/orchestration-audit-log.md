@@ -304,6 +304,8 @@ Every `logAdminAction()` call site (as of grep at write time):
 | `mcp/keys/route.ts`                                        | `mcp_api_key.create`                                                | `mcp_api_key`          |
 | `mcp/keys/[id]/route.ts`                                   | `mcp_api_key.update`, `mcp_api_key.delete`                          | `mcp_api_key`          |
 | `mcp/keys/[id]/rotate/route.ts`                            | `mcp_api_key.rotate`                                                | `mcp_api_key`          |
+| `mcp/tools/route.ts`                                       | `mcp_exposed_tool.create`                                           | `mcp_exposed_tool`     |
+| `mcp/tools/[id]/route.ts`                                  | `mcp_exposed_tool.update`, `mcp_exposed_tool.delete`                | `mcp_exposed_tool`     |
 | `knowledge/documents/route.ts`                             | `knowledge_document.create` (×2 — file upload and text paste)       | `knowledge_document`   |
 | `knowledge/documents/bulk/route.ts`                        | `knowledge_document.bulk_create` (only when `successCount > 0`)     | `knowledge_document`   |
 | `knowledge/documents/fetch-url/route.ts`                   | `knowledge_document.create`                                         | `knowledge_document`   |

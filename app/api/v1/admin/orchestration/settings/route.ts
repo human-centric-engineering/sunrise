@@ -32,7 +32,14 @@ import { hydrateFromDb as hydrateModelRegistryFromDb } from '@/lib/orchestration
 import { invalidateSettingsCache } from '@/lib/orchestration/llm/settings-resolver';
 import { invalidateOrchestrationSettingsCache } from '@/lib/orchestration/settings';
 import { getEmbeddingModels } from '@/lib/orchestration/llm/embedding-models';
+import { forgetMessageEmbeddingFailures } from '@/lib/orchestration/chat/message-embedder';
+import {
+  clearMessageVectorsAhead,
+  planDirectEmbeddingChange,
+  removeOtherModelsMessageVectors,
+} from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
 import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import { runAsSystem } from '@/lib/tenancy/context';
 import { parseAudioDefault } from '@/lib/orchestration/llm/audio-default';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
 import {
@@ -492,57 +499,83 @@ export const PATCH = withAdminAuth(
         : { disconnect: true };
     }
 
+    // A new pick takes the message vectors of other models out with the save,
+    // so the backfill re-embeds those messages (t-1256). Planned first: a
+    // model that cannot be used is refused before anything changes.
+    const embeddingChange = await planDirectEmbeddingChange(body.activeEmbeddingModelId);
+    if (embeddingChange) {
+      // Asked again in the save; asked here so a stale form clears nothing.
+      if (loadedAt) {
+        await prisma.$transaction(
+          (tx) => assertUnchangedSince(tx, { kind: 'escalation-list' }, loadedAt),
+          WRITER_TRANSACTION_OPTIONS
+        );
+      }
+      await clearMessageVectorsAhead(embeddingChange);
+    }
+
     // The form saves its whole escalation list, so one opened before a person
     // was erased would write their address back. Refused when the list has
     // moved on since it was loaded (§122 t-899), under the lock erasure takes;
     // a list typed into a freshly loaded form is saved, erased or not.
-    const row = await prisma.$transaction(async (tx) => {
-      if (loadedAt) await assertUnchangedSince(tx, { kind: 'escalation-list' }, loadedAt);
-      return tx.aiOrchestrationSettings.upsert({
-        where: { slug: 'global' },
-        create: {
-          slug: 'global',
-          defaultModels: mergedDefaults,
-          globalMonthlyBudgetUsd: body.globalMonthlyBudgetUsd ?? null,
-          searchConfig: body.searchConfig
-            ? (body.searchConfig as unknown as Prisma.InputJsonValue)
-            : Prisma.JsonNull,
-          // A first save of the list writes it, so the version this answers
-          // with is the list's, not an empty row's (t-899).
-          ...(updateData.escalationConfig !== undefined
-            ? { escalationConfig: updateData.escalationConfig }
-            : {}),
-          // So is a first save of the privacy settings: left out, the row
-          // would take the column default (`detect`) whatever was chosen.
-          ...(body.privacyMode !== undefined ? { privacyMode: body.privacyMode } : {}),
-          ...(body.privacyIgnoredEntityTypes !== undefined
-            ? { privacyIgnoredEntityTypes: body.privacyIgnoredEntityTypes }
-            : {}),
-          ...(body.privacyProtectLocalProviders !== undefined
-            ? { privacyProtectLocalProviders: body.privacyProtectLocalProviders }
-            : {}),
-          ...(body.privacyEmbeddingsPolicy !== undefined
-            ? { privacyEmbeddingsPolicy: body.privacyEmbeddingsPolicy }
-            : {}),
-          ...(body.privacyConfidentialPersonal !== undefined
-            ? { privacyConfidentialPersonal: body.privacyConfidentialPersonal }
-            : {}),
-          ...(body.privacyConfidentialCommercial !== undefined
-            ? { privacyConfidentialCommercial: body.privacyConfidentialCommercial }
-            : {}),
-          ...(body.confidentialModel
-            ? {
-                confidentialModelProvider: body.confidentialModel.providerSlug,
-                confidentialModel: body.confidentialModel.model,
-              }
-            : {}),
-          ...(body.orgProviderKeysEnabled !== undefined
-            ? { orgProviderKeysEnabled: body.orgProviderKeysEnabled }
-            : {}),
-        },
-        update: updateData,
-      });
-    }, WRITER_TRANSACTION_OPTIONS);
+    const save = () =>
+      prisma.$transaction(async (tx) => {
+        if (loadedAt) await assertUnchangedSince(tx, { kind: 'escalation-list' }, loadedAt);
+        const saved = await tx.aiOrchestrationSettings.upsert({
+          where: { slug: 'global' },
+          create: {
+            slug: 'global',
+            defaultModels: mergedDefaults,
+            globalMonthlyBudgetUsd: body.globalMonthlyBudgetUsd ?? null,
+            searchConfig: body.searchConfig
+              ? (body.searchConfig as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            // A first save of the list writes it, so the version this answers
+            // with is the list's, not an empty row's (t-899).
+            ...(updateData.escalationConfig !== undefined
+              ? { escalationConfig: updateData.escalationConfig }
+              : {}),
+            // So is a first save of the privacy settings: left out, the row
+            // would take the column default (`detect`) whatever was chosen.
+            ...(body.privacyMode !== undefined ? { privacyMode: body.privacyMode } : {}),
+            ...(body.privacyIgnoredEntityTypes !== undefined
+              ? { privacyIgnoredEntityTypes: body.privacyIgnoredEntityTypes }
+              : {}),
+            ...(body.privacyProtectLocalProviders !== undefined
+              ? { privacyProtectLocalProviders: body.privacyProtectLocalProviders }
+              : {}),
+            ...(body.privacyEmbeddingsPolicy !== undefined
+              ? { privacyEmbeddingsPolicy: body.privacyEmbeddingsPolicy }
+              : {}),
+            ...(body.privacyConfidentialPersonal !== undefined
+              ? { privacyConfidentialPersonal: body.privacyConfidentialPersonal }
+              : {}),
+            ...(body.privacyConfidentialCommercial !== undefined
+              ? { privacyConfidentialCommercial: body.privacyConfidentialCommercial }
+              : {}),
+            ...(body.confidentialModel
+              ? {
+                  confidentialModelProvider: body.confidentialModel.providerSlug,
+                  confidentialModel: body.confidentialModel.model,
+                }
+              : {}),
+            ...(body.orgProviderKeysEnabled !== undefined
+              ? { orgProviderKeysEnabled: body.orgProviderKeysEnabled }
+              : {}),
+            // Or the vectors would go for a pick that was not saved (t-1256).
+            ...(body.activeEmbeddingModelId
+              ? { activeEmbeddingModel: { connect: { id: body.activeEmbeddingModelId } } }
+              : {}),
+          },
+          update: updateData,
+        });
+        if (embeddingChange) await removeOtherModelsMessageVectors(tx, embeddingChange);
+        return saved;
+      }, WRITER_TRANSACTION_OPTIONS);
+    const row = embeddingChange
+      ? await runAsSystem('embedding model picked: remove every org’s message vectors', save)
+      : await save();
+    if (embeddingChange) await forgetMessageEmbeddingFailures();
 
     invalidateSettingsCache();
     // The singleton itself is cached for 30s now (#442) — clear it here so a save

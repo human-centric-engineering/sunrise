@@ -79,6 +79,7 @@ const ENTITY_TYPES: { value: string; label?: string }[] = [
   { value: 'provider_model', label: 'Provider models' },
   { value: 'org' },
   { value: 'mcp_api_key', label: 'MCP API keys' },
+  { value: 'mcp_exposed_tool', label: 'MCP tools' },
   { value: 'knowledge_document', label: 'Knowledge' },
   { value: 'settings', label: 'Settings' },
   { value: 'experiment', label: 'Experiments' },

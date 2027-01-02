@@ -325,7 +325,11 @@ describe('choosing', () => {
 
 describe('choosing with nothing stored', () => {
   it('sets the model on the settings directly when there is no model in use', async () => {
-    get.mockResolvedValue(view({ current: null }));
+    get
+      .mockResolvedValueOnce(view({ current: null }))
+      .mockResolvedValue(
+        view({ current: { modelId: 'nomic-embed-text', provider: 'ollama', dimensions: 768 } })
+      );
     post.mockResolvedValue({ ...ESTIMATE, chunks: 0, orgs: 0 });
     patch.mockResolvedValue({});
     const user = userEvent.setup();
@@ -342,6 +346,9 @@ describe('choosing with nothing stored', () => {
     });
     // The model in use is read again after the change.
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    // And shown as the one in use.
+    await waitFor(() => expect(screen.queryByText('None chosen yet')).not.toBeInTheDocument());
+    expect(screen.getByText('In use').parentElement).toHaveTextContent('nomic-embed-text');
   });
 
   it('never offers a start with no model in use, even when the page lacks the row', async () => {

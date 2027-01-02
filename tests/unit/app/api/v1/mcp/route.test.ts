@@ -453,8 +453,10 @@ describe('POST /mcp', () => {
 
     expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
       'MCP transport: unhandled error',
-      expect.objectContaining({ error: 'boom' })
+      expect.objectContaining({ message: 'boom' }),
+      expect.objectContaining({ reference: expect.any(String) })
     );
+    expect(logger.error).toHaveBeenCalledOnce();
     // handleAPIError returns 500 for unknown Error instances
     expect(response.status).toBe(500);
   });

@@ -121,9 +121,9 @@ describe('McpToolsList', () => {
       expect(screen.getByText('30/min')).toBeInTheDocument();
     });
 
-    it('shows "default" when no rate limit', () => {
+    it('shows "none" when the tool has no limit of its own', () => {
       render(<McpToolsList initialTools={[TOOL]} capabilities={[]} />);
-      expect(screen.getByText('default')).toBeInTheDocument();
+      expect(screen.getByText('none')).toBeInTheDocument();
     });
   });
 

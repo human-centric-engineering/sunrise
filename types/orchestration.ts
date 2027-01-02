@@ -974,7 +974,8 @@ export type ChatEvent =
        */
       sideEffectModels?: SideEffectModelUsage[];
     }
-  | { type: 'error'; code: string; message: string }
+  // `reference` only when the turn crashed: the code the crash was logged under.
+  | { type: 'error'; code: string; message: string; reference?: string }
   | {
       // Fires when the per-turn cost cap is breached mid-loop. The
       // streaming handler aborts the in-flight LLM stream, skips any

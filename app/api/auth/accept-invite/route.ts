@@ -53,6 +53,7 @@ import {
 } from '@/lib/utils/invitation-token';
 import { prisma } from '@/lib/db/client';
 import { getRouteLogger } from '@/lib/api/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { auth } from '@/lib/auth/config';
 import { runInvitedSignup } from '@/lib/auth/signup-mode';
 import {
@@ -136,10 +137,14 @@ export async function POST(request: NextRequest): Promise<Response> {
     const metadata = invitation.metadata;
 
     if (!metadata) {
-      log.warn('Invalid invitation metadata', { email });
+      const reference = recordFailure('Invalid invitation metadata', undefined, {
+        log,
+        meta: { email },
+      });
       return errorResponse('Invalid invitation data', {
         code: ErrorCodes.INTERNAL_ERROR,
         status: 500,
+        reference,
       });
     }
 
@@ -187,14 +192,14 @@ export async function POST(request: NextRequest): Promise<Response> {
       );
       newUserId = signupResult.user.id;
     } catch (signupError) {
-      const errorMessage = signupError instanceof Error ? signupError.message : 'Unknown error';
-      log.error('better-auth signup failed', signupError, {
-        email,
-        error: errorMessage,
+      const reference = recordFailure('better-auth signup failed', signupError, {
+        log,
+        meta: { email },
       });
       return errorResponse('Failed to create user account', {
         code: ErrorCodes.INTERNAL_ERROR,
         status: 500,
+        reference,
       });
     }
 
@@ -229,14 +234,15 @@ export async function POST(request: NextRequest): Promise<Response> {
     });
 
     if (!sessionResponse.ok) {
-      log.error('better-auth sign-in failed after invitation acceptance', undefined, {
-        email,
-        userId: newUserId,
-        status: sessionResponse.status,
-      });
+      const reference = recordFailure(
+        'better-auth sign-in failed after invitation acceptance',
+        undefined,
+        { log, meta: { email, userId: newUserId, status: sessionResponse.status } }
+      );
       return errorResponse('User created but failed to create session', {
         code: ErrorCodes.INTERNAL_ERROR,
         status: 500,
+        reference,
       });
     }
 
@@ -268,7 +274,6 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     return response;
   } catch (error) {
-    log.error('Failed to accept invitation', error);
-    return handleAPIError(error);
+    return handleAPIError(error, { request, log, logMessage: 'Failed to accept invitation' });
   }
 }

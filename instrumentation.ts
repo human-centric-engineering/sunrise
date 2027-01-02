@@ -1,10 +1,24 @@
+import type { Instrumentation } from 'next';
+
 /**
- * Next.js instrumentation hook.
+ * Next calls this for every error it catches on the server: a page that threw
+ * while rendering, a server action, or a route handler or proxy that let one
+ * out. It logs each under the reference the error page will show
+ * (`lib/errors/request-error.ts`). Next prints the error itself as well.
  *
- * Runs once per server process on startup. We use it to drive an
- * in-process maintenance ticker in **development only**.
+ * Runs in production too, unlike the ticker below, and in whichever runtime the
+ * failure happened in: nothing it imports needs Node.
+ */
+export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
+  const { recordRequestError } = await import('@/lib/errors/request-error');
+  recordRequestError(error, request, context);
+};
+
+/**
+ * Runs once per server process on startup: error tracking, the problem log, the
+ * app's boot seam, and an in-process maintenance ticker in **development only**.
  *
- * Why dev-only:
+ * Why the ticker is dev-only:
  *   - Production deployments run the maintenance tick via an external
  *     cron (see `.context/orchestration/scheduling.md`). The cron is
  *     authoritative and survives serverless cold starts.
@@ -18,7 +32,6 @@
  * a slow tick can't pile up — the next interval call skips with a
  * "previous tick still running" log line.
  */
-
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
 
@@ -30,6 +43,19 @@ export async function register(): Promise<void> {
   } catch (err) {
     const { logger } = await import('@/lib/logging');
     logger.error('instrumentation: error tracking init failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  // Turn on the problem log (t-1269): from here on, a failure in an org is kept
+  // for its admins as well as logged. Light: what writes an entry is loaded on
+  // the first failure.
+  try {
+    const { installProblemCapture } = await import('@/lib/problem-log/capture');
+    installProblemCapture();
+  } catch (err) {
+    const { logger } = await import('@/lib/logging');
+    logger.error('instrumentation: the problem log could not be turned on', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

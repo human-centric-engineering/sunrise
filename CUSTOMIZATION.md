@@ -593,6 +593,7 @@ small and conflict-free.)
 | `lib/app/knowledge-access-contributors.ts` | extra docs for a restricted agent                                                                      | `resolveAgentDocumentAccess()` (server route-handler)                                                                         |
 | `lib/app/guard-floor-contributors.ts`      | per-turn minimum for inline chat guards                                                                | the chat handler's `collectGuardFloors()` (server route-handler)                                                              |
 | `lib/app/guard-event-contributors.ts`      | observe an inline chat guard firing                                                                    | the chat handler's `emitGuardEvent()` (server route-handler)                                                                  |
+| `lib/app/tool-narrowers.ts`                | which of an agent's tools each person is offered in chat (narrow-only)                                 | the chat handler's `narrowOfferedTools()` (server route-handler)                                                              |
 | `lib/app/csp.ts`                           | extra CSP frame, script, connect and media origins                                                     | `lib/security/headers.ts` → `proxy.ts` (middleware runtime)                                                                   |
 | `lib/app/frame-ancestors.ts`               | sites allowed to frame a page, per request                                                             | `proxy.ts` → `setSecurityHeaders()` (middleware runtime)                                                                      |
 | `lib/app/frameable-paths.json`             | path prefixes left out of the static `DENY`                                                            | `next.config.js` `headers()` (build/config)                                                                                   |
@@ -610,6 +611,7 @@ small and conflict-free.)
 | `lib/app/access-explainer-view.ts`         | the app's own view of the access explainer (`appAccessExplainerView`)                                  | `/admin/access` draws the loaded response with it in place of `AccessExplainerView` (server)                                  |
 | `lib/app/entitlements.ts`                  | the switches and meters an org can have (`initAppEntitlements`)                                        | the entitlements registry → `/admin/orgs/[id]`, `orgHasSwitch()` and `checkMeterQuota()` (server)                             |
 | `lib/app/billing.ts`                       | plans as bundles of switches, limits and budget, and a payment provider of your own (`initAppBilling`) | the plan registry → `/admin/orgs/[id]`, `assignPlan()` and `applyPlan()`; the provider registry → `BILLING_PROVIDER` (server) |
+| `lib/app/problem-log.ts`                   | areas, codes and messages in each org's problem log, and how long it is kept (`initAppProblemLog`)     | the problem log registry → `recordFailure()`, `GET /api/v1/orgs/[id]/problems` and the retention job (server)                 |
 | `lib/app/subdomains.ts`                    | names no org may claim, and a check on each name an org claims (`initAppSubdomains`)                   | the name rules → `POST /api/v1/orgs/[id]/subdomains`, `registerSubdomainNameCheck()` (server)                                 |
 | `lib/app/messages.ts`                      | an app's own strings, its languages, replaced platform strings                                         | the catalogue registry → every translated screen and email, and `supportedLocales()` (server only)                            |
 | `lib/app/api-key-scopes.ts`                | extra API-key scopes (`APP_API_KEY_SCOPES`)                                                            | `lib/auth/api-key-scopes.ts` + `createApiKeySchema` (server + client)                                                         |
@@ -1387,10 +1389,11 @@ export const APP_API_KEY_SCOPES: readonly string[] = ['capture'];
 export const POST = withAuth(handler, { scope: 'capture' });
 ```
 
-**Both halves, or neither.** `withAuth` accepts an API key of **any** scope, so
-a wider scope list on its own is just labels: the key on someone's phone still
-reaches every authenticated route as them. The `scope` option on `withAuth` is
-what makes the name mean something. It applies **only** to API-key callers — a
+**Both halves, or neither.** A key holding only your scopes is refused by every
+`withAuth` route that declares no `scope`, Sunrise's and yours, so it reaches
+nothing until a route names its scope. Mint it with your scope alone: a key that
+also holds a core scope such as `chat` still reaches every route that declares
+none, as its owner. The `scope` option applies **only** to API-key callers — a
 browser session is the full user, and gating it on a scope would lock a person
 out of their own page. `admin` satisfies every scope, and still requires an
 ADMIN user to mint.

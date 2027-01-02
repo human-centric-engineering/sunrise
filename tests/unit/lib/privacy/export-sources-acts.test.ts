@@ -14,6 +14,7 @@ vi.mock('@/lib/db/client', () => ({
     waitlistListState: { findMany: vi.fn() },
     orgSupportGrant: { findMany: vi.fn() },
     orgSubdomain: { findMany: vi.fn() },
+    orgProblem: { findMany: vi.fn() },
   },
 }));
 
@@ -121,5 +122,25 @@ describe('OrgSubdomain', () => {
       { id: 's2:reviewed', label: 'Reviewed the subdomain beta for Beta', createdAt: D2 },
       { id: 's1:reviewed', label: 'Reviewed the subdomain acme for Acme', createdAt: D3 },
     ]);
+  });
+});
+
+describe('OrgProblem', () => {
+  it('gives the subject the reference, when and which org, and nothing the server log holds', async () => {
+    vi.mocked(prisma.orgProblem.findMany).mockResolvedValue([
+      {
+        id: 'p1',
+        reference: 'K7QM-3XTP',
+        code: 'CHAT_FAILED',
+        createdAt: D1,
+        org: { name: 'Acme' },
+      },
+    ] as never);
+    expect(await source('OrgProblem').fetch(SUBJECT)).toEqual([
+      { id: 'p1', label: 'Failure K7QM-3XTP (CHAT_FAILED) in Acme', createdAt: D1 },
+    ]);
+    const [args] = vi.mocked(prisma.orgProblem.findMany).mock.calls[0];
+    expect(args?.where).toEqual({ userId: ME });
+    expect(args?.select).not.toHaveProperty('requestId');
   });
 });

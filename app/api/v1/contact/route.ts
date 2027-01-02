@@ -186,6 +186,6 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
     }
 
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

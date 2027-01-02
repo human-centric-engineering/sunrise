@@ -75,20 +75,23 @@ export async function estimateEmbeddingSwitch(request: {
   return { chunks: counted.chunks, orgs: counted.orgs, ...priced };
 }
 
-/**
- * Whether any vector is stored, in any org: a chunk's or a message's. The
- * settings endpoint refuses a direct change of the embedding model while one
- * is, pointing at the switch (§132, "Core: the switch").
- */
+/** Whether any document chunk holds a vector, in any org. */
+export async function hasStoredChunkVectors(): Promise<boolean> {
+  const chunk = await runAsSystem('embedding switch: is any chunk vector stored, in any org', () =>
+    prisma.aiKnowledgeChunk.findFirst({
+      where: { embeddingDimension: { not: null } },
+      select: { id: true },
+    })
+  );
+  return chunk !== null;
+}
+
+/** Whether any vector is stored, in any org: a chunk's or a message's. */
 export async function hasStoredVectors(): Promise<boolean> {
-  return runAsSystem('embedding switch: are any vectors stored, in any org', async () => {
-    const [chunk, message] = await Promise.all([
-      prisma.aiKnowledgeChunk.findFirst({
-        where: { embeddingDimension: { not: null } },
-        select: { id: true },
-      }),
-      prisma.aiMessageEmbedding.findFirst({ select: { id: true } }),
-    ]);
-    return chunk !== null || message !== null;
-  });
+  if (await hasStoredChunkVectors()) return true;
+  const message = await runAsSystem(
+    'embedding switch: is any message vector stored, in any org',
+    () => prisma.aiMessageEmbedding.findFirst({ select: { id: true } })
+  );
+  return message !== null;
 }

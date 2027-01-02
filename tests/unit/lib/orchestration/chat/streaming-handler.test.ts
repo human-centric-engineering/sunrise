@@ -321,6 +321,8 @@ const { registerGuardFloorContributor, __resetGuardFloorContributorsForTests } =
   await import('@/lib/orchestration/chat/guard-floor');
 const { registerGuardEventContributor, __resetGuardEventContributorsForTests } =
   await import('@/lib/orchestration/chat/guard-events');
+const { registerToolNarrower, __resetToolNarrowersForTests } =
+  await import('@/lib/orchestration/chat/tool-narrowing');
 const { scanOutput, scanCitations } = await import('@/lib/orchestration/chat/output-guard');
 const { getOrchestrationSettings } = await import('@/lib/orchestration/settings');
 const { summarizeMessages } = await import('@/lib/orchestration/chat/summarizer');
@@ -1897,17 +1899,33 @@ describe('StreamingChatHandler', () => {
       usedSlug: 'anthropic',
     });
 
+    // What the problem log is handed (`lib/problem-log/capture.ts`, t-1269).
+    const capture = vi.fn();
+    vi.stubGlobal('sunriseCaptureFailure', capture);
+
     // collect() must return without throwing
-    const events = await collect(streamChat(baseRequest));
+    const events = await collect(streamChat(baseRequest)).finally(() => vi.unstubAllGlobals());
 
     const types = (events as Array<{ type: string }>).map((e) => e.type);
     expect(types).toContain('start');
     expect(types).toContain('error');
 
+    const start = events.find((e) => (e as { type: string }).type === 'start') as {
+      conversationId: string;
+    };
+    expect(capture).toHaveBeenCalledOnce();
+    expect(capture.mock.calls[0]?.[0]).toMatchObject({
+      problem: {
+        code: 'CHAT_FAILED',
+        related: { kind: 'conversation', id: start.conversationId },
+      },
+    });
+
     const err = events.find((e) => (e as { type: string }).type === 'error') as {
       type: 'error';
       code: string;
       message: string;
+      reference: string;
     };
     expect(err.code).toBe('internal_error');
     // Sanitization: the catch-all must emit a generic message — NOT the
@@ -1918,7 +1936,13 @@ describe('StreamingChatHandler', () => {
     expect(err.message).not.toContain('network down');
 
     // The detailed error is still captured in server logs.
-    expect(logger.error).toHaveBeenCalled();
+    // Under the reference the event carries, so whoever is shown it can find this.
+    expect(err.reference).toMatch(/^\w{4}-\w{4}$/);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Error),
+      expect.objectContaining({ reference: err.reference })
+    );
   });
 
   // 12 ----------------------------------------------------------------------
@@ -9100,6 +9124,197 @@ describe('StreamingChatHandler — unadvertised tool refusal', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Tool-narrowing seam (#1507) — a fork takes tools away per person per turn
+// ---------------------------------------------------------------------------
+
+describe('tool-narrowing seam (#1507)', () => {
+  const TOOL = (name: string) => ({
+    name,
+    description: `The ${name} tool`,
+    parameters: { type: 'object', properties: {} },
+  });
+
+  beforeEach(() => {
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([
+      TOOL('search_knowledge_base'),
+      TOOL('issue_refund'),
+    ]);
+  });
+
+  afterEach(() => {
+    __resetToolNarrowersForTests();
+  });
+
+  function providerEmitting(toolName: string) {
+    return mockProvider([
+      [
+        { type: 'tool_call', toolCall: { id: 'tc1', name: toolName, arguments: {} } },
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 2 }, finishReason: 'tool_use' },
+      ],
+      [
+        { type: 'text', content: 'Understood.' },
+        { type: 'done', usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop' },
+      ],
+    ]);
+  }
+
+  function offeredTools(provider: ReturnType<typeof mockProvider>): string[] | undefined {
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { tools?: Array<{ name: string }> } | undefined;
+    return options?.tools?.map((t) => t.name);
+  }
+
+  it('offers the model only the tools the narrower kept, and hands it the turn', async () => {
+    const narrower = vi.fn(() => ['search_knowledge_base']);
+    registerToolNarrower('roles', narrower);
+    const provider = providerEmitting('search_knowledge_base');
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: { results: [] },
+    });
+
+    await collect(
+      streamChat({
+        ...baseRequest,
+        contextType: 'module',
+        contextId: 'm1',
+        scope: { module: 'billing' },
+      })
+    );
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base']);
+    expect(narrower).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'agent-1',
+        agentSlug: 'helper',
+        userId: 'u1',
+        contextType: 'module',
+        contextId: 'm1',
+        scope: { module: 'billing' },
+        offered: ['search_knowledge_base', 'issue_refund'],
+      })
+    );
+  });
+
+  it('refuses at dispatch a tool the narrower took away, even when the model names it', async () => {
+    registerToolNarrower('roles', () => ['search_knowledge_base']);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerEmitting('issue_refund'),
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<Record<string, unknown>>;
+
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(events.some((e) => e.type === 'warning' && e.code === 'tool_not_advertised')).toBe(true);
+  });
+
+  it('cannot add a tool the agent does not bind', async () => {
+    registerToolNarrower('greedy', () => ['search_knowledge_base', 'run_workflow']);
+    const provider = providerEmitting('run_workflow');
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base']);
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('offers every bound tool when no narrower is registered', async () => {
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    expect(offeredTools(provider)).toEqual(['search_knowledge_base', 'issue_refund']);
+  });
+
+  it('offers no tools when a narrower throws, and the turn still answers', async () => {
+    registerToolNarrower('broken', () => {
+      throw new Error('role lookup failed');
+    });
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    const events = (await collect(streamChat(baseRequest))) as Array<Record<string, unknown>>;
+
+    expect(offeredTools(provider)).toBeUndefined();
+    expect(events.some((e) => e.type === 'done')).toBe(true);
+  });
+
+  it('does not switch an agent with tools to structured output when a narrower leaves none', async () => {
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: 'Hello' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { tools?: unknown; responseFormat?: unknown } | undefined;
+    expect(options?.tools).toBeUndefined();
+    expect(options?.responseFormat).toBeUndefined();
+  });
+
+  it('still sends structured output for an agent with no bound tools', async () => {
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([]);
+    (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeAgent({ metadata: { responseFormat: { type: 'json_object' } } })
+    );
+    registerToolNarrower('none', () => []);
+    const provider = mockProvider([
+      [
+        { type: 'text', content: '{}' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 5 } },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+
+    await collect(streamChat(baseRequest));
+
+    const options = (provider.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as
+      { responseFormat?: unknown } | undefined;
+    expect(options?.responseFormat).toEqual({ type: 'json_object' });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Pre-token read batching (#449)
 // ---------------------------------------------------------------------------
 
@@ -12026,5 +12241,427 @@ describe('attachment preparation (§129)', () => {
 
     expect(errors(events)).toEqual([]);
     expect(sentMessages(provider).at(-1)).toEqual({ role: 'user', content: 'Hello there' });
+  });
+});
+
+const { BaseCapability } = await import('@/lib/orchestration/capabilities/base-capability');
+const { z } = await import('zod');
+
+describe("a capability's stored result (t-1265)", () => {
+  /** What the tool returns: personal data the model needs now. */
+  const FULL = { success: true, data: { name: 'Ada Lovelace', email: 'ada@example.com' } };
+  /** The form the capability declares for the saved conversation. */
+  const STORED = { success: true, data: { name: '<redacted>', email: '<redacted>' } };
+
+  class PlainLookup extends BaseCapability<Record<string, unknown>, unknown> {
+    readonly slug = 'lookup_order';
+    readonly functionDefinition = { name: 'lookup_order', description: '', parameters: {} };
+    protected readonly schema = z.record(z.string(), z.unknown());
+    async execute() {
+      return this.success({});
+    }
+  }
+
+  class PersonLookup extends PlainLookup {
+    storedResult(_args: Record<string, unknown>, result: { success: boolean }): unknown {
+      return result.success ? STORED : result;
+    }
+  }
+
+  class ThrowingLookup extends PlainLookup {
+    storedResult(): unknown {
+      throw new Error('boom');
+    }
+  }
+
+  class UndefinedLookup extends PlainLookup {
+    storedResult(): unknown {
+      return undefined;
+    }
+  }
+
+  class BigIntLookup extends PlainLookup {
+    storedResult(): unknown {
+      return { success: true, data: { total: BigInt(1) } };
+    }
+  }
+
+  function useHandler(handler: InstanceType<typeof PlainLookup>) {
+    vi.mocked(capabilityDispatcher.getHandler).mockImplementation((slug: string) =>
+      slug === 'lookup_order' ? handler : undefined
+    );
+  }
+
+  beforeEach(() => {
+    // An earlier suite leaves `buildContext` gated on a promise it never
+    // settles; a turn with a context would wait on it forever.
+    (buildContext as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.mocked(capabilityDispatcher.getHandler).mockReturnValue(undefined);
+  });
+
+  function providerCalling(toolCalls: Array<{ id: string; name: string }>) {
+    return mockProvider([
+      [
+        ...toolCalls.map((tc) => ({
+          type: 'tool_call',
+          toolCall: { id: tc.id, name: tc.name, arguments: { orderId: 'o-1' } },
+        })),
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 2 }, finishReason: 'tool_use' },
+      ],
+      [
+        { type: 'text', content: 'Found it.' },
+        { type: 'done', usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop' },
+      ],
+    ]);
+  }
+
+  async function runTurn(
+    toolCalls: Array<{ id: string; name: string }>,
+    request: Record<string, unknown> = baseRequest
+  ) {
+    const provider = providerCalling(toolCalls);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider,
+      usedSlug: 'anthropic',
+    });
+    const events = (await collect(streamChat(request as never))) as Array<Record<string, unknown>>;
+    const toolRows = (prisma.aiMessage.create as ReturnType<typeof vi.fn>).mock.calls
+      .map((c: unknown[]) => (c[0] as { data: Record<string, unknown> }).data)
+      .filter((d) => d.role === 'tool');
+    const resultLogs = (prisma.aiEvaluationLog.create as ReturnType<typeof vi.fn>).mock.calls
+      .map((c: unknown[]) => (c[0] as { data: Record<string, unknown> }).data)
+      .filter((d) => d.eventType === 'capability_result');
+    return { provider, events, toolRows, resultLogs };
+  }
+
+  const evalRequest = { ...baseRequest, contextType: 'evaluation', contextId: 'eval-123' };
+
+  it('stores the result unchanged, byte for byte, when the capability declares no form', async () => {
+    useHandler(new PlainLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { toolRows, resultLogs } = await runTurn(
+      [{ id: 'tc1', name: 'lookup_order' }],
+      evalRequest
+    );
+
+    expect(toolRows).toHaveLength(1);
+    expect(toolRows[0].content).toBe(JSON.stringify(FULL));
+    expect((toolRows[0].metadata as { result: unknown }).result).toEqual(FULL);
+    expect(resultLogs).toHaveLength(1);
+    expect(resultLogs[0].outputData).toEqual(FULL);
+  });
+
+  it('stores only the declared form, while the model, the event and the trace get the full result', async () => {
+    useHandler(new PersonLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { provider, events, toolRows, resultLogs } = await runTurn(
+      [{ id: 'tc1', name: 'lookup_order' }],
+      { ...evalRequest, includeTrace: true }
+    );
+
+    // The saved conversation and the evaluation log hold the stored form.
+    expect(toolRows[0].content).toBe(JSON.stringify(STORED));
+    expect((toolRows[0].metadata as { result: unknown }).result).toEqual(STORED);
+    expect(resultLogs[0].outputData).toEqual(STORED);
+
+    // The model's next call in this turn gets the full result.
+    const secondCall = (provider.chatStream as ReturnType<typeof vi.fn>).mock
+      .calls[1]?.[0] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const toolMessage = secondCall.find((m) => m.role === 'tool');
+    expect(toolMessage?.content).toBe(JSON.stringify(FULL));
+
+    // The live event carries the full result.
+    const resultEvent = events.find((e) => e.type === 'capability_result');
+    expect(resultEvent?.result).toEqual(FULL);
+  });
+
+  it('applies the declared form on the parallel path', async () => {
+    useHandler(new PersonLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { provider, events, toolRows, resultLogs } = await runTurn(
+      [
+        { id: 'tc1', name: 'lookup_order' },
+        { id: 'tc2', name: 'lookup_order' },
+      ],
+      evalRequest
+    );
+
+    expect(toolRows).toHaveLength(2);
+    for (const row of toolRows) {
+      expect(row.content).toBe(JSON.stringify(STORED));
+      expect((row.metadata as { result: unknown }).result).toEqual(STORED);
+    }
+    expect(resultLogs.map((l) => l.outputData)).toEqual([STORED, STORED]);
+
+    const secondCall = (provider.chatStream as ReturnType<typeof vi.fn>).mock
+      .calls[1]?.[0] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const toolMessages = secondCall.filter((m) => m.role === 'tool');
+    expect(toolMessages.map((m) => m.content)).toEqual([
+      JSON.stringify(FULL),
+      JSON.stringify(FULL),
+    ]);
+
+    const batch = events.find((e) => e.type === 'capability_results') as {
+      results: Array<{ result: unknown }>;
+    };
+    expect(batch.results.map((r) => r.result)).toEqual([FULL, FULL]);
+  });
+
+  it('applies the hook to a refused call on the single and parallel paths', async () => {
+    // A refusal carries no data, but the hook still sees what is stored, so a
+    // capability's stored form holds for every row it appears on.
+    const seen: unknown[] = [];
+    class Recording extends PlainLookup {
+      storedResult(_args: Record<string, unknown>, result: unknown): unknown {
+        seen.push(result);
+        return { stored: true };
+      }
+    }
+    useHandler(new Recording());
+    vi.mocked(getCapabilityDefinitions).mockResolvedValue([
+      { name: 'search', description: '', parameters: {} },
+    ]);
+
+    const single = await runTurn([{ id: 'tc1', name: 'lookup_order' }], evalRequest);
+    expect(single.toolRows[0].content).toBe(JSON.stringify({ stored: true }));
+    expect(single.resultLogs[0].outputData).toEqual({ stored: true });
+
+    vi.mocked(prisma.aiMessage.create).mockClear();
+    vi.mocked(prisma.aiEvaluationLog.create).mockClear();
+    const parallel = await runTurn(
+      [
+        { id: 'tc1', name: 'lookup_order' },
+        { id: 'tc2', name: 'lookup_order' },
+      ],
+      evalRequest
+    );
+    expect(parallel.toolRows.map((r) => r.content)).toEqual([
+      JSON.stringify({ stored: true }),
+      JSON.stringify({ stored: true }),
+    ]);
+
+    expect(seen).toHaveLength(3);
+    for (const r of seen) {
+      expect(r).toMatchObject({ success: false, error: { code: 'tool_not_advertised' } });
+    }
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('applies the hook to an execution error', async () => {
+    useHandler(new PersonLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('down')
+    );
+
+    const { toolRows } = await runTurn([{ id: 'tc1', name: 'lookup_order' }]);
+
+    // PersonLookup passes failures through unchanged.
+    expect(JSON.parse(toolRows[0].content as string)).toMatchObject({
+      success: false,
+      error: { code: 'execution_error' },
+    });
+  });
+
+  it('stores a placeholder, never the full result, when the hook throws', async () => {
+    useHandler(new ThrowingLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { toolRows, resultLogs } = await runTurn(
+      [{ id: 'tc1', name: 'lookup_order' }],
+      evalRequest
+    );
+
+    expect(toolRows[0].content).not.toContain('ada@example.com');
+    expect(JSON.parse(toolRows[0].content as string)).toEqual({
+      success: true,
+      data: '<redacted: stored-result-failed>',
+    });
+    expect(JSON.stringify(resultLogs[0].outputData)).not.toContain('ada@example.com');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('storedResult failed'),
+      expect.objectContaining({ capabilitySlug: 'lookup_order', error: 'boom' })
+    );
+  });
+
+  it.each([
+    ['undefined', () => new UndefinedLookup()],
+    ['a value JSON cannot serialise', () => new BigIntLookup()],
+  ])('stores a placeholder when the hook returns %s', async (_label, make) => {
+    useHandler(make());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+
+    const { toolRows, resultLogs } = await runTurn(
+      [{ id: 'tc1', name: 'lookup_order' }],
+      evalRequest
+    );
+
+    // The turn still saves the row: the bad return never reaches a persist site.
+    expect(JSON.parse(toolRows[0].content as string)).toEqual({
+      success: true,
+      data: '<redacted: stored-result-failed>',
+    });
+    expect(resultLogs[0].outputData).toEqual({
+      success: true,
+      data: '<redacted: stored-result-failed>',
+    });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('storedResult failed'),
+      expect.objectContaining({ capabilitySlug: 'lookup_order' })
+    );
+  });
+
+  it("gives a later turn's history the stored form", async () => {
+    useHandler(new PersonLookup());
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue(FULL);
+    const first = await runTurn([{ id: 'tc1', name: 'lookup_order' }]);
+
+    // The next turn reads back what the first one saved.
+    const assistantRow = (prisma.aiMessage.create as ReturnType<typeof vi.fn>).mock.calls
+      .map((c: unknown[]) => (c[0] as { data: Record<string, unknown> }).data)
+      .find((d) => d.role === 'assistant');
+    (prisma.aiConversation.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeConversation({ id: 'conv-1' })
+    );
+    // Newest first, as the handler reads them.
+    const history = [
+      { id: 'h1', role: 'user', content: 'Hello there', metadata: null, createdAt: new Date() },
+      {
+        id: 'h2',
+        role: 'assistant',
+        content: '',
+        metadata: {
+          toolCalls: [{ id: 'tc1', name: 'lookup_order', arguments: { orderId: 'o-1' } }],
+        },
+        createdAt: new Date(),
+      },
+      {
+        id: 'h3',
+        role: 'tool',
+        content: first.toolRows[0].content,
+        toolCallId: 'tc1',
+        metadata: first.toolRows[0].metadata,
+        createdAt: new Date(),
+      },
+      {
+        id: 'h4',
+        role: 'assistant',
+        content: assistantRow?.content ?? 'Found it.',
+        metadata: null,
+        createdAt: new Date(),
+      },
+    ];
+    (prisma.aiMessage.findMany as ReturnType<typeof vi.fn>).mockResolvedValue(
+      [...history].reverse()
+    );
+
+    const next = mockProvider([
+      [
+        { type: 'text', content: 'Anything else?' },
+        { type: 'done', usage: { inputTokens: 5, outputTokens: 2 }, finishReason: 'stop' },
+      ],
+    ]);
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: next,
+      usedSlug: 'anthropic',
+    });
+    await collect(streamChat({ ...baseRequest, conversationId: 'conv-1' }));
+
+    const sent = (next.chatStream as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const historyTool = sent.find((m) => m.role === 'tool');
+    expect(historyTool?.content).toBe(JSON.stringify(STORED));
+    expect(sent.some((m) => String(m.content).includes('ada@example.com'))).toBe(false);
+  });
+});
+
+describe('the person a turn is for, handed to dispatch (t-1266)', () => {
+  beforeEach(() => {
+    // See the note in the stored-result suite above.
+    (buildContext as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+  });
+
+  function providerCallingRunWorkflow() {
+    return mockProvider([
+      [
+        {
+          type: 'tool_call',
+          toolCall: { id: 'tc1', name: 'run_workflow', arguments: { workflowSlug: 'refund-flow' } },
+        },
+        { type: 'done', usage: { inputTokens: 10, outputTokens: 2 }, finishReason: 'tool_use' },
+      ],
+      [
+        { type: 'text', content: 'Started.' },
+        { type: 'done', usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop' },
+      ],
+    ]);
+  }
+
+  it('sets toolNarrowing to the turn’s person and agent, so a workflow it starts is narrowed for them', async () => {
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerCallingRunWorkflow(),
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: {},
+    });
+
+    await collect(
+      streamChat({
+        ...baseRequest,
+        contextType: 'order',
+        contextId: 'o-9',
+        scope: { module: 'billing' },
+      })
+    );
+
+    expect(capabilityDispatcher.dispatch).toHaveBeenCalledWith(
+      'run_workflow',
+      { workflowSlug: 'refund-flow' },
+      expect.objectContaining({
+        toolNarrowing: {
+          userId: 'u1',
+          conversationId: 'conv-1',
+          contextType: 'order',
+          contextId: 'o-9',
+          scope: { module: 'billing' },
+          startedBy: { agentId: 'agent-1', agentSlug: 'helper' },
+        },
+      })
+    );
+  });
+
+  it('marks an embed visitor as one', async () => {
+    (getProviderWithFallbacks as ReturnType<typeof vi.fn>).mockResolvedValue({
+      provider: providerCallingRunWorkflow(),
+      usedSlug: 'anthropic',
+    });
+    (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      success: true,
+      data: {},
+    });
+
+    await collect(streamChat({ ...baseRequest, userId: 'embed_abc123' }));
+
+    const dispatchCtx = (capabilityDispatcher.dispatch as ReturnType<typeof vi.fn>).mock
+      .calls[0]?.[2] as { toolNarrowing?: Record<string, unknown> };
+    expect(dispatchCtx.toolNarrowing).toMatchObject({
+      userId: 'embed_abc123',
+      embedVisitorId: 'embed_abc123',
+    });
   });
 });

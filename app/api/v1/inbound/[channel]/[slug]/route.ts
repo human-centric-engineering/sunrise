@@ -38,6 +38,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { successResponse, errorResponse } from '@/lib/api/responses';
+import { recordFailure } from '@/lib/errors/failure';
 import { inboundLimiter, createRateLimitResponse } from '@/lib/security/rate-limit';
 import { getClientIP } from '@/lib/security/ip';
 import { slugSchema } from '@/lib/validations/common';
@@ -323,14 +324,14 @@ async function fireTrigger(
   // snapshot is invalid (operator error — surface it).
   const defParsed = workflowDefinitionSchema.safeParse(trigger.workflow.publishedVersion.snapshot);
   if (!defParsed.success) {
-    logger.error('Inbound: invalid workflow definition snapshot', {
-      channel,
-      slug,
-      workflowId: trigger.workflow.id,
+    const reference = recordFailure('Inbound: invalid workflow definition snapshot', undefined, {
+      request,
+      meta: { channel, slug, workflowId: trigger.workflow.id },
     });
     return errorResponse('Workflow definition invalid', {
       code: 'INTERNAL_ERROR',
       status: 500,
+      reference,
     });
   }
 
@@ -481,14 +482,14 @@ async function fireTrigger(
       logger.info('Inbound: replay deduped', { channel, slug, externalId });
       return successResponse({ deduped: true });
     }
-    logger.error(
-      'Inbound: failed to insert execution',
-      err instanceof Error ? err : new Error(String(err)),
-      { channel, slug }
-    );
+    const reference = recordFailure('Inbound: failed to insert execution', err, {
+      request,
+      meta: { channel, slug },
+    });
     return errorResponse('Failed to enqueue execution', {
       code: 'INTERNAL_ERROR',
       status: 500,
+      reference,
     });
   }
 

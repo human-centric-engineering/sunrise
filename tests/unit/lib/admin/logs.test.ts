@@ -11,7 +11,7 @@
  * Exports under test: addLogEntry, getLogEntries, clearLogBuffer, getBufferSize, getMaxBufferSize
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   addLogEntry,
   getLogEntries,
@@ -406,5 +406,29 @@ describe('lib/admin/logs', () => {
       expect(result.total).toBe(0);
       expect(result.entries).toEqual([]);
     });
+  });
+});
+
+describe('one buffer for every copy of the module', () => {
+  it('shares lines between copies in production, where Next builds several', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.resetModules();
+    const instrumentation = await import('@/lib/admin/logs');
+    vi.resetModules();
+    const logsRoute = await import('@/lib/admin/logs');
+    expect(logsRoute.addLogEntry).not.toBe(instrumentation.addLogEntry);
+    for (const copy of [instrumentation, logsRoute]) {
+      copy.registerLogTenancy({ orgId: () => null, multi: () => false });
+    }
+
+    instrumentation.addLogEntry({
+      timestamp: new Date().toISOString(),
+      level: 'error',
+      message: 'Request failed on the server',
+      meta: { reference: 'K7QM-3XTP' },
+    });
+
+    expect(logsRoute.getLogEntries({ search: 'K7QM-3XTP' }).total).toBe(1);
+    vi.unstubAllEnvs();
   });
 });

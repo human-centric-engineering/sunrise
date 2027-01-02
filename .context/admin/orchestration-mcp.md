@@ -38,12 +38,12 @@ Maps orchestration capabilities to MCP tool endpoints.
 
 ### Edit Fields
 
-| Field              | Purpose                                                      |
-| ------------------ | ------------------------------------------------------------ |
-| Custom Name        | Override the MCP tool name (must be lowercase + underscores) |
-| Custom Description | Override what clients see when deciding to call the tool     |
-| Rate Limit Per Key | Per-tool rate limit (requests/min per key), overrides global |
-| Required Scope     | Additional scope beyond `tools:execute` for sensitive tools  |
+| Field              | Purpose                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Custom Name        | Override the MCP tool name (must be lowercase + underscores)                                                   |
+| Custom Description | Override what clients see when deciding to call the tool                                                       |
+| Rate Limit Per Key | The most calls a minute each key may make to this tool. Blank for none; the key's own limit applies either way |
+| Required Scope     | A scope a key must hold to see or call the tool, beyond the built-in ones. Any one-word name                   |
 
 ## Resources (`mcp-resources-list.tsx`)
 
@@ -60,12 +60,13 @@ Self-service API key management with SHA-256 hashing.
 
 ### Create Dialog Fields
 
-| Field               | Required | Notes                                                           |
-| ------------------- | -------- | --------------------------------------------------------------- |
-| Name                | Yes      | Descriptive label (e.g. "Cursor")                               |
-| Scopes              | Yes (≥1) | `tools:list`, `tools:execute`, `resources:read`, `prompts:read` |
-| Expiry              | No       | Optional datetime; expired keys are auto-rejected               |
-| Rate Limit Override | No       | Per-key requests/min override                                   |
+| Field               | Required | Notes                                                                                        |
+| ------------------- | -------- | -------------------------------------------------------------------------------------------- |
+| Name                | Yes      | Descriptive label (e.g. "Cursor")                                                            |
+| Scopes              | Yes (≥1) | `tools:list`, `tools:execute`, `resources:read`, `prompts:read`                              |
+| Custom Scopes       | No       | Names a tool's Required Scope asks for, separated by spaces. Offered to platform admins only |
+| Expiry              | No       | Optional datetime; expired keys are auto-rejected                                            |
+| Rate Limit Override | No       | Per-key requests/min override                                                                |
 
 ### Table Columns
 
@@ -73,6 +74,7 @@ Name, Key Prefix, Scopes, Status (Active/Revoked/Expired), Expires, Rate Limit, 
 
 ### Actions
 
+- **Scopes** — edits what the key may do via `PATCH { scopes }`. An org admin sees a custom scope the key holds but cannot change it
 - **Rotate** — generates new key material via `POST .../keys/:id/rotate`; shows one-time plaintext in dialog
 - **Revoke** — permanently disables key via `PATCH { isActive: false }`
 

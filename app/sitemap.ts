@@ -14,7 +14,8 @@ import { logger } from '@/lib/logging';
  * Phase 3.5: Landing Page & Marketing
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  // Without its trailing slashes: every path below starts with one.
+  const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
   // Sunrise's public pages. An app adds its own in lib/app/sitemap.ts.
   const publicPages = [

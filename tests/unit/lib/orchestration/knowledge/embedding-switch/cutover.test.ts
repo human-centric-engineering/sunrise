@@ -15,6 +15,8 @@
  * that finds the lease lost moves nothing and stops the cut-over; `afterGroup`
  * runs after each group and a throw from it releases the lease and leaves the
  * switch not done; the finish sets the install's model, `done` and `switchedAt`.
+ * And, with the real idle gate: a cut-over that moved or stopped wakes a paused
+ * maintenance job, a refused one does not (t-1281).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -132,6 +134,11 @@ import {
   resumeStalledCutover,
 } from '@/lib/orchestration/knowledge/embedding-switch/cutover';
 import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
+import {
+  __resetIdleGateForTests,
+  armIdleGate,
+  shouldSkipIdleTick,
+} from '@/lib/orchestration/maintenance/idle-gate';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { INSTALL_ORG_ID } from '@/lib/tenancy/constants';
 
@@ -177,6 +184,7 @@ function statementsFor(orgId: string | null): Statement[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  __resetIdleGateForTests();
   mockEnv.TENANCY_MODE = 'single';
   db.sw = makeSwitch();
   db.chunkOrgs = [];
@@ -1093,5 +1101,45 @@ describe('cutOverEmbeddingSwitch — the new model must still embed (review roun
     });
     await cutOverEmbeddingSwitch({ acceptUnfinished: true });
     expect(takes()).toHaveLength(1);
+  });
+});
+
+describe('cutOverEmbeddingSwitch and a paused maintenance job (t-1281)', () => {
+  beforeEach(() => {
+    db.chunkOrgs = [INSTALL_ORG_ID];
+    armIdleGate({ now: Date.now(), nextWorkAtMs: null });
+    expect(shouldSkipIdleTick()).toBe(true);
+  });
+
+  it('ends the pause, so the next tick embeds the documents left out of search', async () => {
+    db.unfinishedDocuments = 2;
+
+    await cutOverEmbeddingSwitch({ acceptUnfinished: true });
+
+    expect(db.sw?.state).toBe('done');
+    expect(shouldSkipIdleTick()).toBe(false);
+  });
+
+  it('ends it when a move throws, so the next tick finishes the cut-over', async () => {
+    await expect(
+      cutOverEmbeddingSwitch(
+        { acceptUnfinished: false },
+        { afterGroup: () => Promise.reject(new Error('connection lost')) }
+      )
+    ).rejects.toThrow('connection lost');
+
+    // What the job looks for: still switching, with nobody holding it.
+    expect(db.sw).toMatchObject({ state: 'switching', leaseUntil: null });
+    expect(shouldSkipIdleTick()).toBe(false);
+  });
+
+  it('leaves it alone when the cut-over is refused', async () => {
+    db.unfinishedDocuments = 2;
+
+    await expect(cutOverEmbeddingSwitch({ acceptUnfinished: false })).rejects.toMatchObject({
+      code: 'DOCUMENTS_UNFINISHED',
+    });
+
+    expect(shouldSkipIdleTick()).toBe(true);
   });
 });

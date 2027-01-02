@@ -1001,6 +1001,8 @@ describe('exportUserData', () => {
       OrgSupportGrant: ['org'],
       // The name of the org each subdomain the subject claimed or reviewed is for (§140).
       OrgSubdomain: ['org'],
+      // The name of the org each failure of the subject's happened in (t-1269).
+      OrgProblem: ['org'],
       // The org, and the provider row's name, of each key the subject last saved (§137).
       AiOrgProviderKey: ['org', 'providerConfig'],
       // The name of the org each top-up consent the subject gave was for (§144 t-1218).

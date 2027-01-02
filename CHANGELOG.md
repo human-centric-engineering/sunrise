@@ -21,6 +21,91 @@ release process.
 - **Chat images are read with OCR and painted over before a provider sees them** (§129 t-1258): `core.media` now reads `image/jpeg`, `image/png`, `image/gif` and `image/webp` with `tesseract.js` and its English data (new dependencies `tesseract.js` and `@tesseract.js-data/eng`, about 63 MB in `node_modules` and 14.5 MB in the standalone build), in up to two worker threads of the process, loading nothing from the network (`readImage()`, new `lib/privacy/media/ocr.ts`). Under `pseudonymise` and `redact` an image's words are checked by the stage's detectors and every word a finding touches is painted over in black (`paintImage()`, new `lib/privacy/media/paint.ts`); the image is sent in its own format, upright, with all metadata (EXIF GPS included) stripped, marked `checked`, and what was painted is counted on the turn's privacy record. Under `block` an image holding personal details ends the turn with `ATTACHMENT_UNREADABLE` and a sentence naming it as holding them (new `UnreadableReason` `personal_data`; `unreadableMessage()` words each kind apart). Under `detect` an image is read and counted, sent as uploaded. An image is unreadable (task 1's rule: refused, or sent unchecked with the agent's switch) when its words, from core's OCR or an app's processor, are not read reliably (`assessReadability()`, new `lib/privacy/media/image-text.ts`: length-weighted confidence at least 0.85, at most 5% of characters in words under 0.60, no words at all), when it is animated, past 40 megapixels, its detectors did not finish, a finding touches no word, or painting fails. `next.config.js` adds `tesseract.js` to `serverExternalPackages` and traces the worker script, the engine's WebAssembly and the English model with `outputFileTracingIncludes`; a fork that replaces `next.config.js` carries both. See `.context/privacy/llm-privacy-layer.md#images`.
 - **An agent's switch to send attachments that cannot be checked** (§129 t-1259): new `AiAgent.sendUncheckedAttachments` (Boolean, default false; migration `20261217100000_agent_send_unchecked_attachments`), in the field registry (`platformAgent: 'org'`, versioned, Model tab), `createAgentSchema` / `updateAgentSchema`, the agent bundle (`bundledAgentSchema`) and the full backup (`agentBackupSchema`, off when a backup predates it), and on the agent form as "Send attachments that cannot be checked", shown while image or document input is on. With it on, an image or PDF the privacy layer cannot read goes as uploaded under `pseudonymise` and `redact` instead of ending the turn with `ATTACHMENT_UNREADABLE` (any other file, such as a DOCX, is still refused: `decideUnreadable()` takes an optional `mediaType`); never under `block`, where `decideUnreadable()` refuses and the stage's guard refuses a part marked `unchecked` too (`mayGoUnderProtection(part, mode)` now takes the call's mode). `PrivacySummary` gains `uncheckedAttachments` (`{ name, mediaType }[]`, the files sent this way), noted on the part by `noteUncheckedFile()` and named by the stage, through `PrivacyCallRecord.unchecked`, only once a call carrying it is let through, and shown on the conversation trace. Restoring an agent version saved before the switch existed restores it off. `getUserFacingError(code, words?, streamMessage?)` shows the stream's own sentence for `ATTACHMENT_UNREADABLE`, naming the file; the admin chat puts the typed message back after one, and the embed widget shows the sentence and hands back the text and attachments. See `.context/privacy/llm-privacy-layer.md#what-cannot-be-read`.
 - **Chat attachments are read and masked before a provider sees them; a sixth privacy adapter slot, `MediaProcessor`** (§129 t-1257): `registerMediaProcessor(processor, { timeoutMs? })` in `lib/privacy/adapters/registry.ts` (default 15 s, at most 60 s; `DEFAULT_MEDIA_TIMEOUT_MS`, `MAX_MEDIA_TIMEOUT_MS`), with the contract `MediaProcessor` and its results (`MediaInput`, `MediaReadContext`, `MediaReadResult` — `document` text, `image` words with boxes and confidence, or `unreadable` with one of `MEDIA_UNREADABLE_REASONS` — `MediaWord`, `MediaBox`) in `lib/privacy/adapters/types.ts`. A processor only reads; for a media type the app's are asked before core's (`core.media`: a PDF's text layer and DOCX through the knowledge parsers, text, CSV and markdown as uploaded; images with OCR since t-1258; a DOCX's pictures are not sent; a text file is UTF-8, or UTF-16 by its byte-order mark, and otherwise unreadable). An `external` one is asked only for an org that approved it, and its id must be unique across detectors, classifiers and processors; the privacy-services route accepts it. `PrivacyAdapterSnapshot` gains `mediaProcessors`, and `CorePrivacyAdapters` a `mediaProcessors` list (a fork that mocks `corePrivacyAdapters()` in its tests adds `mediaProcessors: []`). The chat handler now prepares a turn's attachments before anything is saved: under every mode a text, CSV, markdown or DOCX file goes as a `text` part headed `[Document: name]` (at most 100,000 characters), which the privacy stage masks; under `pseudonymise`, `redact` and `block` a PDF with a text layer goes as text too, and a PDF with no text layer or an image that cannot be read reliably (any image, before t-1258 read and painted them) ends the turn with the new SSE error `ATTACHMENT_UNREADABLE` naming the file, with nothing saved or sent. The model capability check asks only for what is sent as a file. Under a mode that changes what is sent the stage refuses an `image` or `document` part preparation did not mark, with the new `PrivacyRefusalReason` `media_unprepared`. `PrivacySummary` gains `unreadableAttachments`. The adapters route returns processors (`kind: 'processor'`, `mediaTypes`). See `.context/privacy/llm-privacy-layer.md#images-and-documents`.
+- **A reference on every server failure** (sunrise#1559, t-1268): a 5xx answer
+  carries `error.reference`, a short code such as `K7QM-3XTP` that is also on
+  the failure's log line, beside the request ID. `<SaveError>`,
+  `RouteErrorBoundary` and `app/global-error.tsx` show it. Failures the person
+  can fix (4xx) have none. For a fork's own routes and streams:
+  `recordFailure(message, error, options)` (`lib/errors/failure.ts`) logs a
+  failure and returns its reference; `errorResponse()` takes `reference` and
+  `request`; `handleAPIError(error, { request })` and `sseResponse()`'s
+  `request` put the request ID on the line in a route with no guard. `handleAPIError`
+  also takes `log` and `logMessage`, for a route that logged before calling it. In the
+  browser: `APIClientError.reference`, `SaveFailure.reference`,
+  `<ErrorReference>`, `ErrorCard`'s `reference` prop and `useErrorReference()`.
+  An `errorResponse()` with a 5xx status and no `reference` now logs a line of
+  its own, so a route that logs first gets two until it uses `recordFailure()`.
+  A test that compares a whole 5xx body needs the new field. Guide:
+  `.context/errors/error-references.md`.
+- **A problem log for each org** (sunrise#1560, t-1269): every failure that has a
+  reference and happened in an org is also kept in the org's log, in a new
+  tenant-owned table, `org_problem` (`OrgProblem`). An entry has the reference,
+  an area and a code from a fixed list, when, who, and optionally a record's kind
+  and id; never exception text or anything a caller wrote.
+  - **A new fork seam, `lib/app/problem-log.ts`**, ships empty:
+    `initAppProblemLog()`, for `registerProblemArea()` (codes, each with a plain
+    message) and `configureProblemLog({ retentionDays, maxPerHour })`. Defaults:
+    90 days, 200 entries an org an hour, of which browser crashes may be a
+    quarter. At most 3650 days and 10,000 entries.
+  - `recordFailure()` takes `problem: { code, related }`, and a code on a thrown
+    `APIError` or in `errorResponse()` is found by itself. `sessionHeaders` and
+    `sessionRequired` are for a failure no guard handled. An error that leaves
+    `runAsOrg()` is kept in that org, and a person is named only in the org they
+    were acting in, never on a job's failure.
+  - `GET /api/v1/orgs/[id]/problems` lists the org's own for its admins (policy
+    kind `org.problems`); `listProblems()` does the same for a fork's page. There
+    is no page in Sunrise.
+  - `GET /api/v1/admin/problems?reference=` finds a reference in every org, with
+    its request ID, for platform staff.
+  - A maintenance job, `problemLogRetention`. A test that lists every platform
+    job needs it.
+  - **Upgrade note:** run the migration. It only adds a table, with its
+    `org_isolation` policy, switched on when your other tenant tables are. If you
+    keep your own `instrumentation.ts`, call `installProblemCapture()`
+    (`lib/problem-log/capture.ts`) from `register()`, or nothing is stored. Allow
+    for up to two more database connections per server process.
+
+  Guide: `.context/errors/problem-log.md`.
+- **`onRequestError` in `instrumentation.ts`** (t-1268): pages that fail while
+  rendering on the server are now logged through `logger`, with the route
+  pattern and the reference their error page shows.
+  **Upgrade note:** if your `instrumentation.ts` already exports
+  `onRequestError`, as Sentry's setup does, keep one export that calls both.
+  Keeping only Sunrise's stops Sentry receiving errors from server rendering;
+  keeping only Sentry's shows references that are in no log. The code is in
+  `.context/monitoring/sentry-setup.md`.
+- **`POST /api/v1/client-errors`** (t-1268): where the error pages report a crash
+  in the browser. Public, capped per IP by a new rule in `RATE_LIMIT_POLICY`,
+  1 KB at most, and it takes only listed values.
+- **`BaseCapability.storedResult(args, result)`** (sunrise#1540, t-1265): a
+  capability can choose the copy of its result that a chat conversation keeps.
+  The chat handler stores what it returns on the tool message
+  (`AiMessage.content`, `metadata.result`) and in the evaluation log, on every
+  path; the model, the `capability_result` event and the trace still get the
+  full result within the turn, and later turns see the stored form. Default:
+  the result unchanged. Guide: `.context/security/pii-redaction.md`.
+- **Tool-narrowing seam for chat** (sunrise#1507, t-1264): a fork can choose
+  which of an agent's tools each person is offered in chat, without one agent
+  per role. Register with `registerToolNarrower(key, narrower)` from
+  `@/lib/orchestration/chat` in the new scaffold `lib/app/tool-narrowers.ts`
+  (`initAppToolNarrowers()`); types `ToolNarrower` and `ToolNarrowingRequest`.
+  A narrower is handed the turn (agent, person, context, scope hint, the bound
+  tool names) and returns the names to keep. It can only take tools away, and
+  the narrowed list is also what dispatch accepts. It fails closed: a narrower
+  that throws or takes over 5 seconds leaves that turn with no tools, and an
+  init that throws leaves every turn with no tools until fixed. With nothing
+  registered, nothing changes. Guide: `.context/orchestration/chat.md`.
+- **Tool narrowing in workflows started from chat** (t-1266): a workflow a chat
+  turn starts with `run_workflow` is narrowed for the same person. Each
+  `agent_call` step (and `orchestrator` delegation) offers, and accepts, only
+  the tools the narrowers keep for that person, under the same fail-closed
+  rules. A `tool_call` step whose fixed tool they drop fails with
+  `tool_narrowed`. `ToolNarrowingRequest` gains an optional
+  `workflow: { slug, executionId, stepId }`, set only inside such a run. The
+  person is saved on a new nullable `AiWorkflowExecution.toolNarrowing`
+  column (migration `20261217100000_workflow_execution_tool_narrowing`), so it
+  holds across an approval pause and resume. Runs not started from chat
+  (schedules, webhooks, admin runs and reruns) are unchanged.
 - **Admin page parts** (sunrise#1444): `PageHeader`, `SectionCard`, `TableCard`,
   `SettingsRow` and `Note` in `components/admin/page-parts/`, for a fork's admin
   pages as well as Sunrise's. A page header has no title of its own (the header
@@ -289,6 +374,26 @@ release process.
 ### Changed
 
 - **A chat attachment's PDF or DOCX is parsed in a worker process, with a hard stop, a heap limit and two at once** (§129 t-1261). `core.media` no longer opens them on the web process's request thread: `pdf-parse` and `mammoth` run in a child process started from a new plain-JavaScript entry, `lib/privacy/media/document-worker.mjs`, driven by `readDocumentInWorker()` in new `lib/privacy/media/documents.ts` (at most two workers, `MAX_DOCUMENT_WORKERS`; a parse gets 12 s once it has one, `DOCUMENT_PARSE_TIMEOUT_MS`, then its worker is killed; each worker runs with `--max-old-space-size=384`, `DOCUMENT_WORKER_HEAP_MB`, and an empty environment; kept 60 s idle, closed after a read that left it over 256 MB; a watchdog thread in each worker, `document-worker-watchdog.mjs`, ends it if the web process goes mid-parse). A parse that runs past its time or is abandoned makes the file `unreadable` (`other`), one past the heap limit or 16 million characters of text `too_large`; under `pseudonymise`, `redact` and `block` the turn then ends naming the file, as for any file that cannot be read. The knowledge parsers' shaping is now exported as `shapePdf()` and `shapeDocx()` (`lib/orchestration/knowledge/parsers/pdf-parser.ts`, `docx-parser.ts`), which `parsePdf` / `parseDocx` call; `core.media` reuses `shapePdf()`, so a PDF reads as before, and reads a DOCX as plain text (`mammoth.extractRawText`), not markdown, whose escaped punctuation hid addresses and numbers from the detectors; knowledge ingestion still parses in process. `next.config.js` adds the worker entry, its watchdog and the libraries it imports to `outputFileTracingIncludes` for `/api/**`: a fork that replaces `next.config.js` carries those lines, or every chat PDF and DOCX is unreadable in its build. An app's own processor (`registerMediaProcessor()`) is not isolated; the spec says what to do about it. See `.context/privacy/llm-privacy-layer.md#where-files-are-read`.
+- **An inbound `x-request-id` is kept only when it looks like an ID** (sunrise#1563,
+  t-1270): 1 to 128 letters, digits and `. _ : = + -`. Anything else counts as
+  missing and gets a new ID, so this header can no longer put sentences, markup or
+  very long text on your log lines.
+  UUIDs, nanoids and trace IDs still pass. If your gateway sends an ID with other
+  characters, it no longer appears in Sunrise's logs or the response. Code that
+  reads the header itself should use `getRequestId()`, or `acceptRequestId()`
+  (`lib/logging/request-id.ts`).
+- **`withAuth` refuses a key holding only fork scopes on a route that declares
+  no `scope`** (#1255, t-1267). Such a key was minted for one narrow job but
+  reached every core route that asks for no scope, as its owner; it now gets a
+  403 there. Keys holding any core scope (alone or beside a fork one), `admin`
+  keys and browser sessions are unchanged. **Upgrading:** a fork route that
+  takes its own fork-scoped key without declaring it must now say
+  `withAuth(handler, { scope: '<yours>' })`, and a fork-scoped key that also
+  calls core routes needs a core scope as well. **If you wrap `withAuth` and
+  check the key's scope yourself**, pass the scope to `withAuth` too: it now
+  refuses the key before your check runs. A key with the wrong scope then gets
+  `withAuth`'s 403 (code `FORBIDDEN`), not your wrapper's own. New helper
+  `holdsCoreScope()` in `lib/auth/api-key-scopes.ts`.
 - **The admin pages are built from the page parts.** Overview, Users, a user,
   Logs, Feature flags, Organisations, an organisation, Subdomains, Members,
   Options, AI keys, Support access, Domains, Billing, Waitlist and Roles and
@@ -334,9 +439,165 @@ release process.
 
 ### Fixed
 
+- **`noteMaintenanceWork()` no longer fails to keep the maintenance tick awake**
+  (t-1281). Under `next dev` the in-process ticker and the route handlers load
+  separate copies of the idle gate, so work noted by a route did not wake the
+  ticker, for up to 30 minutes. The state is now on `globalThis`. And, in
+  production too, work noted while a sweep was running is no longer paused over
+  when that sweep ends.
+- **An MCP tool's required scope and per-key rate limit are now enforced
+  (t-1278, #1556).** Both could be set on an exposed tool and neither did
+  anything. A key without the tool's `requiresScope` no longer sees the tool in
+  `tools/list`, and calling it answers as for a tool that does not exist. Past
+  `rateLimitPerKey` calls a minute, that key gets `-32004` for that tool alone.
+  - **New:** a key can hold custom scopes. `scopes` on `POST /mcp/keys` takes any
+    one-word name, and `PATCH /mcp/keys/:id` now accepts `scopes`, with the
+    key's `version` from the list as `If-Match`. Only a platform admin can give
+    a key a custom one, or reactivate, extend or take over a key that holds one. The API
+    Keys page has both.
+  - Creating, changing or removing an exposed tool is now in the admin audit log
+    (`mcp_exposed_tool.*`).
+  - **What a fork checks before upgrading:** a tool that already has a required
+    scope **stops working for every key until you give the keys that scope**,
+    because no key could hold one before. A tool that has a limit starts
+    refusing calls past it. This lists both:
+
+    ```sql
+    SELECT c.slug, t."requiresScope", t."rateLimitPerKey"
+    FROM mcp_exposed_tool t JOIN ai_capability c ON c.id = t."capabilityId"
+    WHERE t."isEnabled"
+      AND (trim(t."requiresScope") <> '' OR t."rateLimitPerKey" IS NOT NULL);
+    ```
+
+    Give the scope to its keys on the API Keys page after the upgrade, or clear
+    it from the tool before, which keeps the tool working as it does now. **At
+    `TENANCY_MODE=multi`, clear it from any tool that customers' keys use:** only
+    the install org's keys can be given a custom scope for now. A scope with a
+    space or a comma in it has to be renamed on the tool, since a key cannot
+    hold one.
+  - **What a fork's code checks:** `callMcpTool()` and `listMcpTools()` take the
+    key's `scopes`, and leave out tools that require one when given none.
+    `createApiKeySchema` and `updateApiKeySchema` still refuse or drop custom
+    scopes, so an app's own route for making keys is unchanged. One that takes
+    them parses with `createApiKeyWithCustomScopesSchema` or
+    `updateApiKeyWithScopesSchema` and **must** call `assertKeyScopesAllowed()`
+    (`lib/orchestration/mcp/key-scopes.ts`), or customers can give themselves
+    access to a restricted tool. One that reactivates, extends or rotates a key
+    calls `assertKeyLifeAllowed()`, or they can bring back one you revoked. `ApiKeyRow` gains `version`.
+
+- **Stored chat messages no longer block a change of embedding model
+  (t-1256).** `PATCH /api/v1/admin/orchestration/settings` refused a new
+  `activeEmbeddingModelId` while any message vector was stored, and an install
+  whose message vectors record no model could not start a switch either, so it
+  could not change model at all. Only document vectors now answer 409
+  `EMBEDDING_SWITCH_REQUIRED` (while a switch is running, message vectors still
+  do), as does a document the last switch left to embed while a model is in
+  use. The save removes the
+  other models' message vectors in every org, and the `embeddingBackfill` job
+  re-embeds those messages, 25 per org per run; conversation search finds fewer
+  of them until then. While messages hold vectors, a model with an inactive
+  provider or an unindexed width answers 422. Clearing the pick, and
+  `defaultModels.embeddings` with nothing picked, are refused as before. A pick
+  saved before the settings row exists is now kept.
+- **The production build fits the Docker image's default memory again
+  (t-1276).** `docker build` with no `NODE_HEAP_MB` ran out of memory in Next's
+  type-check, as did a plain `npm run build` at Node's default limit. A
+  production build now type-checks the new `tsconfig.build.json`, which leaves
+  out `tests/`; `npm run type-check` still covers everything. **What a fork
+  checks:** if you added to `exclude` in `tsconfig.json`, copy those entries into
+  `tsconfig.build.json`, which replaces the list rather than adding to it (a test
+  fails until you do). If you set `typescript` in your own `next.config.js`,
+  merge `tsconfigPath` into it. If you relied on `next build` alone to find type
+  errors in tests, run `npm run type-check` too.
+- **Retention keeps a conversation that is still in use (t-1277, #1547).** An
+  agent's `retentionDays` was measured from the last change to the conversation's
+  own row, which a new message does not make, so a chat in daily use could be
+  deleted with its messages. A conversation with a message inside the window is
+  now kept. Nothing to do on upgrade; conversations already deleted are not
+  restored.
+- **A trailing slash on `NEXT_PUBLIC_APP_URL` no longer doubles the slash in
+  sitemap URLs** (sunrise#1462, t-1272): with `https://app.example/`,
+  `app/sitemap.ts` listed `https://app.example//about`, for Sunrise's pages and
+  for those an app adds through `appSitemapEntries()`, and `app/robots.ts` gave
+  the sitemap's own address the same way. Both now drop trailing slashes from
+  the app URL. A fork that edited either file to do this can drop the edit.
+- **A footer line annotated `FooterCopyright` no longer fails lint in Sunrise's
+  `lib/footer/copyright.ts`** (sunrise#1461, t-1273): the documented way to link
+  the line made a cast there unnecessary, which ESLint reports as an error. A
+  fork that worked around it, for example by typing `footerCopyright` as the
+  list alone, can now use the documented annotation.
+- **`/admin/logs` shows every line of its server process in production** (t-1268):
+  pages, route handlers and `instrumentation.ts` each kept a buffer of their own
+  in a production build, so the page missed lines the others logged. They share
+  one now. Who can see which org's lines has not changed.
+- **The request ID now reaches the app** (t-1268): `proxy.ts` returned the ID it
+  made in the response but did not pass it on, so each logger in a request made
+  up its own. All lines from one request now share the ID in the response's
+  `x-request-id` header.
 - **An erased org's top-up consents are deleted with its other financial records** (§144 t-1236). The `financialRecordRetention` job (`pruneDetachedFinancialRecords()`, `lib/billing/balance/expiry.ts`) also deletes detached `TopUpConsent` rows once the app's retention period has passed since each ended (since it was agreed, for one with no end); until now they were kept for good. A live org's consents are never touched, and a run after a failed billing init deletes none. `FinancialRecordPruneResult` gains `consentsDeleted`, and the run's log line carries it.
 - **AI use made while an org was exempt, or before the app turned charging on, is never charged** (§144 t-1235). Until now the sweep charged an exemption's last day when it ended, and the hour before the deploy that turned charging on. `AiCostLog` gains `chargeable` (migration `20261212100000_exempt_use_never_charged`, `false` on every existing row but those whose charge already waits as a `FailedAiCharge`), set by `logCost` in the row's own insert from the new `chargeableAtCall(orgId)` (`lib/billing/balance/charge.ts`): a way to charge is chosen and the org is not exempt. `aiChargeSweep` selects only chargeable rows, and `chargeCostRow` charges a row by its mark without asking `exempt()` again, so a call made while the org was charged stays owed through a later exemption (a row whose inline charge never ran and that no failure record holds is still bounded by the sweep's day). `priceAiCall()` and `priceUnder()` take an optional `askExempt` (default `true`). A row a fork writes to `ai_cost_log` without `logCost` is never charged unless it sets `chargeable`. `SWEEP_MAX_LOOKBACK_MS` stays, as a bound on the sweep's scan only.
 - **AI use made while a process's billing setup was broken is charged once it is fixed, unless the org is exempt** (§144 t-1240). Until now such calls were marked not chargeable and never charged. `AiCostLog.chargeable` is now nullable (migration `20261213120000_chargeable_unknown`, with the partial index `ai_cost_log_chargeable_unknown`): `chargeableAtCall()` answers `null`, not known, when billing init failed in the process or reading the app's charging threw (its return type is now `boolean | null`; an app that does not charge for AI use still gets `false`). A new system maintenance job `aiChargeSettle` (every tick, appended to `PLATFORM_JOBS`; `settleUnknownCharges()` in `lib/billing/balance/settle-unknown.ts`, `settleUnknownCostRow()` in `charge.ts`) decides those rows in a healthy process by the app's `exempt()` then, whatever their age, and charges the chargeable ones once.
+
+### Security
+
+- **`next` moves from 16.4.6 to 16.5.3, which fixes eight advisories in every
+  version from 16.0.0 to 16.5.1** (t-1275). Take this even if you take nothing
+  else. GitHub raised no Dependabot alert for them here.
+  - **High:** GHSA-4f2j-f7g9-g3gf (platform credentials sent to another site
+    through a chain of Server Action redirects, on Vercel), GHSA-88fg-wmqf-r2vf
+    (an unauthenticated `HEAD` request to a streaming `GET` route exhausts
+    memory), GHSA-8887-pcm3-cj28 and GHSA-7v27-pfr2-q832 (a crafted image kills a
+    self-hosted server through `/_next/image`), GHSA-rq6j-fh97-5944 (a `distDir`
+    inside `public/`).
+  - **Moderate:** GHSA-v7pf-f7p7-pj9g (script injection through a `<Link>` whose
+    `href` an attacker can influence), GHSA-v3w4-h9c5-whmh (a `proxy` matcher
+    with query conditions), GHSA-ccxq-p9j9-rxm5 (Google font downloads at build).
+  - **What a fork checks:** Sunrise ships no Server Actions, no
+    `images.remotePatterns` and no custom `distDir`, and its one streaming `GET`
+    route is for admins only. If yours adds any of these, or renders links
+    people type in, you were exposed until you upgrade. The crafted-image crash
+    can also come from an agent: `upload_to_storage` can put a TIFF on your own
+    origin. Its `allowedContentTypes` setting checks only the type the agent
+    states, not the file, so it is no protection: upgrading is the fix.
+- **Four of the seven open Dependabot alerts are cleared, and the open
+  Dependabot PRs are taken, except `jsdom` and `stripe`** (t-1275).
+  - **Cleared:** `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877, high), `semver` 7.8.6
+    and 6.3.2, `minimatch` 11.0.23, and `mysql2` (GHSA-f763-mv98-7rv9, high).
+    `prisma` 7.10.1 pins `mysql2` to exactly 3.24.4, so a new `overrides` entry,
+    `prisma` → `mysql2: "^3.25.0"`, moves it; its `overrideReasons` entry says
+    when it can go. If your fork has its own `overrides` block, keep this entry
+    when you merge.
+  - **Still listed, and not reachable in Sunrise:** `parse5`
+    (GHSA-wp8c-jm64-5g84, high) throws on two lone low surrogates in a string.
+    The HTML and EPUB parsers decode uploads as UTF-8, which cannot produce one.
+    `domutils` (GHSA-67qx-9g9r-35qr, high, and GHSA-qx47-vpjg-465w) is in feed
+    parsing and `find()`, which rendering an email never calls. Both fixes are
+    ESM-only. **What a fork checks:** whether your own code passes `jsdom` a
+    string that did not come from UTF-8 bytes, or calls `domutils` or
+    `htmlparser2` itself.
+  - `jsdom` stays at 26. The reason in `.github/dependabot.yml` is corrected:
+    newer versions fail where Node does not allow `require()` of an ES module,
+    which CI and a local production build do not show.
+  - `better-auth` and the exact `@better-auth/core` pin both move to 1.7.32.
+    `stripe` stays at 23.1.0 and is now left out of Dependabot's version updates
+    (t-1195), because each release accepts only its own Stripe API version.
+  - `@hookform/resolvers` moves to 7.0.29. Since 7.0.27 it returns a form's
+    errors sorted by the length of the field's name, not in the form's order.
+    **What a fork checks:** any form of yours that lists its blocked fields from
+    `Object.keys(errors)`. `<SaveError>` is unaffected, as it focuses in page
+    order.
+  - `cron-parser` moves to 5.12.0, which rejects some day and month names that
+    5.10.6 let through, such as `MON/FRI`, `*/JAN` or `SUN6`. A saved schedule
+    using one runs once more and then stops; the tick now logs an error naming
+    it, and a `PATCH` that would leave it enabled answers `400`. The admin form
+    never accepted names, but the API does. **What a fork checks:** before
+    upgrading, run this and rewrite what it finds with commas or numbers. It
+    also lists a few that are fine, such as `MONL` and `@daily`.
+
+    ```sql
+    SELECT id, name, "cronExpression" FROM ai_workflow_schedule
+    WHERE "cronExpression" ~* '/[a-z]|[0-9][a-z]{3}|[a-z]{3}[a-z0-9]';
+    ```
 
 ## [0.24.0] — 2026-12-05
 

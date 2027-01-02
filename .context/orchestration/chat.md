@@ -63,6 +63,8 @@ Everything is exported from `@/lib/orchestration/chat`:
 | `GuardKind` / `GuardMode` / `GuardFloors` / `GuardFloorRequest` / `GuardFloorContributor` | types    | Guard-floor seam types                                                                                                                                                    |
 | `registerGuardEventContributor`                                                           | function | Register a fork-owned fire-and-forget observer for an inline guard firing (see Guard-events seam)                                                                         |
 | `GuardEventContext` / `GuardEvent` / `GuardEventContributor`                              | types    | Guard-events seam types                                                                                                                                                   |
+| `registerToolNarrower`                                                                    | function | Register a fork-owned per-turn choice of which of an agent's tools a person is offered; narrow-only, fails closed (see Tool-narrowing seam)                               |
+| `ToolNarrowingRequest` / `ToolNarrower`                                                   | types    | Tool-narrowing seam types                                                                                                                                                 |
 | `findResumableConversation`                                                               | function | Resolve a surface's most-recent-active conversation by `(userId, agentId, contextType, contextId)` (see Resuming a surface conversation)                                  |
 | `ResumableConversationQuery`                                                              | type     | Input to `findResumableConversation`                                                                                                                                      |
 
@@ -588,6 +590,44 @@ export function initAppGuardFloorContributors(): void {
 
 Pairs with the [Guard-events seam](#guard-events-seam) below: a floor is a **pre-detection** input to how strictly a guard acts; an event is a **post-detection** observation that a guard fired.
 
+## Tool-narrowing seam
+
+Every person who chats with an agent is offered the tools the agent is bound to (`getCapabilityDefinitions(agent.id)`). `registerToolNarrower(key, narrower)` lets a fork take some of them away for some people on some turns, without building one agent per role — e.g. offer `issue_refund` only to people with a support role, or only on the billing page.
+
+A narrower receives a `ToolNarrowingRequest` — `agentId`, `agentSlug`, `userId` (plus `embedVisitorId` for an anonymous embed visitor, whose `userId` is then not a `User.id`), `conversationId`, `contextType`, `contextId`, `scope` (the consumer's `ChatRequest.scope`, a hint from the request body: fine to narrow on, never to widen on) and `offered`, the bound tool names — and returns the names to keep (it may be async). The org is the ambient tenant context.
+
+- **Narrow-only.** A returned name the agent does not bind is dropped, so a narrower cannot grant a tool. With several narrowers the turn is offered what all of them kept.
+- **The same list is offered and accepted.** The handler applies the narrowed list to the tool definitions sent to the model _and_ to `advertisedToolNames`, so a narrowed-out name the model emits anyway is refused as `tool_not_advertised`. Each capability's own access check still runs at dispatch.
+- **Fails closed.** A narrower that throws, rejects, takes longer than `TOOL_NARROWER_TIMEOUT_MS` (5 s; it runs before the first token) or returns anything but an array of strings leaves that turn with **no tools**, logged as an error. A throwing **init** is rolled back like every fork seam, but rolling back here would offer every tool to everyone, so the failure is remembered and every turn gets no tools until it is fixed. The chat still answers; it cannot call a tool. See [Fork Init Seams](../architecture/fork-init-seams.md).
+- **Tools only.** An agent's `responseFormat` is still decided on its bound tools, so a turn a narrower leaves with no tools does not switch to structured output.
+- An empty registry leaves the offered list unchanged (inert in vanilla Sunrise). The narrower runs once per turn, chained onto the capability read in the pre-token batch.
+
+```typescript
+// lib/app/tool-narrowers.ts — called once by the chat handler
+import { registerToolNarrower } from '@/lib/orchestration/chat';
+import { userHasRole } from '@/lib/app/roles'; // your own lookup
+
+export function initAppToolNarrowers(): void {
+  registerToolNarrower('support-only-refunds', async ({ userId, embedVisitorId, offered }) => {
+    if (embedVisitorId || !(await userHasRole(userId, 'support'))) {
+      return offered.filter((name) => name !== 'issue_refund');
+    }
+    return offered;
+  });
+}
+```
+
+### Workflows started from chat
+
+A workflow the chat starts with `run_workflow` is narrowed for the same person (t-1266). The turn hands `run_workflow` the person it was for, and the run saves it on `AiWorkflowExecution.toolNarrowing`, so it still applies after an approval pause and a resume. Then:
+
+- **Each `agent_call` step** (and each `orchestrator` delegation, which runs through it) asks the narrowers about its own agent's bound tools for that person. The request carries the chat turn's `userId`, `embedVisitorId`, `conversationId`, `contextType`, `contextId` and `scope`, the step's `agentId` / `agentSlug`, and `workflow: { slug, executionId, stepId }`, which is absent on a chat turn. Check `workflow` if your rule should differ inside a workflow. The narrowed list is both what the model is offered and what dispatch accepts, and a narrower that fails gives that step no tools, as on a chat turn.
+- **Each `tool_call` step** (a fixed tool the workflow's author chose) asks the narrowers about its one tool, as the agent whose `run_workflow` call started the run. If they drop it, the step fails with `tool_narrowed` and the tool does not run.
+- **A workflow started inside one** with `run_workflow` (from an `agent_call` or `tool_call` step) carries the same person on.
+- **A saved value that can't be read back** gives every step of the run no tools, logged as an error.
+
+A workflow started any other way is not narrowed: a schedule, a webhook or inbound trigger, an admin run, or an admin rerun of a run that chat started. The person who starts it is an operator, not the person in the chat. Other paths to a capability (MCP, an API key) are not narrowed either, so a rule that must hold everywhere belongs in the capability's own access check too.
+
 ## Guard-events seam
 
 The post-detection sibling of the guard-floor seam. When an inline guard **flags**, the handler calls `emitGuardEvent(...)` so a fork can OBSERVE the firing and react — notify, log, escalate — without editing the guard sites or changing detection. `registerGuardEventContributor(key, contributor)` registers the observer.
@@ -692,17 +732,17 @@ In all modes, unflagged input proceeds normally. The mode is read from the cache
 
 Every terminal `error` event carries one of these stable `code` values:
 
-| Code                     | Source                                                            | Meaning                                                                                                                  |
-| ------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `agent_not_found`        | `loadAgent` — no active `AiAgent` with that slug                  | Resolve the slug or activate the agent                                                                                   |
-| `conversation_not_found` | Supplied `conversationId` doesn't match userId/agentId/isActive   | Caller sent a stale or cross-user conversation id                                                                        |
-| `budget_exceeded`        | `checkBudget` returns `withinBudget: false` (initial or mid-loop) | Agent has spent more than `monthlyBudgetUsd` this calendar month                                                         |
-| `org_budget_exceeded`    | Same, with `orgCapExceeded: true`                                 | The agent's org has spent its `Org.settings.quotas.monthlyBudgetUsd` this calendar month                                 |
-| `global_budget_exceeded` | Same, with `globalCapExceeded: true` (checked first)              | Every org together has spent the install's `globalMonthlyBudgetUsd` this calendar month                                  |
-| `output_blocked`         | Output guard in `block` mode flagged the response                 | Admin has configured strict output filtering — response rejected by content policy                                       |
-| `tool_loop_cap`          | Tool loop exhausted `MAX_TOOL_ITERATIONS`                         | A confused model or broken capability is spinning                                                                        |
-| `input_blocked`          | Input guard in `block` mode flagged the message                   | Admin has configured strict input filtering — message rejected by security policy                                        |
-| `internal_error`         | Any other thrown exception                                        | Provider failure, DB outage, etc. `message` is a **generic** sanitized string — the raw error is logged server-side only |
+| Code                     | Source                                                            | Meaning                                                                                                                                                                              |
+| ------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent_not_found`        | `loadAgent` — no active `AiAgent` with that slug                  | Resolve the slug or activate the agent                                                                                                                                               |
+| `conversation_not_found` | Supplied `conversationId` doesn't match userId/agentId/isActive   | Caller sent a stale or cross-user conversation id                                                                                                                                    |
+| `budget_exceeded`        | `checkBudget` returns `withinBudget: false` (initial or mid-loop) | Agent has spent more than `monthlyBudgetUsd` this calendar month                                                                                                                     |
+| `org_budget_exceeded`    | Same, with `orgCapExceeded: true`                                 | The agent's org has spent its `Org.settings.quotas.monthlyBudgetUsd` this calendar month                                                                                             |
+| `global_budget_exceeded` | Same, with `globalCapExceeded: true` (checked first)              | Every org together has spent the install's `globalMonthlyBudgetUsd` this calendar month                                                                                              |
+| `output_blocked`         | Output guard in `block` mode flagged the response                 | Admin has configured strict output filtering — response rejected by content policy                                                                                                   |
+| `tool_loop_cap`          | Tool loop exhausted `MAX_TOOL_ITERATIONS`                         | A confused model or broken capability is spinning                                                                                                                                    |
+| `input_blocked`          | Input guard in `block` mode flagged the message                   | Admin has configured strict input filtering — message rejected by security policy                                                                                                    |
+| `internal_error`         | Any other thrown exception                                        | Provider failure, DB outage, etc. `message` is a **generic** sanitized string — the raw error is logged server-side only. A crash also carries `reference`, the code on its log line |
 
 **A reached budget does not stop a local model.** When the agent's primary provider is local, the three budget codes are held rather than emitted: the turn answers on the local provider. `run()` wraps the turn in `withPaidCallHold`, and the handler sets the hold, so the provider manager's spend gate refuses every paid call the turn would make (a fallback, a failover mid-stream, the summarizer, embeddings, a tool) with the held code. Failover passes over a refused paid candidate without a `provider_retry` warning. If nothing local is left, the turn ends on the code with a `content_reset`, an error marker and the `budget_exceeded` webhook, as a refusal before the turn would. In the other direction, a paid primary the org or global cap refuses part way through fails over to a local fallback, and no circuit breaker hears of it. The org and global caps are enforced by the same gate on every paid call, chat or not; see [LLM providers → The spend gate](./llm-providers.md#the-spend-gate).
 
@@ -770,13 +810,13 @@ The catch-all `internal_error` event **no longer forwards `err.message`**. Befor
 ```typescript
 // Do NOT forward raw err.message — it can leak Prisma internals,
 // provider SDK details, and internal hostnames to the client. The
-// detailed error has already been logged via logger.error above.
-yield errorEvent('internal_error', 'An unexpected error occurred');
+// detailed error has already been logged above, under the reference.
+yield errorEvent('internal_error', 'An unexpected error occurred', reference);
 ```
 
-Detailed errors are logged server-side via `logger.error` immediately before the yield (`streaming-handler.ts` — search for the catch-all around the end of `run()`). That's the only place to debug a specific `internal_error` — the client gets the generic string, the server gets the full error context.
+Detailed errors are logged server-side by `recordFailure()` immediately before the yield (`streaming-handler.ts` — search for the catch-all around the end of `run()`). The event's `reference` is on that log line, so a client that shows it gives support something to search for ([Error References](../errors/error-references.md)). Sunrise's own chat screens do not show it yet.
 
-The SSE bridge in `lib/api/sse.ts` has a second sanitization layer for the pathological case where the iterator itself throws (rather than yielding a domain `error` event): it emits a generic `{ code: 'stream_error', message: 'Stream terminated unexpectedly' }` frame and closes. Belt and braces — neither layer ever leaks raw error text.
+The SSE bridge in `lib/api/sse.ts` has a second sanitization layer for the pathological case where the iterator itself throws (rather than yielding a domain `error` event): it emits a generic `{ code: 'stream_error', message: 'Stream terminated unexpectedly', reference }` frame and closes. Belt and braces — neither layer ever leaks raw error text.
 
 Typed domain errors (`ChatError` — `agent_not_found`, `conversation_not_found`, `budget_exceeded`, `tool_loop_cap`) still pass through with their original stable codes and messages because they're yielded as events, not thrown.
 

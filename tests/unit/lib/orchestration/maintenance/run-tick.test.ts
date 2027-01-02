@@ -48,7 +48,10 @@ import { getTenantContext, runAsOrg } from '@/lib/tenancy/context';
 import { processDueSchedules, getNextScheduleRunAt } from '@/lib/orchestration/scheduling';
 import { runDuePlatformJobs } from '@/lib/orchestration/maintenance/platform-jobs';
 import { runDueAppJobs, getAppJobsMinIntervalMs } from '@/lib/orchestration/maintenance/app-jobs';
-import { __resetIdleGateForTests } from '@/lib/orchestration/maintenance/idle-gate';
+import {
+  __resetIdleGateForTests,
+  noteMaintenanceWork,
+} from '@/lib/orchestration/maintenance/idle-gate';
 import {
   runMaintenanceTick,
   __test_setTickRunning,
@@ -222,6 +225,38 @@ describe('runMaintenanceTick — the idle-gate horizon', () => {
     );
     const next = await runMaintenanceTick();
     expect(next.skipped).toBe(false);
+  });
+
+  it.each([
+    [
+      'the jobs run',
+      () =>
+        vi.mocked(runDuePlatformJobs).mockImplementationOnce(async () => {
+          noteMaintenanceWork('embedding-switch-started');
+          return { summary: {}, foundWork: false };
+        }),
+    ],
+    [
+      'the horizon is read',
+      () =>
+        vi.mocked(getNextScheduleRunAt).mockImplementationOnce(async () => {
+          noteMaintenanceWork('embedding-switch-started');
+          return null;
+        }),
+    ],
+  ])('does not arm over work a request noted while %s (t-1281)', async (_, arrange) => {
+    // Earlier work must not count against this sweep, only work during it.
+    noteMaintenanceWork('before the sweep');
+    arrange();
+
+    await runMaintenanceTick();
+    await backgroundChainDone();
+    vi.mocked(logger.info).mockClear();
+
+    // The next tick sweeps; it finds nothing and nothing new is noted, so it arms.
+    expect((await runMaintenanceTick()).skipped).toBe(false);
+    await backgroundChainDone();
+    expect(await runMaintenanceTick()).toMatchObject({ skipped: true, reason: 'idle' });
   });
 
   it('treats a rejecting platform registry as work, so the gate stays disarmed', async () => {

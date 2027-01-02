@@ -37,9 +37,14 @@
  *
  * ## Per-process, and why it is not persisted
  *
- * State is in this process's memory. Persisting a `lastTickAt` would cost
- * exactly the query per tick that the gate exists to remove — and a
- * DB-backed "should I skip?" switch is self-defeating for the same reason.
+ * State is in this process's memory, on `globalThis`: under `next dev` the
+ * ticker in `instrumentation.ts` and the route handlers load separate copies of
+ * this module, and with a module variable a route's `noteMaintenanceWork()`
+ * disarmed a copy the ticker never read (t-1281).
+ *
+ * Persisting a `lastTickAt` would cost exactly the query per tick that the gate
+ * exists to remove — and a DB-backed "should I skip?" switch is self-defeating
+ * for the same reason.
  *
  * Consequences, all bounded by the cap: each instance keeps its own gate, and a
  * fresh instance starts **disarmed**, so a cold start always sweeps. Multi-instance
@@ -57,11 +62,16 @@ import { logger } from '@/lib/logging';
 /** Default ceiling on how long the gate may skip before re-verifying. */
 export const DEFAULT_MAX_SKIP_MS = 30 * 60 * 1000;
 
+const globalForIdleGate = globalThis as unknown as {
+  sunriseIdleGate?: { skipUntilMs: number; workNoted: number };
+};
+
 /**
- * Epoch ms before which ticks are skipped. `0` means disarmed — the next tick
- * does a full sweep.
+ * `skipUntilMs`: epoch ms before which ticks are skipped. `0` means disarmed —
+ * the next tick does a full sweep. `workNoted`: how many times work was noted,
+ * so a sweep can tell that some arrived while it ran.
  */
-let skipUntilMs = 0;
+const gate = (globalForIdleGate.sunriseIdleGate ??= { skipUntilMs: 0, workNoted: 0 });
 
 /**
  * Resolved per call rather than at module load: `parseInt` at import time would
@@ -85,12 +95,12 @@ function getMaxSkipMs(): number {
 
 /** True when this tick can return without touching the database. */
 export function shouldSkipIdleTick(now: number = Date.now()): boolean {
-  return now < skipUntilMs;
+  return now < gate.skipUntilMs;
 }
 
 /** Epoch ms of the next sweep, or `0` when the gate is disarmed. Observability only. */
 export function idleGateResumesAt(): number {
-  return skipUntilMs;
+  return gate.skipUntilMs;
 }
 
 export interface ArmIdleGateInput {
@@ -115,7 +125,7 @@ export interface ArmIdleGateInput {
 export function armIdleGate({ now, nextWorkAtMs }: ArmIdleGateInput): number {
   const maxSkipMs = getMaxSkipMs();
   if (maxSkipMs === 0) {
-    skipUntilMs = 0;
+    gate.skipUntilMs = 0;
     return 0;
   }
 
@@ -124,8 +134,8 @@ export function armIdleGate({ now, nextWorkAtMs }: ArmIdleGateInput): number {
   // Work already due (a horizon in the past) must not arm the gate at all,
   // otherwise `shouldSkipIdleTick` would still be false but the stored value
   // would be misleading in the logs.
-  skipUntilMs = resolved > now ? resolved : 0;
-  return skipUntilMs;
+  gate.skipUntilMs = resolved > now ? resolved : 0;
+  return gate.skipUntilMs;
 }
 
 /**
@@ -133,17 +143,28 @@ export function armIdleGate({ now, nextWorkAtMs }: ArmIdleGateInput): number {
  *
  * Call from any request path that creates work only the tick will pick up: a
  * queued evaluation run, a delivery with a `nextRetryAt`, a new or edited
- * schedule, a `pending` execution from a trigger. Cheap by construction (one
- * in-memory write), so calling it on a path that turns out not to need it costs
- * a single unnecessary sweep, while missing one costs up to the cap.
+ * schedule, a `pending` execution from a trigger, an embedding switch started
+ * or cut over. Cheap by construction (one in-memory write), so calling it on a
+ * path that turns out not to need it costs a single unnecessary sweep, while
+ * missing one costs up to the cap.
  */
 export function noteMaintenanceWork(source?: string): void {
-  if (skipUntilMs === 0) return;
+  gate.workNoted += 1;
+  if (gate.skipUntilMs === 0) return;
   logger.debug('Maintenance idle gate disarmed', { source });
-  skipUntilMs = 0;
+  gate.skipUntilMs = 0;
+}
+
+/**
+ * How many times work has been noted in this process. A sweep reads it as it
+ * starts and must not arm the gate if it has moved: the work may have been
+ * written after the sweep looked for it (t-1281).
+ */
+export function maintenanceWorkNoted(): number {
+  return gate.workNoted;
 }
 
 /** Test-only: return the gate to its cold-start (disarmed) state. */
 export function __resetIdleGateForTests(): void {
-  skipUntilMs = 0;
+  gate.skipUntilMs = 0;
 }

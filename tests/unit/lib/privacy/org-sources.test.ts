@@ -545,6 +545,9 @@ describe('org-data source manifest', () => {
       OrgPricingTerm: 'bps',
       // Likewise the markup a charge was priced at (§144 t-1216).
       BillingLedgerEntry: 'markupBps',
+      // Likewise the request id of a failure, which finds lines in the server's
+      // log and is for platform staff only (t-1269).
+      OrgProblem: 'requestId',
     };
     const MAPPED_SOURCES = new Set(['AiEventHook']);
     const lowerFirst = (name: string) => name[0].toLowerCase() + name.slice(1);

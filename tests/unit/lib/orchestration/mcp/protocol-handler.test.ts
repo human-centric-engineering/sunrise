@@ -546,7 +546,7 @@ describe('handleMcpRequest', () => {
       await handleMcpRequest(req, { auth: scopedAuth, protocolVersion, serverState, rateLimiter });
 
       // discovery must match dispatch — the list is filtered for the bound agent
-      expect(listMcpTools).toHaveBeenCalledWith('agent-42');
+      expect(listMcpTools).toHaveBeenCalledWith('agent-42', scopedAuth.scopes);
     });
 
     it('passes null to listMcpTools for an unscoped key (full global list)', async () => {
@@ -561,7 +561,7 @@ describe('handleMcpRequest', () => {
         rateLimiter,
       });
 
-      expect(listMcpTools).toHaveBeenCalledWith(null);
+      expect(listMcpTools).toHaveBeenCalledWith(null, unscopedAuth.scopes);
     });
 
     it('wraps inputSchema with type: object', async () => {
@@ -697,9 +697,64 @@ describe('handleMcpRequest', () => {
         {
           userId: 'user-1',
           scopedAgentId: null,
+          scopes: auth.scopes,
         },
         expect.any(Function)
       );
+    });
+
+    describe("a tool's own limit for each key (t-1278)", () => {
+      // The real limiter: what is under test is what it is asked to count.
+      const limitOf = (limits: Record<string, number | null>) =>
+        vi.mocked(callMcpTool).mockImplementation(async (name, _args, _caller, onResolved) => {
+          onResolved?.(name, limits[name] ?? null);
+          return { content: [{ type: 'text', text: 'ran' }] };
+        });
+      const callAs = (limiter: McpRateLimiter, apiKeyId: string, name: string) =>
+        handleMcpRequest(makeRequest({ method: 'tools/call', params: { name, arguments: {} } }), {
+          auth: makeAuth({ apiKeyId }),
+          protocolVersion,
+          serverState,
+          rateLimiter: limiter,
+        });
+      const realLimiter = async () => {
+        const { McpRateLimiter: Real } = await vi.importActual<
+          typeof import('@/lib/orchestration/mcp/rate-limiter')
+        >('@/lib/orchestration/mcp/rate-limiter');
+        return new Real();
+      };
+      afterEach(() => {
+        vi.mocked(callMcpTool).mockReset();
+      });
+
+      it('refuses the call past it, and records which tool was limited', async () => {
+        limitOf({ search_kb: 2 });
+        const limiter = await realLimiter();
+
+        expect((await callAs(limiter, 'key-1', 'search_kb'))?.error).toBeUndefined();
+        expect((await callAs(limiter, 'key-1', 'search_kb'))?.error).toBeUndefined();
+        const third = await callAs(limiter, 'key-1', 'search_kb');
+
+        expect(third?.result).toBeUndefined();
+        expect(third?.error?.code).toBe(JsonRpcErrorCode.RATE_LIMITED);
+        const { logMcpAudit } = await import('@/lib/orchestration/mcp/audit-logger');
+        expect(vi.mocked(logMcpAudit).mock.calls.at(-1)?.[0]).toMatchObject({
+          responseCode: 'rate_limited',
+          toolSlug: 'search_kb',
+        });
+      });
+
+      it('leaves other keys, other tools and tools with no limit alone', async () => {
+        limitOf({ search_kb: 1, send_mail: 1 });
+        const limiter = await realLimiter();
+        await callAs(limiter, 'key-1', 'search_kb');
+        expect((await callAs(limiter, 'key-1', 'search_kb'))?.error).toBeDefined();
+
+        expect((await callAs(limiter, 'key-2', 'search_kb'))?.error).toBeUndefined();
+        expect((await callAs(limiter, 'key-1', 'send_mail'))?.error).toBeUndefined();
+        expect((await callAs(limiter, 'key-1', 'no_limit'))?.error).toBeUndefined();
+        expect((await callAs(limiter, 'key-1', 'no_limit'))?.error).toBeUndefined();
+      });
     });
 
     describe('what the audit log keeps of the arguments (#1349)', () => {
@@ -715,7 +770,7 @@ describe('handleMcpRequest', () => {
       // callMcpTool reports the slug it ran, then answers (or throws).
       const runsAs = (slug: string, outcome: 'ok' | 'throws' = 'ok') =>
         vi.mocked(callMcpTool).mockImplementation(async (_name, _args, _caller, onResolved) => {
-          onResolved?.(slug);
+          onResolved?.(slug, null);
           if (outcome === 'throws') throw new Error('boom');
           return { content: [{ type: 'text', text: 'ok' }] };
         });
@@ -866,6 +921,7 @@ describe('handleMcpRequest', () => {
         {
           userId: 'user-1',
           scopedAgentId: 'agent-scoped',
+          scopes: auth.scopes,
         },
         expect.any(Function)
       );
@@ -889,6 +945,7 @@ describe('handleMcpRequest', () => {
         {
           userId: 'user-1',
           scopedAgentId: null,
+          scopes: auth.scopes,
           scope: { projectId: 'proj-42' },
         },
         expect.any(Function)

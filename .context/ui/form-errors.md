@@ -62,6 +62,9 @@ that shows a count itself uses
    first can't be found or take focus, the error box itself takes focus.
 5. **Nothing the server said is lost.** A path the form has no field for joins
    the summary text instead.
+   A server failure (a 5xx) also shows its reference under the message, for the
+   person to quote. `readSaveError()` takes it from the `APIClientError`; a form
+   does nothing. See [Error References](../errors/error-references.md).
 6. **No toast.** The app has no toast system, and the stale notice needs room
    for its explanation and its Reload and Copy buttons.
 7. **The form validates, not the browser.** Every `<form>` sets `noValidate`.

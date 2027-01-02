@@ -165,10 +165,10 @@ Deletion leans on Postgres referential actions (`prisma.user.delete` triggers
 them atomically and unbypassably). Relations to `User` fall into two policies —
 see the `account_deletion_erasure_cascade` migration for the full per-table list.
 
-| Policy                            | `onDelete` | What                                                                                                                                                                                                                                             |
-| --------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Personal data → erased**        | `Cascade`  | Sessions, accounts, conversations (+messages, embeddings, shares), workflow executions (+steps), user memory, evaluation sessions, API keys                                                                                                      |
-| **Org config + audit → retained** | `SetNull`  | Agents, profiles, versions, invite/embed tokens, workflows (+versions, schedules, triggers), event hooks, webhook subscriptions (t-782), knowledge documents, provider configs/models, experiments, admin audit log, MCP prompts/keys, cost logs |
+| Policy                            | `onDelete` | What                                                                                                                                                                                                                                                                  |
+| --------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Personal data → erased**        | `Cascade`  | Sessions, accounts, conversations (+messages, embeddings, shares), workflow executions (+steps), user memory, evaluation sessions, API keys                                                                                                                           |
+| **Org config + audit → retained** | `SetNull`  | Agents, profiles, versions, invite/embed tokens, workflows (+versions, schedules, triggers), event hooks, webhook subscriptions (t-782), knowledge documents, provider configs/models, experiments, admin audit log, MCP prompts/keys, cost logs, problem log entries |
 
 **Why retain a cost log?** Different reason from the config rows beside it, and
 worth stating separately: a cost row is a **billing record**. Cascading it would

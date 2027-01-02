@@ -14,9 +14,17 @@ vi.mock('@/lib/logging', () => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
 
+vi.mock('@/lib/auth/admin-page-viewer', () => ({
+  requestAdministersPlatform: vi.fn(() => Promise.resolve(false)),
+}));
+
 vi.mock('@/components/admin/orchestration/mcp/mcp-keys-list', () => ({
-  McpKeysList: ({ initialKeys }: { initialKeys: unknown[] }) => (
-    <div data-testid="mcp-keys-list" data-count={initialKeys.length} />
+  McpKeysList: (props: { initialKeys: unknown[]; canSetCustomScopes: boolean }) => (
+    <div
+      data-testid="mcp-keys-list"
+      data-count={props.initialKeys.length}
+      data-custom-scopes={String(props.canSetCustomScopes)}
+    />
   ),
 }));
 
@@ -45,6 +53,7 @@ vi.mock('next/link', () => ({
 }));
 
 import McpKeysPage, { metadata } from '@/app/admin/orchestration/mcp/keys/page';
+import { requestAdministersPlatform } from '@/lib/auth/admin-page-viewer';
 import { serverFetch } from '@/lib/api/server-fetch';
 import { ServerLoadError } from '@/lib/api/server-load';
 import { apiFailure, apiSuccess } from '@/tests/helpers/api';
@@ -94,6 +103,18 @@ describe('McpKeysPage', () => {
 
     const list = screen.getByTestId('mcp-keys-list');
     expect(list).toHaveAttribute('data-count', '2');
+  });
+
+  it.each([true, false])('offers custom scopes only to a platform admin (%s)', async (platform) => {
+    vi.mocked(requestAdministersPlatform).mockResolvedValueOnce(platform);
+    vi.mocked(serverFetch).mockResolvedValue(apiSuccess([]));
+
+    render(await McpKeysPage());
+
+    expect(screen.getByTestId('mcp-keys-list')).toHaveAttribute(
+      'data-custom-scopes',
+      String(platform)
+    );
   });
 
   // 4. A genuinely empty list is still an empty list

@@ -20,6 +20,7 @@ import { prisma } from '@/lib/db/client';
 import { errorResponse, successResponse } from '@/lib/api/responses';
 import { NotFoundError, ValidationError } from '@/lib/api/errors';
 import { getRouteLogger } from '@/lib/api/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { getProvider } from '@/lib/orchestration/llm/provider-manager';
 import { hasProviderCredential } from '@/lib/orchestration/llm/provider-credentials';
 import { inferCapability } from '@/lib/orchestration/llm/capability-inference';
@@ -144,11 +145,14 @@ export const GET = withAdminAuth<{ id: string }>(async (request, _session, { par
     // Raw SDK error is deliberately withheld from the client — in a
     // blind-SSRF context it would act as an exfiltration oracle about
     // the baseUrl target. Log it server-side, return a generic message.
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn('Provider listModels failed', { providerId: id, slug: row.slug, error: message });
+    const reference = recordFailure('Provider listModels failed', err, {
+      log,
+      meta: { providerId: id, slug: row.slug },
+    });
     return errorResponse(`Provider "${row.slug}" is unavailable`, {
       code: 'PROVIDER_UNAVAILABLE',
       status: 503,
+      reference,
     });
   }
 });

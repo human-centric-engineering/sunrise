@@ -4,6 +4,8 @@ The conversation provenance bundle persists capability call arguments and result
 
 This is a write-time redaction architecture: each capability declares whether it handles PII, and PII-handling capabilities provide an explicit `redactProvenance()` method that returns what's safe to persist. The LLM still sees the un-redacted values (it needs them to do its job); only the durable audit record uses the redacted form.
 
+`redactProvenance()` covers the audit row only. The saved chat conversation and the evaluation log keep their own copy of each tool result; a capability chooses that copy with `storedResult()` (see [The saved conversation's copy](#the-saved-conversations-copy-storedresult) below).
+
 ## The contract
 
 Two members on `BaseCapability` (`lib/orchestration/capabilities/base-capability.ts`):
@@ -123,6 +125,26 @@ If your capability handles PII in any of:
 4. Add a unit test in `tests/unit/lib/orchestration/capabilities/built-in/` asserting (a) `processesPii === true`, (b) PII fields are redacted, (c) structural fields pass through.
 
 The registry will catch a missing override at startup. The test will catch an over-redacted override that loses audit value.
+
+## The saved conversation's copy: `storedResult()`
+
+The chat handler keeps a copy of every tool result in two more places: the tool message (`AiMessage.content` and `metadata.result`) and, for an evaluation session, the `capability_result` row of the evaluation log. Later turns rebuild their history from the tool message. By default that copy is the full result, so a tool that returns other people's details (a lookup of a customer, a colleague's record) leaves them in the asker's conversation, where erasing those people does not reach.
+
+A capability that should not leave its full result there overrides `storedResult()`:
+
+```typescript
+storedResult(args: TArgs, result: CapabilityResult<TData>): unknown {
+  if (!result.success) return result;
+  return { success: true, data: { id: result.data.id, email: maskEmail(result.data.email) } };
+}
+```
+
+- **What uses it:** every tool-row save and every `capability_result` evaluation-log write, on the single-call and parallel paths, including a refused call and an execution error. `args` are as the model sent them and may not have passed validation, and `result` can be a refusal.
+- **What still gets the full result:** the model, within the turn; the `capability_result` / `capability_results` stream events; the trace. A later turn's model sees only the stored form, so keep what it needs to carry on the conversation (an id, a status).
+- **Default:** the result unchanged. A capability that does not override it is stored exactly as before.
+- **If it throws:** the handler stores `{ success, data: '<redacted: stored-result-failed>' }` and logs an error, never the full result.
+
+`storedResult()` is independent of `processesPii` and is not enforced at registration. Decide per capability: a result the person asking may keep (their own order) needs no override.
 
 ## What redaction does not cover
 

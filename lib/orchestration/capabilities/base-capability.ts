@@ -128,6 +128,33 @@ export abstract class BaseCapability<TArgs = unknown, TData = unknown> {
     };
   }
 
+  /**
+   * The copy of a result that a chat conversation keeps. The chat handler
+   * stores what this returns, not the live result, on the tool message
+   * (`AiMessage.content` and `metadata.result`) and in the evaluation log. Later
+   * turns rebuild their history from the stored message, so they see this form
+   * too.
+   *
+   * Within the turn the model still gets the full result, and so do the
+   * `capability_result` event and the trace. Override this when a result
+   * carries personal data the model needs now but the saved conversation should
+   * not keep: other people's details a lookup returned, for example.
+   * `redactProvenance()` covers only the audit row; this covers the rest.
+   *
+   * Default: the result, unchanged, so a capability that does not override it
+   * is stored exactly as before.
+   *
+   * `args` are the arguments as the model sent them, which may not have passed
+   * {@link validate} (the call can have been refused before dispatch), and
+   * `result` is any result the handler is about to store for this tool: a
+   * refusal or an execution error included, not only what `execute()`
+   * returned. Return something JSON can serialise. If this throws, the handler
+   * stores a placeholder with no data instead of the full result.
+   */
+  storedResult(_args: TArgs, result: CapabilityResult<TData>): unknown {
+    return result;
+  }
+
   protected success<T extends TData>(
     data: T,
     opts?: { skipFollowup?: boolean }

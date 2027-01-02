@@ -50,4 +50,13 @@ describe('robots', () => {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
     expect(robots().sitemap).toBe('http://localhost:3000/sitemap.xml');
   });
+
+  it.each(['https://app.example/', 'https://app.example///'])(
+    'points at the sitemap with one slash when the app URL is %s',
+    async (configured) => {
+      vi.stubEnv('NEXT_PUBLIC_APP_URL', configured);
+      const { default: robots } = await import('@/app/robots');
+      expect(robots().sitemap).toBe('https://app.example/sitemap.xml');
+    }
+  );
 });

@@ -918,8 +918,10 @@ describe('POST /api/auth/accept-invite', () => {
       // Assert
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to accept invitation',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
+      expect(mockLogger.error).toHaveBeenCalledOnce();
     });
   });
 

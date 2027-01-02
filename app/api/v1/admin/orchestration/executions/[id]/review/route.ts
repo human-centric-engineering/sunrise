@@ -38,6 +38,7 @@ import { prisma } from '@/lib/db/client';
 import { errorResponse, successResponse } from '@/lib/api/responses';
 import { ConflictError, NotFoundError, ValidationError } from '@/lib/api/errors';
 import { getRouteLogger } from '@/lib/api/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { cuidSchema } from '@/lib/validations/common';
 import {
   adminCanViewExecution,
@@ -307,12 +308,17 @@ export const POST = withAdminAuth<{ id: string }>(
             { code: 'provider_not_permitted', status: 403 }
           );
         }
-        log.error('Retroactive review judge call ran outside an org scope', { executionId: id });
+        const reference = recordFailure(
+          'Retroactive review judge call ran outside an org scope',
+          err,
+          { log, meta: { executionId: id } }
+        );
         return errorResponse(
           'The review could not run: the judge call had no organisation scope.',
           {
             code: 'tenant_scope_missing',
             status: 500,
+            reference,
           }
         );
       }

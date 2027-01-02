@@ -39,8 +39,10 @@ import {
   listValidApiKeyScopes,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys';
+import { holdsCoreScope } from '@/lib/auth/api-key-scopes';
 import { isPlatformAdmin } from '@/lib/auth/roles';
 import { logger } from '@/lib/logging';
+import { runInRequestScope, setRequestOrg, setRequestUser } from '@/lib/logging/request-scope';
 import { loggablePath } from '@/lib/logging/redact-path';
 import {
   canAdminister,
@@ -136,7 +138,7 @@ export interface AuthSession {
  * `administersEverything()` branches on `credential` and `scopes`: an
  * `api-key` principal is judged by `hasScope(scopes, 'admin')` together with
  * its owner's platform role (#746), a `session` principal by the role alone.
- * `withAuth` accepts a key of any scope, so assuming `credential: 'session'`
+ * `withAuth` accepts a key of any core scope, so assuming `credential: 'session'`
  * means a `chat`-scoped key held by a user whose role is `ADMIN` is judged by
  * the role — `subjectScope` answers `{}` (every subject) where it should
  * answer `{ userId }`. That is the credential
@@ -334,10 +336,10 @@ export interface WithAuthOptions<TParams = Record<string, string>> {
    * is the full user, and scopes exist to make a *credential* narrower than the
    * user it belongs to.
    *
-   * Without this, `withAuth` accepted a key of any scope, so a key minted for
-   * one narrow job also reached every other authenticated route as its owner
-   * (#542). A wider scope list without this option would just be labels: the
-   * two together are what make a scope mean something.
+   * Without this, `withAuth` accepts a key holding any **core** scope, and
+   * refuses one holding only scopes a fork added: that key was minted for a
+   * narrow job, so it reaches only the routes that name its scope (#542, #1255).
+   * A fork route meant for such a key must therefore declare the scope.
    *
    * Opt-in per route. Core routes deliberately do NOT set it yet — adding a
    * requirement to a shipped endpoint would revoke access from keys that work
@@ -868,7 +870,7 @@ function warnOnContradictoryOwnership(
  * - Retrieves the session from better-auth
  * - Throws UnauthorizedError (401) if no session
  * - Throws ForbiddenError (403) if `options.scope` is set and an API-key
- *   caller lacks it
+ *   caller lacks it, or if it is not set and the key holds no core scope
  * - Asks the authorization policy `canRead(principal, target)`, where the target
  *   comes from `options.resource` — or `{ kind: 'nothing' }` when the route
  *   named none, which the default policy allows. Every core route but
@@ -912,7 +914,7 @@ export function withAuth(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (...args: any[]) => Response | Promise<Response>,
   options?: WithAuthOptions
-) {
+): GuardedRoute {
   // Opening `ApiKeyScope` to `CoreApiKeyScope | (string & {})` is what lets a
   // fork name its own scope — and it also means `{ scope: 'knowlege' }`
   // type-checks. No user can ever hold a scope nothing declared, so the route
@@ -940,8 +942,7 @@ export function withAuth(
   // One per route, because this factory runs once per route module.
   const ownershipReportState: OwnershipReportState = { reported: false };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return async (...args: any[]): Promise<Response> => {
+  const guarded: GuardedRoute = async (...args) => {
     // Declared outside the try so the catch can log inside the org the
     // request entered (§108 t-714): `handleAPIError` runs in that catch, and a
     // 500 logged outside the scope is stamped with no org, which at `multi`
@@ -955,8 +956,9 @@ export function withAuth(
       // API-key fallback (Phase 4): if a valid `Authorization: Bearer sk_...`
       // header resolves to an active key, treat its owner as the session.
       // The CI eval-gate flow uses this so headless callers don't need a
-      // browser cookie. Any scope is accepted unless the route asked for one
-      // via `options.scope`.
+      // browser cookie. Any core scope is accepted unless the route asked for
+      // one via `options.scope`; a key with only fork scopes needs the route to
+      // ask for one of them.
       const apiKey = await resolveApiKey(request as NextRequest);
       let session: AuthSession;
       let principal: AuthorizationPrincipal;
@@ -973,7 +975,11 @@ export function withAuth(
           // a 403 should not be a scope-enumeration oracle.
           throw new ForbiddenError(`API key scope '${options.scope}' required`);
         }
+        if (!options?.scope && !holdsCoreScope(apiKey.scopes)) {
+          throw new ForbiddenError("This API key's scopes do not cover this route");
+        }
         session = apiKey.session;
+        setRequestUser(session.user.id);
         const keyEntry = await enterApiKeyOrg({
           userId: session.user.id,
           scopes: apiKey.scopes,
@@ -1002,6 +1008,7 @@ export function withAuth(
           throw new UnauthorizedError();
         }
         session = cookieSession;
+        setRequestUser(session.user.id);
         entry = await sessionEntryFor(
           'withAuth',
           request as NextRequest,
@@ -1071,6 +1078,21 @@ export function withAuth(
       return await inTenantScope(entry, () => Promise.resolve(handleAPIError(error)));
     }
   };
+  return inRequestScope(guarded);
+}
+
+/** What both guards return, before their overloads say which arguments it takes. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type GuardedRoute = (...args: any[]) => Promise<Response>;
+
+/**
+ * Run a guarded route with its request id in scope, so a failure logged
+ * anywhere inside it, the guard's own catch and a stream's later events
+ * included, carries the id (`lib/logging/request-scope.ts`).
+ */
+function inRequestScope(guarded: GuardedRoute): GuardedRoute {
+  return (...args) =>
+    runInRequestScope(args[0] as NextRequest, () => guarded(...(args as unknown[])));
 }
 
 /** The `scope` the policy is asked with: the entered org, when there is one. */
@@ -1085,6 +1107,7 @@ function orgScope(entry: OrgEntry | null): { org?: string } {
  * which at `single` still resolves to the install org for whatever asks.
  */
 function inTenantScope<T>(entry: OrgEntry | null, fn: () => Promise<T>): Promise<T> {
+  if (entry) setRequestOrg(entry.orgId);
   return entry
     ? runAsOrg(entry.orgId, fn, {
         source: entry.source,
@@ -1330,14 +1353,13 @@ export function withAdminAuth(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (...args: any[]) => Response | Promise<Response>,
   options?: WithAdminAuthOptions
-) {
+): GuardedRoute {
   warnOnContradictoryOwnership('withAdminAuth', options);
 
   // One per route, because this factory runs once per route module.
   const ownershipReportState: OwnershipReportState = { reported: false };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return async (...args: any[]): Promise<Response> => {
+  const guarded: GuardedRoute = async (...args) => {
     // Declared outside the try so the catch can log inside the org the
     // request entered (§108 t-714): `handleAPIError` runs in that catch, and a
     // 500 logged outside the scope is stamped with no org, which at `multi`
@@ -1387,6 +1409,7 @@ export function withAdminAuth(
           throw new ForbiddenError('Admin access required');
         }
         session = apiKey.session;
+        setRequestUser(session.user.id);
         // An admin key is a platform credential: no org is entered (§106,
         // finding 13). `enterApiKeyOrg` answers null for it by the same rule.
         entry = null;
@@ -1401,6 +1424,7 @@ export function withAdminAuth(
           throw new UnauthorizedError();
         }
         session = cookieSession;
+        setRequestUser(session.user.id);
         entry = await sessionEntryFor('withAdminAuth', request as NextRequest, session, undefined);
         principal = principalOf(session, 'session', undefined, entry);
       }
@@ -1529,4 +1553,5 @@ export function withAdminAuth(
       return await inTenantScope(entry, () => Promise.resolve(handleAPIError(error)));
     }
   };
+  return inRequestScope(guarded);
 }

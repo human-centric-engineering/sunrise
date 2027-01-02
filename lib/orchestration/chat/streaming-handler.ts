@@ -25,6 +25,7 @@ import type { AiAgent, AiAgentProfile, AiConversation, AiMessage } from '@/types
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { keepRunningAfterResponse } from '@/lib/api/after-response';
+import { recordFailure } from '@/lib/errors/failure';
 import type {
   ChatEvent,
   Citation,
@@ -108,6 +109,7 @@ import { scanForInjection } from '@/lib/orchestration/chat/input-guard';
 import { scanCitations, scanOutput } from '@/lib/orchestration/chat/output-guard';
 import { capabilityDispatcher } from '@/lib/orchestration/capabilities/dispatcher';
 import type { CapabilityResult } from '@/lib/orchestration/capabilities/types';
+import { redactedString } from '@/lib/security/redact';
 import { extractCitations } from '@/lib/orchestration/chat/citations';
 import {
   fitToolCallTraces,
@@ -128,6 +130,7 @@ import {
   applyGuardFloor,
   type GuardFloors,
 } from '@/lib/orchestration/chat/guard-floor';
+import { narrowOfferedTools } from '@/lib/orchestration/chat/tool-narrowing';
 import { emitGuardEvent, type GuardEventContext } from '@/lib/orchestration/chat/guard-events';
 import { platformSlugWhere } from '@/lib/orchestration/agents/platform-agent-guard';
 import {
@@ -332,6 +335,45 @@ function defaultResultPreview(result: unknown): string {
     return json.length > 480 ? `${json.slice(0, 477)}...` : json;
   } catch {
     return '';
+  }
+}
+
+/**
+ * The copy of a tool result the conversation keeps: what the capability's
+ * `storedResult()` returns (t-1265). Used for every tool-row persist and every
+ * `capability_result` evaluation-log write. The model's tool message, the
+ * `capability_result` event and the trace keep the full result.
+ *
+ * No handler (a name the agent never bound, or a DB-only capability) → the
+ * result unchanged, as before. A hook that throws, or returns a value that does
+ * not serialise to JSON → a placeholder carrying the
+ * success flag and no data, never the full result: the capability declared a
+ * stored form because the full one must not be kept.
+ */
+function storedToolResult(slug: string, args: unknown, result: unknown): unknown {
+  const handler = capabilityDispatcher.getHandler(slug);
+  if (!handler) return result;
+  try {
+    const stored = handler.storedResult(args, result as CapabilityResult<unknown>);
+    // Every persist site stringifies the stored copy. A hook that returns
+    // `undefined`, a BigInt or a circular value would fail there, outside
+    // this guard, and end the turn — so prove it serialises here and keep
+    // the JSON round-trip, which is what the row will hold anyway.
+    const json: unknown = JSON.stringify(stored);
+    if (typeof json !== 'string') {
+      throw new Error('storedResult returned a value that does not serialise to JSON');
+    }
+    return JSON.parse(json) as unknown;
+  } catch (err) {
+    logger.error('storedResult failed — storing a placeholder instead of the result', {
+      capabilitySlug: slug,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    const success =
+      typeof result === 'object' && result !== null && 'success' in result
+        ? result.success === true
+        : false;
+    return { success, data: redactedString('stored-result-failed') };
   }
 }
 
@@ -1689,25 +1731,46 @@ export class StreamingChatHandler {
       // that way — moving a read that depends on the resolved prompt or the
       // built messages into this batch would be a real reordering, not a
       // scheduling change.
-      const [contextBlock, memoryRows, capabilityDefinitions] = await Promise.all([
-        request.contextType && request.contextId
-          ? buildContext(request.contextType, request.contextId, {
+      const [contextBlock, memoryRows, { boundToolCount, offered: capabilityDefinitions }] =
+        await Promise.all([
+          request.contextType && request.contextId
+            ? buildContext(request.contextType, request.contextId, {
+                userId: request.userId,
+              })
+            : Promise.resolve(null),
+          // Per-user-per-agent memories for context injection. An embed visitor
+          // has none (the `user-memory` capability refuses them), so the read
+          // is skipped rather than sent to find nothing.
+          isEmbedUserId(request.userId)
+            ? Promise.resolve([])
+            : prisma.aiUserMemory.findMany({
+                where: { userId: request.userId, agentId: agent.id },
+                orderBy: { updatedAt: 'desc' },
+                take: 50,
+                select: { id: true, key: true, value: true, updatedAt: true },
+              }),
+          // Tool-narrowing seam: a fork may take some of the agent's tools away
+          // for this person on this turn (never add one). Chained onto the read
+          // so the batch's cost stays the slowest of three. Empty registry →
+          // the same list back (inert in vanilla Sunrise); a narrower that fails
+          // → no tools (fails closed). The narrowed list is also what dispatch
+          // accepts — see `advertisedToolNames` below. `boundToolCount` is the
+          // count before narrowing, so a narrower changes the tools offered and
+          // nothing else (see `responseFormat` below).
+          getCapabilityDefinitions(agent.id).then(async (definitions) => ({
+            boundToolCount: definitions.length,
+            offered: await narrowOfferedTools(definitions, {
+              agentId: agent.id,
+              agentSlug: agent.slug,
               userId: request.userId,
-            })
-          : Promise.resolve(null),
-        // Per-user-per-agent memories for context injection. An embed visitor
-        // has none (the `user-memory` capability refuses them), so the read
-        // is skipped rather than sent to find nothing.
-        isEmbedUserId(request.userId)
-          ? Promise.resolve([])
-          : prisma.aiUserMemory.findMany({
-              where: { userId: request.userId, agentId: agent.id },
-              orderBy: { updatedAt: 'desc' },
-              take: 50,
-              select: { id: true, key: true, value: true, updatedAt: true },
+              ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
+              conversationId: conversation.id,
+              contextType: request.contextType,
+              contextId: request.contextId,
+              ...(request.scope ? { scope: request.scope } : {}),
             }),
-        getCapabilityDefinitions(agent.id),
-      ]);
+          })),
+        ]);
 
       // Resolve the context window for token-aware truncation.
       // Agent-level maxHistoryTokens overrides the model's context window.
@@ -1917,7 +1980,9 @@ export class StreamingChatHandler {
        * `toolDefinitions` is the set advertised to the model, built by
        * `getCapabilityDefinitions(agent.id)` from `AiAgentCapability` rows that
        * are explicitly enabled AND whose capability is active AND which the
-       * dispatcher holds. Dispatch, however, took the tool name straight off
+       * dispatcher holds. A fork's tool narrowers may then have taken some
+       * away for this person (`narrowOfferedTools`); what they took is refused
+       * here too. Dispatch, however, took the tool name straight off
        * the model's emitted call — so a name the agent was never granted still
        * reached `capabilityDispatcher.dispatch`, where a MISSING pivot row
        * synthesizes a default-ALLOW binding and executes it unrestricted.
@@ -2035,7 +2100,10 @@ export class StreamingChatHandler {
           ...(toolDefinitions.length > 0 ? { tools: toolDefinitions } : {}),
           // Only pin the forced tool on the first iteration — see forcedToolChoice above.
           ...(iteration === 1 && forcedToolChoice ? { toolChoice: forcedToolChoice } : {}),
-          ...(responseFormat && toolDefinitions.length === 0 ? { responseFormat } : {}),
+          // Decided on the agent's bound tools, not the narrowed list: an agent
+          // with tools never gets structured output, even on a turn a narrower
+          // left with none (it would answer in JSON where chat text is expected).
+          ...(responseFormat && boundToolCount === 0 ? { responseFormat } : {}),
           ...(request.signal ? { signal: request.signal } : {}),
         };
 
@@ -2947,6 +3015,18 @@ export class StreamingChatHandler {
           // dispatcher merges this under its own `slug`/`success` regardless
           // (#600).
           ...(request.costLogMetadata ? { costLogMetadata: request.costLogMetadata } : {}),
+          // The person this turn is for, so a workflow `run_workflow` starts is
+          // narrowed for them too (t-1266). Same fields the turn's own
+          // narrowing used above.
+          toolNarrowing: {
+            userId: request.userId,
+            ...(isEmbedUserId(request.userId) ? { embedVisitorId: request.userId } : {}),
+            conversationId: conversation.id,
+            ...(request.contextType !== undefined ? { contextType: request.contextType } : {}),
+            ...(request.contextId !== undefined ? { contextId: request.contextId } : {}),
+            ...(request.scope ? { scope: request.scope } : {}),
+            startedBy: { agentId: agent.id, agentSlug: agent.slug },
+          },
         };
 
         if (toolCallArray.length === 1) {
@@ -3012,15 +3092,16 @@ export class StreamingChatHandler {
                 message: refusal.message,
               },
             };
+            const storedUnavailable = storedToolResult(tc.name, tc.arguments, unavailableResult);
             await persistTurnRow({
               conversationId: conversation.id,
               role: 'tool',
-              content: JSON.stringify(unavailableResult),
+              content: JSON.stringify(storedUnavailable),
               capabilitySlug: tc.name,
               toolCallId: tc.id,
               metadata: {
                 toolCall: { id: tc.id, name: tc.name, arguments: tc.arguments },
-                result: unavailableResult,
+                result: storedUnavailable,
               },
             });
             // Mirror to evaluation log — record the call the LLM tried to make
@@ -3039,7 +3120,7 @@ export class StreamingChatHandler {
               userId: request.userId,
               eventType: 'capability_result',
               capabilitySlug: tc.name,
-              outputData: unavailableResult,
+              outputData: storedUnavailable,
             });
             messages = [
               ...messages,
@@ -3121,15 +3202,18 @@ export class StreamingChatHandler {
             ...(request.includeTrace ? { trace: singleTrace } : {}),
           };
 
+          // The conversation keeps the capability's stored form (t-1265); the
+          // model's tool message below keeps the full result.
+          const storedSingle = storedToolResult(tc.name, tc.arguments, augmentedResult);
           await persistTurnRow({
             conversationId: conversation.id,
             role: 'tool',
-            content: JSON.stringify(augmentedResult),
+            content: JSON.stringify(storedSingle),
             capabilitySlug: tc.name,
             toolCallId: tc.id,
             metadata: {
               toolCall: { id: tc.id, name: tc.name, arguments: tc.arguments },
-              result: augmentedResult,
+              result: storedSingle,
             },
           });
 
@@ -3139,7 +3223,7 @@ export class StreamingChatHandler {
             userId: request.userId,
             eventType: 'capability_result',
             capabilitySlug: tc.name,
-            outputData: augmentedResult,
+            outputData: storedSingle,
             executionTimeMs: singleLatencyMs,
           });
 
@@ -3325,13 +3409,17 @@ export class StreamingChatHandler {
               result,
               ...(request.includeTrace ? { trace: skippedTrace } : {}),
             });
+            const storedSkipped = storedToolResult(tc.name, tc.arguments, result);
             await persistTurnRow({
               conversationId: conversation.id,
               role: 'tool',
-              content: JSON.stringify(result),
+              content: JSON.stringify(storedSkipped),
               capabilitySlug: tc.name,
               toolCallId: tc.id,
-              metadata: { toolCall: { id: tc.id, name: tc.name, arguments: tc.arguments }, result },
+              metadata: {
+                toolCall: { id: tc.id, name: tc.name, arguments: tc.arguments },
+                result: storedSkipped,
+              },
             });
             // Mirror to eval log: the LLM did request these, so record the
             // call + the unavailable result.
@@ -3349,7 +3437,7 @@ export class StreamingChatHandler {
               userId: request.userId,
               eventType: 'capability_result',
               capabilitySlug: tc.name,
-              outputData: result,
+              outputData: storedSkipped,
             });
             toolResultMessages.push({
               role: 'tool',
@@ -3411,15 +3499,16 @@ export class StreamingChatHandler {
               ...(request.includeTrace ? { trace: parallelTrace } : {}),
             });
 
+            const storedParallel = storedToolResult(tc.name, tc.arguments, augmentedResult);
             await persistTurnRow({
               conversationId: conversation.id,
               role: 'tool',
-              content: JSON.stringify(augmentedResult),
+              content: JSON.stringify(storedParallel),
               capabilitySlug: tc.name,
               toolCallId: tc.id,
               metadata: {
                 toolCall: { id: tc.id, name: tc.name, arguments: tc.arguments },
-                result: augmentedResult,
+                result: storedParallel,
               },
             });
 
@@ -3432,7 +3521,7 @@ export class StreamingChatHandler {
               userId: request.userId,
               eventType: 'capability_result',
               capabilitySlug: tc.name,
-              outputData: augmentedResult,
+              outputData: storedParallel,
               executionTimeMs: parallelDispatchEndMs,
             });
 
@@ -3635,18 +3724,22 @@ export class StreamingChatHandler {
       if (resolvedProviderSlug && !isClientAbort(err, request.signal)) {
         getBreaker(resolvedBreakerKey ?? resolvedProviderSlug).recordFailure();
       }
-      log.error('Streaming chat handler crashed', err, {
-        agentSlug: request.agentSlug,
-        userId: request.userId,
-        conversationId,
+      const reference = recordFailure('Streaming chat handler crashed', err, {
+        log,
+        requestId: request.requestId,
+        meta: { agentSlug: request.agentSlug, userId: request.userId, conversationId },
+        problem: {
+          code: 'CHAT_FAILED',
+          ...(conversationId ? { related: { kind: 'conversation', id: conversationId } } : {}),
+        },
       });
 
       await persistErrorMarker('internal_error');
 
       // Do NOT forward raw err.message — it can leak Prisma internals,
       // provider SDK details, and internal hostnames to the client. The
-      // detailed error has already been logged via logger.error above.
-      yield errorEvent('internal_error', 'An unexpected error occurred');
+      // detailed error has already been logged above, under the reference.
+      yield errorEvent('internal_error', 'An unexpected error occurred', reference);
     } finally {
       // `withSpanGenerator` opts out of auto-status via `manualStatus: true`
       // and handles `safeEnd` itself. Map captured `chatSpanError` (the
@@ -4396,8 +4489,8 @@ function turnLogger(request: ChatRequest): typeof logger {
     : logger;
 }
 
-function errorEvent(code: string, message: string): ChatEvent {
-  return { type: 'error', code, message };
+function errorEvent(code: string, message: string, reference?: string): ChatEvent {
+  return { type: 'error', code, message, ...(reference && { reference }) };
 }
 
 /**

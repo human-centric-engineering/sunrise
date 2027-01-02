@@ -110,7 +110,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   try {
     return await tick(request);
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }
 

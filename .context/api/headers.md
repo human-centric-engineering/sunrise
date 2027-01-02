@@ -199,13 +199,13 @@ Retry-After: 60  (on 429 response)
 
 ## Request ID Tracing
 
-**Implemented in:** `proxy.ts`, `lib/logging/context.ts`
+**Implemented in:** `proxy.ts`, `lib/logging/request-id.ts`, `lib/logging/context.ts`
 
 Every request gets a unique ID for distributed tracing:
 
 ```typescript
-// Automatically generated/propagated in proxy
-const requestId = request.headers.get('x-request-id') || generateRequestId();
+// In the proxy: an inbound ID is kept only if it looks like one
+const requestId = acceptRequestId(request.headers.get('x-request-id')) ?? generateRequestId();
 response.headers.set('x-request-id', requestId);
 ```
 
@@ -213,8 +213,9 @@ Use in error logging:
 
 ```typescript
 import { logger } from '@/lib/logging';
+import { getRequestId } from '@/lib/logging/context';
 
-const requestLogger = logger.withContext({ requestId: request.headers.get('x-request-id') });
+const requestLogger = logger.withContext({ requestId: await getRequestId() });
 requestLogger.error('Request failed', error);
 ```
 

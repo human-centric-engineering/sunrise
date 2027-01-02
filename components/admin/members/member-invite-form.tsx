@@ -184,14 +184,16 @@ export function MemberInviteForm({ orgId, grantableTiers = [] }: MemberInviteFor
           className="space-y-4"
           noValidate
         >
-          <div className="grid gap-4 md:grid-cols-[1fr_1fr_12rem_auto] md:items-end">
+          <div className="grid gap-4 md:grid-cols-[1fr_1fr_12rem_auto] md:items-start">
             <div className="space-y-2">
-              <Label htmlFor="invite-name">{t('invite.name')}</Label>
+              <Label htmlFor="invite-name" className="flex h-4 items-center">
+                {t('invite.name')}
+              </Label>
               <Input id="invite-name" autoComplete="off" {...register('name')} />
               <FormError message={errors.name?.message} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-email" className="flex items-center gap-1">
+              <Label htmlFor="invite-email" className="flex h-4 items-center gap-1">
                 {t('invite.email')}{' '}
                 <FieldHelp title={t('invite.emailHelpTitle')}>
                   <p>{t('invite.emailHelp')}</p>
@@ -202,7 +204,7 @@ export function MemberInviteForm({ orgId, grantableTiers = [] }: MemberInviteFor
               <FormError message={errors.email?.message} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-role" className="flex items-center gap-1">
+              <Label htmlFor="invite-role" className="flex h-4 items-center gap-1">
                 {t('invite.role')} <OrgRoleHelp />
               </Label>
               <Select
@@ -223,7 +225,7 @@ export function MemberInviteForm({ orgId, grantableTiers = [] }: MemberInviteFor
                 </SelectContent>
               </Select>
             </div>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting} className="md:mt-6">
               <Send className="mr-2 h-4 w-4" />
               {submitting ? t('invite.sending') : t('invite.send')}
             </Button>

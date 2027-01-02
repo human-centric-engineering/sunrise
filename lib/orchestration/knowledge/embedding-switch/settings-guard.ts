@@ -11,17 +11,31 @@
  *     change, and nor is picking the model already in use (an install on the
  *     fallback chain pinning the model it embeds with): the switch refuses
  *     that one as the model in use, so refusing it here too would leave no way
- *     to pin it.
+ *     to pin it. Picking another model is held by document vectors only
+ *     (owner ruling 2026-12-29, t-1256): messages are never re-embedded by a
+ *     switch, so there is nothing for one to do; the save removes their
+ *     vectors and the backfill embeds them again (`direct-change.ts`). A
+ *     document the last switch left to embed counts as well as a stored
+ *     vector: only that switch's own record would get it embedded. Clearing the
+ *     pick, and any change while a switch runs, are held by message vectors
+ *     too: no new model is named to re-embed them with, or the switch is about
+ *     to name it.
  *   - `defaultModels.embeddings`, which the fallback chain embeds with while
- *     nothing is picked. Held only then; with a pick it changes nothing.
+ *     nothing is picked. Held only then, by any vector (an admin picks a model
+ *     instead); with a pick it changes nothing.
  *
  * With no vector stored, both change as before.
  */
 
 import { prisma } from '@/lib/db/client';
-import { hasStoredVectors } from '@/lib/orchestration/knowledge/embedding-switch/estimate';
+import {
+  hasStoredChunkVectors,
+  hasStoredVectors,
+} from '@/lib/orchestration/knowledge/embedding-switch/estimate';
 import { currentEmbeddingModel } from '@/lib/orchestration/knowledge/embedding-switch/models';
+import { RUNNING_STATES } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import { getOrchestrationSettings } from '@/lib/orchestration/settings';
+import { runAsSystem } from '@/lib/tenancy/context';
 
 /** What a settings save would change about the embedding model. */
 export interface EmbeddingSettingsChange {
@@ -46,7 +60,10 @@ export async function refusedEmbeddingModelChange(
   const storedPick = stored?.activeEmbeddingModelId ?? null;
 
   if (change.activeEmbeddingModelId !== undefined && change.activeEmbeddingModelId !== storedPick) {
-    if (!(await pickIsModelInUse(change.activeEmbeddingModelId)) && (await hasStoredVectors())) {
+    if (
+      !(await pickIsModelInUse(change.activeEmbeddingModelId)) &&
+      (await vectorsHoldPick(change.activeEmbeddingModelId))
+    ) {
       return 'activeEmbeddingModelId';
     }
   }
@@ -65,6 +82,32 @@ export async function refusedEmbeddingModelChange(
     }
   }
   return null;
+}
+
+/** Whether a stored vector holds this change of the pick; see the file header for which count. */
+async function vectorsHoldPick(pickId: string | null): Promise<boolean> {
+  if (pickId === null) return hasStoredVectors();
+  const running = await prisma.aiEmbeddingSwitch.findFirst({
+    where: { state: { in: [...RUNNING_STATES] } },
+    select: { id: true },
+  });
+  if (running) return hasStoredVectors();
+  if (await hasStoredChunkVectors()) return true;
+  // With no model in use no switch can start, so holding the pick would leave
+  // no way to choose a model at all.
+  return (await currentEmbeddingModel()) !== null && (await lastSwitchLeftDocuments());
+}
+
+/** Whether the latest switch (cancelled ones aside) still has documents to embed, in any org. */
+async function lastSwitchLeftDocuments(): Promise<boolean> {
+  return runAsSystem('embedding model picked: did the last switch leave documents', async () => {
+    const latest = await prisma.aiEmbeddingSwitch.findFirst({
+      where: { state: { not: 'cancelled' } },
+      orderBy: { startedAt: 'desc' },
+      select: { failures: { select: { id: true }, take: 1 } },
+    });
+    return latest !== null && latest.failures.length > 0;
+  });
 }
 
 /** Whether picking this row would leave the model in use as it is: the same id at the same width. */

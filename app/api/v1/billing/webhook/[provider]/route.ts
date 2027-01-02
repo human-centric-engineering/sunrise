@@ -24,6 +24,7 @@
 import type { NextRequest } from 'next/server';
 
 import { errorResponse, successResponse } from '@/lib/api/responses';
+import { recordFailure } from '@/lib/errors/failure';
 import { BILLING_OFF_MESSAGE } from '@/lib/billing/config';
 import { handleBillingWebhook } from '@/lib/billing/webhook';
 import { logger } from '@/lib/logging';
@@ -73,10 +74,15 @@ export async function POST(
         return successResponse({ received: true, outcome: result.status });
     }
   } catch (error) {
-    logger.error('billing: webhook delivery failed; the provider will retry', error, { provider });
+    const reference = recordFailure(
+      'billing: webhook delivery failed; the provider will retry',
+      error,
+      { request, meta: { provider } }
+    );
     return errorResponse('The event could not be processed', {
       code: 'INTERNAL_ERROR',
       status: 500,
+      reference,
     });
   }
 }

@@ -12,7 +12,7 @@ import {
   queryBooleanSchema,
   capabilityScopeSchema,
 } from '@/lib/validations/common';
-import { McpScope, ALL_MCP_SCOPES } from '@/types/mcp';
+import { ALL_MCP_SCOPES, McpScope } from '@/types/mcp';
 
 // ============================================================================
 // Shared
@@ -34,18 +34,44 @@ export const mcpToolNameSchema = z
     'Tool name must start with a lowercase letter and contain only lowercase letters, digits, and underscores'
   );
 
-const mcpScopeSchema = z.enum([
-  McpScope.TOOLS_LIST,
-  McpScope.TOOLS_EXECUTE,
-  McpScope.RESOURCES_READ,
-  McpScope.PROMPTS_READ,
-]);
+/**
+ * One scope name: printable ASCII with no space, `"` or `\`, as OAuth 2 spells
+ * a scope token, and no comma, which the key form splits a list on.
+ */
+const SCOPE_TOKEN = /^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]+$/;
+const SCOPE_TOKEN_MESSAGE = 'A scope is one word: letters, digits and symbols such as : - _ .';
+
+/**
+ * A scope an MCP key can hold: one of the built-in four, or a custom one that
+ * an exposed tool's `requiresScope` asks for (t-1278). Any well-formed name
+ * parses; who may give a key a custom one is `assertKeyScopesAllowed`'s to say.
+ */
+const mcpScopeSchema = z.string().trim().min(1).max(100).regex(SCOPE_TOKEN, SCOPE_TOKEN_MESSAGE);
+
+/** A key's scopes: at least one, each once. */
+function keyScopesOf<T extends z.ZodType<string>>(scope: T) {
+  return z
+    .array(scope)
+    .min(1, 'At least one scope is required')
+    .max(50, 'At most 50 scopes')
+    .refine((arr) => new Set(arr).size === arr.length, 'Duplicate scopes are not allowed');
+}
+
+/** The scope a tool asks for: a name a key can hold, or none (`null`, or left blank). */
+const requiresScopeSchema = z
+  .string()
+  .trim()
+  .max(100)
+  .refine((v) => v === '' || SCOPE_TOKEN.test(v), SCOPE_TOKEN_MESSAGE)
+  .transform((v) => (v === '' ? null : v))
+  .nullable()
+  .optional();
 
 /**
  * Application-level scope carrier stored on an MCP key (`McpApiKey.scope`).
  * The shared `capabilityScopeSchema` contract (flat string→string map mirroring
  * `CapabilityContext.scope`), aliased for MCP call sites. Distinct from
- * `mcpScopeSchema` above (the coarse protocol-scope enum). Validates the
+ * `mcpScopeSchema` above (the names a key is allowed by). Validates the
  * admin-supplied value on create/update and re-validates the persisted JSON
  * column when read back at auth time — the stored value is never trusted raw.
  */
@@ -110,7 +136,7 @@ export const createExposedToolSchema = z.object({
   customName: mcpToolNameSchema.nullable().optional(),
   customDescription: z.string().trim().max(5000).nullable().optional(),
   rateLimitPerKey: z.number().int().min(1).max(10000).nullable().optional(),
-  requiresScope: z.string().max(100).nullable().optional(),
+  requiresScope: requiresScopeSchema,
   ...toolAnnotationFields,
 });
 
@@ -125,7 +151,7 @@ export const updateExposedToolSchema = z
     customName: mcpToolNameSchema.nullable().optional(),
     customDescription: z.string().trim().max(5000).nullable().optional(),
     rateLimitPerKey: z.number().int().min(1).max(10000).nullable().optional(),
-    requiresScope: z.string().max(100).nullable().optional(),
+    requiresScope: requiresScopeSchema,
     ...toolAnnotationFields,
   })
   .refine((v) => Object.keys(v).length > 0, {
@@ -309,14 +335,15 @@ export type ListPromptsQuery = z.infer<typeof listPromptsQuerySchema>;
 // ============================================================================
 
 /**
- * Create MCP API key (POST /api/v1/admin/orchestration/mcp/keys)
+ * Create an MCP API key with built-in scopes only.
+ *
+ * Not what core's own route parses with: an app that makes keys on a route of
+ * its own may use this, and a custom scope is a platform admin's to give, so
+ * it stays refused here. See {@link createApiKeyWithCustomScopesSchema}.
  */
 export const createApiKeySchema = z.object({
   name: z.string().trim().min(1).max(100),
-  scopes: z
-    .array(mcpScopeSchema)
-    .min(1, 'At least one scope is required')
-    .refine((arr) => new Set(arr).size === arr.length, 'Duplicate scopes are not allowed'),
+  scopes: keyScopesOf(z.enum(McpScope)),
   expiresAt: z.coerce
     .date()
     .min(new Date(), 'Expiration must be in the future')
@@ -329,21 +356,47 @@ export const createApiKeySchema = z.object({
 export type CreateApiKey = z.infer<typeof createApiKeySchema>;
 
 /**
- * Update MCP API key (PATCH /api/v1/admin/orchestration/mcp/keys/:id)
+ * Create MCP API key (POST /api/v1/admin/orchestration/mcp/keys): as above,
+ * and custom scopes parse too. A route that uses it MUST call
+ * `assertKeyScopesAllowed()` (`lib/orchestration/mcp/key-scopes.ts`), or
+ * whoever it admits can open a tool the platform restricted (t-1278).
  */
-export const updateApiKeySchema = z
-  .object({
-    name: z.string().trim().min(1).max(100).optional(),
-    isActive: z.boolean().optional(),
-    expiresAt: z.coerce.date().nullable().optional(),
-    rateLimitOverride: z.number().int().min(1).max(10000).nullable().optional(),
-    scope: mcpKeyScopeSchema.nullable().optional(),
-  })
+export const createApiKeyWithCustomScopesSchema = z.object({
+  ...createApiKeySchema.shape,
+  scopes: keyScopesOf(mcpScopeSchema),
+});
+
+const updateApiKeyFields = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  isActive: z.boolean().optional(),
+  expiresAt: z.coerce.date().nullable().optional(),
+  rateLimitOverride: z.number().int().min(1).max(10000).nullable().optional(),
+  scope: mcpKeyScopeSchema.nullable().optional(),
+});
+
+/**
+ * Update an MCP API key, its scopes excepted: an app's own route may use this.
+ * One that lets a key be reactivated or its expiry changed calls
+ * `assertKeyLifeAllowed()` (`lib/orchestration/mcp/key-scopes.ts`) first, or a
+ * customer can bring back a key the platform revoked (t-1278).
+ */
+export const updateApiKeySchema = updateApiKeyFields.refine((v) => Object.keys(v).length > 0, {
+  message: 'At least one field must be provided',
+});
+
+export type UpdateApiKey = z.infer<typeof updateApiKeySchema>;
+
+/**
+ * Update MCP API key (PATCH /api/v1/admin/orchestration/mcp/keys/:id): as
+ * above, and the key's scopes, custom ones included. A route that uses it MUST
+ * call `assertKeyScopesAllowed()`, as {@link createApiKeyWithCustomScopesSchema},
+ * and `assertKeyLifeAllowed()`, as {@link updateApiKeySchema}.
+ */
+export const updateApiKeyWithScopesSchema = z
+  .object({ ...updateApiKeyFields.shape, scopes: keyScopesOf(mcpScopeSchema).optional() })
   .refine((v) => Object.keys(v).length > 0, {
     message: 'At least one field must be provided',
   });
-
-export type UpdateApiKey = z.infer<typeof updateApiKeySchema>;
 
 /**
  * Rotate MCP API key (POST /api/v1/admin/orchestration/mcp/keys/:id/rotate)
@@ -504,6 +557,8 @@ export const apiKeyRowSchema = z.object({
   rateLimitOverride: z.number().nullable(),
   createdAt: z.string(),
   creator: z.object({ name: z.string(), email: z.string() }),
+  /** The version of its scopes: sent back as `If-Match` when they are saved. */
+  version: z.string(),
 });
 export type ApiKeyRow = z.infer<typeof apiKeyRowSchema>;
 

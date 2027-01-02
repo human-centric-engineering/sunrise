@@ -16,7 +16,8 @@ import { CORE_DISALLOWED_PATHS, appDisallowedPathsToUse } from '@/lib/seo/robots
  * Phase 3.5: Landing Page & Marketing
  */
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  // Without its trailing slashes: the sitemap's path starts with one.
+  const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
   return {
     rules: [

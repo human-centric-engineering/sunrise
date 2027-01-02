@@ -14,6 +14,7 @@
 import type { Logger } from '@/lib/logging';
 import type { LlmTelemetryEntry, StepResult, TurnEntry } from '@/types/orchestration';
 import { platformScope } from '@/lib/orchestration/scope';
+import type { RunToolNarrowing } from '@/lib/orchestration/chat/tool-narrowing';
 
 /**
  * Context passed to each step executor.
@@ -48,6 +49,15 @@ export interface ExecutionContext {
    * the real `CapabilityContext` dropped it in silence (#586).
    */
   scopeIsAuthoritative?: boolean;
+  /**
+   * The person this run is narrowed for, when `run_workflow` started it from
+   * chat (t-1266): read from `AiWorkflowExecution.toolNarrowing`, so it
+   * survives an approval pause and a resume. `'unreadable'` when the saved
+   * value failed its schema, which narrows every step to no tools. Absent for
+   * a run not started from chat, which is not narrowed. See
+   * `narrowWorkflowStepTools` in `lib/orchestration/chat/tool-narrowing.ts`.
+   */
+  toolNarrowing?: RunToolNarrowing;
   /** Map of `step.id` → that step's structured output so far. */
   stepOutputs: Record<string, unknown>;
   /** Free-form scratchpad for executors (planner state, loop counters, ...). */
@@ -170,6 +180,7 @@ export function createContext(params: {
   userId: string | null;
   inputData: Record<string, unknown>;
   scope?: Record<string, string>;
+  toolNarrowing?: RunToolNarrowing;
   defaultErrorStrategy?: 'retry' | 'fallback' | 'skip' | 'fail';
   budgetLimitUsd?: number;
   signal?: AbortSignal;
@@ -209,6 +220,7 @@ export function createContext(params: {
     // unchecked, so the adapter key is strictly more restrictive), but it does
     // mean a bound value can originate from a payload rather than from config.
     ...platformScope(params.scope),
+    ...(params.toolNarrowing !== undefined ? { toolNarrowing: params.toolNarrowing } : {}),
     ...(params.costLogMetadata ? { costLogMetadata: params.costLogMetadata } : {}),
   };
 }

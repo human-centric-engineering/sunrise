@@ -1110,7 +1110,7 @@ describe('findErasedSinceRunStarted (t-843)', () => {
 
     // A waitlist erasure names no one a run holds: counting it would push
     // every write after a public leave onto the slow path.
-    expect(sqlOf(tx.$queryRaw.mock.calls[0] as unknown[])).toContain(`"subjectKind" = 'account'`);
+    expect(sqlOf(tx.$queryRaw.mock.calls[0])).toContain(`"subjectKind" = 'account'`);
   });
 });
 

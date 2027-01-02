@@ -934,6 +934,7 @@
     "toggle": "Toggle theme"
   },
   "errors": {
+    "reference": "Reference: <code>{reference}</code>",
     "generic": {
       "title": "Something went wrong",
       "description": "An unexpected error occurred. This has been logged and we'll look into it.",
@@ -2330,6 +2331,21 @@
         "orgBudgetExceeded": "Your organisation has reached its AI budget for this period.",
         "confidentialMovedLocal": "This conversation includes confidential information, so it is now answered by an AI model your organisation runs itself.",
         "confidentialMovedTrusted": "This conversation includes confidential information, so it is now answered by an AI provider your organisation trusts with it."
+      },
+      "problemLog": {
+        "general": "Something went wrong.",
+        "areas": {
+          "requests": "Requests",
+          "chat": "Chat",
+          "pages": "Pages"
+        },
+        "codes": {
+          "REQUEST_FAILED": "Something went wrong while handling a request.",
+          "STREAM_FAILED": "An answer stopped before it was finished.",
+          "CHAT_FAILED": "A chat reply could not be finished.",
+          "PAGE_FAILED": "A page could not be shown.",
+          "BROWSER_CRASHED": "A page stopped working in the browser."
+        }
       }
     },
     "orchestration": {
@@ -2499,7 +2515,7 @@
         "helpTitle": "Changing the embedding model",
         "helpSwitch": "Changing the model re-embeds every organisation's documents with the new one, beside the old vectors. Search keeps answering from the model in use until you switch, and you can cancel at any point before then.",
         "helpDisabled": "A model is listed but cannot be chosen when it is the model in use, its provider is not active, or no search index serves its width. The reason is given beside it.",
-        "helpFresh": "While nothing is stored with the model in use, a new choice applies at once, with nothing to re-embed.",
+        "helpFresh": "While no documents are stored, a new choice applies at once. Past chats are indexed again in the background.",
         "estimating": "Working out what switching will do…",
         "whatTitle": "What switching will do",
         "toReembed": "To re-embed",
@@ -2518,7 +2534,7 @@
         "start": "Start re-embedding",
         "starting": "Starting…",
         "directTitle": "Nothing to re-embed",
-        "directBody": "Nothing is stored with an embedding model yet, so the new model applies at once.",
+        "directBody": "No documents are stored, so the new model applies at once. Any past chats are indexed again for search in the background, so search finds fewer of them until that is done.",
         "useModel": "Use this model",
         "saving": "Saving…",
         "running": "<strong>Re-embedding, {percent} done.</strong> Search is still answering from {from}. Started {time} by {name}.",

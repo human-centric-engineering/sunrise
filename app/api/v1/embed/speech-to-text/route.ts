@@ -20,6 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/client';
 import { errorResponse, successResponse } from '@/lib/api/responses';
+import { recordFailure } from '@/lib/errors/failure';
 import { logger } from '@/lib/logging';
 import { getClientIP } from '@/lib/security/ip';
 import { audioLimiter, createRateLimitResponse } from '@/lib/security/rate-limit';
@@ -27,7 +28,6 @@ import { isOriginAllowed, resolveEmbedToken, type EmbedContext } from '@/lib/emb
 import { runAsOrg } from '@/lib/tenancy/context';
 import { getAudioProvider, usesOrgOwnKey } from '@/lib/orchestration/llm/provider-manager';
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
-import { ProviderError } from '@/lib/orchestration/llm/provider';
 import { enforceContentLengthCap, validateTranscribeUpload } from '@/lib/validations/transcribe';
 import { credentialHostRefusal } from '@/lib/tenancy/request-org';
 
@@ -92,6 +92,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     return errorResponse(hostRefusal.message, {
       code: hostRefusal.code,
       status: hostRefusal.status,
+      request,
       ...(hostRefusal.retryAfter
         ? { headers: { 'Retry-After': String(hostRefusal.retryAfter) } }
         : {}),
@@ -188,6 +189,7 @@ async function transcribeForToken(
       code: 'NO_AUDIO_PROVIDER',
       status: 503,
       headers,
+      request,
     });
   }
 
@@ -229,17 +231,15 @@ async function transcribeForToken(
       { headers }
     );
   } catch (err) {
-    logger.error('Embed transcription failed', {
-      agentSlug: ctx.agentSlug,
-      provider: audio.providerSlug,
-      model: audio.modelId,
-      error: err instanceof Error ? err.message : String(err),
-      code: err instanceof ProviderError ? err.code : undefined,
+    const reference = recordFailure('Embed transcription failed', err, {
+      request,
+      meta: { agentSlug: ctx.agentSlug, provider: audio.providerSlug, model: audio.modelId },
     });
     return errorResponse('Transcription failed', {
       code: 'TRANSCRIPTION_FAILED',
       status: 502,
       headers,
+      reference,
     });
   }
 }

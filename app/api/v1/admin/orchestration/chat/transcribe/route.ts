@@ -22,10 +22,10 @@ import { withAdminAuth } from '@/lib/auth/guards';
 import { prisma } from '@/lib/db/client';
 import { errorResponse, successResponse } from '@/lib/api/responses';
 import { getRouteLogger } from '@/lib/api/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { audioLimiter, createRateLimitResponse } from '@/lib/security/rate-limit';
 import { getAudioProvider, usesOrgOwnKey } from '@/lib/orchestration/llm/provider-manager';
 import { logCost } from '@/lib/orchestration/llm/cost-tracker';
-import { ProviderError } from '@/lib/orchestration/llm/provider';
 import { enforceContentLengthCap, validateTranscribeUpload } from '@/lib/validations/transcribe';
 
 export const runtime = 'nodejs';
@@ -125,16 +125,14 @@ export const POST = withAdminAuth(
         ...(result.language ? { language: result.language } : {}),
       });
     } catch (err) {
-      log.error('Transcription failed', {
-        agentId: agent.id,
-        provider: audio.providerSlug,
-        model: audio.modelId,
-        error: err instanceof Error ? err.message : String(err),
-        code: err instanceof ProviderError ? err.code : undefined,
+      const reference = recordFailure('Transcription failed', err, {
+        log,
+        meta: { agentId: agent.id, provider: audio.providerSlug, model: audio.modelId },
       });
       return errorResponse('Transcription failed', {
         code: 'TRANSCRIPTION_FAILED',
         status: 502,
+        reference,
       });
     }
   },

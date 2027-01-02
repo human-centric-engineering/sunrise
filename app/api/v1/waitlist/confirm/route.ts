@@ -54,6 +54,6 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (outcome !== 'confirmed') return invalidLink();
     return successResponse({ confirmed: true });
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

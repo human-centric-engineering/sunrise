@@ -1,10 +1,10 @@
 # Fork Init Seams
 
-Thirty `initApp*()` functions, in twenty-nine of the `lib/app/*` scaffolds Sunrise
+Thirty-two `initApp*()` functions, in thirty-one of the `lib/app/*` scaffolds Sunrise
 ships (`evaluations.ts` holds two), are reached the same way: a core registry runs
 the fork's function **once, lazily, before its first read**. (Most of `lib/app/`
 is not this — the majority of those files are value and config scaffolds with no
-init function at all, and two of the thirty-two `initApp*` exports are different
+init function at all, and two of the thirty-four `initApp*` exports are different
 shapes; see below.)
 That lets a fork accumulate registrations at module-import time without a startup
 hook, and without core needing to know which bundle realm got there first.
@@ -76,11 +76,13 @@ Three properties come with it:
 | `owner-classification.ts`          | `initAppOwnerClassification`         | `lib/db/owner-classification.ts`                            | roll back, log, degrade        |
 | `platform-agents.ts`               | `initAppPlatformAgents`              | `lib/orchestration/agents/platform-agents.ts`               | roll back, log, degrade        |
 | `privacy-adapters.ts`              | `initAppPrivacyAdapters`             | `lib/privacy/adapters/registry.ts`                          | roll back, log, **refuse**     |
+| `problem-log.ts`                   | `initAppProblemLog`                  | `lib/problem-log/registry.ts`                               | roll back, log, degrade        |
 | `provider-credentials.ts`          | `initAppProviderCredentials`         | `lib/orchestration/llm/provider-credentials.ts`             | roll back, log, **refuse**     |
 | `sealed-stores.ts`                 | `initAppSealedStores`                | `lib/security/sealed-stores.ts`                             | roll back, log, **refuse**     |
 | `signup-org.ts`                    | `initAppSignupOrgResolver`           | `lib/tenancy/signup-org.ts`                                 | roll back, log, degrade        |
 | `subdomains.ts`                    | `initAppSubdomains`                  | `lib/tenancy/subdomain-names.ts` (name checks)              | roll back, log, degrade        |
 | `tenancy-classification.ts`        | `initAppTenancyClassification`       | `lib/tenancy/classification.ts`                             | roll back, log, degrade        |
+| `tool-narrowers.ts`                | `initAppToolNarrowers`               | `lib/orchestration/chat/tool-narrowing.ts`                  | roll back, log, **no tools**   |
 | `user-created.ts`                  | `initAppUserCreatedHooks`            | `lib/auth/user-created-hooks.ts`                            | roll back, log, degrade        |
 
 ## The other family: `registerApp*`
@@ -208,6 +210,14 @@ person notices; an agent missing its whole toolset does not go quiet, it answers
 from its own weights with nothing marking the gap. This is the behaviour that
 shipped, and it is re-raised on every call rather than only the first — a signal
 that appears at boot and then vanishes leaves the deployment looking healthy.
+
+**`tool-narrowers` offers no tools.** A narrower takes some of an agent's tools
+away from some people, so it is an access rule. Rolling back to the empty
+registry would offer every person every bound tool, which is the widening the
+fork registered it to prevent. So a failed `initAppToolNarrowers` is
+remembered, and `narrowOfferedTools()` offers no tools on every chat turn until
+it is fixed, logging each turn. The chat still answers; it cannot call a tool.
+A narrower that throws on one turn does the same for that turn only.
 
 ### A seam must be synchronous
 

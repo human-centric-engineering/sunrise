@@ -41,10 +41,14 @@ Sunrise implements RESTful APIs through Next.js route handlers with the followin
   "error": {
     "message": "Human-readable error message",
     "code": "ERROR_CODE",
-    "details": { /* optional additional context */ }
+    "details": { /* optional additional context */ },
+    "reference": "K7QM-3XTP" // on a 5xx only
   }
 }
 ```
+
+`reference` is on every server failure and on nothing else. The same value is on
+the failure's log line. See [Error References](../errors/error-references.md).
 
 ## Common Patterns
 

@@ -84,10 +84,9 @@ let tenancy: LogTenancy | null = null;
  * **Unregistered means `multi`**, which is the confining answer, and it took
  * two review rounds to land on it. The first version read "no resolver" as
  * "single-tenant, show everything", justified by "a realm without the tenancy
- * module is a realm where nothing entered an org" — wrong, because under
- * `NODE_ENV !== 'production'` the ring is shared across module instances
- * through `globalThis`, so an unregistered realm can hold fully stamped
- * entries another realm wrote. The second read the mode from
+ * module is a realm where nothing entered an org" — wrong, because the ring is
+ * shared across module instances through `globalThis`, so an unregistered realm
+ * can hold fully stamped entries another realm wrote. The second read the mode from
  * `process.env.TENANCY_MODE` instead, which moved the fail-open rather than
  * removing it: two readers of one variable, and any divergence answers
  * "single" and shows every org's lines.
@@ -95,15 +94,14 @@ let tenancy: LogTenancy | null = null;
  * So there is **one** reader of the mode, the same `isMultiTenant()`
  * everything else uses, reached through this registration — and no resolver
  * means the strict answer. The cost is that a realm which never loaded the
- * tenancy module hides stamped entries it holds; that is `next dev` only
- * (production gives each realm its own ring), it is not a leak, and the
+ * tenancy module hides stamped entries; it is not a leak, and the
  * reading path — the admin logs route, whose guard imports the tenancy module
  * — always has a resolver.
  *
  * **The writer side has the same realm split**: a realm that stamps without a
- * resolver writes `null` onto lines produced inside a real org scope, so in
- * `next dev` at `multi` they vanish from their own org's page. Also not a
- * leak, and also only reachable where the buffer is shared.
+ * resolver writes `null` onto lines produced inside a real org scope, so at
+ * `multi` they are missing from their own org's page and shown only to a reader
+ * outside every org: a platform-admin API key.
  *
  * **A timer is stamped where it was armed, not where it fires.** An
  * `AsyncLocalStorage` propagates into `setInterval`, so a timer whose work
@@ -131,19 +129,18 @@ const MAX_BUFFER_SIZE = 1000;
 /**
  * Ring buffer for log entries
  *
- * Uses a global to persist across hot reloads in development.
+ * On `globalThis`, in production too: Next builds pages, route handlers and
+ * `instrumentation.ts` into separate copies of this module in one process, and
+ * the logs route must read what the others wrote. A page that failed to render
+ * is logged by one copy and looked up through another (t-1268). In development
+ * this also keeps the buffer across hot reloads.
  */
 const globalForLogs = globalThis as unknown as {
   logBuffer: LogEntry[] | undefined;
   logIdCounter: number | undefined;
 };
 
-const logBuffer: LogEntry[] = globalForLogs.logBuffer ?? [];
-
-// Persist the buffer in development so it survives hot reloads.
-if (process.env.NODE_ENV !== 'production') {
-  globalForLogs.logBuffer = logBuffer;
-}
+const logBuffer: LogEntry[] = (globalForLogs.logBuffer ??= []);
 
 /**
  * Add a log entry to the buffer

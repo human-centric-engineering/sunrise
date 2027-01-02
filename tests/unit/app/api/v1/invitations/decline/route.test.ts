@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { NotFoundError } from '@/lib/api/errors';
+import { logger } from '@/lib/logging';
 
 const mockDecline = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/tenancy/accept-invitation', () => ({ declineInvitation: mockDecline }));
@@ -59,6 +60,23 @@ describe('POST /api/v1/invitations/decline', () => {
     const res = await post({ token: 'tok', email: 'pat@example.com' });
 
     expect(res.status).toBe(404);
+  });
+
+  it('logs a server failure once, under the reference it answers with', async () => {
+    const globalError = vi.spyOn(logger, 'error');
+    mockDecline.mockRejectedValue(new Error('database down'));
+
+    const res = await post({ token: 'tok', email: 'pat@example.com' });
+    const body = await res.json();
+
+    expect(res.status).toBe(500);
+    // One line for the failure, and it is the one with the reference.
+    expect(mockLog.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to decline invitation',
+      expect.any(Error),
+      expect.objectContaining({ reference: body.error.reference })
+    );
+    expect(globalError).not.toHaveBeenCalled();
   });
 
   it('is rate limited per IP', async () => {

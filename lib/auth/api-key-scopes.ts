@@ -87,3 +87,15 @@ export function validateScopes(scopes: string[]): boolean {
 export function hasScope(scopes: string[], required: ApiKeyScope): boolean {
   return scopes.includes(required) || scopes.includes('admin');
 }
+
+/**
+ * Whether a key holds at least one scope Sunrise itself defines.
+ *
+ * A key that holds none was minted for a fork's own narrow job, so `withAuth`
+ * refuses it on a route that declares no `scope` (#1255). A name nothing
+ * declares any more counts as not core, so a key outliving its fork scope stays
+ * narrow.
+ */
+export function holdsCoreScope(scopes: string[]): boolean {
+  return CORE_API_KEY_SCOPES.some((core) => scopes.includes(core));
+}

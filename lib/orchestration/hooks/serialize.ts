@@ -33,9 +33,7 @@ export function toSafeHook(row: HookRow): SafeHook {
     if (action.headers && typeof action.headers === 'object') {
       safeAction = {
         ...action,
-        headers: Object.fromEntries(
-          Object.keys(action.headers as Record<string, string>).map((k) => [k, '••••••••'])
-        ),
+        headers: Object.fromEntries(Object.keys(action.headers).map((k) => [k, '••••••••'])),
       };
     }
   }

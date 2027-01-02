@@ -34,6 +34,7 @@ describe('sitemap', () => {
 
   afterEach(() => {
     fork.entries = null;
+    vi.unstubAllEnvs();
   });
 
   it('lists exactly Sunrise’s public pages with the scaffold as it ships', async () => {
@@ -101,5 +102,39 @@ describe('sitemap', () => {
 
     expect(entries.map((e) => e.url)).toEqual(CORE_URLS);
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['https://app.example', 'https://app.example/', 'https://app.example///'])(
+    'joins every page to the app URL with one slash when it is %s',
+    async (configured) => {
+      vi.stubEnv('NEXT_PUBLIC_APP_URL', configured);
+      fork.entries = () =>
+        Promise.resolve([{ path: '/possibilities/abc' }, { path: '/about' }, { path: '/' }]);
+
+      const entries = await sitemap();
+
+      expect(entries.map((e) => e.url)).toEqual([
+        'https://app.example',
+        'https://app.example/about',
+        'https://app.example/contact',
+        'https://app.example/privacy',
+        'https://app.example/terms',
+        'https://app.example/possibilities/abc',
+      ]);
+    }
+  );
+
+  it('uses localhost when the app URL is empty', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
+
+    const entries = await sitemap();
+
+    expect(entries.map((e) => e.url)).toEqual([
+      'http://localhost:3000',
+      'http://localhost:3000/about',
+      'http://localhost:3000/contact',
+      'http://localhost:3000/privacy',
+      'http://localhost:3000/terms',
+    ]);
   });
 });

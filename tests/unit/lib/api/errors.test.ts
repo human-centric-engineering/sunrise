@@ -432,6 +432,7 @@ describe('handleAPIError', () => {
       expect(mockError).toHaveBeenCalledWith('API Error', error, {
         errorType: 'api',
         isDevelopment: true,
+        reference: expect.any(String),
       });
     });
   });
@@ -1012,6 +1013,7 @@ describe('handleAPIError', () => {
         {
           errorType: 'api',
           isDevelopment: true,
+          reference: expect.any(String),
         }
       );
     });
@@ -1028,6 +1030,7 @@ describe('handleAPIError', () => {
         {
           errorType: 'api',
           isDevelopment: false,
+          reference: expect.any(String),
         }
       );
     });

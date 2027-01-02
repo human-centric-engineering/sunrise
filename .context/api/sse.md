@@ -26,6 +26,8 @@ interface SseResponseOptions {
   signal?: AbortSignal;
   /** Extra headers merged into the SSE response (e.g. CORS headers). */
   headers?: Record<string, string>;
+  /** For the request ID on the log line. Not needed behind an auth guard. */
+  request?: { headers: Pick<Headers, 'get'> };
 }
 ```
 
@@ -70,11 +72,11 @@ If the source iterator throws, the bridge emits **one** terminal frame and close
 
 ```
 event: error
-data: {"type":"error","code":"stream_error","message":"Stream terminated unexpectedly"}
+data: {"type":"error","code":"stream_error","message":"Stream terminated unexpectedly","reference":"K7QM-3XTP"}
 
 ```
 
-The raw `err.message` is **never** forwarded to the client — this is defense-in-depth on top of any upstream handler sanitization (e.g. `lib/orchestration/chat/streaming-handler.ts` sanitizes its own catch-all at the domain layer). Upstream handlers are expected to log their detailed errors via `logger.error` before throwing.
+The raw `err.message` is **never** forwarded to the client — this is defense-in-depth on top of any upstream handler sanitization (e.g. `lib/orchestration/chat/streaming-handler.ts` sanitizes its own catch-all at the domain layer). The bridge logs the error at error level under the same [`reference`](../errors/error-references.md) as the frame. An upstream handler that catches the error itself and yields its own `error` event calls `recordFailure()` and puts what it returns on the event. One that records and rethrows keeps the same reference, and the error is logged once.
 
 ## AbortSignal
 

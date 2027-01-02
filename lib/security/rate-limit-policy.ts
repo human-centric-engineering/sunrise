@@ -364,6 +364,15 @@ export const RATE_LIMIT_POLICY: readonly RateLimitRule[] = [
     key: 'ip',
   },
 
+  // Browser crash reports are unauthenticated: an error page sends one when the
+  // page fails in the browser. Keyed on IP, signed in or not, so they never
+  // count against a user's own cap or an org's.
+  {
+    match: /^\/api\/v1\/client-errors(\/|$)/,
+    tier: 'api',
+    key: 'ip',
+  },
+
   // ── General authenticated API ────────────────────────────────────────────
   // Catch-all for every other route under /api/v1/. Default 100/min,
   // keyed on session. Anonymous traffic falls back to IP keying inside

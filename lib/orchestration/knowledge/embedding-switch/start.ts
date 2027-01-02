@@ -35,6 +35,7 @@ import {
   RUNNING_STATES,
   type EmbeddingSwitchRun,
 } from '@/lib/orchestration/knowledge/embedding-switch/types';
+import { noteMaintenanceWork } from '@/lib/orchestration/maintenance/idle-gate';
 import { runAsSystem } from '@/lib/tenancy/context';
 
 /**
@@ -137,6 +138,10 @@ export async function startEmbeddingSwitch(
       { timeout: START_TIMEOUT_MS }
     )
   );
+  // The job embeds from its next tick, which an idle install may be skipping
+  // for up to half an hour (t-1281). As soon as the start is committed, so an
+  // error below still leaves the job awake.
+  noteMaintenanceWork('embedding-switch-started');
 
   logger.info('Embedding switch started', {
     switchId,

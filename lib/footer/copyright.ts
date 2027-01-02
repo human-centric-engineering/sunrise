@@ -33,6 +33,17 @@ export type FooterCopyright = string | readonly FooterCopyrightPart[] | false | 
 export type FooterAttributionLine = string | readonly FooterCopyrightPart[];
 
 /**
+ * Widened here, not in the scaffold: a fork that links the line changes its
+ * own annotation, and one that does not keeps the file Sunrise shipped. A
+ * parameter, because it compiles and lints for every annotation a fork may
+ * choose: `as` fails lint when the annotation is already `FooterCopyright`,
+ * and a typed `const` is narrowed back to the annotation (#1461).
+ */
+function widen(value: FooterCopyright): FooterCopyright {
+  return value;
+}
+
+/**
  * @param year   Render-time year. Passed in rather than read here so the caller
  *               controls it — a page cached over New Year should not claim a
  *               copyright that has expired.
@@ -44,9 +55,7 @@ export function resolveFooterCopyright(
   year: number,
   legalName: string
 ): FooterAttributionLine | null {
-  // Widened here, not in the scaffold: a fork that links the line changes its
-  // own annotation, and one that does not keeps the file Sunrise shipped.
-  const value = footerCopyright as FooterCopyright;
+  const value = widen(footerCopyright);
   if (value === false) return null;
   if (typeof value === 'string') return value;
   if (value !== null) return value.length > 0 ? value : null;

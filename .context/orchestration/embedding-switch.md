@@ -64,6 +64,8 @@ Privacy: the progress and failure rows are in the org export (`embeddingSwitchPr
 5. A document whose call throws (or answers the wrong width or number of vectors; the call's cost is logged first, as the vendor billed it) is recorded with the reason and left out of the normal batches; once its every chunk has a vector, its record goes. **A fault of the provider fails no document** (`isProviderWide`: a spend cap, a provider that is gone or cannot embed, a refused key, an unreachable or overloaded vendor): the org's group stops, the run is not marked ready on it, and the next run tries the same chunks. A refusal by the org's own approved providers is recorded per document, so the `Run` names it.
 6. Each group's counts are refreshed; the switch moves to `ready` when every active org's row and the no-org row are `ready`, and not in a run where any group threw or that stopped early. A suspended org does not hold it.
 
+**Starting at once.** On an idle install the tick skips itself for up to 30 minutes ([the idle gate](./scheduling.md#the-idle-gate--a-tick-that-does-no-database-work-at-all)). A start, and a cut-over that finished or stopped part way, end that pause (`noteMaintenanceWork()`), so the job runs at the next tick. Nor does the tick pause while another runner holds the switch: if that runner died, a later tick takes over once its lease lapses. The pause is per process: with several instances, one that did not take the request waits out its own.
+
 **Never twice.** A run picks only chunks with no side vector for the switch, and the insert is `ON CONFLICT DO NOTHING`. A run stopped part way leaves the next run the rest. `smoke:embedding-switch` proves it with an embed call that throws after 100 chunks of a 150-chunk document: the next run embeds the 50 left and no text twice.
 
 ## The API
@@ -134,7 +136,18 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 ## The settings endpoint
 
-`PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while any chunk or message vector is stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). That is a change of `activeEmbeddingModelId` to another value, or of `defaultModels.embeddings` while nothing is picked (the fallback chain embeds with it). Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, both change as before.
+`PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while vectors are stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). Which vectors count depends on the change:
+
+| Change                                                                         | Refused while there is                                                                         |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector, or a document the last switch left to embed while a model is in use |
+| The same, while a switch is running                                            | any vector, a document's or a message's                                                        |
+| `activeEmbeddingModelId` to `null`                                             | any vector                                                                                     |
+| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead                                                               |
+
+Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, all of them change as before.
+
+**Message vectors alone never hold a pick** (t-1256): a switch does not re-embed messages, so there is nothing for one to do. The save removes every message vector the new model did not make, in every org and in its own transaction (`direct-change.ts`; with more than 5,000 of them, the rest go in batches just before it, so saving again after a time-out carries on), clears the wait of replies that failed to embed, and the `embeddingBackfill` job re-embeds those messages at its own rate (25 per org per run). Until it has, conversation search finds fewer conversations. A reply being embedded with the old model as the pick changes is not stored: its insert checks that the pick is still the one it started with. While messages hold vectors, a model whose provider is not active or whose width no index serves is refused (422), as a switch refuses it.
 
 ## The cut-over
 

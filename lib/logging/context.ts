@@ -26,6 +26,7 @@ import { headers } from 'next/headers';
 import { auth } from '@/lib/auth/config';
 import { VISITOR_HEADER_NAME } from '@/lib/logging/visitor-id';
 import { collapseDynamicSegments } from '@/lib/logging/redact-path';
+import { acceptRequestId } from '@/lib/logging/request-id';
 import { getTenantContext } from '@/lib/tenancy/context';
 
 /**
@@ -41,7 +42,7 @@ export function generateRequestId(): string {
 
 /**
  * Get the request ID from headers
- * Returns existing ID from headers or generates a new one
+ * Returns the ID in the headers when it looks like one, or generates a new one
  *
  * The request ID is passed through the system via the 'x-request-id' header:
  * 1. Generated in proxy.ts for incoming requests
@@ -57,8 +58,7 @@ export function generateRequestId(): string {
  */
 export async function getRequestId(): Promise<string> {
   const headersList = await headers();
-  const existingId = headersList.get('x-request-id');
-  return existingId || generateRequestId();
+  return acceptRequestId(headersList.get('x-request-id')) ?? generateRequestId();
 }
 
 /**
@@ -108,7 +108,7 @@ export async function getRequestContext(request?: Request): Promise<{
   userAgent?: string;
 }> {
   const headersList = await headers();
-  const requestId = headersList.get('x-request-id') || generateRequestId();
+  const requestId = acceptRequestId(headersList.get('x-request-id')) ?? generateRequestId();
 
   return {
     requestId,

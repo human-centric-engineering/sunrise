@@ -44,7 +44,12 @@ export class APIClientError extends Error {
     message: string,
     public code?: string,
     public status?: number,
-    public details?: Record<string, unknown>
+    public details?: Record<string, unknown>,
+    /**
+     * The reference the server logged this failure under, to show the person.
+     * Set on a server failure (5xx) only.
+     */
+    public reference?: string
   ) {
     super(message);
     this.name = 'APIClientError';
@@ -143,7 +148,14 @@ async function handleResponse<T>(response: Response): Promise<T> {
 
   // Handle error response
   const apiError = data.error;
-  throw new APIClientError(apiError.message, apiError.code, response.status, apiError.details);
+  throw new APIClientError(
+    apiError.message,
+    apiError.code,
+    response.status,
+    apiError.details,
+    // Only the envelope's outline has been checked, so check this is text.
+    typeof apiError.reference === 'string' ? apiError.reference : undefined
+  );
 }
 
 /**

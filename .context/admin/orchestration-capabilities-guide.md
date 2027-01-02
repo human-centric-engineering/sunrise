@@ -304,7 +304,7 @@ When the chat handler calls `capabilityDispatcher.dispatch(slug, rawArgs, contex
 The dispatcher uses deliberately asymmetric defaults:
 
 - **`dispatch()` is default-allow** — no `AiAgentCapability` row = use base capability defaults. Backend, CLI, and test callers can dispatch without admin wiring.
-- **`getCapabilityDefinitions()` is default-deny** — only capabilities with an explicit `AiAgentCapability` row (`isEnabled: true`) AND an active `AiCapability` AND a registered handler are returned. The LLM only sees tools an admin has explicitly enabled.
+- **`getCapabilityDefinitions()` is default-deny** — only capabilities with an explicit `AiAgentCapability` row (`isEnabled: true`) AND an active `AiCapability` AND a registered handler are returned. The LLM only sees tools an admin has explicitly enabled. In chat, a fork's tool narrowers may then take some of those away for a given person ([Tool-narrowing seam](../orchestration/chat.md#tool-narrowing-seam)); they cannot add one.
 
 ## Safety Configuration
 

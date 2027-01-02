@@ -173,6 +173,20 @@ export const ORG_DATA_SOURCES: OrgDataSource[] = [
       }),
   },
   {
+    model: 'OrgProblem',
+    section: 'problems',
+    disposition: 'export',
+    description:
+      'Failures that happened in the organisation: the reference shown, the area and code, when, who was signed in, and the kind and id of the record it was about. The platform’s own request id, which only finds lines in its server log, is not included.',
+    fetch: ({ orgId }) =>
+      prisma.orgProblem.findMany({
+        where: { orgId },
+        omit: { requestId: true },
+        include: { user: { select: { id: true, name: true } } },
+        orderBy: byCreatedAt,
+      }),
+  },
+  {
     model: 'OrgSubdomain',
     section: 'subdomains',
     disposition: 'export',

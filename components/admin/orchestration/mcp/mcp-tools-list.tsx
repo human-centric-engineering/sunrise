@@ -325,8 +325,9 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
               <Label htmlFor="edit-rate-limit">
                 Rate Limit Per Key
                 <FieldHelp title="Per-Tool Rate Limit">
-                  Maximum calls per minute per API key for this specific tool. Leave blank to use
-                  the global server rate limit.
+                  The most calls a minute each API key may make to this tool. Leave blank for no
+                  limit of its own. Either way, the key&apos;s own limit still applies across
+                  everything it calls.
                 </FieldHelp>
               </Label>
               <Input
@@ -336,16 +337,19 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
                 max={10000}
                 value={editForm.rateLimitPerKey}
                 onChange={(e) => setEditForm((f) => ({ ...f, rateLimitPerKey: e.target.value }))}
-                placeholder="default"
+                placeholder="none"
               />
             </div>
             <div>
               <Label htmlFor="edit-requires-scope">
                 Required Scope
                 <FieldHelp title="Required Scope">
-                  An additional scope the API key must have to call this tool, beyond the standard
-                  <code className="text-xs">tools:execute</code> scope. Use for sensitive tools that
-                  need extra permission (e.g. <code className="text-xs">admin:write</code>).
+                  A scope the API key must hold for this tool, beyond the standard{' '}
+                  <code className="text-xs">tools:list</code> and{' '}
+                  <code className="text-xs">tools:execute</code>. A key without it cannot see or
+                  call the tool. Pick any name (e.g. <code className="text-xs">billing:write</code>)
+                  and give it to keys on the API Keys page. With several server processes, a change
+                  here reaches all of them within five minutes.
                 </FieldHelp>
               </Label>
               <Input
@@ -551,7 +555,7 @@ export function McpToolsList({ initialTools, capabilities }: McpToolsListProps) 
                     {tool.rateLimitPerKey ? (
                       <span className="text-xs">{tool.rateLimitPerKey}/min</span>
                     ) : (
-                      <span className="text-muted-foreground text-xs">default</span>
+                      <span className="text-muted-foreground text-xs">none</span>
                     )}
                   </TableCell>
                   <TableCell>

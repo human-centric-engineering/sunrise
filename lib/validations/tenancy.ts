@@ -6,6 +6,7 @@
  * `invitationMetadataSchema` in `lib/validations/admin.ts`.
  */
 import { z } from 'zod';
+import { isErrorReference } from '@/lib/errors/reference';
 import { cuidSchema, paginationQuerySchema, slugSchema } from '@/lib/validations/common';
 import { createEmailSchema } from '@/lib/validations/auth';
 import { englishValidation, type ValidationT } from '@/lib/validations/messages';
@@ -693,6 +694,47 @@ export const listOrgAuditLogQuerySchema = paginationQuerySchema.extend({
     // `?entityType=` (an empty selection) is no filter, not an empty one.
     .transform((types) => (types.length > 0 ? types : undefined))
     .optional(),
+});
+
+/** A reference as someone types it back: any case, the hyphen optional. */
+const errorReferenceInput = z
+  .string()
+  .trim()
+  .max(20)
+  .transform((value) => {
+    const letters = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return `${letters.slice(0, 4)}-${letters.slice(4)}`;
+  })
+  .refine(isErrorReference, 'That is not a reference');
+
+/** An empty filter (`?area=`) is no filter. */
+const optionalFilter = z
+  .string()
+  .trim()
+  .max(100)
+  .transform((value) => value || undefined)
+  .optional();
+
+/**
+ * `GET /api/v1/orgs/[id]/problems` query (t-1269): the org's own failures,
+ * newest first. Every filter only narrows.
+ */
+export const listOrgProblemsQuerySchema = paginationQuerySchema.extend({
+  limit: z.coerce.number().int().positive().max(100).default(50),
+  area: optionalFilter,
+  code: optionalFilter,
+  /** One person's failures. */
+  userId: optionalFilter,
+  reference: errorReferenceInput.optional(),
+  /** Failures at or after this time, and before that one. ISO 8601. */
+  from: z.iso.datetime({ offset: true }).pipe(z.coerce.date()).optional(),
+  to: z.iso.datetime({ offset: true }).pipe(z.coerce.date()).optional(),
+});
+
+/** `GET /api/v1/admin/problems` query (t-1269): one reference, in every org. */
+export const findProblemsQuerySchema = paginationQuerySchema.extend({
+  limit: z.coerce.number().int().positive().max(100).default(50),
+  reference: errorReferenceInput,
 });
 
 /** `[id]/provider-keys/[providerId]` segments (§137 t-1045). */

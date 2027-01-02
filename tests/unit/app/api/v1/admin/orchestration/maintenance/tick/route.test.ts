@@ -106,6 +106,10 @@ vi.mock('@/lib/orchestration/agents/reconcile-platform-agents', () => ({
 
 // The pending-erasure retrier (t-842): its own module, mocked idle by default.
 vi.mock('@/lib/privacy/erasure-requests', () => ({ processPendingErasures: vi.fn() }));
+// The problem log's retention job (t-1269): its own module, mocked idle.
+vi.mock('@/lib/problem-log/retention', () => ({
+  pruneProblems: vi.fn(async () => ({ deleted: 0 })),
+}));
 // The embedding switch job (§132 t-1252): one read at rest, mocked idle.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/reembed', () => ({
   runEmbeddingSwitchJob: vi.fn(async () => ({
@@ -593,6 +597,7 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
       'balanceTopUps',
       'aiChargeSettle',
       'embeddingSwitch',
+      'problemLogRetention',
     ]);
     expect(typeof body.data.durationMs).toBe('number');
     expect(body.data.durationMs).toBeGreaterThanOrEqual(0);
@@ -726,8 +731,8 @@ describe('POST /api/v1/admin/orchestration/maintenance/tick', () => {
     // usageReports and usageNotices in §139 t-1097, aiChargeSweep,
     // balanceExpiry and financialRecordRetention in §144 t-1216,
     // balanceTopUps in §144 t-1218, aiChargeSettle in §144 t-1240,
-    // embeddingSwitch in §132 t-1252).
-    expect(body.data.backgroundTasks).toHaveLength(23);
+    // embeddingSwitch in §132 t-1252, problemLogRetention in t-1269).
+    expect(body.data.backgroundTasks).toHaveLength(24);
   });
 
   it('returns a readable schedules.error when processDueSchedules rejects a non-Error', async () => {

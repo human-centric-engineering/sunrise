@@ -690,9 +690,14 @@ describe('POST /api/auth/accept-invite', () => {
 
       // Assert: Warning logged
       const mockLogger = await vi.mocked(getRouteLogger).mock.results[0]?.value;
-      expect(mockLogger.warn).toHaveBeenCalledWith('Invalid invitation metadata', {
-        email: 'corrupted@example.com',
-      });
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        'Invalid invitation metadata',
+        undefined,
+        expect.objectContaining({
+          email: 'corrupted@example.com',
+          reference: expect.any(String),
+        })
+      );
 
       // Assert: No signup attempt was made
       expect(vi.mocked(auth.api.signUpEmail)).not.toHaveBeenCalled(); // test-review:accept no_arg_called — error-path guard: function must not be called;
@@ -843,7 +848,7 @@ describe('POST /api/auth/accept-invite', () => {
         expect.any(Error),
         expect.objectContaining({
           email: 'error@example.com',
-          error: 'Email already exists',
+          reference: expect.any(String),
         })
       );
     });
@@ -893,7 +898,8 @@ describe('POST /api/auth/accept-invite', () => {
       const mockLogger = await vi.mocked(getRouteLogger).mock.results[0]?.value;
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to accept invitation',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
     });
 
@@ -962,7 +968,8 @@ describe('POST /api/auth/accept-invite', () => {
       const mockLogger = await vi.mocked(getRouteLogger).mock.results[0]?.value;
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to accept invitation',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
     });
 
@@ -1090,7 +1097,7 @@ describe('POST /api/auth/accept-invite', () => {
         expect.any(Error),
         expect.objectContaining({
           email: 'duplicate@example.com',
-          error: 'User with this email already exists',
+          reference: expect.any(String),
         })
       );
 

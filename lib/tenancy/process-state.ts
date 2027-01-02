@@ -239,6 +239,20 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     why: "Each org's spendable prepaid balance as the reserve check reads it (§144 t-1216), filled by a `findUnique` and an `aggregate` on that org id run as that org, so an entry is that org's whatever scope filled it. Each balance change this process commits moves it; the 10-second TTL is how long another process's debit or grant can go unseen, the trade the spend caps make. `ratedEntries` holds, per org, which models the org's price list version rates in its balance key (§144 t-1224), filled from that org's pricing terms and account read as that org and the install-wide published version; its 10-second TTL is how long a new version or term can go unseen by the unrated-model check.",
   },
   {
+    file: 'lib/problem-log/store.ts',
+    holders: ['fullUntil', 'quietUntil'],
+    posture: 'row-keyed',
+    keyedBy: 'org id',
+    why: 'Until when an org that reached its hourly problem log limit is not asked about again (t-1269), filled by a count filtered on that org id. An entry goes the first time the org is asked about after its minute; there are at most two per org: the limit, and the share of it browser crashes may use. `quietUntil` holds a time and no org: when the log may next say that a session could not be read.',
+  },
+  {
+    file: 'lib/problem-log/capture.ts',
+    holders: ['globalStores', 'running', 'waiting', 'pausedUntil', 'quietUntil'],
+    posture: 'shared-by-decision',
+    keyedBy: 'nothing: one queue for the process',
+    why: 'The queue of problem log writes and the pause after one fails (t-1269), one per process because the database they protect is one. Each waiting entry carries its own org and is written inside it. An org with a burst of failures can fill the hundred places, and another org’s failure is then only logged; revisit it if one org’s outage is seen to hide another’s. `quietUntil` is when the log may next say that entries are being dropped. `globalStores` is a handle on the async-local stores the guards enter.',
+  },
+  {
     file: 'lib/security/org-request-cap.ts',
     holders: ['globalForOrgCaps', 'capEntries', 'memberships', 'windows'],
     posture: 'row-keyed',
@@ -283,7 +297,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     file: 'lib/orchestration/mcp/singletons.ts',
     holders: ['rateLimiter'],
     posture: 'row-keyed',
-    keyedBy: 'MCP API key id, inside McpRateLimiter',
+    keyedBy: 'MCP API key id, or that and a tool slug, inside McpRateLimiter',
     why: "Key ids are unique across orgs and the read is keyed by the CALLER's own key — protocol-handler.ts asks check(auth.apiKeyId), so no caller can reach another org's counter. It is the only holder left in that file. A session manager sat beside it with the same lazy-singleton shape and needed a different answer (org-keyed, §108 t-716) until §39 t-718 deleted the stateful MCP transport — which is why the posture question is asked per holder rather than per file.",
   },
 
@@ -320,7 +334,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/maintenance/idle-gate.ts',
-    holders: ['skipUntilMs'],
+    holders: ['globalForIdleGate', 'gate'],
     posture: 'shared-by-decision',
     keyedBy: 'nothing — one horizon for the process',
     why: 'The tick sweeps every org in one pass (§108 t-711) and arms the gate only when no org found work and the earliest next run across all orgs is far enough away, so one skip decision covering every org is the correct shape rather than a compromise.',
@@ -438,7 +452,7 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/orchestration/mcp/tool-registry.ts',
-    holders: ['cachedTools', 'cachedAt'],
+    holders: ['cachedTools', 'cachedAt', 'cacheGeneration'],
     posture: 'global-config',
     why: 'McpExposedTool joined to AiCapability, both global config; the per-agent disable filter is deliberately a live query so it stays coherent with admin changes without a second cache.',
   },
@@ -458,6 +472,32 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     posture: 'async-local',
     keyedBy: "better-auth's own per-request state",
     why: 'Carries the membership — and so the org id — a signup will write, and whether it redeemed an invitation and which one (#1136), between three better-auth hooks on one request; the handles are module-level, the payload is per request, which is the same shape as `invitedSignupContext` beside it. Per module graph on purpose, for the same reason as that row.',
+  },
+  {
+    file: 'lib/logging/request-scope.ts',
+    holders: ['globalForRequestScope', 'requestScope'],
+    posture: 'async-local',
+    why: 'The request id of the call stack being served, entered by the guards and read by `recordFailure()` for its log line, and the user id and org the guard admitted, read by the problem log to say whose failure it was. On globalThis so every module graph reads one store, and so `lib/errors/failure.ts`, which reaches the client bundle, can read it without importing `node:async_hooks`. It decides nothing.',
+  },
+  {
+    file: 'lib/errors/browser-crash.ts',
+    holders: ['reports'],
+    posture: 'no-tenant-data',
+    why: 'Runs in the browser only: a WeakMap from a crash to the reference the server gave it, so one crash is reported once.',
+  },
+  {
+    file: 'lib/errors/failure.ts',
+    holders: [
+      'globalForProblemLog',
+      'globalForRequestScope',
+      'globalForFailures',
+      'globalForErrorOrgs',
+      'globalForErrorRequests',
+      'errorRequests',
+      'recorded',
+    ],
+    posture: 'no-tenant-data',
+    why: 'A handle on the store above and on the problem log’s capture function, and a WeakMap from an error object to the reference, request id and problem log entry it was recorded under, so one error thrown on through several handlers keeps one reference; and a WeakMap from an error object to the first request it was recorded in, so one kept and thrown again is not taken for the later request’s. On globalThis so it also holds between a route and `instrumentation.ts`, which are separate module graphs. Used only for the same request, and an entry goes when its error does.',
   },
   {
     file: 'lib/auth/signup-mode.ts',
@@ -497,9 +537,9 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
   },
   {
     file: 'lib/tenancy/context.ts',
-    holders: ['globalForTenancy', 'tenantContext'],
+    holders: ['globalForTenancy', 'tenantContext', 'errorOrgs'],
     posture: 'async-local',
-    why: 'The tenant context itself: the store every other posture in this file is ultimately defined against. The handle is on globalThis (#1138) so every module graph shares one store (a singleton built in the instrumentation graph must see the org a route entered); the contents are still per call stack.',
+    why: '`errorOrgs` is a WeakMap from an error object to the org it was thrown in (t-1269), read only to choose whose problem log a failure goes in; an entry goes when its error does, and an error that left two orgs names neither. The rest is the tenant context itself: the store every other posture in this file is ultimately defined against. The handle is on globalThis (#1138) so every module graph shares one store (a singleton built in the instrumentation graph must see the org a route entered); the contents are still per call stack.',
   },
 
   // ───────────────────────────────────────────────────────────────────────
@@ -684,6 +724,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['contributors', 'appInit'],
     posture: 'no-tenant-data',
     why: 'Guard-floor contributors a fork registers from code.',
+  },
+  {
+    file: 'lib/orchestration/chat/tool-narrowing.ts',
+    holders: ['narrowers', 'appInitFailed', 'appInit'],
+    posture: 'no-tenant-data',
+    why: "Tool narrowers a fork registers from code, and whether the fork init threw; what a narrower decides is worked out per turn, inside the caller's scope.",
   },
   {
     file: 'lib/orchestration/engine/executor-registry.ts',
@@ -1006,6 +1052,12 @@ export const PROCESS_STATE: readonly ProcessStateDeclaration[] = [
     holders: ['switches', 'meters', 'budgetWindow', 'appInit'],
     posture: 'no-tenant-data',
     why: 'The entitlement switches, meters and org budget window function an app registers from code (§135 t-1033, t-1035; t-1150), the same for every org. Which switches an org has, its meter limits, its counts and its budget window are worked out on every call and never held here.',
+  },
+  {
+    file: 'lib/problem-log/registry.ts',
+    holders: ['areas', 'codes', 'relatedKinds', 'settings', 'initFailed', 'appInit', 'warned'],
+    posture: 'no-tenant-data',
+    why: 'The problem areas, codes, related kinds and settings an app registers from code (t-1269), the same for every org, and which unregistered codes have been logged as such.',
   },
   {
     file: 'lib/tenancy/subdomain-names.ts',

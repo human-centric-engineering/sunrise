@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { generateRequestId } from '@/lib/logging/context';
+import { recordFailure } from '@/lib/errors/failure';
 import { logger } from '@/lib/logging';
 import { collapseDynamicSegments } from '@/lib/logging/redact-path';
+import { acceptRequestId } from '@/lib/logging/request-id';
 import {
   VISITOR_COOKIE_NAME,
   VISITOR_HEADER_NAME,
@@ -174,9 +176,9 @@ function validateOrigin(request: NextRequest): boolean {
 export async function proxy(request: NextRequest): Promise<NextResponse | Response> {
   const { pathname } = request.nextUrl;
 
-  // Generate or extract request ID for distributed tracing
-  // Check if request already has an ID (from client propagation)
-  const requestId = request.headers.get('x-request-id') || generateRequestId();
+  // The ID a gateway or client sent, when it looks like one, so its logs and
+  // ours join up; otherwise a new one. It goes on every line this request logs.
+  const requestId = acceptRequestId(request.headers.get('x-request-id')) ?? generateRequestId();
 
   // Generate a per-request nonce for CSP inline script allowlisting.
   // Forwarded to layouts via x-nonce request header so server components
@@ -275,13 +277,17 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   try {
     hostAnswer = await resolveHostOrg(request.headers.get('host'));
   } catch (error) {
-    logger.error('Host lookup failed; answering 503', error, {
+    const reference = recordFailure('Host lookup failed; answering 503', error, {
       requestId,
-      host:
-        error instanceof HostLookupError ? error.host : normaliseHost(request.headers.get('host')),
-      reason: error instanceof HostLookupError ? error.reason : undefined,
+      meta: {
+        host:
+          error instanceof HostLookupError
+            ? error.host
+            : normaliseHost(request.headers.get('host')),
+        reason: error instanceof HostLookupError ? error.reason : undefined,
+      },
     });
-    return setVisitorCookie(hostUnavailableResponse(pathname, requestId));
+    return setVisitorCookie(hostUnavailableResponse(pathname, requestId, reference));
   }
 
   if (hostAnswer.kind === 'unknown') {
@@ -290,6 +296,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
     // set as on any other request, so nothing a client sent reaches it.
     const notFoundHeaders = new Headers(request.headers);
     notFoundHeaders.set('x-nonce', nonce);
+    notFoundHeaders.set('x-request-id', requestId);
     notFoundHeaders.set('x-surface', classifySurface(pathname));
     notFoundHeaders.set(ADMIN_PATHNAME_HEADER, HOST_NOT_FOUND_PATH);
     notFoundHeaders.delete(VISITOR_HEADER_NAME);
@@ -418,6 +425,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse | Respon
   // add it to inline <script> tags (e.g. theme detection script in root layout).
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);
+
+  // The same id the response carries. Without this a request that arrived with
+  // none reached the server with none, and each logger made up its own.
+  requestHeaders.set('x-request-id', requestId);
 
   // Classify the rendering surface so the root layout can theme the first paint —
   // it sets `<html data-surface>` from this header. Kept correct across client-side

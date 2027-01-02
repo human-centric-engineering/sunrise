@@ -26,7 +26,7 @@ subject erasure is separate — see
 
 | Data                                                                                         | Window setting                       | Owner           | Notes                                           |
 | -------------------------------------------------------------------------------------------- | ------------------------------------ | --------------- | ----------------------------------------------- |
-| Conversations (+ messages, embeddings, cost logs, shares)                                    | `AiAgent.retentionDays`              | per-agent       | `null` = keep forever. Pruned by `updatedAt`.   |
+| Conversations (+ messages, embeddings, cost logs, shares)                                    | `AiAgent.retentionDays`              | per-agent       | `null` = keep forever. Pruned by last use.      |
 | Webhook deliveries (non-DLQ)                                                                 | `webhookRetentionDays`               | global settings |                                                 |
 | Webhook DLQ (`exhausted`)                                                                    | `webhookDlqRetentionDays`            | global settings | Falls back to `webhookRetentionDays` when null. |
 | Event-hook deliveries                                                                        | `webhookRetentionDays`               | global settings | Same class as webhook deliveries.               |
@@ -35,6 +35,12 @@ subject erasure is separate — see
 | **Evaluation history** (`AiEvaluationSession` / `Run` + their logs/cases)                    | `evaluationRetentionDays`            | global settings | **Terminal only** — see below.                  |
 | Admin audit logs _(system sweep)_                                                            | `auditLogRetentionDays`              | global settings | Max 3650 days (10y) for compliance regimes.     |
 | MCP audit logs _(system sweep)_                                                              | `McpServerConfig.auditRetentionDays` | MCP config      | **Always on** (default 90) — see below.         |
+
+A conversation is in use while its row (`updatedAt`) or any of its messages (`createdAt`) falls inside the window. Both are checked because a new message does not change the row (#1547).
+
+The [problem log](../errors/problem-log.md#keeping-and-deleting) is not in this
+table: its period is set in code (`configureProblemLog()`, 90 days by default)
+and its own job deletes it.
 
 Every global window is **nullable: `null` = keep forever** (skip that prune),
 except `webhookDlqRetentionDays`, where `null` means "use `webhookRetentionDays`".

@@ -245,6 +245,9 @@ the reasoning behind it.
 - **An org admin's MCP key may run slower than the server, never faster.**
   `rateLimitOverride` on a key they create or edit may lower the server's
   `globalRateLimit`, not raise it (`assertKeyRateLimitAllowed`).
+- **An org admin cannot give an MCP key a custom scope.** A custom scope is what
+  opens a tool with a `requiresScope`, so only a platform admin may add one
+  (`assertKeyScopesAllowed`); an org admin may keep or drop one the key holds.
 - **Each opened route declares its ownership.** Routes over a person's rows
   (conversations, evaluations, runs, datasets, experiments, executions, webhook
   subscriptions, the admin chat turn) are keyed on the caller: `'self'`. Routes
@@ -873,6 +876,13 @@ registerAuthorizationPolicy({
 - A face that throws refuses the key, logged as any other face is, and safe
   mode refuses every key.
 - It runs on the MCP hot path: cache what you look up.
+- Your key route parses scopes with `createApiKeySchema`, which takes the
+  built-in ones only. If it takes custom scopes too
+  (`createApiKeyWithCustomScopesSchema`), it must call
+  `assertKeyScopesAllowed()`: without that, a customer can give their own key
+  the scope that opens a tool you restricted (t-1278). A route of yours that
+  reactivates, extends or rotates a key calls `assertKeyLifeAllowed()`, so a
+  customer cannot bring back one the platform revoked.
 
 Do not instead recognise the standing check by the shape of its
 `canAdminister` question (a `'mcp-key'` source, no resource, `tier: 'org'`).
@@ -1105,9 +1115,9 @@ branches on `credential` and `scopes`, and a handler cannot see either: the
 credential kind and an API key's scopes are known only inside the guard, and
 `AuthSession` carries neither. The plausible reconstruction —
 `credential: 'session'`, taken from the session object you were handed — is a
-**widening bug**: `withAuth` accepts a key of any scope, so a `chat`-scoped key
-held by a user whose role is `ADMIN` gets judged by the role, and a policy that
-should answer `{ userId }` answers `{}` — every subject.
+**widening bug**: `withAuth` accepts a key of any core scope, so a `chat`-scoped
+key held by a user whose role is `ADMIN` gets judged by the role, and a policy
+that should answer `{ userId }` answers `{}` — every subject.
 
 It is also invisible to `checkAuthorizationParity`, which is why the fix is one
 object rather than a documented convention. The guard asks `canRead` with the

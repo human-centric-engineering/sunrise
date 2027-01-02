@@ -47,6 +47,12 @@ vi.mock('@/lib/api/context', () => ({
   getRouteLogger: vi.fn(() => Promise.resolve({ info: vi.fn(), warn: vi.fn(), error: vi.fn() })),
 }));
 
+// Only the write is faked: the real computeChanges says what changed.
+vi.mock('@/lib/orchestration/audit/admin-audit-logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/orchestration/audit/admin-audit-logger')>()),
+  logAdminAction: vi.fn(),
+}));
+
 vi.mock('@/lib/orchestration/mcp', () => ({
   clearMcpToolCache: vi.fn(),
 }));
@@ -55,6 +61,7 @@ vi.mock('@/lib/orchestration/mcp', () => ({
 
 import { auth } from '@/lib/auth/config';
 import { prisma } from '@/lib/db/client';
+import { logAdminAction } from '@/lib/orchestration/audit/admin-audit-logger';
 import { clearMcpToolCache } from '@/lib/orchestration/mcp';
 import {
   mockAdminUser,
@@ -210,6 +217,9 @@ describe('POST /mcp/tools', () => {
     expect(response.status).toBe(201);
     const body = await parseJson<{ data: { id: string } }>(response);
     expect(body.data.id).toBe(TOOL_ID);
+    expect(logAdminAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'mcp_exposed_tool.create', entityId: TOOL_ID })
+    );
   });
 
   it('clears cache and broadcasts change after creation', async () => {

@@ -11,6 +11,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { ErrorReference } from '@/components/errors/error-reference';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 
@@ -32,6 +33,8 @@ export interface ErrorCardProps {
   iconClassName?: string;
   /** Error object for dev-only details */
   error?: Error & { digest?: string };
+  /** The reference the failure was logged under, for the person to quote */
+  reference?: string | null;
   /** Action buttons */
   actions?: ErrorCardAction[];
   /** Optional footer content (e.g., support link) */
@@ -46,6 +49,7 @@ export function ErrorCard({
   icon,
   iconClassName = 'text-red-500',
   error,
+  reference,
   actions,
   footer,
   containerClassName = 'min-h-[400px]',
@@ -62,6 +66,13 @@ export function ErrorCard({
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {reference && (
+            <ErrorReference
+              reference={reference}
+              className="text-sm text-gray-600 dark:text-gray-400"
+            />
+          )}
+
           {/* Dev-only error details */}
           {error && process.env.NODE_ENV === 'development' && (
             <div className="space-y-2">

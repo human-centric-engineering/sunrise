@@ -43,7 +43,7 @@ const newId = generateRequestId();
 
 // Get request ID from headers, or generate if missing (async)
 const requestId = await getRequestId();
-// Checks 'x-request-id' header first, generates new ID if not found
+// Uses the 'x-request-id' header if it looks like an ID, else generates one
 ```
 
 ### Request Context
@@ -650,10 +650,10 @@ logger.info(`Payment ${payment.id} of $${payment.amount} for customer ${customer
 ### 4. Include Correlation IDs
 
 ```typescript
-import { generateRequestId } from '@/lib/logging/context';
+import { getRequestId } from '@/lib/logging/context';
 
 // Propagate request ID through the stack
-const requestId = request.headers.get('x-request-id') || generateRequestId();
+const requestId = await getRequestId();
 
 const log = logger.withContext({ requestId });
 

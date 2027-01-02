@@ -134,6 +134,21 @@ describe('createApiKeySchema', () => {
   });
 });
 
+describe('holdsCoreScope', () => {
+  it.each(CORE)('is true for the core scope %s, alone or beside a fork one', async (scope) => {
+    const { holdsCoreScope } = await loadWithAppScopes(['capture']);
+    expect(holdsCoreScope([scope])).toBe(true);
+    expect(holdsCoreScope(['capture', scope])).toBe(true);
+  });
+
+  it('is false for fork scopes, for a name nothing declares, and for no scopes', async () => {
+    const { holdsCoreScope } = await loadWithAppScopes(['capture', 'digest']);
+    expect(holdsCoreScope(['capture', 'digest'])).toBe(false);
+    expect(holdsCoreScope(['retired_scope'])).toBe(false);
+    expect(holdsCoreScope([])).toBe(false);
+  });
+});
+
 describe('hasScope', () => {
   it('matches a fork scope exactly', async () => {
     const { hasScope } = await loadWithAppScopes(['capture']);

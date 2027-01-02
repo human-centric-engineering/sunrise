@@ -960,7 +960,7 @@ describe('API-key fallback', () => {
       expect(handler).toHaveBeenCalled();
     });
 
-    it('accepts any scope when the route asks for none — today\u2019s behaviour', async () => {
+    it('accepts any core scope when the route asks for none', async () => {
       // Explicit, because it is the property that makes `{ scope }` opt-in:
       // adding a requirement to a shipped route would revoke access from keys
       // that work today, so no core route sets it yet.
@@ -972,6 +972,45 @@ describe('API-key fallback', () => {
       expect(res.status).toBe(200);
       expect(handler).toHaveBeenCalled();
     });
+
+    it('refuses a key holding only fork scopes when the route asks for none (#1255)', async () => {
+      // Minted for one narrow job, so it reaches only routes that name it.
+      mockApiKey(['capture', 'digest']);
+      const handler = vi.fn();
+
+      const res = await withAuth(handler, NOT_ABOUT_OWNERSHIP)(createRequest());
+
+      expect(res.status).toBe(403);
+      expect(handler).not.toHaveBeenCalled();
+      const body = (await res.json()) as { error: { message: string } };
+      expect(body.error.message).not.toContain('capture');
+      expect(body.error.message).not.toContain('digest');
+    });
+
+    it('refuses a fork-only key on a route that takes params and asks for none (#1255)', async () => {
+      mockApiKey(['capture']);
+      const handler = vi.fn();
+
+      const res = await withAuth<{ id: string }>(handler, NOT_ABOUT_OWNERSHIP)(createRequest(), {
+        params: Promise.resolve({ id: 'x' }),
+      });
+
+      expect(res.status).toBe(403);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it.each([[['capture', 'chat']], [['capture', 'admin']], [['admin']]])(
+      'still accepts a key holding %j when the route asks for none',
+      async (scopes) => {
+        mockApiKey(scopes);
+        const handler = vi.fn(async () => Response.json({ success: true, data: null }));
+
+        const res = await withAuth(handler, NOT_ABOUT_OWNERSHIP)(createRequest());
+
+        expect(res.status).toBe(200);
+        expect(handler).toHaveBeenCalled();
+      }
+    );
 
     it('warns at route-definition time for a scope no install declares', async () => {
       // Opening `ApiKeyScope` to accept a fork's name also means a typo

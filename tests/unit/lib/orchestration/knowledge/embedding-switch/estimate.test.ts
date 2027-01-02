@@ -30,6 +30,7 @@ vi.mock('@/lib/orchestration/knowledge/embedding-switch/models', () => mockModel
 import {
   countChunksToReembed,
   estimateEmbeddingSwitch,
+  hasStoredChunkVectors,
   hasStoredVectors,
   priceReembedding,
 } from '@/lib/orchestration/knowledge/embedding-switch/estimate';
@@ -127,6 +128,18 @@ describe('estimateEmbeddingSwitch', () => {
 
     await expect(estimateEmbeddingSwitch({ modelId: 'x' })).rejects.toThrow('refused');
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe('hasStoredChunkVectors', () => {
+  it.each([
+    [{ id: 'c' }, true],
+    [null, false],
+  ])('chunk %o → %s, whatever messages hold', async (chunk, expected) => {
+    mockPrisma.aiKnowledgeChunk.findFirst.mockResolvedValue(chunk);
+
+    await expect(hasStoredChunkVectors()).resolves.toBe(expected);
+    expect(mockPrisma.aiMessageEmbedding.findFirst).not.toHaveBeenCalled();
   });
 });
 

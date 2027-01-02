@@ -150,6 +150,11 @@ export const OWNER_CLASSIFICATION = {
     because:
       "The org's consent record for vendor support; grantedBy / revokedBy record who acted. Read by the org's OWNER/ADMINs and platform admins, not owner-scoped.",
   },
+  OrgProblem: {
+    kind: 'not-personal',
+    because:
+      "The org's log of what failed in it (t-1269); userId records whose request it was. Read by the org's OWNER/ADMINs, not owner-scoped.",
+  },
   OrgSubdomain: {
     kind: 'not-personal',
     because:

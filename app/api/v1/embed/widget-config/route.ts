@@ -12,6 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api/responses';
 import { prisma } from '@/lib/db/client';
 import { logger } from '@/lib/logging';
 import { getClientIP } from '@/lib/security/ip';
@@ -79,13 +80,12 @@ export async function GET(request: NextRequest): Promise<Response> {
   // An org host serves only its own org's tokens (§140 t-1138).
   const hostRefusal = await credentialHostRefusal(request, ctx.orgId);
   if (hostRefusal) {
-    return NextResponse.json(
-      { success: false, error: { code: hostRefusal.code, message: hostRefusal.message } },
-      {
-        status: hostRefusal.status,
-        headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
-      }
-    );
+    return errorResponse(hostRefusal.message, {
+      code: hostRefusal.code,
+      status: hostRefusal.status,
+      headers: hostRefusal.retryAfter ? { 'Retry-After': String(hostRefusal.retryAfter) } : {},
+      request,
+    });
   }
 
   if (!isOriginAllowed(origin, ctx.allowedOrigins)) {

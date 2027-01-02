@@ -78,6 +78,8 @@ Capabilities that handle customer PII (emails, phones, free-text memory values, 
 
 `redactProvenance()` only shapes what gets persisted onto `AiMessage.provenance.capabilityCalls[]` for the durable audit bundle. The LLM still sees the un-redacted `CapabilityResult` envelope the dispatcher returns to it — that's the source of truth for the model's reasoning loop. A common mistake is to over-redact and break the LLM's ability to use the result; the redactor is only invoked on the audit-write path, not on the dispatcher's return.
 
+It does not touch the saved conversation either: the tool message (`AiMessage.content`, `metadata.result`) and the evaluation log keep the full result unless the capability overrides `storedResult(args, result)`. Override it when a result carries other people's details the conversation should not keep. A later turn's model sees only that stored form, so keep what it needs (ids, statuses). See `.context/security/pii-redaction.md`.
+
 ## In-Chat Approvals Route Through `run_workflow`
 
 The dispatcher's `requires_approval` failure code stays admin-only — chat clients render Approve / Reject cards by routing through workflow `human_approval` pauses via the `run_workflow` capability, not by extending the capability dispatcher. Capability-level (non-workflow) in-chat approvals are explicitly out of scope; if a partner needs one, author a one-step workflow with `human_approval` and bind `run_workflow` to the agent.

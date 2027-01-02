@@ -37,7 +37,46 @@ The wizard will:
 - Create example pages to test the integration
 - Configure the tunnel route to bypass ad blockers
 
-### 3. Verify Installation
+### 3. Combine the Two `onRequestError` Hooks
+
+Sentry's setup exports `onRequestError` from `instrumentation.ts`:
+
+```typescript
+export const onRequestError = Sentry.captureRequestError;
+```
+
+Sunrise already exports one there. It logs a page that failed on the server under
+the [reference](../errors/error-references.md) its error page shows. Next takes
+only one, so do not add the second export (the build fails) and do not replace
+Sunrise's (the reference on the page would be in no log). Without
+`captureRequestError`, Sentry never gets errors from Server Components, or ones a
+route handler or the proxy lets out. Call both from the one hook:
+
+```typescript
+import * as Sentry from '@sentry/nextjs';
+import type { Instrumentation } from 'next';
+import { loggablePath } from '@/lib/logging/redact-path';
+
+export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
+  const { recordRequestError } = await import('@/lib/errors/request-error');
+  recordRequestError(error, request, context);
+
+  // Sentry keeps the path as it is given, so take out the query string and any
+  // token in it first (see "Page URLs" below).
+  const path = loggablePath(request.path.split('?')[0]) ?? '';
+  Sentry.captureRequestError(error, { ...request, path }, context);
+};
+```
+
+Keep Sunrise's `register()` too, and import Sentry's two config files at the top of
+it: `sentry.server.config` when `NEXT_RUNTIME` is `nodejs`, `sentry.edge.config`
+when it is `edge`. The edge import has to come before `register()`'s first line,
+which returns on any runtime but Node.
+
+In a fork this is an edit to a Sunrise file, so it needs a row in the divergence
+ledger.
+
+### 4. Verify Installation
 
 After the wizard completes:
 
@@ -46,7 +85,7 @@ After the wizard completes:
 3. Click the test buttons to trigger client and server errors
 4. Check your Sentry dashboard - errors should appear within seconds
 
-### 4. Clean Up (Optional)
+### 5. Clean Up (Optional)
 
 After verifying Sentry works, you can delete the example pages:
 

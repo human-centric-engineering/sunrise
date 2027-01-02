@@ -54,10 +54,11 @@ export async function POST(request: NextRequest): Promise<Response> {
       return errorResponse('This list is unavailable right now. Try again later.', {
         code: 'SERVICE_UNAVAILABLE',
         status: 503,
+        request,
       });
     }
     return successResponse({ left: true });
   } catch (error) {
-    return handleAPIError(error);
+    return handleAPIError(error, { request });
   }
 }

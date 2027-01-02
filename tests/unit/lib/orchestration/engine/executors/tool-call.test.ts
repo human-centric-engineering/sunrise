@@ -725,3 +725,79 @@ describe('executeToolCall', () => {
     });
   }); // end describe('dispatch cache integration')
 });
+
+describe('executeToolCall in a run started from chat (t-1266)', () => {
+  const run = {
+    userId: 'user_1',
+    conversationId: 'conv_1',
+    startedBy: { agentId: 'agent_chat', agentSlug: 'front-desk' },
+    workflowSlug: 'refund-flow',
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { __resetToolNarrowersForTests } =
+      await import('@/lib/orchestration/chat/tool-narrowing');
+    __resetToolNarrowersForTests();
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: {} });
+  });
+
+  it('refuses a fixed tool the narrowers take away from the person, and never dispatches it', async () => {
+    const { registerToolNarrower } = await import('@/lib/orchestration/chat/tool-narrowing');
+    const narrower = vi.fn(() => []);
+    registerToolNarrower('roles', narrower);
+
+    await expect(
+      executeToolCall(makeStep(), makeCtx({ toolNarrowing: run }))
+    ).rejects.toMatchObject({ code: 'tool_narrowed', stepId: 'step1', retriable: false });
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+    // Asked about that one tool, as the agent that started the run.
+    expect(narrower).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'agent_chat',
+        agentSlug: 'front-desk',
+        userId: 'user_1',
+        offered: ['my-tool'],
+        workflow: { slug: 'refund-flow', executionId: 'exec_1', stepId: 'step1' },
+      })
+    );
+  });
+
+  it('refuses every fixed tool when the run’s saved narrowing was unreadable', async () => {
+    await expect(
+      executeToolCall(makeStep(), makeCtx({ toolNarrowing: 'unreadable' }))
+    ).rejects.toMatchObject({ code: 'tool_narrowed' });
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('runs a kept tool and hands the person on, so a run_workflow it calls is narrowed too', async () => {
+    const { registerToolNarrower } = await import('@/lib/orchestration/chat/tool-narrowing');
+    registerToolNarrower('roles', (req) => req.offered);
+
+    await executeToolCall(makeStep(), makeCtx({ toolNarrowing: run }));
+
+    expect(capabilityDispatcher.dispatch).toHaveBeenCalledWith(
+      'my-tool',
+      expect.anything(),
+      expect.objectContaining({
+        toolNarrowing: {
+          userId: 'user_1',
+          conversationId: 'conv_1',
+          startedBy: { agentId: 'agent_chat', agentSlug: 'front-desk' },
+        },
+      })
+    );
+  });
+
+  it('leaves a run not started from chat alone: no narrower asked, no person handed on', async () => {
+    const { registerToolNarrower } = await import('@/lib/orchestration/chat/tool-narrowing');
+    const narrower = vi.fn(() => []);
+    registerToolNarrower('roles', narrower);
+
+    await executeToolCall(makeStep(), makeCtx());
+
+    expect(narrower).not.toHaveBeenCalled();
+    const dispatchCtx = vi.mocked(capabilityDispatcher.dispatch).mock.calls[0]?.[2];
+    expect(dispatchCtx).not.toHaveProperty('toolNarrowing');
+  });
+});

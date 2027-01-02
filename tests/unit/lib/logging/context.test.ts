@@ -117,6 +117,15 @@ describe('Logging Context Utilities', () => {
       expect(id.length).toBe(16);
     });
 
+    it('should make a new ID when the header does not look like one', async () => {
+      vi.mocked(headers).mockResolvedValue(new Headers({ 'x-request-id': 'words a caller sent' }));
+
+      for (const id of [await getRequestId(), (await getRequestContext()).requestId]) {
+        expect(id).toBeTruthy();
+        expect(id).not.toBe('words a caller sent');
+      }
+    });
+
     it('should call headers() to get header list', async () => {
       // Arrange
       vi.mocked(headers).mockResolvedValue(createMockHeaders() as any);

@@ -103,6 +103,8 @@ function makeExposedTool(
     destructiveHint: boolean | null;
     idempotentHint: boolean | null;
     openWorldHint: boolean | null;
+    rateLimitPerKey: number | null;
+    requiresScope: string | null;
     capability: ReturnType<typeof makeCapability>;
   }> = {}
 ) {
@@ -1077,7 +1079,7 @@ describe('callMcpTool: onResolved (#1349)', () => {
 
     await callMcpTool('kb', {}, { userId: 'user-1' }, onResolved);
 
-    expect(onResolved).toHaveBeenCalledWith('search_knowledge');
+    expect(onResolved).toHaveBeenCalledWith('search_knowledge', null);
     expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
   });
 
@@ -1088,5 +1090,97 @@ describe('callMcpTool: onResolved (#1349)', () => {
     await callMcpTool('no_such_tool', {}, { userId: 'user-1' }, onResolved);
 
     expect(onResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe('a tool that requires a scope (t-1278)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearMcpToolCache();
+    vi.mocked(capabilityFunctionDefinitionSchema.safeParse).mockReturnValue(
+      makeSuccessfulParse() as never
+    );
+    vi.mocked(prisma.aiAgent.findFirst).mockResolvedValue({ id: 'agent-1' } as never);
+    vi.mocked(capabilityDispatcher.dispatch).mockResolvedValue({ success: true, data: 'ran' });
+    vi.mocked(prisma.mcpExposedTool.findMany).mockResolvedValue([
+      makeExposedTool({ requiresScope: 'billing:write', rateLimitPerKey: 5 }),
+    ] as never);
+  });
+
+  const HOLDS = ['tools:list', 'tools:execute', 'billing:write'];
+  const LACKS = ['tools:list', 'tools:execute'];
+
+  it('is listed only for a key that holds it, without saying what it requires', async () => {
+    await expect(listMcpTools(null, LACKS)).resolves.toEqual([]);
+    await expect(listMcpTools(null)).resolves.toEqual([]);
+
+    const [tool, ...rest] = await listMcpTools(null, HOLDS);
+    expect(rest).toEqual([]);
+    expect(tool.name).toBe('search_knowledge');
+    expect(JSON.stringify(tool)).not.toContain('billing:write');
+    expect(tool).not.toHaveProperty('rateLimitPerKey');
+  });
+
+  it('answers a key without it exactly as it answers for a tool that does not exist', async () => {
+    const onResolved = vi.fn();
+    const refused = await callMcpTool(
+      'search_knowledge',
+      {},
+      { userId: 'user-1', scopes: LACKS },
+      onResolved
+    );
+    const missing = await callMcpTool('no_such_tool', {}, { userId: 'user-1', scopes: HOLDS });
+
+    expect(refused.isError).toBe(true);
+    expect(asText(refused.content[0]).replace('search_knowledge', 'X')).toBe(
+      asText(missing.content[0]).replace('no_such_tool', 'X')
+    );
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('runs for a key that holds it, reporting its limit', async () => {
+    const onResolved = vi.fn();
+    const result = await callMcpTool(
+      'search_knowledge',
+      {},
+      { userId: 'user-1', scopes: HOLDS },
+      onResolved
+    );
+
+    expect(result.isError).toBeFalsy();
+    expect(onResolved).toHaveBeenCalledWith('search_knowledge', 5);
+    expect(capabilityDispatcher.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run when the caller refuses it as it resolves', async () => {
+    const limited = new Error('limited');
+    await expect(
+      callMcpTool('search_knowledge', {}, { userId: 'user-1', scopes: HOLDS }, () => {
+        throw limited;
+      })
+    ).rejects.toBe(limited);
+    expect(capabilityDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not keep a read that began before the cache was cleared', async () => {
+    let answer: (rows: unknown) => void = () => {};
+    vi.mocked(prisma.mcpExposedTool.findMany).mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)) as never
+    );
+    const early = listMcpTools(null, LACKS);
+    // The scope is set, and the save clears the cache, while that read is out.
+    clearMcpToolCache();
+    answer([makeExposedTool()]);
+    await early;
+
+    await expect(listMcpTools(null, LACKS)).resolves.toEqual([]);
+  });
+
+  it('reads a scope saved with only spaces as none', async () => {
+    vi.mocked(prisma.mcpExposedTool.findMany).mockResolvedValue([
+      makeExposedTool({ requiresScope: '  ' }),
+    ] as never);
+    await expect(listMcpTools(null, LACKS)).resolves.toHaveLength(1);
   });
 });

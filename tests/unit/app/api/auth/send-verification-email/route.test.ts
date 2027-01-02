@@ -562,7 +562,8 @@ describe('POST /api/auth/send-verification-email', () => {
       // Should log error
       expect(mockLogger.error).toHaveBeenCalledWith(
         'Failed to process verification email request',
-        expect.any(Error)
+        expect.any(Error),
+        expect.objectContaining({ reference: expect.any(String) })
       );
     });
 

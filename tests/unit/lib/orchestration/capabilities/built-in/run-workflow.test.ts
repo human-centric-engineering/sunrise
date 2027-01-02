@@ -411,6 +411,46 @@ describe('RunWorkflowCapability', () => {
     });
   });
 
+  describe('tool narrowing (t-1266)', () => {
+    function completingRun(): void {
+      bindCustomConfig({ allowedWorkflowSlugs: ['refund-flow'] });
+      existingWorkflow('refund-flow');
+      workflowEvents([
+        { type: 'workflow_started', executionId: 'exec-9', workflowId: 'wf-1' },
+        { type: 'workflow_completed', output: null, totalCostUsd: 0, totalTokensUsed: 0 },
+      ]);
+    }
+
+    it('hands the chat turn’s person to the run it starts, with the workflow slug', async () => {
+      completingRun();
+      const person = {
+        userId: 'embed_abc',
+        embedVisitorId: 'embed_abc',
+        conversationId: 'conv-1',
+        contextType: 'order',
+        contextId: 'o-9',
+        scope: { module: 'billing' },
+        startedBy: { agentId: 'agent-1', agentSlug: 'front-desk' },
+      };
+
+      const cap = new RunWorkflowCapability();
+      await cap.execute({ workflowSlug: 'refund-flow' }, { ...context, toolNarrowing: person });
+
+      const opts = mockEngineExecute.mock.calls[0]?.[2] as Record<string, unknown>;
+      expect(opts.toolNarrowing).toEqual({ ...person, workflowSlug: 'refund-flow' });
+    });
+
+    it('starts an un-narrowed run when no chat turn started the call', async () => {
+      completingRun();
+
+      const cap = new RunWorkflowCapability();
+      await cap.execute({ workflowSlug: 'refund-flow' }, context);
+
+      const opts = mockEngineExecute.mock.calls[0]?.[2] as Record<string, unknown>;
+      expect(opts).not.toHaveProperty('toolNarrowing');
+    });
+  });
+
   describe('scope inheritance', () => {
     it("forwards the parent's scope into the child execution", async () => {
       bindCustomConfig({ allowedWorkflowSlugs: ['refund-flow'] });
