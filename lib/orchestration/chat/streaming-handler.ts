@@ -1011,8 +1011,17 @@ export class StreamingChatHandler {
       const turnText = isOpeningTurn ? openingContent : userText;
 
       const hasImageAttachments = attachments.some((a) => a.mediaType.startsWith('image/'));
-      const hasPdfAttachments = attachments.some((a) => a.mediaType === 'application/pdf');
-      if (hasImageAttachments || hasPdfAttachments) {
+      // Every attachment that is not an image is a document for the two
+      // document switches: a PDF, and the text, CSV, markdown and DOCX files
+      // that go to the model as text (owner ruling, 2 Jan 2027, t-1263). An
+      // agent or an install with document input off takes none of them.
+      const documentAttachments = attachments.filter((a) => !a.mediaType.startsWith('image/'));
+      const hasDocumentAttachments = documentAttachments.length > 0;
+      // The sentence names PDFs when that is all the turn carries, as before.
+      const documentNoun = documentAttachments.every((a) => a.mediaType === 'application/pdf')
+        ? 'PDF'
+        : 'Document';
+      if (hasImageAttachments || hasDocumentAttachments) {
         // Settings load is cheap (singleton) — only fetched when there
         // are attachments to gate.
         const attachmentSettings = await prisma.aiOrchestrationSettings.findUnique({
@@ -1037,18 +1046,18 @@ export class StreamingChatHandler {
           }
         }
 
-        if (hasPdfAttachments) {
+        if (hasDocumentAttachments) {
           if (!agent.enableDocumentInput) {
             yield errorEvent(
               'PDF_DISABLED',
-              'PDF input is not enabled for this agent. Ask an admin to turn it on.'
+              `${documentNoun} input is not enabled for this agent. Ask an admin to turn it on.`
             );
             return;
           }
           if (attachmentSettings && attachmentSettings.documentInputGloballyEnabled === false) {
             yield errorEvent(
               'PDF_DISABLED',
-              'PDF input is currently disabled platform-wide. Try again later.'
+              `${documentNoun} input is currently disabled platform-wide. Try again later.`
             );
             return;
           }

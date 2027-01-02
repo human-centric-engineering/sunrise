@@ -2381,7 +2381,7 @@
         "attachmentsDescription": "Org-wide kill switches for chat attachments (images and PDFs).",
         "imageHelpTitle": "Org-wide image-attachment kill switch",
         "pdfHelpTitle": "Org-wide PDF-attachment kill switch",
-        "pdfHelp": "Default: on. When off, every agent's individual <code>enableDocumentInput</code> toggle is treated as off — chat endpoints reject any request that carries an <code>application/pdf</code> attachment with <code>PDF_DISABLED</code>. Distinct from the image switch so an org can serve images without enabling native PDF parsing on any agent.",
+        "pdfHelp": "Default: on. When off, every agent's individual <code>enableDocumentInput</code> toggle is treated as off — chat endpoints reject any request that carries a PDF, text, CSV, markdown or DOCX attachment with <code>PDF_DISABLED</code>. Distinct from the image switch so an org can serve images without enabling native PDF parsing on any agent.",
         "perTurnHelp": "Default cap on a single chat turn's LLM cost. Agents without their own per-turn cap inherit this value. Protects against a tool loop that keeps round-tripping the chat model. Leave blank to apply no default — chat turns then only respect the agent monthly budget and this org-wide monthly budget."
       },
       "agentTest": {

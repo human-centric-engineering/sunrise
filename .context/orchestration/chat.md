@@ -255,7 +255,7 @@ End users can attach images (JPEG/PNG/WebP/GIF) and PDFs to a chat turn. Attachm
 
 **Three orthogonal gates run in `streaming-handler.ts` before any provider invocation:**
 
-1. **Per-agent toggle.** `AiAgent.enableImageInput` (images) and `AiAgent.enableDocumentInput` (PDFs). Default off, surfaced as toggles in the admin agent form. Failure emits SSE `IMAGE_DISABLED` / `PDF_DISABLED`.
+1. **Per-agent toggle.** `AiAgent.enableImageInput` (images) and `AiAgent.enableDocumentInput` (every attachment that is not an image: PDFs, and the text, CSV, markdown and DOCX files that go to the model as text). Default off, surfaced as toggles in the admin agent form. Failure emits SSE `IMAGE_DISABLED` / `PDF_DISABLED`.
 2. **Org-wide kill switch.** `AiOrchestrationSettings.imageInputGloballyEnabled` and `AiOrchestrationSettings.documentInputGloballyEnabled`. Default on. Failure emits the same `*_DISABLED` codes with a platform-wide message.
 3. **Model capability.** `assertModelSupportsAttachments(providerSlug, modelId, kinds)` in `lib/orchestration/llm/provider-manager.ts` checks `AiProviderModel.capabilities` for `'vision'` (image input) and/or `'documents'` (native PDF input). Throws `CAPABILITY_NOT_SUPPORTED`, mapped to `IMAGE_NOT_SUPPORTED` / `PDF_NOT_SUPPORTED` SSE events with copy referencing model selection. Distinct from `'image'` (image generation, storage-only).
 

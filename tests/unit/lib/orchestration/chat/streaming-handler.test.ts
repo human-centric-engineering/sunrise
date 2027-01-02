@@ -7816,6 +7816,65 @@ describe('attachment gate', () => {
     });
   });
 
+  describe.each([
+    ['a text file', 'notes.txt', 'text/plain', () => Buffer.from('Plain notes.')],
+    [
+      'a CSV file',
+      'rows.csv',
+      'text/csv',
+      () => Buffer.from('name,email\nPriya,priya@example.com'),
+    ],
+    ['a markdown file', 'notes.md', 'text/markdown', () => Buffer.from('# Notes')],
+    ['a DOCX', 'letter.docx', DOCX_MEDIA_TYPE, () => makeDocx(['Dear customer'])],
+  ] as const)('%s is a document for the document switches (t-1263)', (_what, name, type, bytes) => {
+    it("is refused when the agent's document toggle is off, before anything is saved or sent", async () => {
+      (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+        makeAgent({ enableDocumentInput: false })
+      );
+      (prisma.aiOrchestrationSettings.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+        imageInputGloballyEnabled: true,
+        documentInputGloballyEnabled: true,
+      });
+
+      const events = await collect(
+        streamChat({ ...baseRequest, attachments: [makeAttachment(name, type, bytes())] })
+      );
+
+      expect(events).toEqual([
+        {
+          type: 'error',
+          code: 'PDF_DISABLED',
+          message: 'Document input is not enabled for this agent. Ask an admin to turn it on.',
+        },
+      ]);
+      expect(prisma.aiMessage.create).not.toHaveBeenCalled();
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+    });
+
+    it('is refused when document input is off for the whole install', async () => {
+      (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+        makeAgent({ enableDocumentInput: true })
+      );
+      (prisma.aiOrchestrationSettings.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+        imageInputGloballyEnabled: true,
+        documentInputGloballyEnabled: false,
+      });
+
+      const events = await collect(
+        streamChat({ ...baseRequest, attachments: [makeAttachment(name, type, bytes())] })
+      );
+
+      expect(events).toEqual([
+        {
+          type: 'error',
+          code: 'PDF_DISABLED',
+          message: 'Document input is currently disabled platform-wide. Try again later.',
+        },
+      ]);
+      expect(getProviderWithFallbacks).not.toHaveBeenCalled();
+    });
+  });
+
   it('returns SSE IMAGE_NOT_SUPPORTED when the model lacks the vision capability', async () => {
     (prisma.aiAgent.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
       makeAgent({ enableImageInput: true })
