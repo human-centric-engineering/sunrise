@@ -11,6 +11,8 @@
  *       (`activeEmbeddingModelId`, or `defaultModels.embeddings` while nothing is
  *       picked) while any vector is stored is refused (409
  *       `EMBEDDING_SWITCH_REQUIRED`), pointing at the embedding switch (§132 t-1252).
+ *       `defaultModels.embeddings` set to another model than the one picked is
+ *       refused too (409 `EMBEDDING_MODEL_PICKED`): it would change nothing (t-1282).
  *
  * Authentication: Admin role required. Both GET and PATCH are rate-limited
  * centrally by `proxy.ts` via the orchestration tier in the policy table at
@@ -38,7 +40,10 @@ import {
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  embeddingsDefaultHasNoEffect,
+  refusedEmbeddingModelChange,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { runAsSystem } from '@/lib/tenancy/context';
 import { parseAudioDefault } from '@/lib/orchestration/llm/audio-default';
 import { parseModelPin } from '@/lib/orchestration/llm/model-pin';
@@ -200,10 +205,11 @@ export const PATCH = withAdminAuth(
     // through the switch (§132 t-1252): changed here, every stored vector
     // would drop out of search until re-embedded. With none stored it changes
     // as before; see `refusedEmbeddingModelChange` for what counts as a change.
-    const refusedField = await refusedEmbeddingModelChange({
+    const embeddingFields = {
       activeEmbeddingModelId: body.activeEmbeddingModelId,
       defaultEmbeddingsModel: body.defaultModels?.embeddings,
-    });
+    };
+    const refusedField = await refusedEmbeddingModelChange(embeddingFields);
     if (refusedField) {
       return errorResponse(
         'The embedding model cannot be changed here while vectors are stored: they would drop ' +
@@ -217,6 +223,21 @@ export const PATCH = withAdminAuth(
             field: refusedField,
             switchEndpoint: '/api/v1/admin/orchestration/embeddings/switch',
           },
+        }
+      );
+    }
+
+    // The embeddings default decides nothing while a model is picked, so a
+    // save of another one would answer 200 and change nothing (t-1282).
+    if (await embeddingsDefaultHasNoEffect(embeddingFields)) {
+      return errorResponse(
+        'This default would change nothing: an embedding model is picked, and search and ' +
+          'uploads use that one. Change it on the Embedding model card, under Orchestration → ' +
+          'Settings.',
+        {
+          code: 'EMBEDDING_MODEL_PICKED',
+          status: 409,
+          details: { field: 'defaultModels.embeddings' },
         }
       );
     }

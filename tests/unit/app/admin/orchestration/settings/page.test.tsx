@@ -34,14 +34,12 @@ vi.mock('@/components/admin/orchestration/default-models-form', () => ({
     settings: unknown;
     models: unknown;
     providers: unknown;
-    embeddingModels: unknown;
     audioModels: unknown;
   }) => (
     <div
       data-testid="default-models-form"
       data-models={JSON.stringify(props.models)}
       data-providers={JSON.stringify(props.providers)}
-      data-embeddings={JSON.stringify(props.embeddingModels)}
       data-audio={JSON.stringify(props.audioModels)}
     />
   ),
@@ -90,7 +88,7 @@ const mockSettings = {
   escalationConfig: null,
 };
 
-type Source = 'settings' | 'chat' | 'audio' | 'embeddingMatrix' | 'providers' | 'embeddingModels';
+type Source = 'settings' | 'chat' | 'audio' | 'embeddingMatrix' | 'providers';
 
 function sourceOf(url: string): Source {
   if (url.startsWith(API.ADMIN.ORCHESTRATION.SETTINGS)) return 'settings';
@@ -99,8 +97,7 @@ function sourceOf(url: string): Source {
     if (url.includes('capability=audio')) return 'audio';
     return 'embeddingMatrix';
   }
-  if (url.startsWith(API.ADMIN.ORCHESTRATION.PROVIDERS)) return 'providers';
-  return 'embeddingModels';
+  return 'providers';
 }
 
 /**
@@ -170,7 +167,6 @@ describe('OrchestrationSettingsPage', () => {
   it.each([
     ['chat models', 'chat'],
     ['providers', 'providers'],
-    ['embedding models', 'embeddingModels'],
     ['audio models', 'audio'],
   ] as const)(
     'shows a notice in place of the default-models form when the %s load fails',
@@ -267,13 +263,10 @@ describe('OrchestrationSettingsPage', () => {
       },
     ];
     const providers = [{ slug: 'anthropic', name: 'Anthropic', isActive: true }];
-    const embeddingModels = [
-      { id: 'voyage-3', name: 'Voyage 3', provider: 'voyage', model: 'voyage-3' },
-    ];
 
     // Promise.all() does not guarantee call ordering, so answers are
     // dispatched by URL rather than by mockResolvedValueOnce sequencing.
-    answer({ chat: chatRows, providers, embeddingModels });
+    answer({ chat: chatRows, providers });
 
     render(await OrchestrationSettingsPage());
 
@@ -299,7 +292,11 @@ describe('OrchestrationSettingsPage', () => {
       'unknown-tier': 'mid', // default arm
     });
     expect(JSON.parse(form.getAttribute('data-providers') ?? '[]')).toEqual(providers);
-    expect(JSON.parse(form.getAttribute('data-embeddings') ?? '[]')).toEqual(embeddingModels);
+    // The Embedding model card is the page's only embedding control (t-1282):
+    // the form gets no embedding models, and the page asks for none.
+    expect(vi.mocked(serverFetch).mock.calls.map((call) => call[0])).not.toContain(
+      API.ADMIN.ORCHESTRATION.EMBEDDING_MODELS
+    );
   });
 
   it('offers as the model for confidential messages only chat models on an active local or trusted provider (§130 t-1038)', async () => {

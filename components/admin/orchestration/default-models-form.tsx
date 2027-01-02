@@ -2,9 +2,14 @@
 
 /**
  * DefaultModelsForm — picks the system default model for each task
- * (routing / chat / reasoning / embeddings) used by agents that
- * resolve their binding dynamically (system seeds with empty
- * `provider`/`model`, plus the embedding pipeline).
+ * (routing / chat / reasoning / audio) used by agents that resolve
+ * their binding dynamically (system seeds with empty
+ * `provider`/`model`).
+ *
+ * Embeddings are not here on the Settings page: the Embedding model card
+ * below it is the one control for them (t-1282). The setup wizard, which has
+ * no such card, offers the slot while no embedding model is picked; once one
+ * is, the slot decides nothing and the API refuses it.
  *
  * Lives on the Settings page — previously co-located with the Costs
  * page, which made it hard to find. The Costs page now links here
@@ -88,7 +93,7 @@ export interface DefaultModelsFormProps {
   models: ModelInfo[] | null;
   /** Configured providers — used to scope dropdowns and gate the no-provider CTA. */
   providers?: ProviderSummary[];
-  /** Embedding-capable models, sourced from /embedding-models. */
+  /** Embedding-capable models, sourced from /embedding-models. Used in wizard mode only. */
   embeddingModels?: EmbeddingModelSummary[];
   /** Audio-capable matrix rows, sourced from /provider-models?capability=audio. */
   audioModels?: AudioModelSummary[];
@@ -149,10 +154,12 @@ const SERVER_FIELDS: Partial<Record<string, keyof SettingsFormData>> = {
  *     has voice input enabled. Leaving these blank during setup is a
  *     legitimate choice.
  *
- * Settings page ignores this split and renders all five in a single
+ * Settings page ignores this split and renders its four in a single
  * grid — operators editing existing config already know the priority.
  */
-const REQUIRED_TASKS = ['chat', 'embeddings'] as const satisfies readonly TaskType[];
+const REQUIRED_TASKS: readonly TaskType[] = ['chat', 'embeddings'];
+/** The Settings page's slots: the Embedding model card sets the other one (t-1282). */
+const SETTINGS_TASKS = TASK_TYPES.filter((task) => task !== 'embeddings');
 const OPTIONAL_TASKS = ['routing', 'reasoning', 'audio'] as const satisfies readonly TaskType[];
 
 /** What a slot's options are, for the line under a saved model that is not one of them. */
@@ -220,10 +227,8 @@ const TASK_LABELS: Record<TaskType, { label: string; help: React.ReactNode }> = 
           both when documents are uploaded (ingest) and when the agent searches (query).
         </p>
         <p>
-          <strong>Important:</strong> different models produce different vectors, so if you change
-          this, existing document embeddings won&apos;t match new query embeddings. After switching,
-          go to the Knowledge Base page and click &ldquo;Generate Embeddings&rdquo; to re-process
-          all documents.
+          To change it later, use the Embedding model card under Orchestration → Settings. It
+          re-embeds your documents before search moves to the new model.
         </p>
       </>
     ),
@@ -263,6 +268,7 @@ export function DefaultModelsForm({
   wizardMode,
 }: DefaultModelsFormProps) {
   const readOnly = useSharedSettingsReadOnly();
+  const embeddingPicked = Boolean(settings?.activeEmbeddingModelId);
   const [submitting, setSubmitting] = React.useState(false);
   const [savedAt, setSavedAt] = React.useState<Date | null>(null);
 
@@ -662,8 +668,16 @@ export function DefaultModelsForm({
             <>
               <TaskSlotGroup
                 title="Required"
-                description="Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. Embeddings powers knowledge-base search. The smoke-test step needs these to pass."
-                tasks={REQUIRED_TASKS}
+                description={
+                  embeddingPicked
+                    ? "Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. The smoke-test step needs it to pass. An embedding model is already chosen; change it under Orchestration → Settings."
+                    : "Chat powers system-seeded agents (pattern advisor, quiz master, MCP server) and any agent that doesn't pin its own model. Embeddings powers knowledge-base search. The smoke-test step needs these to pass."
+                }
+                tasks={
+                  embeddingPicked
+                    ? REQUIRED_TASKS.filter((task) => task !== 'embeddings')
+                    : REQUIRED_TASKS
+                }
                 renderSlot={renderTaskSlot}
               />
               <TaskSlotGroup
@@ -681,7 +695,7 @@ export function DefaultModelsForm({
                 <code>provider</code>/<code>model</code> binding refuse to run without it. An unset
                 row stays unset until you pick a model or click <em>Use suggestion</em>.
               </p>
-              <div className="grid gap-4 sm:grid-cols-2">{TASK_TYPES.map(renderTaskSlot)}</div>
+              <div className="grid gap-4 sm:grid-cols-2">{SETTINGS_TASKS.map(renderTaskSlot)}</div>
             </section>
           )}
 
@@ -691,7 +705,7 @@ export function DefaultModelsForm({
               submitting={submitting}
               isDirty={isDirty}
               chatPicked={!!stored.chat}
-              embeddingsPicked={!!stored.embeddings}
+              embeddingsPicked={embeddingPicked || !!stored.embeddings}
               hasAnyProvider={hasAnyProvider}
             />
           )}
@@ -737,7 +751,7 @@ function WizardFooter({
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
             For full functionality we recommend picking {missingMinimums.join(' and ')}. You can
-            still continue and set this later from Settings → Default models.
+            still continue and set this later under Orchestration → Settings.
           </span>
         </div>
       )}

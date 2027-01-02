@@ -138,12 +138,15 @@ The entry with `orgId: null` is the documents of no org. `failedDocuments` count
 
 `PATCH /api/v1/admin/orchestration/settings` refuses a change of the embedding model in use while vectors are stored, in any org: 409 `EMBEDDING_SWITCH_REQUIRED`, with `details.field` and `details.switchEndpoint` (`settings-guard.ts`). Which vectors count depends on the change:
 
-| Change                                                                         | Refused while there is                                                                         |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector, or a document the last switch left to embed while a model is in use |
-| The same, while a switch is running                                            | any vector, a document's or a message's                                                        |
-| `activeEmbeddingModelId` to `null`                                             | any vector                                                                                     |
-| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead                                                               |
+| Change                                                                         | Refused while there is                                                                             |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `activeEmbeddingModelId` to another model                                      | a document (chunk) vector, or a document the last switch left to embed while a model is in use     |
+| The same, while a switch is running                                            | any vector, a document's or a message's                                                            |
+| `activeEmbeddingModelId` to `null`                                             | any vector                                                                                         |
+| `defaultModels.embeddings`, while nothing is picked (the chain embeds with it) | any vector; pick a model instead                                                                   |
+| `defaultModels.embeddings`, while a model is picked                            | always, unless it names the picked model or the value already stored: 409 `EMBEDDING_MODEL_PICKED` |
+
+The last row is its own refusal (t-1282, `embeddingsDefaultHasNoEffect`): with a model picked that default decides nothing, so the save would answer 200 and change nothing. Its message names the Embedding model card, the only embedding control on the Settings page. The setup wizard, which has no card, offers the default while no model is picked. The backup import does not ask this rule: a bundle's default is restored as it was stored.
 
 Picking the model already in use is not a change: an install on the fallback chain can pin the model it embeds with. With nothing stored, all of them change as before.
 

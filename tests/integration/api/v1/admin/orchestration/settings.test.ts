@@ -29,7 +29,10 @@ import {
   planDirectEmbeddingChange,
   removeOtherModelsMessageVectors,
 } from '@/lib/orchestration/knowledge/embedding-switch/direct-change';
-import { refusedEmbeddingModelChange } from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
+import {
+  embeddingsDefaultHasNoEffect,
+  refusedEmbeddingModelChange,
+} from '@/lib/orchestration/knowledge/embedding-switch/settings-guard';
 import { getTenantContext } from '@/lib/tenancy/context';
 import { EmbeddingSwitchError } from '@/lib/orchestration/knowledge/embedding-switch/types';
 import {
@@ -109,6 +112,7 @@ vi.mock('@/lib/orchestration/llm/org-provider-keys', async (importOriginal) => (
 // route does with the answer. Allowed unless a test says otherwise.
 vi.mock('@/lib/orchestration/knowledge/embedding-switch/settings-guard', () => ({
   refusedEmbeddingModelChange: vi.fn(async () => null),
+  embeddingsDefaultHasNoEffect: vi.fn(async () => false),
 }));
 
 // What a pick takes out of the message vectors (t-1256) is proved in
@@ -1006,6 +1010,30 @@ describe('Admin Orchestration — /settings', () => {
         expect(vi.mocked(planDirectEmbeddingChange)).not.toHaveBeenCalled();
       }
     );
+
+    it('refuses an embeddings default that would change nothing, naming the card, and saves nothing of that PATCH (t-1282)', async () => {
+      vi.mocked(embeddingsDefaultHasNoEffect).mockResolvedValueOnce(true);
+
+      const res = await PATCH(
+        makePatch({
+          globalMonthlyBudgetUsd: 75,
+          defaultModels: { chat: 'claude-sonnet-4-6', embeddings: 'text-embedding-3-small' },
+        })
+      );
+      const body = await parseJson<{
+        error: { code: string; message: string; details: Record<string, unknown> };
+      }>(res);
+
+      expect(res.status).toBe(409);
+      expect(body.error.code).toBe('EMBEDDING_MODEL_PICKED');
+      expect(body.error.message).toContain('Embedding model card');
+      expect(body.error.details).toEqual({ field: 'defaultModels.embeddings' });
+      expect(vi.mocked(embeddingsDefaultHasNoEffect)).toHaveBeenCalledWith({
+        activeEmbeddingModelId: undefined,
+        defaultEmbeddingsModel: 'text-embedding-3-small',
+      });
+      expect(vi.mocked(prisma.aiOrchestrationSettings.upsert)).not.toHaveBeenCalled();
+    });
 
     describe('a pick over stored message vectors (t-1256)', () => {
       const change = { modelId: 'new', dimensions: 768 };

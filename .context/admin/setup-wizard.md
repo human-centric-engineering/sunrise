@@ -26,7 +26,7 @@ Six-step guided flow that walks a new admin from "fresh install" to "I have a wo
 When a key is detected, the operator clicks the matching card and the wizard:
 
 1. POSTs the provider config (slug, providerType, baseUrl, apiKeyEnvVar) to `/providers`.
-2. PATCHes the suggested chat + embedding model into `AiOrchestrationSettings.defaultModels` — only if the slot is unset, never overwriting operator edits.
+2. PATCHes the suggested chat, routing and reasoning models into `AiOrchestrationSettings.defaultModels`, then the suggested embedding model in a request of its own (`suggested-defaults.ts`, shared with the providers banner) — only slots that are unset, and the embedding one only while no embedding model is picked. Separate requests, so a refusal of the embedding default cannot lose the other three (t-1282).
 
 When no keys are detected (`anyKeyPresent === false`), the wizard renders an amber hard-block card: "No LLM API keys detected in your environment." The card lists the env-var names the operator should set (e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) and the message varies by context — if a provider row already exists but its key is missing, the copy warns that the existing provider can't authenticate. The manual form and detection cards are not shown in this state; the operator must set an env var and restart before proceeding.
 
@@ -37,7 +37,7 @@ When at least one key is detected, the detection cards render. Operators can als
 The wizard reads `AiOrchestrationSettings` and renders two selectors:
 
 - **Default chat model** — populated from `/models` (the merged static/OpenRouter/per-provider catalogue). Used by the 5 system-seeded agents when their `provider`/`model` are empty strings.
-- **Default embedding model** — free-text input for now, defaulting to whatever the provider step suggested.
+- **Embeddings model** — the configured providers' embedding models, offered only while no embedding model is picked (`activeEmbeddingModelId` is null). Once one is, this default decides nothing; the Embedding model card on the Settings page changes it (t-1282).
 
 Both writes go through `PATCH /api/v1/admin/orchestration/settings` and invalidate the in-memory settings cache.
 

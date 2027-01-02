@@ -443,7 +443,11 @@ describe('ProviderDetectionsBanner', () => {
       render(<ProviderDetectionsBanner />);
 
       await waitFor(() => {
-        expect(screen.getByText(/Existing defaults are never overwritten/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            /Existing defaults, and an embedding model already in use, are never overwritten/i
+          )
+        ).toBeInTheDocument();
       });
     });
   });

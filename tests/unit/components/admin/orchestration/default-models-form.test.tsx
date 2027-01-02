@@ -171,7 +171,10 @@ describe('DefaultModelsForm', () => {
   });
 
   describe('initial render', () => {
-    it('renders one select trigger per TaskType', () => {
+    /** The ids of the rendered selects, in page order. */
+    const slots = () => screen.getAllByRole('combobox').map((el) => el.id);
+
+    it('renders one select trigger per default the page sets', () => {
       render(
         <DefaultModelsForm
           settings={MOCK_SETTINGS}
@@ -181,11 +184,23 @@ describe('DefaultModelsForm', () => {
         />
       );
 
-      // One trigger per TaskType: routing, chat, reasoning, embeddings,
-      // audio. The lower bound is permissive — other elements on the
-      // page (Save button, etc.) aren't counted.
-      const combos = screen.getAllByRole('combobox');
-      expect(combos.length).toBeGreaterThanOrEqual(5);
+      expect(slots()).toEqual(['model-routing', 'model-chat', 'model-reasoning', 'model-audio']);
+    });
+
+    it('has no embedding control on the Settings page, a model picked or not (t-1282)', () => {
+      for (const activeEmbeddingModelId of [null, 'pm_1']) {
+        const { unmount } = render(
+          <DefaultModelsForm
+            settings={{ ...MOCK_SETTINGS, activeEmbeddingModelId }}
+            models={MOCK_MODELS}
+            providers={MOCK_PROVIDERS}
+            embeddingModels={MOCK_EMBEDDING_MODELS}
+          />
+        );
+        expect(slots()).not.toContain('model-embeddings');
+        expect(screen.queryByText(/Embeddings model/i)).not.toBeInTheDocument();
+        unmount();
+      }
     });
 
     it('does not render the legacy budget-cap section', () => {
@@ -233,9 +248,9 @@ describe('DefaultModelsForm', () => {
       // The default fixture marks every slot as stored, so all four
       // footers show the Saved override state.
       const saved = screen.getAllByText(/Saved override/i);
-      expect(saved.length).toBe(4);
+      expect(saved.length).toBe(3);
       const clearButtons = screen.getAllByRole('button', { name: /Clear \(use suggestion\)/i });
-      expect(clearButtons.length).toBe(4);
+      expect(clearButtons.length).toBe(3);
     });
 
     it('shows the suggested model + Use suggestion button for empty slots', () => {
@@ -624,6 +639,7 @@ describe('DefaultModelsForm', () => {
           models={MOCK_MODELS}
           providers={providers}
           embeddingModels={MOCK_EMBEDDING_MODELS}
+          wizardMode={{ onComplete: () => {} }}
         />
       );
 
@@ -669,6 +685,7 @@ describe('DefaultModelsForm', () => {
           models={MOCK_MODELS}
           providers={providers}
           embeddingModels={MOCK_EMBEDDING_MODELS}
+          wizardMode={{ onComplete: () => {} }}
         />
       );
 
@@ -700,6 +717,7 @@ describe('DefaultModelsForm', () => {
           models={MOCK_MODELS}
           providers={MOCK_PROVIDERS}
           embeddingModels={MOCK_EMBEDDING_MODELS} // OpenAI but not configured
+          wizardMode={{ onComplete: () => {} }}
         />
       );
 
@@ -710,6 +728,50 @@ describe('DefaultModelsForm', () => {
       expect(
         screen.getByText(/Voyage AI, OpenAI, Google, Mistral, or local Ollama/i)
       ).toBeInTheDocument();
+    });
+
+    describe('the wizard’s embeddings slot (t-1282)', () => {
+      const wizard = (activeEmbeddingModelId: string | null) =>
+        render(
+          <DefaultModelsForm
+            settings={{
+              ...MOCK_SETTINGS,
+              activeEmbeddingModelId,
+              defaultModelsStored: { chat: 'claude-sonnet-4-6' },
+            }}
+            models={MOCK_MODELS}
+            providers={[
+              { slug: 'anthropic', name: 'Anthropic', isActive: true },
+              { slug: 'openai', name: 'OpenAI', isActive: true },
+            ]}
+            embeddingModels={MOCK_EMBEDDING_MODELS}
+            wizardMode={{ onComplete: () => {} }}
+          />
+        );
+
+      it('chooses the first embedding model while none is picked', async () => {
+        mockedPatch.mockResolvedValueOnce({ id: 'settings-1', slug: 'global' });
+        const user = userEvent.setup();
+        wizard(null);
+        expect(screen.getByText(/recommend picking an embeddings model/i)).toBeInTheDocument();
+
+        await user.click(document.getElementById('model-embeddings') as HTMLElement);
+        await user.click(screen.getByRole('option', { name: /text-embedding-3-small/i }));
+        await user.click(screen.getByRole('button', { name: /save & continue/i }));
+
+        await waitFor(() => expect(mockedPatch).toHaveBeenCalledTimes(1));
+        expect(mockedPatch.mock.calls[0][1].body).toEqual({
+          defaultModels: { embeddings: 'text-embedding-3-small' },
+        });
+      });
+
+      it('is not offered once one is picked, nor asked for', () => {
+        wizard('pm_1');
+        expect(document.getElementById('model-chat')).not.toBeNull();
+        expect(document.getElementById('model-embeddings')).toBeNull();
+        expect(screen.queryByText(/recommend picking/i)).not.toBeInTheDocument();
+        expect(screen.getByText(/An embedding model is already chosen/i)).toBeInTheDocument();
+      });
     });
 
     it('audio dropdown shows only audio rows whose provider is configured + active', async () => {

@@ -1200,7 +1200,7 @@ Body for PATCH (`updateOrchestrationSettingsSchema`):
 
 **`orgProviderKeysEnabled`** is the switch for [organisations' own AI keys](../orchestration/llm-providers.md#organisations-own-keys) (§137 t-1044, default `false`). A `PATCH` turning it on (from off) while no sealed-secret master key is configured is refused with `400 VALIDATION_ERROR` (`details.field: 'orgProviderKeysEnabled'`); resending `true` when it is already on, and setting it to `false`, always succeed. `GET` also returns `orgsWithProviderKeys` (how many orgs hold a saved key, install-wide: what turning it off would refuse; `null` when it could not be counted, which never fails the read) and `sealedSecretKeyConfigured` (presence only).
 
-At least one top-level field must be present. Every model id is validated against the in-memory registry — unknown ids return `400`. `globalMonthlyBudgetUsd` must be `null`, `0`, or a positive number ≤ 1,000,000.
+At least one top-level field must be present. Every model id is validated against the in-memory registry — unknown ids return `400`. `defaultModels.embeddings` naming another model than the picked embedding model returns `409 EMBEDDING_MODEL_PICKED`, and nothing in that `PATCH` is saved. `globalMonthlyBudgetUsd` must be `null`, `0`, or a positive number ≤ 1,000,000.
 
 `voiceInputGloballyEnabled` is the org-wide kill switch for the voice-input feature (default `true`). When `false`, every agent's `enableVoiceInput` flag is treated as off regardless of its own value: the mic surface disappears from admin chat / embed widgets and the transcribe endpoints reject with `VOICE_DISABLED`. Use this for incident response or compliance pause without editing each agent.
 

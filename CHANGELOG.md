@@ -435,6 +435,15 @@ release process.
 
 ### Fixed
 
+- **A default embedding model that would not be used is refused** (t-1282):
+  while an embedding model is picked,
+  `PATCH /api/v1/admin/orchestration/settings` with `defaultModels.embeddings`
+  set to another model answers 409 `EMBEDDING_MODEL_PICKED` and saves nothing of
+  that request. It used to answer 200 and change nothing. Naming the picked
+  model, or the value already stored, still saves, and a backup restores as
+  before. The Settings page no longer shows the older Embeddings model dropdown;
+  use the Embedding model card. The setup wizard shows it while no model is
+  picked.
 - **Saving one default model no longer stores guesses for the others** (t-1283):
   `PATCH /api/v1/admin/orchestration/settings` stored the system's suggestion
   for every default nobody had chosen, beside the one saved, and the suggestion
