@@ -247,6 +247,10 @@ async function runGroups(
     totals.failed += outcome.failed;
   };
   const faults = new Set<ProviderFault>();
+  const host: HostState = {
+    askFirst: into === 'side' && run.unreachableSince !== null,
+    answeredJustNow: false,
+  };
   const guarded = async (orgId: string | null, work: GroupWork): Promise<void> => {
     const outcome: GroupOutcome = { embedded: 0, failed: 0 };
     try {
@@ -287,8 +291,8 @@ async function runGroups(
     if (faults.has('unreachable') || !(await mayGoOn())) return;
     await guarded(orgId, (outcome) =>
       into === 'side'
-        ? reembedGroup(run, orgId, embed, payer, mayGoOn, outcome)
-        : embedAfterSwitchGroup(run, orgId, embed, payer, mayGoOn, outcome)
+        ? reembedGroup(run, orgId, embed, payer, mayGoOn, host, outcome)
+        : embedAfterSwitchGroup(run, orgId, embed, payer, mayGoOn, host, outcome)
     );
   };
 
@@ -404,6 +408,7 @@ async function reembedGroup(
   embed: EmbedForSwitch,
   payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
   mayGoOn: () => Promise<boolean>,
+  host: HostState,
   outcome: GroupOutcome
 ): Promise<void> {
   const model: SwitchEmbeddingModel = {
@@ -414,6 +419,8 @@ async function reembedGroup(
   };
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
+  const ask = (): Promise<unknown> =>
+    callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
 
   // Failed documents first, a few a run, longest waiting first and each only
   // once its back-off has passed, with at most one call's worth of their
@@ -465,6 +472,7 @@ async function reembedGroup(
       const batch = documentChunks.slice(i, i + CHUNKS_PER_CALL);
       // A cancel, or another runner holding the lease: no more vendor calls.
       if (!(await mayGoOn())) return;
+      await askFirst(host, ask);
       let written: number | null;
       try {
         written = await embedAndStore(run, orgId, model, batch, embed, paidBy, 'side');
@@ -472,12 +480,14 @@ async function reembedGroup(
         // A fault of the provider, not of this document, fails no document:
         // the group stops, the run counts it, and the switch is not marked
         // ready on it. The next run tries the same chunks again.
-        if (await isProvidersFault(err, run, orgId, model, embed, paidBy)) throw err;
+        if (await isProvidersFault(err, host, 'side', mayGoOn, ask)) throw err;
+        host.answeredJustNow = false;
         threw = true;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, documentId, errorText(err));
         break;
       }
+      host.answeredJustNow = false;
       // The switch was cancelled, or moved on: stop this group (and the
       // run: the next `mayGoOn` finds it so).
       if (written === null) return;
@@ -492,26 +502,59 @@ async function reembedGroup(
 /** The text asked about when a failure could be one document's doing. */
 const PROBE_TEXT = 'ping';
 
+/** What a run knows of its provider's host. */
+interface HostState {
+  /** The last run got no answer: ask about a short text before sending a document. */
+  askFirst: boolean;
+  /** It answered that short text, and no document has been sent since. */
+  answeredJustNow: boolean;
+}
+
+/**
+ * At the start of a run whose predecessor got no answer, ask the host about a
+ * short text. Down still, no document is sent. Up, a document that then gets no
+ * answer is the one that brings the host down, even if it is down again by the
+ * time `isProvidersFault` asks.
+ */
+async function askFirst(host: HostState, ask: () => Promise<unknown>): Promise<void> {
+  if (!host.askFirst) return;
+  host.askFirst = false;
+  try {
+    await ask();
+  } catch (err) {
+    // Any other refusal of the short text is still an answer.
+    if (providerFault(err) !== null) throw err;
+  }
+  host.answeredJustNow = true;
+}
+
 /**
  * Whether a failed call is the provider's fault and not this document's. Where
  * either could be (`mayBeTheDocument`), the host is asked about a short text:
- * if it answers, the document is what it could not take.
+ * if it answers, in whatever way, the document is what it could not take.
  */
 async function isProvidersFault(
   err: unknown,
-  run: SwitchRow,
-  orgId: string | null,
-  model: SwitchEmbeddingModel,
-  embed: EmbedForSwitch,
-  paidBy: EmbeddingSwitchPayer
+  host: HostState,
+  into: StoreInto,
+  mayGoOn: () => Promise<boolean>,
+  ask: () => Promise<unknown>
 ): Promise<boolean> {
-  if (providerFault(err) === null) return false;
+  const fault = providerFault(err);
+  if (fault === null) return false;
   if (!mayBeTheDocument(err)) return true;
+  if (fault === 'unreachable' && host.answeredJustNow) return false;
+  // The lease again: the failed call may have waited minutes for its answer.
+  if (!(await mayGoOn())) return true;
   try {
-    await callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
+    await ask();
     return false;
-  } catch {
-    return true;
+  } catch (asked) {
+    if (providerFault(asked) === null) return false;
+    // After the switch no run is marked as waiting, so nothing would ask first
+    // next time, and the document would be tried first for ever. It is already
+    // listed as unfinished; a counted try only makes it wait its turn.
+    return !(into === 'chunk' && fault === 'unreachable');
   }
 }
 
@@ -849,6 +892,7 @@ async function embedAfterSwitchGroup(
   embed: EmbedForSwitch,
   payer: (query: EmbeddingSwitchPayerQuery) => EmbeddingSwitchPayer,
   mayGoOn: () => Promise<boolean>,
+  host: HostState,
   outcome: GroupOutcome
 ): Promise<void> {
   const model: SwitchEmbeddingModel = {
@@ -859,6 +903,8 @@ async function embedAfterSwitchGroup(
   };
   const paidBy: EmbeddingSwitchPayer =
     orgId === null ? 'operator' : payer({ orgId, switchId: run.id, toModelId: run.toModelId });
+  const ask = (): Promise<unknown> =>
+    callAndLogCost(run, orgId, model, [PROBE_TEXT], embed, paidBy);
   const now = Date.now();
   const failures = await prisma.aiEmbeddingSwitchFailure.findMany({
     where: { switchId: run.id, orgId },
@@ -878,7 +924,7 @@ async function embedAfterSwitchGroup(
       try {
         written = await embedAndStore(run, orgId, model, chunks, embed, paidBy, 'chunk');
       } catch (err) {
-        if (await isProvidersFault(err, run, orgId, model, embed, paidBy)) throw err;
+        if (await isProvidersFault(err, host, 'chunk', mayGoOn, ask)) throw err;
         outcome.failed += 1;
         await recordFailure(run.id, orgId, failure.documentId, errorText(err));
         continue;

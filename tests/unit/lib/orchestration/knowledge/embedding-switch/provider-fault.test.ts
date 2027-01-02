@@ -16,7 +16,10 @@ vi.mock('@/lib/logging', () => ({
 
 import { APIConnectionTimeoutError } from 'openai';
 
-import { providerFault } from '@/lib/orchestration/knowledge/embedding-switch/provider-fault';
+import {
+  mayBeTheDocument,
+  providerFault,
+} from '@/lib/orchestration/knowledge/embedding-switch/provider-fault';
 import { OpenAiCompatibleProvider } from '@/lib/orchestration/llm/openai-compatible';
 import { ProviderError, toProviderError } from '@/lib/orchestration/llm/provider';
 import { ProviderCallRefusedError } from '@/lib/orchestration/llm/provider-eligibility';
@@ -109,10 +112,32 @@ describe.each(PROVIDERS)('a call through the %s provider', (_name, build) => {
     expect(providerFault(err)).toBeNull();
   });
 
-  it('reads a wait for an answer that ran out as the document’s', async () => {
+  it('reads a wait for an answer that ran out as unreachable, or perhaps the document’s', async () => {
     const err = await failWith(() => Promise.reject(networkFailure('UND_ERR_HEADERS_TIMEOUT')));
-    expect(err).toBeInstanceOf(ProviderError);
-    expect(providerFault(err)).toBeNull();
+    expect(providerFault(err)).toBe('unreachable');
+    expect(mayBeTheDocument(err)).toBe(true);
+  });
+
+  it.each([
+    ['ECONNREFUSED', false],
+    ['ENOTFOUND', false],
+    // Not a slow connect: the OpenAI client reports that as its own timeout, so
+    // the host is asked either way.
+    ['ECONNRESET', true],
+    ['UND_ERR_SOCKET', true],
+  ])('%s could be one document’s doing: %s', async (code, expected) => {
+    const err = await failWith(() => Promise.reject(networkFailure(code)));
+    expect(mayBeTheDocument(err)).toBe(expected);
+  });
+
+  it.each([
+    [500, true],
+    [503, false],
+    [429, false],
+    [401, false],
+  ])('a %i could be one document’s doing: %s', async (status, expected) => {
+    const err = await failWith(() => Promise.resolve(Response.json({}, { status })));
+    expect(mayBeTheDocument(err)).toBe(expected);
   });
 
   it.each([
@@ -127,16 +152,35 @@ describe.each(PROVIDERS)('a call through the %s provider', (_name, build) => {
   });
 });
 
-describe('a client’s own timeout is the document’s', () => {
-  it('the OpenAI client’s', () => {
-    const err = toProviderError(new APIConnectionTimeoutError(), 'x');
-    expect(providerFault(err)).toBeNull();
+describe('a client’s own timeout is unreachable, or perhaps the document’s', () => {
+  it.each([
+    ['the OpenAI client’s', toProviderError(new APIConnectionTimeoutError(), 'x')],
+    ['Voyage’s', new ProviderError('timed out', { code: 'timeout', retriable: true })],
+  ])('%s', (_label, err) => {
+    expect(providerFault(err)).toBe('unreachable');
+    expect(mayBeTheDocument(err)).toBe(true);
   });
+});
 
-  it('Voyage’s, though it is marked retriable', () => {
-    expect(
-      providerFault(new ProviderError('timed out', { code: 'timeout', retriable: true }))
-    ).toBeNull();
+describe('an OpenAI account with no credit left', () => {
+  it('needs a person, though it answers 429 and is marked retriable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { error: { message: 'You exceeded your quota', code: 'insufficient_quota' } },
+          { status: 429 }
+        )
+      )
+    );
+    const err: unknown = await PROVIDERS[0][1]()
+      .embedMany(['text'], { model: 'm' })
+      .then(
+        () => undefined,
+        (e: unknown) => e
+      );
+    expect(err).toMatchObject({ status: 429, retriable: true });
+    expect(providerFault(err)).toBe('needs_person');
   });
 });
 

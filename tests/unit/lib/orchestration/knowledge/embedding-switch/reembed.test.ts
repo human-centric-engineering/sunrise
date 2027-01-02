@@ -688,7 +688,7 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
     });
   const busy = () =>
     new ProviderError('slow down', { code: 'http_429', status: 429, retriable: true });
-  const down = vi.fn(() => Promise.reject(refused()));
+  const down = vi.fn((_texts: string[], _model: unknown) => Promise.reject(refused()));
 
   beforeEach(() => {
     down.mockClear();
@@ -713,7 +713,9 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
 
     expect(second).toMatchObject({ embedded: 3, failed: 0, becameReady: true });
     expect(second.waitingForProvider).toBeUndefined();
-    expect(embeddedTexts.size).toBe(3);
+    // The host is asked about a short text first; then the same three chunks.
+    expect([...embeddedTexts.keys()][0]).toBe('ping');
+    expect(embeddedTexts.size).toBe(4);
   });
 
   it('still records an error about one document against it, and embeds the rest', async () => {
@@ -778,6 +780,77 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
     });
   });
 
+  describe('a host that one document brings down', () => {
+    /** Up again by the next run, and down from the moment it is sent `a-bad` until then. */
+    function crashingHost() {
+      let up = true;
+      const gone = (code: string) =>
+        new ProviderError('Connection error.', {
+          code: 'provider_error',
+          retriable: false,
+          cause: Object.assign(new Error(code), { code }),
+        });
+      return {
+        restart: () => {
+          up = true;
+        },
+        embed: vi.fn((texts: string[]) => {
+          if (!up) return Promise.reject(gone('ECONNREFUSED'));
+          if (!texts[0].startsWith('a-bad')) return okEmbed(texts);
+          up = false;
+          return Promise.reject(gone('ECONNRESET'));
+        }),
+      };
+    }
+
+    it('is found out on the next run, and no longer holds up the rest', async () => {
+      db.chunks = [...chunks('a-bad', 1, INSTALL_ORG_ID), ...chunks('b-good', 1, INSTALL_ORG_ID)];
+      const host = crashingHost();
+
+      // Nothing tells it from an outage yet.
+      await runEmbeddingSwitchJob({ embed: host.embed });
+      expect(db.failures.size).toBe(0);
+      expect(db.unreachableSince).not.toBeNull();
+
+      for (let run = 0; run < 4; run++) {
+        host.restart();
+        await runEmbeddingSwitchJob({ embed: host.embed });
+      }
+
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+      expect(db.vectors.has('b-good-c0')).toBe(true);
+      expect(db.state).toBe('ready');
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('reads a refusal of the short text as an answer', async () => {
+      db.chunks = chunks('a-bad', 1, INSTALL_ORG_ID);
+      const refusal = new ProviderError('no', { code: 'http_400', status: 400, retriable: false });
+      const host = crashingHost();
+      const embed = vi.fn((texts: string[]) => {
+        host.restart();
+        return texts[0] === 'ping' ? Promise.reject(refusal) : host.embed(texts);
+      });
+      await runEmbeddingSwitchJob({ embed });
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+
+      // And when it is asked first, after a run that got no answer.
+      db.failures.clear();
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed });
+      expect([...db.failures.keys()]).toEqual(['a-bad']);
+      expect(db.unreachableSince).toBeNull();
+    });
+
+    it('sends no document to a host still down: only the short text', async () => {
+      db.chunks = chunks('d1', 1, INSTALL_ORG_ID);
+      db.unreachableSince = new Date('2027-01-01T00:00:00Z');
+      await runEmbeddingSwitchJob({ embed: down });
+      expect(down.mock.calls).toEqual([[['ping'], expect.anything()]]);
+      expect(db.failures.size).toBe(0);
+    });
+  });
+
   it('stops the whole run at the first call with no answer, and only the org’s part when overloaded', async () => {
     db.orgs = ['org_a', 'org_b', 'org_c'];
     db.chunks = db.orgs.flatMap((org) => chunks(`doc-${org}`, 1, org));
@@ -790,7 +863,8 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
       texts[0].startsWith('doc-org_a') ? Promise.reject(busy()) : okEmbed(texts)
     );
     const result = await runEmbeddingSwitchJob({ embed: overloaded });
-    expect(overloaded).toHaveBeenCalledTimes(3);
+    // The short text first, as the last run got no answer; then every org.
+    expect(overloaded).toHaveBeenCalledTimes(4);
     expect(result).toMatchObject({ embedded: 2, groupErrors: 1, waitingForProvider: true });
   });
 
@@ -846,7 +920,7 @@ describe('runEmbeddingSwitchJob — a provider that does not answer (t-1285)', (
       at('2027-01-02T10:00:00Z');
 
       const result = await runEmbeddingSwitchJob({
-        embed: (texts) => (texts[0].startsWith('d1') ? okEmbed(texts) : down()),
+        embed: (texts, model) => (texts[0].startsWith('d2') ? down(texts, model) : okEmbed(texts)),
       });
 
       expect(result).toMatchObject({ embedded: 1, failed: 0, waitingForProvider: true });
@@ -1432,6 +1506,19 @@ describe('runEmbeddingSwitchJob — after the switch', () => {
     expect(result.waitingForProvider).toBeUndefined();
     expect(db.failures.get('bad')?.tries).toBe(2);
     expect(db.unreachableSince).toBeNull();
+  });
+
+  it('counts a try for a dropped connection though the host is then down, so the document waits its turn (t-1285)', async () => {
+    db.chunks = chunks('bad', 1, INSTALL_ORG_ID);
+    failed('bad', 2);
+    const dropped = new ProviderError('Connection error.', {
+      code: 'provider_error',
+      retriable: false,
+      cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
+    });
+    const result = await runEmbeddingSwitchJob({ embed: () => Promise.reject(dropped) });
+    expect(result).toMatchObject({ failed: 1, groupErrors: 0 });
+    expect(db.failures.get('bad')?.tries).toBe(3);
   });
 
   it('records a document’s own fault with its reason, counts a try, and goes on to the next document', async () => {
