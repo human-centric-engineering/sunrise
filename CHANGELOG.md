@@ -449,6 +449,10 @@ release process.
     refused key and a provider switched off still let it sleep.
   - A Voyage request that times out is now recorded against its document, as
     with other providers; it used to stop that org's part of the run.
+- **Old message vectors go on being removed when the same model is picked from
+  another provider** (t-1279): after an embedding switch, such a pick stopped
+  the clean-up for good, so chats not yet embedded again stayed out of
+  conversation search.
 - **A default embedding model that would not be used is refused** (t-1282):
   while an embedding model is picked,
   `PATCH /api/v1/admin/orchestration/settings` with `defaultModels.embeddings`
