@@ -154,7 +154,7 @@
     "@sentry/nextjs": "^11.29.0",
     "@tailwindcss/typography": "^0.5.20",
     "@tesseract.js-data/eng": "^1.0.0",
-    "@vercel/blob": "^2.9.0",
+    "@vercel/blob": "^3.0.1",
     "@xyflow/react": "^13.1.0",
     "better-auth": "1.7.32",
     "class-variance-authority": "^0.7.1",
